@@ -1630,6 +1630,137 @@ async function main() {
       assert.equal(probeRes.status, 200);
       assert.equal(probeRes.data?.status, "ok");
     });
+
+    await runTest("TTS Read-Aloud: /api/tts rifiuta testi vuoti (400), solo punteggiatura (400) o troppo lunghi (413)", async () => {
+      const emptyRes = await httpJsonRequest(port, "POST", "/api/tts", { text: "   " });
+      assert.equal(emptyRes.status, 400);
+
+      const punctRes = await httpJsonRequest(port, "POST", "/api/tts", { text: "....,,," });
+      assert.equal(punctRes.status, 400);
+
+      const hugeRes = await httpJsonRequest(port, "POST", "/api/tts", { text: "A".repeat(4000) });
+      assert.equal(hugeRes.status, 413);
+    });
+
+    await runTest("TTS Read-Aloud Auth Gate: /api/tts blocca (403) richieste prive di PIN abilitato o token docente e consente sessioni attive con lettura abilitata", async () => {
+      // 1. No PIN, no teacher Bearer token -> 403
+      const noAuthRes = await httpJsonRequest(port, "POST", "/api/tts", {
+        text: "Qual è la capitale d'Italia?",
+      });
+      assert.equal(noAuthRes.status, 403);
+
+      // 2. Active session PIN with allowQuestionReadAloud=false -> 403
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        allowQuestionReadAloud: { booleanValue: false },
+      };
+      const disabledPinRes = await httpJsonRequest(port, "POST", "/api/tts", {
+        text: "Qual è la capitale d'Italia?",
+        pin: "TTS_OFF_1",
+      });
+      assert.equal(disabledPinRes.status, 403);
+
+      // 3. Inactive session PIN even with allowQuestionReadAloud=true -> 403
+      mockSessionDocFields = {
+        active: { booleanValue: false },
+        allowQuestionReadAloud: { booleanValue: true },
+      };
+      const inactivePinRes = await httpJsonRequest(port, "POST", "/api/tts", {
+        text: "Qual è la capitale d'Italia?",
+        pin: "TTS_INACTIVE_1",
+      });
+      assert.equal(inactivePinRes.status, 403);
+
+      // 4. Active session PIN with allowQuestionReadAloud=true -> passes auth gate (upstream test key returns 502, NOT 401/403)
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        allowQuestionReadAloud: { booleanValue: true },
+      };
+      const enabledPinRes = await httpJsonRequest(port, "POST", "/api/tts", {
+        text: "Qual è la capitale d'Italia?",
+        pin: "TTS_ON_1",
+      });
+      assert.notEqual(enabledPinRes.status, 401);
+      assert.notEqual(enabledPinRes.status, 403);
+
+      // 5. Authenticated teacher preview without PIN -> passes auth gate (NOT 401/403)
+      const teacherPreviewRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/tts",
+        { text: "Domanda di anteprima docente.", voice: "Charon" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.notEqual(teacherPreviewRes.status, 401);
+      assert.notEqual(teacherPreviewRes.status, 403);
+    });
+
+    await runTest("Transcribe Audio Auth Gate: /api/transcribe-audio blocca (403) richieste senza PIN abilitato o token docente e consente sessioni con allowAudioAnswers=true", async () => {
+      const dummyValidB64 = Buffer.from("RIFF0000WAVEfmt mock-audio-payload-bytes").toString("base64");
+
+      // 1. No PIN, no auth -> 403
+      const noAuthRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
+        audioBase64: dummyValidB64,
+        mimeType: "audio/webm",
+      });
+      assert.equal(noAuthRes.status, 403);
+
+      // 2. Active session PIN with allowAudioAnswers=false -> 403
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        allowAudioAnswers: { booleanValue: false },
+      };
+      const disabledPinRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
+        audioBase64: dummyValidB64,
+        mimeType: "audio/webm",
+        pin: "AUDIO_OFF_1",
+      });
+      assert.equal(disabledPinRes.status, 403);
+
+      // 3. Active session PIN with allowAudioAnswers=true -> passes auth gate (NOT 401/403)
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        allowAudioAnswers: { booleanValue: true },
+      };
+      const enabledPinRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
+        audioBase64: dummyValidB64,
+        mimeType: "audio/webm",
+        pin: "AUDIO_ON_1",
+      });
+      assert.notEqual(enabledPinRes.status, 401);
+      assert.notEqual(enabledPinRes.status, 403);
+    });
+
+    await runTest("Recovery Plan Validation: /api/generate-recovery-plan rifiuta payload vuoti (400) o enormi (413) e rimuove images base64 prima del limite", async () => {
+      // 1. Empty payload -> 400
+      const emptyRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {});
+      assert.equal(emptyRes.status, 400);
+
+      // 2. Oversized textual payload (>350 KB) -> 413
+      const hugeRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
+        examData: { title: "Enorme", notes: "X".repeat(370_000) },
+      });
+      assert.equal(hugeRes.status, 413);
+
+      // 3. Exam with large base64 diagram image in examData.images must NOT be rejected with 413
+      // (set deferred lock to verify it passes size check and hits the 403 deferred guard cleanly)
+      mockSessionDocFields = {
+        sessionId: { stringValue: "run_rec_img" },
+        deferSolutions: { booleanValue: true },
+        solutionsReleased: { booleanValue: false },
+      };
+      const withImgRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
+        sessionPin: "RECIMG1",
+        sessionId: "run_rec_img",
+        examData: {
+          title: "Fisica con Grafico",
+          multipleChoice: [{ id: "m1", question: "Leggi grafico", options: ["A", "B"] }],
+          images: { m1: "data:image/webp;base64," + "A".repeat(400_000) },
+        },
+        answers: { mc: { m1: 0 } },
+      });
+      assert.equal(withImgRes.status, 403);
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

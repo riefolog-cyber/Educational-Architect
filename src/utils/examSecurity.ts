@@ -13,13 +13,31 @@ function deepCloneJson<T>(val: T): T {
   return JSON.parse(JSON.stringify(val));
 }
 
-/** Replace inline "[answer]" hints inside a FIB sentence with "___" so students never see the key. */
-function maskBracketedFibAnswer(sentence: unknown): string {
+/**
+ * Replace inline "[answer]" hints inside a FIB sentence with "___" so students never see the key.
+ * Literary ellipses ("...") must NEVER suppress masking; if an explicit "___" blank already exists,
+ * still mask any "[token]" that matches the extracted answer key.
+ */
+function maskBracketedFibAnswer(sentence: unknown, extractedAnswer = ""): string {
   const s = String(sentence || "");
-  if (/_{2,}/.test(s) || /\.{3,}/.test(s)) {
-    return s;
+  if (!/\[[^\]]+\]/.test(s)) return s;
+
+  if (!/_{2,}/.test(s)) {
+    return s.replace(/\[([^\]]+)\]/g, "___");
   }
-  return s.replace(/\[([^\]]+)\]/g, "___");
+
+  const answerVariants = new Set(
+    String(extractedAnswer || "")
+      .split(/[|;\/]/)
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (answerVariants.size === 0) return s;
+
+  return s.replace(/\[([^\]]+)\]/g, (full, inner: string) => {
+    const normInner = inner.trim().toLowerCase();
+    return answerVariants.has(normInner) ? "___" : full;
+  });
 }
 
 function extractFibKeyForSecurity(fib: any): string {
@@ -42,6 +60,65 @@ function extractFibKeyForSecurity(fib: any): string {
     if (m?.[1]) return m[1].trim();
   }
   return "";
+}
+
+/**
+ * Shared MC answer-key resolver handling `correctIndex` plus legacy/imported aliases
+ * (`correctAnswer`, `answer`, `solution`, `correctOption`), rejecting booleans/blanks
+ * and matching exact option text before single-letter A..Z shorthand.
+ */
+function resolveMcKeyIndex(q: any): number | null {
+  if (!q || typeof q !== "object") return null;
+  const opts = Array.isArray(q.options) ? q.options : [];
+  const rawKey =
+    q.correctIndex !== undefined && q.correctIndex !== null
+      ? q.correctIndex
+      : q.correctAnswer !== undefined && q.correctAnswer !== null
+      ? q.correctAnswer
+      : q.answer !== undefined && q.answer !== null
+      ? q.answer
+      : q.solution !== undefined && q.solution !== null
+      ? q.solution
+      : q.correctOption;
+
+  if (
+    rawKey === undefined ||
+    rawKey === null ||
+    typeof rawKey === "boolean" ||
+    String(rawKey).trim() === ""
+  ) {
+    return null;
+  }
+
+  const rawC = typeof rawKey === "string" ? rawKey.trim() : rawKey;
+  if (
+    (typeof rawC === "number" && Number.isInteger(rawC)) ||
+    (typeof rawC === "string" && /^\d+$/.test(rawC))
+  ) {
+    const parsedNum = Number(rawC);
+    if (parsedNum >= 0 && (opts.length === 0 || parsedNum < opts.length)) {
+      return parsedNum;
+    }
+    return null;
+  }
+
+  if (typeof rawC === "string") {
+    const lower = rawC.toLowerCase();
+    const textIdx = opts.findIndex(
+      (opt: unknown) => String(opt ?? "").trim().toLowerCase() === lower
+    );
+    if (textIdx >= 0) {
+      return textIdx;
+    }
+    if (/^[a-z]$/i.test(rawC)) {
+      const letterIdx = rawC.toUpperCase().charCodeAt(0) - 65;
+      if (letterIdx >= 0 && letterIdx < opts.length) {
+        return letterIdx;
+      }
+    }
+  }
+
+  return null;
 }
 
 function deterministicHash(input: string): number {
@@ -194,47 +271,8 @@ export function stripExamAnswers(
       mcSeq++;
       const qId = ensureUniqueItemId(q, seenMcIds, "mc", mcSeq);
       const opts = Array.isArray(q.options) ? q.options : [];
-      const rawKey =
-        q.correctIndex !== undefined && q.correctIndex !== null
-          ? q.correctIndex
-          : q.correctAnswer !== undefined && q.correctAnswer !== null
-          ? q.correctAnswer
-          : q.answer !== undefined && q.answer !== null
-          ? q.answer
-          : q.solution !== undefined && q.solution !== null
-          ? q.solution
-          : q.correctOption;
-      let effectiveCorrect: number | undefined;
-      if (
-        rawKey !== undefined &&
-        rawKey !== null &&
-        typeof rawKey !== "boolean" &&
-        String(rawKey).trim() !== ""
-      ) {
-        const rawC = typeof rawKey === "string" ? rawKey.trim() : rawKey;
-        if (
-          (typeof rawC === "number" && Number.isInteger(rawC)) ||
-          (typeof rawC === "string" && /^\d+$/.test(rawC))
-        ) {
-          const parsedNum = Number(rawC);
-          if (opts.length === 0 || (parsedNum >= 0 && parsedNum < opts.length)) {
-            effectiveCorrect = parsedNum;
-          }
-        } else if (typeof rawC === "string") {
-          const lower = rawC.toLowerCase();
-          const textIdx = opts.findIndex(
-            (opt: unknown) => String(opt ?? "").trim().toLowerCase() === lower
-          );
-          if (textIdx >= 0) {
-            effectiveCorrect = textIdx;
-          } else if (/^[a-z]$/i.test(rawC)) {
-            const letterIdx = rawC.toUpperCase().charCodeAt(0) - 65;
-            if (letterIdx >= 0 && letterIdx < opts.length) {
-              effectiveCorrect = letterIdx;
-            }
-          }
-        }
-      }
+      const resolvedKey = resolveMcKeyIndex(q);
+      let effectiveCorrect: number | undefined = resolvedKey !== null ? resolvedKey : undefined;
 
       if (
         reduceDistractors &&
@@ -281,7 +319,7 @@ export function stripExamAnswers(
         answerKey.fib[fId] = expected;
       }
       if (typeof fib.sentence === "string") {
-        fib.sentence = maskBracketedFibAnswer(fib.sentence);
+        fib.sentence = maskBracketedFibAnswer(fib.sentence, expected);
       }
       delete fib.answer;
       delete fib.expected;
@@ -399,27 +437,11 @@ function collectRefFibItems(examObj: any): any[] {
 
 function resolveRefMcCorrectIndex(q: any): number | null {
   if (!q || !Array.isArray(q.options) || q.options.length === 0) return null;
-  const raw = q.correctIndex;
-  if (raw === undefined || raw === null || typeof raw === "boolean" || String(raw).trim() === "") return null;
-  if (typeof raw === "string" && /^[a-z]$/i.test(raw.trim())) {
-    const idx = raw.trim().toUpperCase().charCodeAt(0) - 65;
-    return idx >= 0 && idx < q.options.length ? idx : null;
-  }
-  if (typeof raw === "number" || (typeof raw === "string" && /^\d+$/.test(raw.trim()))) {
-    const num = Number(raw);
-    return Number.isInteger(num) && num >= 0 && num < q.options.length ? num : null;
-  }
-  return null;
+  return resolveMcKeyIndex(q);
 }
 
 function resolveRefFibAnswer(fib: any): string {
-  if (!fib || typeof fib !== "object") return "";
-  if (typeof fib.answer === "string" && fib.answer.trim()) return fib.answer.trim();
-  if (typeof fib.sentence === "string") {
-    const m = fib.sentence.match(/\[([^\]]+)\]/);
-    if (m?.[1]?.trim()) return m[1].trim();
-  }
-  return "";
+  return extractFibKeyForSecurity(fib);
 }
 
 /**
@@ -676,19 +698,8 @@ export function validateExamKeysForLaunch(examData: any): ExamLaunchValidationRe
       } else if (opts.some((o: any) => !String(o ?? "").trim())) {
         errors.push(`${label}: contiene un'opzione di risposta vuota.`);
       }
-      const rawIdx = q.correctIndex;
-      let parsedIdx = NaN;
-      if (typeof rawIdx === "number" && Number.isInteger(rawIdx)) {
-        parsedIdx = rawIdx;
-      } else if (typeof rawIdx === "string") {
-        const trimmedIdx = rawIdx.trim();
-        if (/^\d+$/.test(trimmedIdx)) {
-          parsedIdx = Number(trimmedIdx);
-        } else if (/^[A-Za-z]$/.test(trimmedIdx)) {
-          parsedIdx = trimmedIdx.toUpperCase().charCodeAt(0) - 65;
-        }
-      }
-      if (!Number.isInteger(parsedIdx) || parsedIdx < 0 || (opts.length > 0 && parsedIdx >= opts.length)) {
+      const parsedIdx = resolveMcKeyIndex(q);
+      if (parsedIdx === null || parsedIdx < 0 || (opts.length > 0 && parsedIdx >= opts.length)) {
         errors.push(`${label}: chiave corretta ('correctIndex') mancante o fuori intervallo.`);
       }
       if (q.weight !== undefined && q.weight !== null && String(q.weight).trim() !== "") {
@@ -725,6 +736,12 @@ export function validateExamKeysForLaunch(examData: any): ExamLaunchValidationRe
       if (!ans) {
         errors.push(`${label}: manca la parola chiave attesa ('answer' o token tra [parentesi]).`);
       }
+      if (f.weight !== undefined && f.weight !== null && String(f.weight).trim() !== "") {
+        const w = Number(f.weight);
+        if (!Number.isFinite(w) || w <= 0) {
+          errors.push(`${label}: peso ('weight') non valido (deve essere un numero maggiore di 0).`);
+        }
+      }
       const fId = String(f.id || "").trim();
       if (fId) {
         if (seenFibIds.has(fId)) {
@@ -747,6 +764,12 @@ export function validateExamKeysForLaunch(examData: any): ExamLaunchValidationRe
       if (!q || typeof q !== "object" || !String(q.question || "").trim()) {
         errors.push(`${label}: manca il testo del quesito.`);
         return;
+      }
+      if (q.weight !== undefined && q.weight !== null && String(q.weight).trim() !== "") {
+        const w = Number(q.weight);
+        if (!Number.isFinite(w) || w <= 0) {
+          errors.push(`${label}: peso ('weight') non valido (deve essere un numero maggiore di 0).`);
+        }
       }
       const qId = String(q.id || "").trim();
       if (qId) {

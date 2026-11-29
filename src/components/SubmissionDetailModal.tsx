@@ -119,7 +119,8 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     };
   }, []);
 
-  const isBusySaving = savingGradeEdit || savingClass || Boolean(savingItemKey);
+  const isBusySaving =
+    savingGradeEdit || savingClass || Boolean(savingItemKey) || validatingId === submission?.id;
 
   useEffect(() => {
     setGradeEditOpen(false);
@@ -395,7 +396,12 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     if (savingGradeEdit) return;
     const cleanVal = gradeEditValue.trim();
     if (!cleanVal) {
-      setGradeEditError("Inserisci un voto valido (es. 6, 6+, 7½).");
+      setGradeEditError("Inserisci un voto valido (es. 0, 5½, 6, 6+, 7½, 8).");
+      return;
+    }
+    const parsed = parseItalianGrade(cleanVal);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10.5) {
+      setGradeEditError("Voto non valido: inserisci un valore tra 0 e 10 (es. 0, 5½, 6, 6+, 7½, 8).");
       return;
     }
     const targetSubId = submission.id;
@@ -413,6 +419,26 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
       if (mountedRef.current && activeSubIdRef.current === targetSubId) {
         setSavingGradeEdit(false);
       }
+    }
+  };
+
+  const canAdvanceNext =
+    Boolean(onNavigate) &&
+    typeof currentIndex === "number" &&
+    typeof totalCount === "number" &&
+    currentIndex < totalCount - 1;
+
+  const handleValidateAndNext = async () => {
+    if (!onValidateSubmission || !canAdvanceNext || displayGrade === "N.V." || validatingId === submission.id) {
+      return;
+    }
+    const targetSubId = submission.id;
+    try {
+      await onValidateSubmission(submission);
+      if (!mountedRef.current || activeSubIdRef.current !== targetSubId) return;
+      onNavigate?.("next");
+    } catch {
+      // Parent handler reports validation error cleanly without skipping the student.
     }
   };
 
@@ -574,7 +600,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
             )}
             <button
               type="button"
-              onClick={() => onRecalculateGrade(submission)}
+              onClick={() => onRecalculateGrade(effectiveSubmission)}
               disabled={recalculatingId === submission.id}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-500/30 text-[11px] font-bold rounded-xl transition-all cursor-pointer disabled:opacity-50"
               title="Rivaluta le domande aperte con una nuova correzione IA reale"
@@ -640,7 +666,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               </div>
               <button
                 type="button"
-                onClick={() => onRecalculateGrade(submission)}
+                onClick={() => onRecalculateGrade(effectiveSubmission)}
                 disabled={recalculatingId === submission.id}
                 className="px-3 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-lg text-xs shrink-0 cursor-pointer transition-colors shadow-md"
               >
@@ -825,6 +851,19 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                       ? "✓ Aggiorna Convalida Ufficiale"
                       : "✓ Convalida Voto Ufficiale"}
                   </span>
+                </button>
+              )}
+              {onValidateSubmission && canAdvanceNext && (
+                <button
+                  type="button"
+                  disabled={displayGrade === "N.V." || validatingId === submission.id || isBusySaving}
+                  onClick={handleValidateAndNext}
+                  title="Convalida ufficialmente questo voto e passa automaticamente alla consegna successiva"
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{validatingId === submission.id ? "Convalida..." : "Convalida & Avanti"}</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>

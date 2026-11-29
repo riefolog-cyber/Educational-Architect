@@ -51,6 +51,8 @@ import {
   FileUp,
   Archive,
   Mic,
+  Volume2,
+  Square,
   GraduationCap,
   Lock,
   Unlock
@@ -58,6 +60,7 @@ import {
 
 import { db, dbFirestore, handleFirestoreError, OperationType, getAuthHeaders } from "../firebase";
 import { SavedSubmission, LiveSessionSummary, ExamSummary, StudentSummary, ClassSummary, AiModalPrefill, BesOptions } from "../types";
+import { TTS_VOICE_OPTIONS, TtsVoiceName, pickBestItalianSpeechVoice } from "../utils/speechUtils";
 export type { LiveSessionSummary, ExamSummary, ClassSummary };
 import {
   normalizeClassLabel,
@@ -510,6 +513,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [filaBTitle, setFilaBTitle] = useState<string>("");
   const [generatingFilaB, setGeneratingFilaB] = useState<boolean>(false);
   const [allowAudioAnswers, setAllowAudioAnswers] = useState<boolean>(false);
+  const [allowQuestionReadAloud, setAllowQuestionReadAloud] = useState<boolean>(false);
+  const [previewVoiceName, setPreviewVoiceName] = useState<TtsVoiceName>("Kore");
+  const [previewVoiceState, setPreviewVoiceState] = useState<"idle" | "loading" | "playing">("idle");
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewAudioUrlRef = useRef<string | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const [togglingReadAloudPin, setTogglingReadAloudPin] = useState<string | null>(null);
+  const [togglingAudioAnswersPin, setTogglingAudioAnswersPin] = useState<string | null>(null);
   const [showBulkGradingModal, setShowBulkGradingModal] = useState<boolean>(false);
   const [togglingSolutionsPin, setTogglingSolutionsPin] = useState<string | null>(null);
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
@@ -553,9 +564,110 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   const copyPinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopVoicePreview = () => {
+    try {
+      if (previewAbortRef.current) {
+        previewAbortRef.current.abort();
+        previewAbortRef.current = null;
+      }
+    } catch {}
+    try {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.onended = null;
+        previewAudioRef.current.onerror = null;
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+    } catch {}
+    try {
+      if (previewAudioUrlRef.current) {
+        URL.revokeObjectURL(previewAudioUrlRef.current);
+        previewAudioUrlRef.current = null;
+      }
+    } catch {}
+    try {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {}
+    setPreviewVoiceState("idle");
+  };
+
+  const handlePreviewReadAloudVoice = async (voiceToPlay: TtsVoiceName = previewVoiceName) => {
+    if (previewVoiceState !== "idle") {
+      stopVoicePreview();
+      return;
+    }
+    const sampleText =
+      "Domanda di prova: spiega brevemente quali fattori storici hanno favorito la nascita dei Comuni medievali in Italia.";
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    setPreviewVoiceState("loading");
+
+    const playFallback = () => {
+      try {
+        if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+          setPreviewVoiceState("idle");
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(sampleText);
+        utter.lang = "it-IT";
+        utter.rate = 0.94;
+        const bestVoice = pickBestItalianSpeechVoice<SpeechSynthesisVoice>(window.speechSynthesis.getVoices());
+        if (bestVoice) {
+          utter.voice = bestVoice;
+          utter.lang = bestVoice.lang || "it-IT";
+        }
+        utter.onend = () => setPreviewVoiceState("idle");
+        utter.onerror = () => setPreviewVoiceState("idle");
+        setPreviewVoiceState("playing");
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setPreviewVoiceState("idle");
+      }
+    };
+
+    try {
+      const authHeaders = await getAuthHeaders();
+      const timeoutId = setTimeout(() => controller.abort(), 14000);
+      const resp = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({ text: sampleText, voice: voiceToPlay }),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeoutId));
+
+      if (controller.signal.aborted) return;
+      const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
+      if (!resp.ok || !contentType.startsWith("audio/")) {
+        playFallback();
+        return;
+      }
+      const blob = await resp.blob();
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      previewAudioUrlRef.current = url;
+      const audio = new Audio(url);
+      previewAudioRef.current = audio;
+      audio.onended = () => stopVoicePreview();
+      audio.onerror = () => {
+        stopVoicePreview();
+        playFallback();
+      };
+      setPreviewVoiceState("playing");
+      await audio.play();
+    } catch (err: any) {
+      if (err?.name === "AbortError" && previewAbortRef.current !== controller) return;
+      if (previewAbortRef.current === controller) previewAbortRef.current = null;
+      playFallback();
+    }
+  };
+
   useEffect(() => {
     return () => {
       if (copyPinTimerRef.current) clearTimeout(copyPinTimerRef.current);
+      stopVoicePreview();
     };
   }, []);
 
@@ -664,6 +776,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           mixFilaAB: !!d.mixFilaAB,
           filaBTitle: d.filaBTitle || undefined,
           allowAudioAnswers: !!d.allowAudioAnswers,
+          allowQuestionReadAloud: !!d.allowQuestionReadAloud,
           targetClass: d.targetClass || undefined,
           allowedClasses: Array.isArray(d.allowedClasses) ? d.allowedClasses : undefined,
           restrictToAllowedClasses: !!d.restrictToAllowedClasses,
@@ -1138,6 +1251,70 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showNotify("error", `Impossibile aggiornare il rilascio soluzioni: ${err?.message || "errore"}`);
     } finally {
       setTogglingSolutionsPin(null);
+    }
+  };
+
+  // Live toggle of optional question read-aloud during an active exam session
+  const handleToggleQuestionReadAloud = async (targetPin: string, nextEnabled: boolean) => {
+    const cleanPin = (targetPin || "").trim().toUpperCase();
+    if (!dbFirestore || !cleanPin || togglingReadAloudPin === cleanPin) return;
+    setTogglingReadAloudPin(cleanPin);
+    try {
+      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+        allowQuestionReadAloud: nextEnabled,
+      });
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.pin === cleanPin ? { ...s, allowQuestionReadAloud: nextEnabled } : s))
+      );
+      if (db) {
+        try {
+          await fbSet(fbRef(db, `sessions/${cleanPin}/allowQuestionReadAloud`), nextEnabled);
+        } catch (rtdbErr) {
+          console.warn("RTDB read-aloud sync failed (non-blocking):", rtdbErr);
+        }
+      }
+      showNotify(
+        "success",
+        nextEnabled
+          ? `Lettura vocale HD attivata in tempo reale per la sessione ${cleanPin}.`
+          : `Lettura vocale disattivata in tempo reale per la sessione ${cleanPin}.`
+      );
+    } catch (err: any) {
+      showNotify("error", `Impossibile aggiornare la lettura vocale: ${err?.message || "errore"}`);
+    } finally {
+      setTogglingReadAloudPin(null);
+    }
+  };
+
+  // Live toggle of oral voice answers (dictation on open questions) during an active exam session
+  const handleToggleAudioAnswers = async (targetPin: string, nextEnabled: boolean) => {
+    const cleanPin = (targetPin || "").trim().toUpperCase();
+    if (!dbFirestore || !cleanPin || togglingAudioAnswersPin === cleanPin) return;
+    setTogglingAudioAnswersPin(cleanPin);
+    try {
+      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+        allowAudioAnswers: nextEnabled,
+      });
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.pin === cleanPin ? { ...s, allowAudioAnswers: nextEnabled } : s))
+      );
+      if (db) {
+        try {
+          await fbSet(fbRef(db, `sessions/${cleanPin}/allowAudioAnswers`), nextEnabled);
+        } catch (rtdbErr) {
+          console.warn("RTDB audio-answers sync failed (non-blocking):", rtdbErr);
+        }
+      }
+      showNotify(
+        "success",
+        nextEnabled
+          ? `Dettatura vocale risposte attivata in tempo reale per la sessione ${cleanPin}.`
+          : `Dettatura vocale risposte disattivata in tempo reale per la sessione ${cleanPin}.`
+      );
+    } catch (err: any) {
+      showNotify("error", `Impossibile aggiornare la risposta vocale: ${err?.message || "errore"}`);
+    } finally {
+      setTogglingAudioAnswersPin(null);
     }
   };
 
@@ -2072,6 +2249,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
           besOptions: besOptionsPayload,
           allowAudioAnswers,
+          allowQuestionReadAloud,
           ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
           ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
           ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
@@ -2101,6 +2279,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
           besOptions: besOptionsPayload,
           allowAudioAnswers,
+          allowQuestionReadAloud,
           ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
           ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
           ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
@@ -4539,6 +4718,80 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </div>
                 </label>
 
+                {/* Optional Question Read-Aloud Toggle (High-Quality Neural Voice for BES/DSA) */}
+                <div className="p-2.5 bg-emerald-950/20 border border-emerald-500/20 rounded-xl space-y-2 hover:bg-emerald-950/30 transition-colors">
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowQuestionReadAloud}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAllowQuestionReadAloud(checked);
+                        if (!checked && previewVoiceState !== "idle") stopVoicePreview();
+                      }}
+                      className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
+                    />
+                    <div className="text-left">
+                      <span className="text-[11px] font-bold text-emerald-200 flex items-center gap-1.5">
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Abilita Lettura Vocale Domande (Voce Naturale HD)</span>
+                      </span>
+                      <p className="text-[10px] text-slate-300/80 leading-normal">
+                        Opzionale: mostra il pulsante «Ascolta» su domande, sintesi e glossario con voce italiana naturale ad alta qualità (attivabile/disattivabile anche dal vivo durante la prova).
+                      </p>
+                    </div>
+                  </label>
+                  {allowQuestionReadAloud && (
+                    <div className="pt-1.5 border-t border-emerald-500/15 flex items-center justify-between flex-wrap gap-2 text-[10px]">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-400 font-semibold">Anteprima voce:</span>
+                        {TTS_VOICE_OPTIONS.map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => {
+                              setPreviewVoiceName(v.id);
+                              if (previewVoiceState !== "idle") stopVoicePreview();
+                            }}
+                            className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition-colors ${
+                              previewVoiceName === v.id
+                                ? "bg-emerald-500/25 border-emerald-400 text-emerald-200"
+                                : "bg-slate-950/60 border-white/10 text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            {v.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handlePreviewReadAloudVoice(previewVoiceName)}
+                        className={`px-2.5 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          previewVoiceState !== "idle"
+                            ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                            : "bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30"
+                        }`}
+                        title="Ascolta un breve esempio della voce naturale ad alta qualità"
+                      >
+                        {previewVoiceState === "loading" ? (
+                          <RefreshCw className="w-3 h-3 animate-spin" />
+                        ) : previewVoiceState === "playing" ? (
+                          <Square className="w-3 h-3 fill-current" />
+                        ) : (
+                          <Volume2 className="w-3 h-3" />
+                        )}
+                        <span>
+                          {previewVoiceState === "loading"
+                            ? "Generazione..."
+                            : previewVoiceState === "playing"
+                            ? "Ferma prova"
+                            : "Prova voce HD"}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {/* Mixed Fila A / Fila B under Single PIN */}
                 <div className="p-3 bg-purple-950/20 border border-purple-500/25 rounded-xl space-y-2.5 text-left">
                   <label className="flex items-center gap-2.5 cursor-pointer">
@@ -5285,12 +5538,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 onTerminateSession={handleTerminateSession}
                 onTerminateAllSessions={handleTerminateAllSessions}
                 onToggleSolutionsReleased={handleToggleSolutionsReleased}
+                onToggleQuestionReadAloud={handleToggleQuestionReadAloud}
+                onToggleAudioAnswers={handleToggleAudioAnswers}
                 onExtendSessionTime={handleExtendSessionTime}
                 onSessionMaxExtended={handleSessionMaxExtended}
                 onPurgeArchivedSession={handlePurgeArchivedSession}
                 terminatingPin={terminatingPin}
                 terminatingAll={terminatingAll}
                 togglingSolutionsPin={togglingSolutionsPin}
+                togglingReadAloudPin={togglingReadAloudPin}
+                togglingAudioAnswersPin={togglingAudioAnswersPin}
                 extendingSessionPin={extendingSessionPin}
               />
             ) : (
@@ -7628,6 +7885,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         onClose={() => setShowPreviewModal(false)}
         examData={safeParseJson(jsonText)}
         titleOverride={materia}
+        defaultReadAloudEnabled={allowQuestionReadAloud}
       />
 
       {/* Educational Access & Concurrency Help Modal */}

@@ -215,6 +215,28 @@ export default function TeacherBulkGradingModal({
     return sorted;
   }, [classFiltered, quickFilter, searchTerm, sortOrder, blindGradingMode, overrides]);
 
+  const liveRegisterStats = useMemo(() => {
+    let gradedCount = 0;
+    let sum = 0;
+    let passCount = 0;
+    for (const sub of rows) {
+      const pendingSub = isSubPending(sub);
+      const effectiveRaw = overrides[sub.id] ?? (pendingSub ? "N.V." : sub.Voto_Suggerito);
+      const preview = formatGradeForRegister(effectiveRaw, roundingMode);
+      if (preview.numeric !== null && Number.isFinite(preview.numeric)) {
+        gradedCount++;
+        sum += preview.numeric;
+        if (preview.numeric >= 6) passCount++;
+      }
+    }
+    return {
+      gradedCount,
+      average: gradedCount > 0 ? sum / gradedCount : null,
+      passCount,
+      passRate: gradedCount > 0 ? Math.round((passCount / gradedCount) * 100) : null,
+    };
+  }, [rows, overrides, roundingMode]);
+
   if (!isOpen) return null;
 
   const cleanUnvalidatedRows = rows.filter(
@@ -792,9 +814,19 @@ export default function TeacherBulkGradingModal({
 
         {/* Footer */}
         <div className="p-4 sm:p-5 border-t border-white/10 bg-slate-950/70 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-[11px] text-slate-400">
-            Selezionati: <b className="text-white">{visibleSelectedRows.length}</b> di {rows.length} elaborati visibili.
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+            <span>
+              Selezionati: <b className="text-white">{visibleSelectedRows.length}</b> di {rows.length} elaborati visibili
+            </span>
+            {liveRegisterStats.average !== null && (
+              <span className="px-2 py-0.5 rounded-lg bg-slate-900 border border-white/10 font-mono text-[10px] text-slate-200">
+                Media: <b className="text-teal-300">{liveRegisterStats.average.toFixed(2).replace(".", ",")}</b> · Sufficienti:{" "}
+                <b className="text-emerald-300">
+                  {liveRegisterStats.passCount}/{liveRegisterStats.gradedCount} ({liveRegisterStats.passRate}%)
+                </b>
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
             <button
               type="button"

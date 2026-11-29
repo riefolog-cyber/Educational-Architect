@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Eye,
   X,
@@ -12,17 +12,28 @@ import {
   Accessibility,
   CheckSquare,
   AlertTriangle,
+  Volume2,
+  Square,
+  Loader2,
 } from "lucide-react";
 import { buildExamPreviewSummary } from "../utils/examPreview";
 import { stripExamAnswers, restoreExamAnswers, validateExamKeysForLaunch } from "../utils/examSecurity";
 import { normalizeQuestionImage } from "../utils/googleFormsLink";
 import { collectExamMultipleChoice, collectQuizOpenEnded, evaluateMcSelection, extractFibExpected } from "../utils";
+import {
+  pickBestItalianSpeechVoice,
+  prepareTextForSpeech,
+  TTS_VOICE_OPTIONS,
+  type TtsVoiceName,
+} from "../utils/speechUtils";
+import { getAuthHeaders } from "../firebase";
 
 interface ExamPreviewModalProps {
   isOpen: boolean;
   onClose: () => void;
   examData: any;
   titleOverride?: string;
+  defaultReadAloudEnabled?: boolean;
 }
 
 function maskFibSentence(sentence: unknown, reveal: boolean, expectedAnswer?: string): string {
@@ -37,27 +48,232 @@ function maskFibSentence(sentence: unknown, reveal: boolean, expectedAnswer?: st
   return s.replace(/\[[^\]]+\]/g, "___");
 }
 
+const MAX_PREVIEW_TTS_CACHE = 24;
+
 const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
   isOpen,
   onClose,
   examData,
   titleOverride,
+  defaultReadAloudEnabled = false,
 }) => {
   const [showTeacherKey, setShowTeacherKey] = useState(false);
   const [simulateBes, setSimulateBes] = useState(false);
+  const [testReadAloud, setTestReadAloud] = useState(defaultReadAloudEnabled);
+  const [previewVoice, setPreviewVoice] = useState<TtsVoiceName>("Aoede");
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [loadingTtsId, setLoadingTtsId] = useState<string | null>(null);
+
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsBlobCacheRef = useRef<Map<string, string>>(new Map());
+  const ttsReqSeqRef = useRef<number>(0);
+
+  const stopPreviewSpeech = useCallback(() => {
+    ttsReqSeqRef.current += 1;
+    try {
+      if (ttsAbortRef.current) {
+        ttsAbortRef.current.abort();
+        ttsAbortRef.current = null;
+      }
+    } catch {}
+    try {
+      if (ttsAudioRef.current) {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.currentTime = 0;
+        ttsAudioRef.current = null;
+      }
+    } catch {}
+    try {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {}
+    setSpeakingId(null);
+    setLoadingTtsId(null);
+  }, []);
+
+  const clearPreviewAudioCache = useCallback(() => {
+    try {
+      for (const url of ttsBlobCacheRef.current.values()) {
+        URL.revokeObjectURL(url);
+      }
+      ttsBlobCacheRef.current.clear();
+    } catch {}
+  }, []);
+
+  const speakPreviewBrowserFallback = useCallback(
+    (id: string, cleanText: string, reqSeq: number) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        if (ttsReqSeqRef.current === reqSeq) {
+          setSpeakingId(null);
+          setLoadingTtsId(null);
+        }
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(cleanText);
+        utter.lang = "it-IT";
+        utter.rate = 0.98;
+        const voices = window.speechSynthesis.getVoices?.() || [];
+        const bestVoice = pickBestItalianSpeechVoice<SpeechSynthesisVoice>(voices);
+        if (bestVoice) utter.voice = bestVoice;
+        utter.onend = () => {
+          if (ttsReqSeqRef.current === reqSeq) {
+            setSpeakingId(null);
+            setLoadingTtsId(null);
+          }
+        };
+        utter.onerror = () => {
+          if (ttsReqSeqRef.current === reqSeq) {
+            setSpeakingId(null);
+            setLoadingTtsId(null);
+          }
+        };
+        if (ttsReqSeqRef.current === reqSeq) {
+          setLoadingTtsId(null);
+          setSpeakingId(id);
+          window.speechSynthesis.speak(utter);
+        }
+      } catch {
+        if (ttsReqSeqRef.current === reqSeq) {
+          setSpeakingId(null);
+          setLoadingTtsId(null);
+        }
+      }
+    },
+    []
+  );
+
+  const speakPreviewItem = useCallback(
+    async (id: string, rawText: string) => {
+      if (speakingId === id || loadingTtsId === id) {
+        stopPreviewSpeech();
+        return;
+      }
+      const cleanText = prepareTextForSpeech(rawText);
+      if (!cleanText) return;
+
+      stopPreviewSpeech();
+      const reqSeq = ttsReqSeqRef.current;
+      const cacheKey = `${previewVoice}|${cleanText}`;
+
+      const playBlobUrl = (blobUrl: string) => {
+        if (ttsReqSeqRef.current !== reqSeq) return;
+        const audio = new Audio(blobUrl);
+        ttsAudioRef.current = audio;
+        audio.onended = () => {
+          if (ttsReqSeqRef.current === reqSeq) {
+            ttsAudioRef.current = null;
+            setSpeakingId(null);
+            setLoadingTtsId(null);
+          }
+        };
+        audio.onerror = () => {
+          if (ttsReqSeqRef.current === reqSeq) {
+            ttsAudioRef.current = null;
+            speakPreviewBrowserFallback(id, cleanText, reqSeq);
+          }
+        };
+        setLoadingTtsId(null);
+        setSpeakingId(id);
+        audio.play().catch(() => {
+          if (ttsReqSeqRef.current === reqSeq) {
+            ttsAudioRef.current = null;
+            speakPreviewBrowserFallback(id, cleanText, reqSeq);
+          }
+        });
+      };
+
+      const cachedUrl = ttsBlobCacheRef.current.get(cacheKey);
+      if (cachedUrl) {
+        ttsBlobCacheRef.current.delete(cacheKey);
+        ttsBlobCacheRef.current.set(cacheKey, cachedUrl);
+        playBlobUrl(cachedUrl);
+        return;
+      }
+
+      setLoadingTtsId(id);
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
+      const timeoutId = setTimeout(() => controller.abort(), 14000);
+
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch("/api/tts", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...headers,
+          },
+          body: JSON.stringify({
+            text: cleanText,
+            voice: previewVoice,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (ttsReqSeqRef.current !== reqSeq) return;
+        if (!res.ok) {
+          speakPreviewBrowserFallback(id, cleanText, reqSeq);
+          return;
+        }
+        const audioBlob = await res.blob();
+        if (ttsReqSeqRef.current !== reqSeq) return;
+        if (!audioBlob || audioBlob.size < 128) {
+          speakPreviewBrowserFallback(id, cleanText, reqSeq);
+          return;
+        }
+        const blobUrl = URL.createObjectURL(audioBlob);
+        if (ttsBlobCacheRef.current.size >= MAX_PREVIEW_TTS_CACHE) {
+          const oldestKey = ttsBlobCacheRef.current.keys().next().value;
+          if (oldestKey !== undefined) {
+            const oldestUrl = ttsBlobCacheRef.current.get(oldestKey);
+            if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+            ttsBlobCacheRef.current.delete(oldestKey);
+          }
+        }
+        ttsBlobCacheRef.current.set(cacheKey, blobUrl);
+        playBlobUrl(blobUrl);
+      } catch {
+        clearTimeout(timeoutId);
+        if (ttsReqSeqRef.current === reqSeq) {
+          speakPreviewBrowserFallback(id, cleanText, reqSeq);
+        }
+      }
+    },
+    [loadingTtsId, previewVoice, speakingId, speakPreviewBrowserFallback, stopPreviewSpeech]
+  );
 
   useEffect(() => {
     if (!isOpen) {
+      stopPreviewSpeech();
+      clearPreviewAudioCache();
       setShowTeacherKey(false);
       setSimulateBes(false);
       return;
     }
+    setTestReadAloud(defaultReadAloudEnabled);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, defaultReadAloudEnabled, stopPreviewSpeech, clearPreviewAudioCache]);
+
+  useEffect(() => {
+    return () => {
+      stopPreviewSpeech();
+      clearPreviewAudioCache();
+    };
+  }, [stopPreviewSpeech, clearPreviewAudioCache]);
+
+  useEffect(() => {
+    if (!testReadAloud) {
+      stopPreviewSpeech();
+    }
+  }, [testReadAloud, stopPreviewSpeech]);
 
   const summary = useMemo(() => buildExamPreviewSummary(examData), [examData]);
   const keyAudit = useMemo(() => validateExamKeysForLaunch(examData), [examData]);
@@ -75,19 +291,41 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
     displayData.images && typeof displayData.images === "object" ? displayData.images : {};
   const effectiveTitle = (titleOverride && titleOverride.trim()) || summary.title;
   const sections: any[] = Array.isArray(displayData.sections) ? displayData.sections : [];
-  const rootMc: any[] =
-    summary.examType === "Quiz"
-      ? Array.isArray(displayData.multipleChoice)
-        ? displayData.multipleChoice
-        : []
-      : Array.isArray(displayData.multipleChoice)
-      ? displayData.multipleChoice
-      : [];
+  const rootMc: any[] = Array.isArray(displayData.multipleChoice) ? displayData.multipleChoice : [];
   const rootOe: any[] = Array.isArray(displayData.openEnded) ? displayData.openEnded : [];
   const rootRq: any[] = Array.isArray(displayData.reflectionQuestions)
     ? displayData.reflectionQuestions
     : [];
   const rootFib: any[] = Array.isArray(displayData.fillInTheBlank) ? displayData.fillInTheBlank : [];
+
+  const renderSpeakButton = (itemId: string, textToRead: string) => {
+    if (!testReadAloud || !textToRead.trim()) return null;
+    const isPlaying = speakingId === itemId;
+    const isLoading = loadingTtsId === itemId;
+    return (
+      <button
+        type="button"
+        onClick={() => speakPreviewItem(itemId, textToRead)}
+        className={`px-2 py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
+          isPlaying
+            ? "bg-teal-500/25 text-teal-200 border-teal-400/60"
+            : isLoading
+            ? "bg-indigo-500/20 text-indigo-200 border-indigo-400/50"
+            : "bg-slate-900/90 text-slate-300 border-white/10 hover:border-teal-400/40 hover:text-teal-200"
+        }`}
+        title={isPlaying ? "Ferma lettura audio" : "Ascolta la resa vocale HD di questo testo"}
+      >
+        {isLoading ? (
+          <Loader2 className="w-3 h-3 animate-spin" />
+        ) : isPlaying ? (
+          <Square className="w-2.5 h-2.5 fill-current" />
+        ) : (
+          <Volume2 className="w-3 h-3 text-teal-400" />
+        )}
+        <span>{isLoading ? "Carico..." : isPlaying ? "Stop" : "Ascolta"}</span>
+      </button>
+    );
+  };
 
   const renderImageBlock = (itemId: unknown) => {
     const rawSrc =
@@ -109,6 +347,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
 
   const renderMcCard = (q: any, idx: number, prefixLabel: string) => {
     const opts: string[] = Array.isArray(q?.options) ? q.options : [];
+    const speakId = `preview_mc_${prefixLabel}_${q?.id ?? idx}`;
+    const mcSpeechText = `${q?.question || ""}. ${opts
+      .map((opt, i) => `Opzione ${i < 26 ? String.fromCharCode(65 + i) : i + 1}: ${opt}`)
+      .join(". ")}`;
     return (
       <div
         key={q?.id ?? `${prefixLabel}_${idx}`}
@@ -119,11 +361,14 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             <span className="text-teal-400 font-mono mr-1.5">{prefixLabel}{idx + 1}.</span>
             {q?.question || "Domanda"}
           </p>
-          {q?.weight && Number(q.weight) !== 1 && (
-            <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
-              Peso ×{q.weight}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderSpeakButton(speakId, mcSpeechText)}
+            {q?.weight && Number(q.weight) !== 1 && (
+              <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
+                Peso ×{q.weight}
+              </span>
+            )}
+          </div>
         </div>
         {renderImageBlock(q?.id)}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -158,37 +403,45 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
     );
   };
 
-  const renderOpenCard = (q: any, idx: number, badge: string) => (
-    <div
-      key={q?.id ?? `${badge}_${idx}`}
-      className="p-3.5 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-xs sm:text-sm font-semibold text-white leading-snug">
-          <span className="text-purple-400 font-mono mr-1.5">{badge} {idx + 1}.</span>
-          {q?.question || "Quesito aperto"}
-        </p>
-        {q?.weight && Number(q.weight) !== 1 && (
-          <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
-            Peso ×{q.weight}
-          </span>
+  const renderOpenCard = (q: any, idx: number, badge: string, scopePrefix = "root") => {
+    const speakId = `preview_open_${scopePrefix}_${badge}_${q?.id ?? idx}`;
+    return (
+      <div
+        key={q?.id ?? `${badge}_${idx}`}
+        className="p-3.5 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-xs sm:text-sm font-semibold text-white leading-snug">
+            <span className="text-purple-400 font-mono mr-1.5">{badge} {idx + 1}.</span>
+            {q?.question || "Quesito aperto"}
+          </p>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderSpeakButton(speakId, String(q?.question || ""))}
+            {q?.weight && Number(q.weight) !== 1 && (
+              <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
+                Peso ×{q.weight}
+              </span>
+            )}
+          </div>
+        </div>
+        {renderImageBlock(q?.id)}
+        <div className="h-14 rounded-xl bg-slate-900/70 border border-dashed border-white/10 px-3 py-2 text-[11px] text-slate-500 italic">
+          Area di risposta scritta (o dettatura vocale BES se abilitata)...
+        </div>
+        {showTeacherKey && typeof q?.criteria === "string" && q.criteria.trim() && (
+          <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200">
+            <span className="font-bold text-amber-300">Criteri di valutazione docente: </span>
+            {q.criteria}
+          </div>
         )}
       </div>
-      {renderImageBlock(q?.id)}
-      <div className="h-14 rounded-xl bg-slate-900/70 border border-dashed border-white/10 px-3 py-2 text-[11px] text-slate-500 italic">
-        Area di risposta scritta (o dettatura vocale BES se abilitata)...
-      </div>
-      {showTeacherKey && typeof q?.criteria === "string" && q.criteria.trim() && (
-        <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200">
-          <span className="font-bold text-amber-300">Criteri di valutazione docente: </span>
-          {q.criteria}
-        </div>
-      )}
-    </div>
-  );
+    );
+  };
 
-  const renderFibCard = (f: any, idx: number) => {
+  const renderFibCard = (f: any, idx: number, scopePrefix = "root") => {
     const expected = extractFibExpected(f);
+    const speakId = `preview_fib_${scopePrefix}_${f?.id ?? idx}`;
+    const maskedForAudio = maskFibSentence(f?.sentence, false, expected);
     return (
       <div
         key={f?.id ?? `fib_${idx}`}
@@ -199,11 +452,14 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             <span className="text-teal-400 font-mono font-bold mr-1.5">F{idx + 1}.</span>
             {maskFibSentence(f?.sentence, showTeacherKey, expected)}
           </p>
-          {f?.weight && Number(f.weight) !== 1 && (
-            <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
-              Peso ×{f.weight}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderSpeakButton(speakId, maskedForAudio)}
+            {f?.weight && Number(f.weight) !== 1 && (
+              <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
+                Peso ×{f.weight}
+              </span>
+            )}
+          </div>
         </div>
         {renderImageBlock(f?.id)}
         {showTeacherKey && expected && (
@@ -318,6 +574,42 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTestReadAloud((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
+                testReadAloud
+                  ? "bg-teal-500/20 text-teal-200 border-teal-400/50"
+                  : "bg-slate-950/70 text-slate-300 border-white/10 hover:border-teal-400/40"
+              }`}
+              title="Mostra i pulsanti Ascolta su ogni domanda per verificare la pronuncia e le pause prima del lancio"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Testa Voce HD</span>
+            </button>
+
+            {testReadAloud && (
+              <div className="flex items-center rounded-xl bg-slate-950/80 border border-white/10 p-0.5">
+                {TTS_VOICE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      stopPreviewSpeech();
+                      setPreviewVoice(opt.id);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                      previewVoice === opt.id
+                        ? "bg-teal-500/25 text-teal-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => setSimulateBes((v) => !v)}
@@ -437,9 +729,12 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 </div>
 
                 {typeof sec?.sintesi === "string" && sec.sintesi.trim() && (
-                  <div className="p-3 rounded-xl bg-slate-900/70 border border-white/5 text-xs text-slate-300 leading-relaxed flex gap-2">
-                    <BookOpen className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
-                    <p className="whitespace-pre-line">{sec.sintesi}</p>
+                  <div className="p-3 rounded-xl bg-slate-900/70 border border-white/5 text-xs text-slate-300 leading-relaxed flex items-start justify-between gap-2.5">
+                    <div className="flex gap-2 min-w-0">
+                      <BookOpen className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
+                      <p className="whitespace-pre-line">{sec.sintesi}</p>
+                    </div>
+                    {renderSpeakButton(`preview_sintesi_${sIdx}`, `${sec?.title ? `${sec.title}. ` : ""}${sec.sintesi}`)}
                   </div>
                 )}
 
@@ -448,7 +743,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                       Completamento ({secFib.length})
                     </p>
-                    {secFib.map((f, fIdx) => renderFibCard(f, fIdx))}
+                    {secFib.map((f, fIdx) => renderFibCard(f, fIdx, `s${sIdx}`))}
                   </div>
                 )}
 
@@ -466,7 +761,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                       Domande Aperte ({secOe.length})
                     </p>
-                    {secOe.map((q, oIdx) => renderOpenCard(q, oIdx, "Aperta"))}
+                    {secOe.map((q, oIdx) => renderOpenCard(q, oIdx, "Aperta", `s${sIdx}`))}
                   </div>
                 )}
 
@@ -475,7 +770,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                       Riflessioni Critiche ({secRq.length})
                     </p>
-                    {secRq.map((q, rIdx) => renderOpenCard(q, rIdx, "Riflessione"))}
+                    {secRq.map((q, rIdx) => renderOpenCard(q, rIdx, "Riflessione", `s${sIdx}`))}
                   </div>
                 )}
 

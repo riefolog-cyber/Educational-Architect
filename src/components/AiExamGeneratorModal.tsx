@@ -262,9 +262,13 @@ export default function AiExamGeneratorModal({
 
   const handleRemovePdf = () => {
     abortActiveFileReader();
+    const wasTextNoteImport = Boolean(pdfFileName && !pdfBase64);
     setPdfBase64(null);
     setPdfFileName(null);
     setPdfSizeKb(0);
+    if (wasTextNoteImport) {
+      setTopic("");
+    }
   };
 
   const handleGenerate = async () => {
@@ -302,7 +306,11 @@ export default function AiExamGeneratorModal({
         includeOpenEnded,
         difficulty,
         strictSourceOnly:
-          sourceTab === "pdf" || sourceTab === "transcript" || hasPdf ? strictSourceOnly : false,
+          hasPdf ||
+          (sourceTab === "pdf" && Boolean(pdfFileName)) ||
+          (sourceTab === "transcript" && (Boolean(transcriptFileName) || trimmedTopic.length >= 200))
+            ? strictSourceOnly
+            : false,
         sourceFileName:
           sourceTab === "pdf"
             ? pdfFileName || undefined

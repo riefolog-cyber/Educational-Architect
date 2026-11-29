@@ -13,6 +13,7 @@ import { buildFormViewUrl, isAllowedFormHost, parseFormHtml, extractFormIdFromUr
 import { buildLinkedFormFromApi } from "./src/utils/googleFormsApi";
 import { deriveStudentPseudonym, scrubPromptPii, scrubAnswersForAi } from "./src/utils/privacyPseudonym";
 import { isDeferredUnlockedForStudent } from "./src/utils/deferredSolutions";
+import { prepareTextForSpeech, MAX_TTS_TEXT_CHARS } from "./src/utils/speechUtils";
 
 dotenv.config();
 
@@ -41,9 +42,10 @@ const getCandidateApiKeys = (): string[] => {
 
 const getApiKey = (): string => getCandidateApiKeys()[0] || "";
 
-const getAiClient = (apiKeyOverride?: string) => {
+const getAiClient = (apiKeyOverride?: string, apiVersion = "v1beta") => {
   return new GoogleGenAI({
     apiKey: apiKeyOverride || getApiKey() || "missing-key-prevent-crash",
+    apiVersion,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -341,6 +343,13 @@ const evalRateLimiter = createRateLimiter({
   maxRequests: 120,
   windowMs: 60 * 1000,
   message: "Troppe richieste di valutazione dallo stesso indirizzo in un minuto. Attendi qualche secondo e riprova."
+});
+
+// Classroom-NAT-safe rate limit for high-quality question read-aloud TTS
+const ttsRateLimiter = createRateLimiter({
+  maxRequests: 180,
+  windowMs: 60 * 1000,
+  message: "Troppe richieste di lettura vocale dallo stesso indirizzo in un minuto. Attendi qualche secondo e riprova."
 });
 
 // Tighter limit for heavy teacher AI endpoints
@@ -2574,16 +2583,50 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
   if (!getApiKey()) {
     return res.status(500).json({ error: "La chiave API di Gemini non è configurata nell'ambiente. Contatta l'amministratore scolastico." });
   }
-  if (!req.body || typeof req.body !== "object") {
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
     return res.status(400).json({ error: "Richiesta del piano di recupero priva dei dati della consegna." });
+  }
+
+  // Strip heavy base64 images from examData before size validation, hashing, and jobStore persistence
+  const rawExamData = req.body.examData;
+  const compactExamData =
+    rawExamData && typeof rawExamData === "object" && !Array.isArray(rawExamData)
+      ? (() => {
+          const { images: _ignoredImages, ...rest } = rawExamData;
+          return rest;
+        })()
+      : rawExamData;
+  const sanitizedReqBody = {
+    ...req.body,
+    ...(compactExamData !== undefined ? { examData: compactExamData } : {}),
+  };
+
+  const hasMeaningfulObject = (v: any) =>
+    v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0;
+  if (
+    !hasMeaningfulObject(sanitizedReqBody.examData) &&
+    !hasMeaningfulObject(sanitizedReqBody.evaluation) &&
+    !hasMeaningfulObject(sanitizedReqBody.answers)
+  ) {
+    return res.status(400).json({
+      error: "Dati della consegna insufficienti per generare un piano di recupero personalizzato.",
+    });
+  }
+
+  const MAX_RECOVERY_PAYLOAD_BYTES = 350_000;
+  const serializedRecoveryPayload = JSON.stringify(sanitizedReqBody);
+  if (Buffer.byteLength(serializedRecoveryPayload, "utf8") > MAX_RECOVERY_PAYLOAD_BYTES) {
+    return res.status(413).json({
+      error: "Il riepilogo della consegna supera la dimensione massima consentita per il piano di recupero.",
+    });
   }
 
   // Server-authoritative guard: if this recovery plan targets an active session
   // whose deferred solutions are still locked for the student, block generation (403)
   // so students cannot reconstruct solutions via tutor hints before release.
-  const cleanPin = String(req.body?.sessionPin || req.body?.pin || "").trim().toUpperCase();
-  const requestedSessionId = String(req.body?.sessionId || "").trim();
-  const studentClass = String(req.body?.studentClass || "").trim();
+  const cleanPin = String(sanitizedReqBody?.sessionPin || sanitizedReqBody?.pin || "").trim().toUpperCase();
+  const requestedSessionId = String(sanitizedReqBody?.sessionId || "").trim();
+  const studentClass = String(sanitizedReqBody?.studentClass || "").trim();
   if (cleanPin) {
     const teacherCheck = await verifyTeacherFromRequest(req);
     if (!teacherCheck.ok) {
@@ -2624,7 +2667,7 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
   }
 
   // Stessa consegna => stesso piano: un doppio clic non genera due testi.
-  const reqHash = "recovery_" + crypto.createHash("sha1").update(JSON.stringify(req.body)).digest("hex");
+  const reqHash = "recovery_" + crypto.createHash("sha1").update(serializedRecoveryPayload).digest("hex");
   const existingJobId = reqToJobCache.get(reqHash);
   if (existingJobId) {
     const existingJob = jobStore.get(existingJobId);
@@ -2653,7 +2696,7 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
     jobToken,
     kind: "recovery",
     status: "pending",
-    reqBody: req.body,
+    reqBody: sanitizedReqBody,
     createdAt: Date.now(),
   };
 
@@ -3427,7 +3470,7 @@ app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req,
     const rawExam = req.body?.examData;
     const rawFilaB = req.body?.filaBExamData;
     const reduceDistractors = Boolean(req.body?.reduceDistractors);
-    if (!rawExam || typeof rawExam !== "object") {
+    if (!rawExam || typeof rawExam !== "object" || Array.isArray(rawExam)) {
       return res.status(400).json({ error: "Dati della prova non validi o mancanti." });
     }
     const normalized = normalizeExamStructure(JSON.parse(JSON.stringify(rawExam)));
@@ -3808,6 +3851,25 @@ app.post("/api/transcribe-audio", evalRateLimiter, async (req, res) => {
     return res.status(413).json({ error: "La registrazione audio supera il limite massimo consentito (circa 4 MB)." });
   }
 
+  // Authorize caller: either an authenticated teacher OR a student in an active session with allowAudioAnswers enabled
+  const hasAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
+  let authorized = false;
+  if (hasAuthHeader) {
+    const teacherCheck = await verifyTeacherFromRequest(req);
+    if (teacherCheck.ok) {
+      authorized = true;
+    }
+  }
+  if (!authorized) {
+    const rawPin = typeof req.body?.pin === "string" ? req.body.pin : "";
+    if (rawPin.trim()) {
+      authorized = await isSessionAudioFeatureAllowed(rawPin, "allowAudioAnswers");
+    }
+  }
+  if (!authorized) {
+    return res.status(403).json({ error: "Risposta vocale non abilitata per questa sessione d'esame." });
+  }
+
   const normalizedMime = baseMime === "audio/mp3" ? "audio/mpeg" : baseMime;
   const transcribeModels = ["gemini-3.5-transcribe", "gemini-4-hydrogen", "gemini-2.5-flash"];
   const candidateKeys = getCandidateApiKeys();
@@ -3856,6 +3918,254 @@ app.post("/api/transcribe-audio", evalRateLimiter, async (req, res) => {
 
   console.error("[transcribe-audio] All models failed:", lastError);
   return res.status(500).json({ error: humanAiError(lastError?.message || "Errore durante la trascrizione audio.") });
+});
+
+// Bounded LRU/TTL cache for neural TTS audio clips so a classroom of 25-30 students
+// listening to the same exam questions only synthesizes each clip once.
+interface CachedTtsClip {
+  buffer: Buffer;
+  mimeType: string;
+  createdAt: number;
+}
+const TTS_CACHE_TTL_MS = 45 * 60 * 1000;
+const TTS_CACHE_MAX_ITEMS = 150;
+const TTS_CACHE_MAX_TOTAL_BYTES = 30 * 1024 * 1024;
+const ttsAudioCache = new Map<string, CachedTtsClip>();
+const ttsInFlight = new Map<string, Promise<{ buffer: Buffer; mimeType: string }>>();
+let ttsCacheTotalBytes = 0;
+
+const ALLOWED_TTS_VOICES = new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
+
+// Asymmetric short-lived cache for active session audio permissions:
+// positive results cached 15s (classroom-burst safe); negative results cached only 1.5s
+// so live teacher toggles to ON take effect almost instantaneously without Firestore spam.
+const SESSION_AUDIO_POS_TTL_MS = 15_000;
+const SESSION_AUDIO_NEG_TTL_MS = 1_500;
+const sessionAudioAuthCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+
+async function isSessionAudioFeatureAllowed(
+  rawPin: string,
+  featureField: "allowQuestionReadAloud" | "allowAudioAnswers"
+): Promise<boolean> {
+  const cleanPin = String(rawPin || "").trim().toUpperCase();
+  if (!cleanPin || cleanPin.length > 40 || !/^[A-Z0-9_-]+$/.test(cleanPin)) {
+    return false;
+  }
+  const cacheKey = `${cleanPin}:${featureField}`;
+  const now = Date.now();
+  const cached = sessionAudioAuthCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.allowed;
+  }
+  try {
+    const docResp = await fetchActiveSessionDoc(cleanPin);
+    const allowed = Boolean(
+      docResp.ok &&
+      docResp.fields?.active?.booleanValue === true &&
+      docResp.fields?.[featureField]?.booleanValue === true
+    );
+    if (sessionAudioAuthCache.size >= 300) {
+      const oldest = sessionAudioAuthCache.keys().next().value;
+      if (oldest) sessionAudioAuthCache.delete(oldest);
+    }
+    sessionAudioAuthCache.set(cacheKey, {
+      allowed,
+      expiresAt: now + (allowed ? SESSION_AUDIO_POS_TTL_MS : SESSION_AUDIO_NEG_TTL_MS),
+    });
+    return allowed;
+  } catch {
+    return false;
+  }
+}
+
+function getCachedTtsClip(cacheKey: string): CachedTtsClip | null {
+  const entry = ttsAudioCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() - entry.createdAt > TTS_CACHE_TTL_MS) {
+    ttsAudioCache.delete(cacheKey);
+    ttsCacheTotalBytes = Math.max(0, ttsCacheTotalBytes - entry.buffer.length);
+    return null;
+  }
+  // Refresh LRU recency
+  ttsAudioCache.delete(cacheKey);
+  ttsAudioCache.set(cacheKey, entry);
+  return entry;
+}
+
+function setCachedTtsClip(cacheKey: string, buffer: Buffer, mimeType: string): void {
+  if (!buffer || buffer.length === 0 || buffer.length > 4 * 1024 * 1024) return;
+  const existing = ttsAudioCache.get(cacheKey);
+  if (existing) {
+    ttsCacheTotalBytes = Math.max(0, ttsCacheTotalBytes - existing.buffer.length);
+    ttsAudioCache.delete(cacheKey);
+  }
+  const now = Date.now();
+  // Evict expired entries first
+  for (const [k, v] of ttsAudioCache.entries()) {
+    if (now - v.createdAt > TTS_CACHE_TTL_MS) {
+      ttsAudioCache.delete(k);
+      ttsCacheTotalBytes = Math.max(0, ttsCacheTotalBytes - v.buffer.length);
+    }
+  }
+  // Evict oldest LRU entries while over count or byte budget
+  while (
+    ttsAudioCache.size >= TTS_CACHE_MAX_ITEMS ||
+    ttsCacheTotalBytes + buffer.length > TTS_CACHE_MAX_TOTAL_BYTES
+  ) {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = ttsAudioCache.get(oldestKey);
+    ttsAudioCache.delete(oldestKey);
+    if (oldest) {
+      ttsCacheTotalBytes = Math.max(0, ttsCacheTotalBytes - oldest.buffer.length);
+    }
+  }
+  ttsAudioCache.set(cacheKey, { buffer, mimeType, createdAt: now });
+  ttsCacheTotalBytes += buffer.length;
+}
+
+// High-quality Italian question read-aloud via Gemini neural TTS (gemini-3.8-flash-lite-tts)
+app.post("/api/tts", ttsRateLimiter, async (req, res) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!getApiKey()) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(503).json({ error: "Servizio di sintesi vocale ad alta qualità non configurato." });
+  }
+
+  const rawText = typeof req.body?.text === "string" ? req.body.text : "";
+  if (!rawText.trim()) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(400).json({ error: "Testo da leggere mancante." });
+  }
+  if (rawText.length > 3500) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(413).json({ error: "Il testo richiesto per la lettura vocale supera il limite consentito." });
+  }
+
+  const cleanText = prepareTextForSpeech(rawText, MAX_TTS_TEXT_CHARS);
+  if (!cleanText) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(400).json({ error: "Nessun contenuto leggibile nel testo fornito." });
+  }
+
+  // Authorize caller: either an authenticated teacher (for voice preview during exam setup)
+  // OR a student participating in an active exam session with allowQuestionReadAloud enabled.
+  const hasAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
+  let authorized = false;
+  if (hasAuthHeader) {
+    const teacherCheck = await verifyTeacherFromRequest(req);
+    if (teacherCheck.ok) {
+      authorized = true;
+    }
+  }
+  if (!authorized) {
+    const rawPin = typeof req.body?.pin === "string" ? req.body.pin : "";
+    if (rawPin.trim()) {
+      authorized = await isSessionAudioFeatureAllowed(rawPin, "allowQuestionReadAloud");
+    }
+  }
+  if (!authorized) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(403).json({ error: "Lettura vocale non abilitata per questa sessione d'esame." });
+  }
+
+  const requestedVoice = typeof req.body?.voice === "string" ? req.body.voice.trim() : "Kore";
+  const voiceName = ALLOWED_TTS_VOICES.has(requestedVoice) ? requestedVoice : "Kore";
+
+  const cacheKey = crypto
+    .createHash("sha256")
+    .update(`v1|${voiceName}|${cleanText}`)
+    .digest("hex");
+
+  const cached = getCachedTtsClip(cacheKey);
+  if (cached) {
+    res.setHeader("Content-Type", cached.mimeType);
+    res.setHeader("Cache-Control", "private, max-age=1800");
+    res.setHeader("X-TTS-Cache", "HIT");
+    return res.status(200).send(cached.buffer);
+  }
+
+  let synthesisPromise = ttsInFlight.get(cacheKey);
+  if (!synthesisPromise) {
+    synthesisPromise = (async () => {
+      const candidateKeys = getCandidateApiKeys();
+      const keysToTry = candidateKeys.length > 0 ? candidateKeys : [""];
+      let lastError: any = null;
+
+      for (let keyIdx = 0; keyIdx < keysToTry.length; keyIdx++) {
+        const ai = getAiClient(keysToTry[keyIdx] || undefined);
+        try {
+          const response = await withAttemptTimeout(
+            ai.models.generateContent({
+              model: "gemini-3.8-flash-lite-tts",
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: cleanText,
+                      speechMetadata: {
+                        style: "Insegnante italiano madrelingua: voce naturale, chiara, calma e ben scandita per la lettura scolastica di domande d'esame.",
+                      },
+                    },
+                  ],
+                },
+              ],
+              config: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName },
+                  },
+                },
+              },
+            }),
+            25000
+          );
+
+          const audioPart = response.candidates?.[0]?.content?.parts?.find(
+            (p: any) => typeof p?.inlineData?.data === "string" && p.inlineData.data.length > 0
+          );
+          const base64Audio = audioPart?.inlineData?.data;
+          if (!base64Audio) {
+            throw new Error("Risposta audio vuota dal modello di sintesi vocale.");
+          }
+          const wavBuffer = Buffer.from(base64Audio, "base64");
+          if (wavBuffer.length < 44) {
+            throw new Error("Clip audio generata non valida o incompleta.");
+          }
+          const rawMime = String(audioPart?.inlineData?.mimeType || "audio/wav").split(";")[0].trim().toLowerCase();
+          const mimeType = rawMime.startsWith("audio/") ? rawMime : "audio/wav";
+          setCachedTtsClip(cacheKey, wavBuffer, mimeType);
+          return { buffer: wavBuffer, mimeType };
+        } catch (err: any) {
+          lastError = err;
+          const msg = String(err?.message || "");
+          if (/API_KEY_INVALID|API key not valid|leaked|PERMISSION_DENIED/i.test(msg)) {
+            console.warn(`[tts] API key #${keyIdx + 1} rejected, trying fallback key if available.`);
+            continue;
+          }
+          break;
+        }
+      }
+      throw lastError || new Error("Impossibile generare l'audio della domanda.");
+    })().finally(() => {
+      ttsInFlight.delete(cacheKey);
+    });
+    ttsInFlight.set(cacheKey, synthesisPromise);
+  }
+
+  try {
+    const clip = await synthesisPromise;
+    res.setHeader("Content-Type", clip.mimeType);
+    res.setHeader("Cache-Control", "private, max-age=1800");
+    res.setHeader("X-TTS-Cache", "MISS");
+    return res.status(200).send(clip.buffer);
+  } catch (err: any) {
+    console.warn("[tts] Neural synthesis failed (client will fall back to browser voice):", err?.message || err);
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(502).json({ error: "Sintesi vocale ad alta qualità temporaneamente non disponibile." });
+  }
 });
 
 // Teacher-only: generate parallel Fila B variant from an existing Quiz or Workbook JSON
@@ -3985,6 +4295,10 @@ REGOLE TASSATIVAMENTE RIGOROSE:
 
 // Teacher-only: pseudonymized aggregate class error synthesis + 15-minute remediation micro-lesson
 app.post("/api/class-error-summary", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Richiesta non valida." });
+  }
   const rawTitle = String(req.body?.examTitle || "Verifica di classe").trim();
   const totalSubmissions = Math.max(1, Number(req.body?.totalSubmissions) || 1);
   const rawWeakItems = Array.isArray(req.body?.weakItems) ? req.body.weakItems : [];
@@ -4094,6 +4408,10 @@ Rispondi ESCLUSIVAMENTE in JSON valido con questo schema:
 
 // Teacher-only: targeted mini review sheet + quick exercises on <50% weak items
 app.post("/api/teacher/generate-review-sheet", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Richiesta non valida." });
+  }
   const rawTitle = String(req.body?.examTitle || "Verifica di classe").trim();
   const filaLabel = String(req.body?.filaLabel || "").trim();
   const rawWeakItems = Array.isArray(req.body?.weakItems) ? req.body.weakItems : [];

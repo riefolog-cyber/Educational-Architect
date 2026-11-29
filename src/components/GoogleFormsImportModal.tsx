@@ -428,6 +428,15 @@ export default function GoogleFormsImportModal({
     ? validateExamKeysForLaunch(safeParseJson(result.examJson))
     : null;
 
+  const choiceQuestions = linked
+    ? linked.questions.filter((q) => (q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2)
+    : [];
+  const keyedChoiceCount = choiceQuestions.filter((q) => {
+    const idx = answers[q.id];
+    return typeof idx === "number" && idx >= 0 && idx < q.options.length;
+  }).length;
+  const unkeyedChoiceCount = choiceQuestions.length - keyedChoiceCount;
+
   const hasInput = !!linked || !!rawText.trim();
 
   return (
@@ -487,6 +496,7 @@ export default function GoogleFormsImportModal({
                 onChange={(e) => {
                   setLink(e.target.value);
                   setLinked(null);
+                  setAnswers({});
                   setResult(null);
                   setError(null);
                 }}
@@ -546,6 +556,17 @@ export default function GoogleFormsImportModal({
                         · ✅ {linked.keyedCount} corrette lette da {linked.keySource === "api" ? "API Google" : "Apps Script"}
                       </span>
                     ) : null}
+                    {choiceQuestions.length > 0 && (
+                      <span
+                        className={`ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-mono font-bold ${
+                          unkeyedChoiceCount === 0
+                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                            : "bg-amber-500/15 text-amber-200 border border-amber-500/30"
+                        }`}
+                      >
+                        Chiavi crocette: {keyedChoiceCount}/{choiceQuestions.length}
+                      </span>
+                    )}
                     {linked.description ? " · descrizione disponibile" : ""}
                   </p>
                 </div>
@@ -587,8 +608,18 @@ export default function GoogleFormsImportModal({
               <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
                 {linked.questions.map((q, i) => {
                   const isChoice = (q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2;
+                  const hasChoiceKey =
+                    isChoice &&
+                    typeof answers[q.id] === "number" &&
+                    (answers[q.id] as number) >= 0 &&
+                    (answers[q.id] as number) < q.options.length;
                   return (
-                    <div key={q.id} className="p-2 rounded-xl bg-slate-950/60 border border-white/10 space-y-1.5">
+                    <div
+                      key={q.id}
+                      className={`p-2 rounded-xl bg-slate-950/60 border space-y-1.5 ${
+                        isChoice && !hasChoiceKey ? "border-amber-500/35" : "border-white/10"
+                      }`}
+                    >
                       <div className="flex items-start gap-1.5">
                         <span className="text-[10px] font-mono text-slate-500 pt-0.5">{i + 1}.</span>
                         <p className="text-[11px] text-slate-200 leading-snug flex-1">{q.question}</p>

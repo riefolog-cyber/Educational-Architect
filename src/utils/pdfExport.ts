@@ -79,17 +79,27 @@ export function sanitizePdfText(text: string): string {
     .replace(/&Ograve;/g, "Ò")
     .replace(/&ugrave;/g, "ù")
     .replace(/&Ugrave;/g, "Ù")
+    .replace(/^\s*#{1,6}\s+/gm, "")
     .replace(/\*\*/g, "")
     .replace(/\*/g, "");
 
   temp = temp
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+    .replace(/[\u2000-\u200A\u202F\u205F]/g, " ")
+    .replace(/\u2026/g, "...")
+    .replace(/[\u2013\u2014\u2212]/g, "-")
     .replace(/[✅✔️✔]/g, "[SI] ")
     .replace(/[❌✖️✖🔴🚨🛑]/g, "[NO] ")
     .replace(/[⏱️⏰⏳]/g, "[TEMPO] ")
     .replace(/[⚠️💡⭐🌟📌🎯🔍🎓📘📖✏️📝⚙️🧪🩺💼🧠🧬]/g, "* ")
     .replace(/[➢➔➤➜→⇒🛈ℹ️]/g, "-> ")
+    .replace(/←/g, "<- ")
+    .replace(/↔/g, "<->")
     .replace(/≥/g, ">=")
     .replace(/≤/g, "<=")
+    .replace(/≠/g, "!=")
+    .replace(/≈/g, "~=")
+    .replace(/∞/g, "inf")
     .replace(/[•●▪]/g, "- ")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2018\u2019]/g, "'");
@@ -99,7 +109,7 @@ export function sanitizePdfText(text: string): string {
     const charCode = temp.charCodeAt(i);
     if (charCode <= 255) {
       result += temp.charAt(i);
-    } else if (charCode >= 0x2000 && charCode <= 0x206f) {
+    } else if (charCode >= 0x2010 && charCode <= 0x2015) {
       result += "-";
     } else {
       result += " ";
@@ -170,7 +180,15 @@ export function createSubmissionPdfDoc(
     const blocks = rawText.split(/\n+/);
     for (const block of blocks) {
       const trimmed = block.trim();
-      if (!trimmed) continue;
+      if (!trimmed || /^[-_*]{3,}$/.test(trimmed)) continue;
+
+      const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
+      if (headingMatch) {
+        checkPageBreak(10);
+        writeText(headingMatch[1].trim(), Math.min(fontSize + 0.5, 11), true, [15, 23, 42], xPos);
+        currentY += 1.5;
+        continue;
+      }
 
       const isListItem =
         trimmed.startsWith("-") ||
@@ -712,6 +730,7 @@ export function createSubmissionPdfDoc(
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
   const piiCount = Number(sub.PII_Oscurate_Count || 0);
+  const oralCount = Number(sub.Oral_Answers_Count || 0);
   let convalidaText = "Valutazione in attesa di convalida esplicita del docente";
   if (sub.Convalida_Docente_At) {
     const convalidaDate = new Date(sub.Convalida_Docente_At);
@@ -722,12 +741,17 @@ export function createSubmissionPdfDoc(
       !blindMode && sub.Convalida_Docente_Email ? ` (${sub.Convalida_Docente_Email})` : "";
     convalidaText = `Convalida docente: ${formattedDate}${teacherSuffix}`;
   }
-  doc.text(
-    sanitizePdfText(`Pseudonimo IA: ${blindCode} | PII filtrate al prompt: ${piiCount} | ${convalidaText}`),
-    15,
-    currentY
+  const oralSegment = oralCount > 0 ? ` | Risposte orali BES: ${oralCount}` : "";
+  const auditFooterText = sanitizePdfText(
+    `Pseudonimo IA: ${blindCode} | PII filtrate al prompt: ${piiCount}${oralSegment} | ${convalidaText}`
   );
-  currentY += 4.5;
+  const auditFooterLines: string[] = doc.splitTextToSize(auditFooterText, 180);
+  for (const footerLine of auditFooterLines) {
+    checkPageBreak(5);
+    doc.text(footerLine, 15, currentY);
+    currentY += 4;
+  }
+  currentY += 1;
   doc.setFont("Helvetica", "italic");
   doc.setFontSize(7.5);
   doc.setTextColor(148, 163, 184);
@@ -1349,4 +1373,209 @@ export async function exportExamLedgerPdf(
   const slug = sanitizeFilenameSlug(summary.examTitle, "tabellone");
   const pinSlug = sanitizeFilenameSlug(summary.pin, "esame");
   doc.save(`tabellone_${slug}_pin_${pinSlug}.pdf`);
+}
+
+export interface ReviewSheetPdfInput {
+  title: string;
+  intro?: string;
+  examTitle?: string;
+  filaLabel?: string;
+  recapPoints: Array<{ concept: string; explanation: string }>;
+  quickExercises: Array<{ prompt: string; solution: string }>;
+}
+
+/**
+ * Builds a clean A4 classroom handout PDF for the AI-generated Mini-Scheda Ripasso.
+ * Supports both student worksheet mode (includeSolutions=false, with blank writing lines)
+ * and teacher answer-key mode (includeSolutions=true).
+ */
+export function createReviewSheetPdfDoc(
+  sheet: ReviewSheetPdfInput,
+  jsPDFConstructor: any,
+  options?: { includeSolutions?: boolean }
+) {
+  const includeSolutions = Boolean(options?.includeSolutions);
+  const doc = new jsPDFConstructor();
+  const pageHeight = 278;
+  let currentY = 18;
+  let pageNum = 1;
+
+  const drawRunningHeader = () => {
+    doc.setFont("Helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(148, 163, 184);
+    const modeTag = includeSolutions ? "Copia Docente (con Soluzioni)" : "Scheda Alunno";
+    doc.text(
+      sanitizePdfText(`Scheda di Ripasso · ${sheet.title || "Recupero Mirato"} · ${modeTag}`),
+      15,
+      11
+    );
+    doc.text(`Pag. ${pageNum}`, 195, 11, { align: "right" });
+    doc.setDrawColor(226, 232, 240);
+    doc.line(15, 13.5, 195, 13.5);
+  };
+
+  const checkBreak = (neededHeight: number) => {
+    if (currentY + neededHeight > pageHeight) {
+      doc.addPage();
+      pageNum += 1;
+      drawRunningHeader();
+      currentY = 22;
+    }
+  };
+
+  // Top banner
+  doc.setFillColor(15, 23, 42);
+  doc.roundedRect(14, 14, 182, 24, 2.5, 2.5, "F");
+  doc.setFont("Helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(94, 234, 212);
+  doc.text(
+    sanitizePdfText(
+      includeSolutions
+        ? "MINI-SCHEDA DI RIPASSO — COPIA DOCENTE CON SOLUZIONI"
+        : "MINI-SCHEDA DI RIPASSO MIRATO — COPIA ALUNNO"
+    ),
+    19,
+    20.5
+  );
+  doc.setFontSize(13.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text(sanitizePdfText(sheet.title || "Scheda di Ripasso").slice(0, 68), 19, 28.5);
+  doc.setFont("Helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(203, 213, 225);
+  const subHeader = [
+    sheet.examTitle ? `Verifica: ${sheet.examTitle}` : "",
+    sheet.filaLabel || "",
+    `Generata il ${new Date().toLocaleDateString("it-IT")}`,
+  ]
+    .filter(Boolean)
+    .join("  |  ");
+  doc.text(sanitizePdfText(subHeader).slice(0, 96), 19, 34.5);
+
+  currentY = 45;
+
+  if (!includeSolutions) {
+    doc.setFont("Helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    doc.text("Nome e Cognome: ______________________________________   Classe: __________   Data: ___/___/_____", 15, currentY);
+    currentY += 8;
+  }
+
+  if (sheet.intro) {
+    doc.setFillColor(240, 253, 250);
+    const introLines: string[] = doc.splitTextToSize(sanitizePdfText(sheet.intro), 172);
+    const boxH = Math.max(10, introLines.length * 4.8 + 6);
+    checkBreak(boxH + 4);
+    doc.roundedRect(14, currentY, 182, boxH, 2, 2, "F");
+    doc.setFont("Helvetica", "normal");
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 118, 110);
+    let yIntro = currentY + 5.5;
+    for (const ln of introLines) {
+      doc.text(ln, 19, yIntro);
+      yIntro += 4.8;
+    }
+    currentY += boxH + 7;
+  }
+
+  if (Array.isArray(sheet.recapPoints) && sheet.recapPoints.length > 0) {
+    checkBreak(16);
+    doc.setFont("Helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text("1. Concetti Chiave da Consolidare", 15, currentY);
+    currentY += 6;
+
+    sheet.recapPoints.forEach((pt, idx) => {
+      const conceptText = sanitizePdfText(`${idx + 1}. ${pt.concept || "Concetto"}`);
+      const explLines: string[] = doc.splitTextToSize(sanitizePdfText(pt.explanation || ""), 172);
+      const blockH = 7 + explLines.length * 4.6 + 4;
+      checkBreak(blockH + 2);
+
+      doc.setFillColor(248, 250, 252);
+      doc.roundedRect(14, currentY, 182, blockH, 1.5, 1.5, "F");
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(conceptText.slice(0, 95), 18, currentY + 5.5);
+
+      doc.setFont("Helvetica", "normal");
+      doc.setFontSize(9);
+      doc.setTextColor(51, 65, 85);
+      let yPt = currentY + 10.5;
+      for (const ln of explLines) {
+        doc.text(ln, 18, yPt);
+        yPt += 4.6;
+      }
+      currentY += blockH + 3.5;
+    });
+    currentY += 3;
+  }
+
+  if (Array.isArray(sheet.quickExercises) && sheet.quickExercises.length > 0) {
+    checkBreak(16);
+    doc.setFont("Helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      includeSolutions
+        ? "2. Esercizi Rapidi di Ripasso (con Soluzioni)"
+        : "2. Esercizi Rapidi di Ripasso",
+      15,
+      currentY
+    );
+    currentY += 6.5;
+
+    sheet.quickExercises.forEach((ex, idx) => {
+      const promptLines: string[] = doc.splitTextToSize(
+        sanitizePdfText(`${idx + 1}. ${ex.prompt || ""}`),
+        176
+      );
+      const solLines: string[] = includeSolutions
+        ? doc.splitTextToSize(sanitizePdfText(`Soluzione: ${ex.solution || ""}`), 172)
+        : [];
+      const needed = promptLines.length * 5 + (includeSolutions ? solLines.length * 4.6 + 6 : 16);
+      checkBreak(needed);
+
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      for (const ln of promptLines) {
+        doc.text(ln, 15, currentY);
+        currentY += 5;
+      }
+
+      if (includeSolutions) {
+        doc.setFont("Helvetica", "normal");
+        doc.setFontSize(9);
+        doc.setTextColor(5, 120, 95);
+        for (const ln of solLines) {
+          doc.text(ln, 19, currentY);
+          currentY += 4.6;
+        }
+        currentY += 4;
+      } else {
+        doc.setDrawColor(203, 213, 225);
+        doc.line(18, currentY + 4, 192, currentY + 4);
+        doc.line(18, currentY + 11, 192, currentY + 11);
+        currentY += 16;
+      }
+    });
+  }
+
+  return doc;
+}
+
+export async function exportReviewSheetPdf(
+  sheet: ReviewSheetPdfInput,
+  options?: { includeSolutions?: boolean }
+): Promise<void> {
+  const { jsPDF } = await import("jspdf");
+  const doc = createReviewSheetPdfDoc(sheet, jsPDF, options);
+  const slug = sanitizeFilenameSlug(sheet.title || sheet.examTitle || "scheda_ripasso", "scheda_ripasso");
+  const suffix = options?.includeSolutions ? "docente_soluzioni" : "alunni";
+  doc.save(`ripasso_${slug}_${suffix}.pdf`);
 }

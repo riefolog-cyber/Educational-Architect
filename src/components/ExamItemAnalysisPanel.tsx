@@ -27,6 +27,7 @@ import {
 import { scrubPromptPii } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import { restoreExamFromTeacherSources } from "../utils/examSecurity";
+import { exportReviewSheetPdf } from "../utils/pdfExport";
 
 interface ExamItemAnalysisPanelProps {
   submissions: SavedSubmission[];
@@ -71,8 +72,11 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
   const [generatingSheet, setGeneratingSheet] = useState(false);
   const [reviewSheet, setReviewSheet] = useState<MiniReviewSheetResult | null>(null);
   const [copiedSheet, setCopiedSheet] = useState(false);
+  const [copiedSynthesis, setCopiedSynthesis] = useState(false);
+  const [exportingSheetPdf, setExportingSheetPdf] = useState<"student" | "teacher" | null>(null);
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedSynthesisTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const synthesisAbortRef = useRef<AbortController | null>(null);
   const sheetAbortRef = useRef<AbortController | null>(null);
 
@@ -104,6 +108,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
     return () => {
       mountedRef.current = false;
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      if (copiedSynthesisTimerRef.current) clearTimeout(copiedSynthesisTimerRef.current);
       synthesisAbortRef.current?.abort();
       sheetAbortRef.current?.abort();
     };
@@ -413,8 +418,8 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
             const ev = safeParseJson(sub.Full_Evaluation) || {};
             const rawAns =
               s.kind === "open_ended"
-                ? String(ans?.oe?.[s.id] ?? ans?.openEnded?.[s.id] ?? "")
-                : String(ans?.wbRq?.[s.id] ?? ans?.oe?.[s.id] ?? "");
+                ? String(ans?.oe?.[s.id] ?? ans?.openEnded?.[s.id] ?? ans?.open?.[s.id] ?? "")
+                : String(ans?.wbRq?.[s.id] ?? ans?.oe?.[s.id] ?? ans?.open?.[s.id] ?? "");
             if (!rawAns.trim() || rawAns.trim() === "[VUOTO]") continue;
             const details =
               s.kind === "open_ended"
@@ -587,6 +592,64 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setCopiedSheet(false);
+      }, 2000);
+    }
+  };
+
+  const handleExportReviewSheetPdf = async (includeSolutions: boolean) => {
+    if (!reviewSheet || exportingSheetPdf) return;
+    setExportingSheetPdf(includeSolutions ? "teacher" : "student");
+    try {
+      const resolvedTitle =
+        examTitle ||
+        activeSubmissions[0]?.Session_Titolo ||
+        safeParseJson(activeSubmissions[0]?.Domande_Esame)?.title ||
+        "Verifica di classe";
+      await exportReviewSheetPdf(
+        {
+          ...reviewSheet,
+          examTitle: resolvedTitle,
+          filaLabel: effectiveFila !== "all" ? `Fila ${effectiveFila}` : undefined,
+        },
+        { includeSolutions }
+      );
+    } catch (err: any) {
+      if (mountedRef.current) {
+        setSynthesisError(err?.message || "Impossibile esportare la scheda di ripasso in PDF.");
+      }
+    } finally {
+      if (mountedRef.current) setExportingSheetPdf(null);
+    }
+  };
+
+  const handleCopyErrorSynthesis = async () => {
+    if (!errorSynthesis) return;
+    const plainSummary = errorSynthesis.summaryHtml
+      ? errorSynthesis.summaryHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+      : "";
+    const sections: string[] = ["=== DEBRIEFING ERRORI CLASSE (15 MIN) ==="];
+    if (plainSummary) sections.push(plainSummary);
+    if (errorSynthesis.keyMisconceptions.length > 0) {
+      sections.push(
+        "",
+        "NODI CONCETTUALI FRAINTESI:",
+        ...errorSynthesis.keyMisconceptions.map((m, i) => `${i + 1}. ${m}`)
+      );
+    }
+    if (errorSynthesis.lessonPlan15Min.length > 0) {
+      sections.push(
+        "",
+        "SCALETTA RIPASSO GUIDATO (15 MINUTI IN AULA):",
+        ...errorSynthesis.lessonPlan15Min.map((step, i) => `${i + 1}. ${step}`)
+      );
+    }
+    const ok = await copyTextToClipboard(sections.join("\n"));
+    if (!mountedRef.current) return;
+    if (ok) {
+      setCopiedSynthesis(true);
+      if (copiedSynthesisTimerRef.current) clearTimeout(copiedSynthesisTimerRef.current);
+      copiedSynthesisTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedSynthesis(false);
       }, 2000);
     }
   };
@@ -938,7 +1001,27 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       <FileText className="w-3.5 h-3.5" />
                       <span>{reviewSheet.title}</span>
                     </p>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => void handleExportReviewSheetPdf(false)}
+                        disabled={Boolean(exportingSheetPdf)}
+                        title="Scarica scheda A4 stampabile per gli alunni (senza soluzioni, con righe per rispondere)"
+                        className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/30 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{exportingSheetPdf === "student" ? "PDF..." : "PDF Alunni"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleExportReviewSheetPdf(true)}
+                        disabled={Boolean(exportingSheetPdf)}
+                        title="Scarica copia docente in PDF completa di soluzioni"
+                        className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-500/30 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{exportingSheetPdf === "teacher" ? "PDF..." : "PDF Soluzioni"}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={handleCopyReviewSheet}
@@ -988,19 +1071,29 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
 
               {errorSynthesis && (
                 <div className="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/30 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
                       <BookOpenCheck className="w-3.5 h-3.5" />
                       <span>Debriefing Errori Classe (Elaborazione Anonimizzata)</span>
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setErrorSynthesis(null)}
-                      className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
-                      title="Chiudi sintesi"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleCopyErrorSynthesis}
+                        className="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedSynthesis ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedSynthesis ? "Copiata!" : "Copia scaletta"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setErrorSynthesis(null)}
+                        className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
+                        title="Chiudi sintesi"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   {errorSynthesis.summaryHtml && (
                     <div

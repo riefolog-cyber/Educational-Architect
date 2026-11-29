@@ -820,8 +820,12 @@ export default function App() {
                                 type="text"
                                 required
                                 maxLength={70}
+                                autoComplete="given-name"
                                 value={directName}
-                                onChange={(e) => setDirectName(e.target.value)}
+                                onChange={(e) => {
+                                  setDirectName(e.target.value);
+                                  if (directError) setDirectError(null);
+                                }}
                                 placeholder="es. Marco"
                                 className="w-full px-3 py-2 bg-slate-950/80 border border-white/10 focus:border-indigo-400 rounded-xl text-white text-xs outline-none transition-all placeholder:text-slate-600"
                               />
@@ -834,8 +838,12 @@ export default function App() {
                                 type="text"
                                 required
                                 maxLength={70}
+                                autoComplete="family-name"
                                 value={directSurname}
-                                onChange={(e) => setDirectSurname(e.target.value)}
+                                onChange={(e) => {
+                                  setDirectSurname(e.target.value);
+                                  if (directError) setDirectError(null);
+                                }}
                                 placeholder="es. Rossi"
                                 className="w-full px-3 py-2 bg-slate-950/80 border border-white/10 focus:border-indigo-400 rounded-xl text-white text-xs outline-none transition-all placeholder:text-slate-600"
                               />
@@ -848,8 +856,14 @@ export default function App() {
                                 type="text"
                                 required
                                 maxLength={40}
+                                autoCapitalize="characters"
+                                autoCorrect="off"
+                                spellCheck={false}
                                 value={directClass}
-                                onChange={(e) => setDirectClass(e.target.value)}
+                                onChange={(e) => {
+                                  setDirectClass(e.target.value);
+                                  if (directError) setDirectError(null);
+                                }}
                                 onBlur={() => {
                                   const norm = normalizeClassLabel(directClass);
                                   if (norm) setDirectClass(norm);
@@ -866,9 +880,17 @@ export default function App() {
                             </label>
                             <input
                               type="text"
+                              inputMode="email"
+                              autoComplete="email"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
                               required
                               value={directEmail}
-                              onChange={(e) => setDirectEmail(e.target.value)}
+                              onChange={(e) => {
+                                setDirectEmail(e.target.value);
+                                if (directError) setDirectError(null);
+                              }}
                               placeholder="mario.rossi@ferrarisfermiclass.it"
                               className="w-full px-3 py-2 bg-slate-950/80 border border-white/10 focus:border-indigo-400 rounded-xl text-white text-xs font-mono outline-none transition-all placeholder:text-slate-600"
                             />
@@ -882,6 +904,7 @@ export default function App() {
                                   const rawPrefix = directEmail.split("@")[0].replace(/\s+/g, "").toLowerCase();
                                   if (rawPrefix) {
                                     setDirectEmail(`${rawPrefix}@ferrarisfermiclass.it`);
+                                    if (directError) setDirectError(null);
                                     return;
                                   }
                                   const slug = (s: string) =>
@@ -894,6 +917,7 @@ export default function App() {
                                   const c = slug(directSurname);
                                   if (n && c) {
                                     setDirectEmail(`${n}.${c}@ferrarisfermiclass.it`);
+                                    if (directError) setDirectError(null);
                                   } else {
                                     setDirectError("Scrivi prima il tuo nome utente o compila Nome e Cognome, poi clicca il dominio.");
                                   }

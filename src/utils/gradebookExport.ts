@@ -53,11 +53,13 @@ export function formatGradeForRegister(
 }
 
 /**
- * Protects CSV cells from spreadsheet formula injection (=, +, -, @, tab, cr).
+ * Protects CSV cells from spreadsheet formula injection (=, +, -, @, |, tab, cr)
+ * including payloads disguised behind leading zero-width characters.
  */
 export function sanitizeCsvCell(raw: unknown): string {
   const str = String(raw ?? "").replace(/[\r\n]+/g, " ").trim();
-  const safe = /^[=+\-@\t]/.test(str) ? `'${str}` : str;
+  const probe = str.replace(/^[\u200B-\u200D\uFEFF]+/, "");
+  const safe = /^[=+\-@\t|]/.test(probe) ? `'${str}` : str;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

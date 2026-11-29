@@ -127,7 +127,7 @@ service cloud.firestore {
           'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions',
           'solutionsReleased', 'releasedClasses', 'autoReleaseSolutions', 'solutionsReleasedAt', 'besOptions',
           'mixFilaAB', 'filaBData', 'encryptedFilaBAnswerKey', 'filaBTitle',
-          'allowAudioAnswers', 'severityPreset', 'unlockCode', 'active',
+          'allowAudioAnswers', 'allowQuestionReadAloud', 'severityPreset', 'unlockCode', 'active',
           'classNotice', 'classNoticeAt', 'classNoticeTargetClass',
           'archived', 'archivedAt',
           'createdAt', 'sessionId', 'backendUrl'
@@ -160,6 +160,7 @@ service cloud.firestore {
         (!('solutionsReleased' in data) || data.solutionsReleased is bool) &&
         (!('mixFilaAB' in data) || data.mixFilaAB is bool) &&
         (!('allowAudioAnswers' in data) || data.allowAudioAnswers is bool) &&
+        (!('allowQuestionReadAloud' in data) || data.allowQuestionReadAloud is bool) &&
         (!('besOptions' in data) || data.besOptions is map) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
         (!('unlockCode' in data) || (data.unlockCode is string && data.unlockCode.size() <= 64)) &&

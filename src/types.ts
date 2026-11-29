@@ -235,6 +235,8 @@ export interface LiveSessionSummary {
   filaBTitle?: string;
   /** When true, students can dictate/record voice answers for open questions via Gemini Audio. */
   allowAudioAnswers?: boolean;
+  /** When true, students see the high-quality Read Aloud button on questions and passages. */
+  allowQuestionReadAloud?: boolean;
 }
 
 export interface ExamSummary {

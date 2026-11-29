@@ -20,7 +20,11 @@ import {
   Send,
   Eye,
   EyeOff,
-  Download
+  Download,
+  Volume2,
+  VolumeX,
+  Mic,
+  MicOff
 } from "lucide-react";
 import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch } from "firebase/firestore";
 import { dbFirestore } from "../firebase";
@@ -69,12 +73,16 @@ interface ClassroomLiveMonitorProps {
   onTerminateSession?: (pin: string) => void;
   onTerminateAllSessions?: () => void;
   onToggleSolutionsReleased?: (pin: string, nextReleased: boolean, targetClass?: string) => Promise<void>;
+  onToggleQuestionReadAloud?: (pin: string, nextEnabled: boolean) => Promise<void>;
+  onToggleAudioAnswers?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onExtendSessionTime?: (pin: string, minutesToAdd: number) => Promise<void>;
   onSessionMaxExtended?: (pin: string, nextMaxIso: string) => void;
   onPurgeArchivedSession?: (pin: string) => Promise<void>;
   terminatingPin?: string | null;
   terminatingAll?: boolean;
   togglingSolutionsPin?: string | null;
+  togglingReadAloudPin?: string | null;
+  togglingAudioAnswersPin?: string | null;
   extendingSessionPin?: string | null;
 }
 
@@ -92,12 +100,16 @@ export default function ClassroomLiveMonitor({
   onTerminateSession,
   onTerminateAllSessions,
   onToggleSolutionsReleased,
+  onToggleQuestionReadAloud,
+  onToggleAudioAnswers,
   onExtendSessionTime,
   onSessionMaxExtended,
   onPurgeArchivedSession,
   terminatingPin = null,
   terminatingAll = false,
   togglingSolutionsPin = null,
+  togglingReadAloudPin = null,
+  togglingAudioAnswersPin = null,
   extendingSessionPin = null
 }: ClassroomLiveMonitorProps) {
   const cleanPin = (pin || "").trim().toUpperCase();
@@ -584,11 +596,17 @@ export default function ClassroomLiveMonitor({
     }
   };
 
-  // Batch remote unlock: unlocks all locked students in the classroom at once with 1 click
+  // Batch remote unlock: unlocks locked students in the active class filter (or entire room when classFilter === "ALL")
   const handleUnlockAll = async () => {
     if (!dbFirestore || !cleanPin || unlockingAll) return;
     const opPin = cleanPin;
-    const lockedStudents = students.filter(s => s.locked);
+    const lockedStudents = resolvedStudents.filter((s) => {
+      if (!s.locked) return false;
+      if (classFilter !== "ALL" && normalizeClassLabel(s.studentClass) !== classFilter) {
+        return false;
+      }
+      return true;
+    });
     if (lockedStudents.length === 0) return;
 
     setUnlockingAll(true);
@@ -1001,6 +1019,11 @@ export default function ClassroomLiveMonitor({
                           🎙️ Audio aperte
                         </span>
                       )}
+                      {s.allowQuestionReadAloud && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 font-bold">
+                          🔊 Lettura vocale
+                        </span>
+                      )}
                     </div>
                   </button>
                   {onTerminateSession && (
@@ -1294,6 +1317,70 @@ export default function ClassroomLiveMonitor({
               </button>
             </div>
           )}
+          {activeMonitoredSession &&
+            onToggleQuestionReadAloud &&
+            (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
+              const readAloudOn = !!activeMonitoredSession.allowQuestionReadAloud;
+              const isBusyReadAloud = togglingReadAloudPin === activeMonitoredSession.pin;
+              return (
+                <button
+                  type="button"
+                  disabled={isBusyReadAloud}
+                  onClick={() => onToggleQuestionReadAloud(activeMonitoredSession.pin, !readAloudOn)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                    readAloudOn
+                      ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/30"
+                      : "bg-slate-950/70 border-white/10 text-slate-300 hover:text-white hover:border-emerald-400/40"
+                  }`}
+                  title={
+                    readAloudOn
+                      ? "Disattiva in tempo reale il pulsante Ascolta sui dispositivi degli studenti"
+                      : "Attiva in tempo reale il pulsante Ascolta con voce naturale HD sui dispositivi degli studenti"
+                  }
+                >
+                  {isBusyReadAloud ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : readAloudOn ? (
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <span>{readAloudOn ? "Lettura Vocale: ON" : "Lettura Vocale: OFF"}</span>
+                </button>
+              );
+            })()}
+          {activeMonitoredSession &&
+            onToggleAudioAnswers &&
+            (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
+              const audioOn = !!activeMonitoredSession.allowAudioAnswers;
+              const isBusyAudio = togglingAudioAnswersPin === activeMonitoredSession.pin;
+              return (
+                <button
+                  type="button"
+                  disabled={isBusyAudio}
+                  onClick={() => onToggleAudioAnswers(activeMonitoredSession.pin, !audioOn)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                    audioOn
+                      ? "bg-sky-500/20 border-sky-500/40 text-sky-200 hover:bg-sky-500/30"
+                      : "bg-slate-950/70 border-white/10 text-slate-300 hover:text-white hover:border-sky-400/40"
+                  }`}
+                  title={
+                    audioOn
+                      ? "Disattiva in tempo reale la dettatura vocale sulle domande aperte"
+                      : "Attiva in tempo reale la dettatura vocale sulle domande aperte (utile per DSA/disgrafia)"
+                  }
+                >
+                  {isBusyAudio ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : audioOn ? (
+                    <Mic className="w-3.5 h-3.5 text-sky-300" />
+                  ) : (
+                    <MicOff className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <span>{audioOn ? "Risposte Vocali: ON" : "Risposte Vocali: OFF"}</span>
+                </button>
+              );
+            })()}
           <button
             type="button"
             onClick={() => setBlindLimMode((prev) => !prev)}
@@ -1540,8 +1627,37 @@ export default function ClassroomLiveMonitor({
       )}
 
       {/* Banner if any student is currently locked */}
-      {students.some((s) => s.locked) && (() => {
-        const lockedList = resolvedStudents.filter((s) => s.locked);
+      {resolvedStudents.some((s) => s.locked) && (() => {
+        const allLockedList = resolvedStudents.filter((s) => s.locked);
+        const lockedList =
+          classFilter === "ALL"
+            ? allLockedList
+            : allLockedList.filter((s) => normalizeClassLabel(s.studentClass) === classFilter);
+        const otherClassesLockedCount = allLockedList.length - lockedList.length;
+        if (lockedList.length === 0) {
+          return (
+            <div className="p-3 bg-amber-950/50 border border-amber-500/40 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-amber-100 text-xs">
+              <span className="flex items-center gap-2 font-medium">
+                <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  {otherClassesLockedCount === 1
+                    ? "1 studente è bloccato in un'altra classe di questa sessione."
+                    : `${otherClassesLockedCount} studenti sono bloccati in altre classi di questa sessione.`}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setClassFilter("ALL");
+                  setFilter("locked");
+                }}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-bold text-[11px] cursor-pointer transition-colors"
+              >
+                Mostra tutte le classi ({allLockedList.length})
+              </button>
+            </div>
+          );
+        }
         return (
           <div className="p-4 bg-red-950/60 border-2 border-red-500/60 rounded-2xl flex flex-col gap-3 text-red-100 animate-fadeIn shadow-xl shadow-red-950/40">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -1550,10 +1666,12 @@ export default function ClassroomLiveMonitor({
                   <Lock className="w-5 h-5 animate-bounce" />
                 </div>
                 <div>
-                  <p className="text-xs sm:text-sm font-bold text-white flex items-center gap-2">
+                  <p className="text-xs sm:text-sm font-bold text-white flex items-center gap-2 flex-wrap">
                     <span>
                       {lockedList.length === 1
                         ? `1 studente bloccato: ${getMonitorName(lockedList[0])}`
+                        : classFilter !== "ALL"
+                        ? `${lockedList.length} studenti bloccati nella classe ${classFilter}`
                         : `${lockedList.length} studenti hanno la prova attualmente bloccata`}
                     </span>
                     <span className="text-[11px] uppercase font-mono font-bold text-red-300 tracking-wider">
@@ -1564,6 +1682,11 @@ export default function ClassroomLiveMonitor({
                     {lockedList.length === 1
                       ? `La prova di ${getMonitorName(lockedList[0])} è in attesa del tuo sblocco. Clicca su "Sblocca" per farlo ripartire istantaneamente.`
                       : "Gli studenti bloccati visualizzano la schermata di attesa e possono riprendere solo con il tuo sblocco."}
+                    {otherClassesLockedCount > 0 && (
+                      <span className="ml-1.5 text-amber-200 font-semibold">
+                        (+{otherClassesLockedCount} in altre classi)
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1599,12 +1722,16 @@ export default function ClassroomLiveMonitor({
                     onClick={handleUnlockAll}
                     disabled={unlockingAll || Boolean(unlockingId)}
                     className="flex-1 sm:flex-initial px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-50"
-                    title="Sblocca simultaneamente tutti gli studenti bloccati di questa sessione"
+                    title={
+                      classFilter !== "ALL"
+                        ? `Sblocca simultaneamente gli studenti bloccati della classe ${classFilter}`
+                        : "Sblocca simultaneamente tutti gli studenti bloccati di questa sessione"
+                    }
                   >
                     {unlockAllSuccess ? (
                       <>
                         <Check className="w-4 h-4" />
-                        <span>Tutta l'Aula Sbloccata ✓</span>
+                        <span>{classFilter !== "ALL" ? `Classe ${classFilter} Sbloccata ✓` : "Tutta l'Aula Sbloccata ✓"}</span>
                       </>
                     ) : unlockingAll ? (
                       <>
@@ -1614,7 +1741,11 @@ export default function ClassroomLiveMonitor({
                     ) : (
                       <>
                         <Unlock className="w-4 h-4" />
-                        <span>Sblocca Tutta l'Aula ({lockedCount})</span>
+                        <span>
+                          {classFilter !== "ALL"
+                            ? `Sblocca Classe ${classFilter} (${lockedList.length})`
+                            : `Sblocca Tutta l'Aula (${lockedList.length})`}
+                        </span>
                       </>
                     )}
                   </button>
@@ -1628,7 +1759,7 @@ export default function ClassroomLiveMonitor({
                       : "bg-red-500/20 hover:bg-red-500/30 border-red-500/40 text-red-100"
                   }`}
                 >
-                  Filtra Bloccati ({lockedCount})
+                  Filtra Bloccati ({lockedList.length})
                 </button>
               </div>
             </div>

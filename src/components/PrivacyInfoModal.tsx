@@ -7,7 +7,9 @@ import {
   X,
   Cpu,
   GraduationCap,
-  Scale
+  Scale,
+  Volume2,
+  Mic
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -226,6 +228,39 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                 <p className="text-[11px] text-slate-400 leading-normal">
                   L'IA è solo un supporto di bozza: la convalida e verbalizzazione del voto finale resta sempre esclusiva del docente.
                 </p>
+              </div>
+            </div>
+
+            {/* Voice Accessibility & Oral BES Privacy Disclosure */}
+            <div className="p-4 bg-cyan-500/5 border border-cyan-500/20 rounded-2xl space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-bold font-mono text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
+                  Accessibilità Vocale &amp; Dettatura BES
+                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/25">
+                  Zero Archiviazione Audio
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-300 leading-relaxed">
+                <div className="bg-slate-950/60 p-3 rounded-xl border border-white/5">
+                  <p className="font-bold text-cyan-200 text-[11px] flex items-center gap-1.5 mb-1">
+                    <Volume2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    Lettura Vocale HD delle Domande
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Opzionale e attivabile dal docente per la singola sessione: viene sintetizzato <b>solo il testo anonimo della domanda</b>, senza alcun dato dello studente.
+                  </p>
+                </div>
+                <div className="bg-slate-950/60 p-3 rounded-xl border border-white/5">
+                  <p className="font-bold text-cyan-200 text-[11px] flex items-center gap-1.5 mb-1">
+                    <Mic className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    Dettatura Risposte Orali (BES/DSA)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    La voce dello studente viene trascritta in tempo reale in modo transitorio e <b>non viene mai salvata né archiviata</b> su server o database: resta solo il testo depurato.
+                  </p>
+                </div>
               </div>
             </div>
 

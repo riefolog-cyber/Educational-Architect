@@ -73,6 +73,7 @@
         "mixFilaAB": { "type": "boolean" },
         "filaBTitle": { "type": "string" },
         "allowAudioAnswers": { "type": "boolean" },
+        "allowQuestionReadAloud": { "type": "boolean" },
         "classNotice": { "type": "string" },
         "classNoticeAt": { "type": "string" },
         "classNoticeTargetClass": { "type": "string" },

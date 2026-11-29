@@ -40,6 +40,7 @@ import {
   resolveJsPdfImageFormat,
   stripPdfListMarker,
 } from "../src/utils/pdfExport";
+import { prepareTextForSpeech, pickBestItalianSpeechVoice } from "../src/utils/speechUtils";
 import {
   computeExamItemAnalysis,
   computeExamItemAnalysisByFila,
@@ -64,6 +65,7 @@ import {
   computeDeterministicMcOrder,
   computeDeterministicItemOrder,
   reconstructExamMcOrder,
+  restoreExamFromReferenceExam,
   validateExamKeysForLaunch,
 } from "../src/utils/examSecurity";
 import {
@@ -129,7 +131,7 @@ import {
   applyFormDataAnswerKey,
 } from "../src/utils/googleFormsLink";
 import { buildLinkedFormFromApi } from "../src/utils/googleFormsApi";
-import { sanitizePdfText, createSubmissionPdfDoc } from "../src/utils/pdfExport";
+import { sanitizePdfText, createSubmissionPdfDoc, createReviewSheetPdfDoc } from "../src/utils/pdfExport";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS } from "../src/utils/transcriptParser";
 import { parseGoogleFormsImport } from "../src/utils/googleFormsImport";
 import { buildLibraryBackup, parseLibraryBackup, countLibraryQuestions, sanitizeSharedExamImport } from "../src/utils/examLibrary";
@@ -1123,6 +1125,8 @@ test("gradebookExport: arrotondamenti italiani, protezione CSV formula injection
   // Formula injection neutralization (quoted CSV cells)
   assert.equal(sanitizeCsvCell("=CMD|'/C calc'!A0"), "\"'=CMD|'/C calc'!A0\"");
   assert.equal(sanitizeCsvCell("+SUM(A1:A2)"), "\"'+SUM(A1:A2)\"");
+  assert.equal(sanitizeCsvCell("|'calc'!A0"), "\"'|'calc'!A0\"");
+  assert.equal(sanitizeCsvCell("\u200B=HYPERLINK(\"https://evil.example\")"), "\"'\u200B=HYPERLINK(\"\"https://evil.example\"\")\"");
 
   const sampleSub: SavedSubmission = {
     id: "sub1",
@@ -4592,6 +4596,258 @@ test("Round 21 Fix: consegna pending convalidata manualmente dal docente usa il 
   const matrix = buildExamOutcomeMatrix([teacherGraded]);
   assert.equal(matrix.rows[0].finalGrade, "7½");
   assert.equal(matrix.rows[0].numericGrade, 7.5);
+});
+
+test("speechUtils: prepareTextForSpeech pulisce markdown, HTML, entità, spazi da completare e simboli matematici", () => {
+  const cleaned = prepareTextForSpeech(
+    "### Domanda 1\nCompleta: **La capitale** è _____ e [___].\nNota: 2 × 3 ≠ 7 → falso."
+  );
+  assert.equal(cleaned.includes("###"), false);
+  assert.equal(cleaned.includes("**"), false);
+  assert.equal(cleaned.includes("_____"), false);
+  assert.equal(cleaned.includes("[___]"), false);
+  assert.equal(cleaned.includes("spazio da completare"), true);
+  assert.equal(cleaned.includes("2 per 3 diverso da 7 diventa falso"), true);
+
+  const htmlCleaned = prepareTextForSpeech(
+    "<p>Formula <b>H<sub>2</sub>O</b> &amp; temperatura 20&deg;C<br/>Perch&eacute; &egrave; importante?</p>"
+  );
+  assert.equal(htmlCleaned.includes("<"), false);
+  assert.equal(htmlCleaned.includes("&amp;"), false);
+  assert.equal(htmlCleaned.includes("&eacute;"), false);
+  assert.equal(htmlCleaned.includes("H 2 O"), true);
+  assert.equal(htmlCleaned.includes("Perché è importante?"), true);
+
+  // Truncates gracefully at sentence boundary when exceeding maxChars
+  const longText = `${"Prima frase chiara e completa. ".repeat(20)}Ultima parte lunghissima.`;
+  const shortCleaned = prepareTextForSpeech(longText, 120);
+  assert.ok(shortCleaned.length <= 120);
+  assert.ok(shortCleaned.endsWith("."));
+
+  assert.equal(prepareTextForSpeech("   ...   "), "");
+});
+
+test("speechUtils: pickBestItalianSpeechVoice preferisce voci italiane neurali/naturali rispetto a voci robotiche o straniere", () => {
+  const picked1 = pickBestItalianSpeechVoice([
+    { name: "English US Natural", lang: "en-US", localService: false },
+    { name: "eSpeak Italian", lang: "it-IT", localService: true },
+    { name: "Microsoft Elsa Online (Natural) - Italian (Italy)", lang: "it-IT", localService: false },
+    { name: "Alice", lang: "it-IT", localService: true },
+  ]);
+  assert.equal(picked1?.name, "Microsoft Elsa Online (Natural) - Italian (Italy)");
+
+  const picked2 = pickBestItalianSpeechVoice([
+    { name: "Italian Compact", lang: "it-IT", localService: true },
+    { name: "Google italiano", lang: "it-IT", localService: false },
+  ]);
+  assert.equal(picked2?.name, "Google italiano");
+
+  const none = pickBestItalianSpeechVoice([
+    { name: "English UK", lang: "en-GB", localService: true },
+  ]);
+  assert.equal(none, null);
+});
+
+test("pdfExport: sanitizePdfText converte ellissi Unicode, rimuove spazi invisibili, normalizza simboli matematici e intestazioni Markdown", () => {
+  const input = "### Diagnosi\u200B delle difficolt\u00e0\u2026 x \u2260 y \u2248 3 \u2014 nota\u202Ffinale";
+  const cleaned = sanitizePdfText(input);
+  assert.equal(cleaned, "Diagnosi delle difficoltà... x != y ~= 3 - nota finale");
+  assert.ok(!cleaned.includes("###"), "Non devono restare cancelletti Markdown grezzi");
+  assert.ok(!cleaned.includes("\u200B"), "Non devono restare zero-width spaces");
+  assert.ok(!cleaned.includes("difficoltà-"), "L'ellissi Unicode non deve diventare un trattino singolo");
+});
+
+test("pdfExport: createSubmissionPdfDoc formatta titoli Markdown del Piano di Recupero in grassetto e include il conteggio risposte orali BES nel footer", () => {
+  const calls: Array<{ text: string; style: string }> = [];
+  let currentStyle = "normal";
+
+  class MockJsPdfBold {
+    setFont(_family: string, style: string) {
+      currentStyle = style;
+    }
+    setFontSize() {}
+    setTextColor() {}
+    setFillColor() {}
+    setDrawColor() {}
+    rect() {}
+    roundedRect() {}
+    line() {}
+    addPage() {}
+    addImage() {}
+    splitTextToSize(str: string) {
+      return [str];
+    }
+    text(str: string) {
+      calls.push({ text: String(str), style: currentStyle });
+    }
+  }
+
+  const sub: SavedSubmission = {
+    id: "pdf_bes_1",
+    Timestamp: "2026-11-29T10:00:00Z",
+    Docente_Email: "prof@scuola.it",
+    Tipo: "Quiz",
+    Pin: "BES9",
+    Nome: "Luca Bianchi",
+    Email: "luca@scuola.it",
+    Voto_Suggerito: "7.5",
+    Autovalutazione: "7",
+    AntiCopia_TabSwitch: 0,
+    AntiCopia_IncollaBloccato: 0,
+    AntiCopia_InfractionsLog: "[]",
+    Oral_Answers_Count: 2,
+    Piano_Recupero: "### Strategia di Ripasso\n---\n- Ripassare le equazioni di secondo grado…",
+    Domande_Esame: JSON.stringify({
+      title: "Algebra",
+      openEnded: [{ id: "o1", question: "Spiega la formula risolutiva." }],
+    }),
+    Risposte_Studente: JSON.stringify({ open: { o1: "Si usa il discriminante delta." } }),
+    Full_Evaluation: JSON.stringify({}),
+  };
+
+  createSubmissionPdfDoc(sub, MockJsPdfBold);
+  const headingCall = calls.find((c) => c.text === "Strategia di Ripasso");
+  assert.ok(headingCall, "Il titolo Markdown del Piano di Recupero deve comparire pulito senza ###");
+  assert.equal(headingCall?.style, "bold", "Il titolo Markdown deve essere reso in grassetto");
+  assert.ok(!calls.some((c) => c.text.includes("###")), "Nessun ### grezzo deve comparire nel PDF");
+  assert.ok(!calls.some((c) => c.text === "---"), "Le linee orizzontali Markdown devono essere filtrate");
+  assert.ok(
+    calls.some((c) => c.text.includes("secondo grado...")),
+    "L'ellissi Unicode deve risultare '...' nel PDF"
+  );
+  assert.ok(
+    calls.some((c) => c.text.includes("Risposte orali BES: 2")),
+    "Il footer audit del PDF deve indicare il numero di risposte orali BES"
+  );
+});
+
+test("speechUtils: prepareTextForSpeech pronuncia simboli STEM italiani e blocca entità surrogati UTF-16", () => {
+  const stem = prepareTextForSpeech("Calcola √16 + 3² ÷ 2 ≈ 8 a 20°C &#xD800; (x ↔ y)");
+  assert.ok(stem.includes("radice quadrata di 16"), "Deve pronunciare √");
+  assert.ok(stem.includes("3 al quadrato"), "Deve pronunciare ²");
+  assert.ok(stem.includes("diviso 2"), "Deve pronunciare ÷");
+  assert.ok(stem.includes("circa uguale a 8"), "Deve pronunciare ≈");
+  assert.ok(stem.includes("20 gradi Celsius"), "Deve pronunciare °C");
+  assert.ok(stem.includes("in doppio senso con"), "Deve pronunciare ↔");
+  assert.equal(/[\uD800-\uDFFF]/.test(stem), false, "Non deve mai emettere surrogati UTF-16 isolati");
+});
+
+test("pdfExport: createReviewSheetPdfDoc distingue copia alunni (senza soluzioni) e copia docente (con soluzioni)", () => {
+  const captureDoc = (includeSolutions: boolean) => {
+    const texts: string[] = [];
+    let lineCount = 0;
+    class MockReviewJsPdf {
+      setFont() {}
+      setFontSize() {}
+      setTextColor() {}
+      setFillColor() {}
+      setDrawColor() {}
+      rect() {}
+      roundedRect() {}
+      line() {
+        lineCount++;
+      }
+      addPage() {}
+      splitTextToSize(str: string) {
+        return [str];
+      }
+      text(str: string) {
+        texts.push(String(str));
+      }
+    }
+    createReviewSheetPdfDoc(
+      {
+        title: "Ripasso Equazioni",
+        intro: "Consolidamento sui nodi emersi in verifica.",
+        examTitle: "Algebra 2A",
+        filaLabel: "Fila A",
+        recapPoints: [{ concept: "Discriminante", explanation: "Determina il numero di soluzioni reali." }],
+        quickExercises: [{ prompt: "Risolvi x² - 9 = 0", solution: "x = ±3" }],
+      },
+      MockReviewJsPdf,
+      { includeSolutions }
+    );
+    return { joined: texts.join("\n"), lineCount };
+  };
+
+  const student = captureDoc(false);
+  assert.ok(student.joined.includes("COPIA ALUNNO"));
+  assert.ok(student.joined.includes("Nome e Cognome:"));
+  assert.ok(student.joined.includes("Discriminante"));
+  assert.ok(student.joined.includes("Risolvi x"));
+  assert.ok(!student.joined.includes("Soluzione: x ="), "La copia alunni non deve rivelare le soluzioni");
+  assert.ok(student.lineCount >= 2, "La copia alunni deve disegnare righe per scrivere la risposta");
+
+  const teacher = captureDoc(true);
+  assert.ok(teacher.joined.includes("COPIA DOCENTE CON SOLUZIONI"));
+  assert.ok(!teacher.joined.includes("Nome e Cognome:"));
+  assert.ok(teacher.joined.includes("Soluzione: x ="), "La copia docente deve includere le soluzioni");
+});
+
+test("examSecurity & examStructureRepair: mai esporre [risposta] o parola chiave con puntini '...' né perdere alias durante restore/validate", () => {
+  // 1. Literary ellipsis must NEVER leak bracketed FIB answer
+  const examWithEllipsis = {
+    title: "Storia",
+    fillInTheBlank: [
+      { id: "f_ell", sentence: "Nel Medioevo... il sistema era il [feudalesimo]." },
+      { id: "f_both", sentence: "La formula ___ indica [ossigeno].", answer: "ossigeno" },
+    ],
+  };
+  const { sanitizedExam, answerKey } = stripExamAnswers(examWithEllipsis);
+  assert.equal(answerKey.fib.f_ell, "feudalesimo");
+  assert.equal(sanitizedExam.fillInTheBlank[0].sentence, "Nel Medioevo... il sistema era il ___.");
+  assert.equal(sanitizedExam.fillInTheBlank[1].sentence, "La formula ___ indica ___.");
+
+  // 2. sanitizeFibQuestion masks embedded answer word even alongside ellipsis
+  const fibLeak = { id: "f_s", sentence: "Durante la notte... la fotosintesi si arresta.", answer: "fotosintesi" };
+  assert.equal(sanitizeFibQuestion(fibLeak), true);
+  assert.equal(fibLeak.sentence, "Durante la notte... la ________ si arresta.");
+
+  // 3. restoreExamFromReferenceExam restores MC/FIB aliases (correctAnswer, expected, array)
+  const stripped = {
+    title: "Scienze",
+    multipleChoice: [{ id: "m1", question: "Simbolo carbonio?", options: ["C", "O", "H", "N"] }],
+    fillInTheBlank: [{ id: "f1", sentence: "La divisione cellulare è la ___." }],
+  };
+  const refWithAliases = {
+    title: "Scienze",
+    multipleChoice: [{ id: "m1", question: "Simbolo carbonio?", options: ["C", "O", "H", "N"], correctAnswer: "C" }],
+    fillInTheBlank: [{ id: "f1", sentence: "La divisione cellulare è la ___.", expected: ["mitosi", "meiosi"] }],
+  };
+  const restored = restoreExamFromReferenceExam(stripped, refWithAliases);
+  assert.equal(restored.restoredMissingCount, 2);
+  assert.equal(restored.restoredExam.multipleChoice[0].correctIndex, 0, "Deve risolvere testo opzione 'C' -> indice 0");
+  assert.equal(restored.restoredExam.fillInTheBlank[0].answer, "mitosi|meiosi");
+
+  // 4. validateExamKeysForLaunch validates weights on FIB and openEnded/reflectionQuestions too
+  const badWeightExam = {
+    title: "Pesi",
+    multipleChoice: [{ id: "m1", question: "Q?", options: ["A", "B"], correctAnswer: "B", weight: 2 }],
+    fillInTheBlank: [{ id: "f1", sentence: "Test ___", expected: "ok", weight: 0 }],
+    openEnded: [{ id: "o1", question: "Spiega", weight: -1 }],
+  };
+  const valRes = validateExamKeysForLaunch(badWeightExam);
+  assert.equal(valRes.valid, false);
+  assert.ok(!valRes.errors.some((e) => e.includes("Crocetta 1")), "Alias MC valido deve passare");
+  assert.ok(valRes.errors.some((e) => e.includes("Completamento 1") && e.includes("weight")));
+  assert.ok(valRes.errors.some((e) => e.includes("Domanda aperta 1") && e.includes("weight")));
+});
+
+test("clientStorage: loadScopedStudentClass isola sessionStorage su PC condiviso e usa fallback se localStorage è bloccato", () => {
+  const makeMem = (): StorageLike => {
+    const map = new Map<string, string>();
+    return {
+      getItem: (k) => (map.has(k) ? map.get(k)! : null),
+      setItem: (k, v) => { map.set(k, v); },
+      removeItem: (k) => { map.delete(k); },
+    };
+  };
+  const local = makeMem();
+  const session = makeMem();
+  saveScopedStudentClass("luca@scuola.it", "3A", local, null, false);
+  saveScopedStudentClass("luca@scuola.it", "4B", local, session, true);
+  assert.equal(loadScopedStudentClass("luca@scuola.it", local, session, true), "4B");
+  assert.equal(loadScopedStudentClass("luca@scuola.it", null, session, false), "4B");
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

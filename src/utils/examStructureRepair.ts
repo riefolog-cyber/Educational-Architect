@@ -574,7 +574,7 @@ export function sanitizeFibQuestion(fib: any): boolean {
     }
     fib.sentence = fib.sentence.replace(/\[([^\]]+)\]/g, "________");
     changed = true;
-  } else if (fib.answer && typeof fib.answer === "string" && !/_{2,}|\.{3,}/.test(fib.sentence)) {
+  } else if (fib.answer && typeof fib.answer === "string" && !/_{2,}/.test(fib.sentence)) {
     const candidates = fib.answer
       .split(/[|;\/,]/)
       .map((s: string) => s.trim())

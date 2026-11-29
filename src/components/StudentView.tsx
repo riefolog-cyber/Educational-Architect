@@ -56,6 +56,14 @@ const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null
 import { db, dbFirestore, handleFirestoreError, reportFirestoreError, OperationType } from "../firebase";
 import { Answers, Behavior, Evaluation, Infraction, BesOptions } from "../types";
 import {
+  prepareTextForSpeech,
+  pickBestItalianSpeechVoice,
+  TTS_VOICE_OPTIONS,
+  TTS_SPEED_OPTIONS,
+  TtsVoiceName,
+  TtsSpeedRate,
+} from "../utils/speechUtils";
+import {
   formatMarkdown,
   detectGibberish,
   fetchWithRetry,
@@ -390,6 +398,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const assignedFilaRef = useRef<"A" | "B" | undefined>(undefined);
   const besExpiryIsoRef = useRef<string | null>(null);
   const [allowAudioAnswersSession, setAllowAudioAnswersSession] = useState<boolean>(false);
+  const [allowQuestionReadAloudSession, setAllowQuestionReadAloudSession] = useState<boolean>(false);
+  const [speechRate, setSpeechRate] = useState<TtsSpeedRate>(1);
+  const [speechVoice, setSpeechVoice] = useState<TtsVoiceName>("Kore");
+  const speechRateRef = useRef<TtsSpeedRate>(1);
+  const [loadingSpeechId, setLoadingSpeechId] = useState<string | null>(null);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsBlobCacheRef = useRef<Map<string, string>>(new Map());
+  const speechVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const [recordingAudioForId, setRecordingAudioForId] = useState<string | null>(null);
   const [transcribingAudioForId, setTranscribingAudioForId] = useState<string | null>(null);
   const [audioRecordSeconds, setAudioRecordSeconds] = useState<number>(0);
@@ -567,39 +584,264 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     dismissedClassNoticeAtRef.current = null;
     lastBaseSessionExpiryMsRef.current = 0;
     setRemoteSolutionsReady(false);
+    // Clear cached audio object URLs when switching exam PINs (shared PC hygiene)
+    try {
+      for (const url of ttsBlobCacheRef.current.values()) {
+        URL.revokeObjectURL(url);
+      }
+      ttsBlobCacheRef.current.clear();
+    } catch {}
   }, [sessionPin]);
 
-  const canUseSpeech = typeof window !== "undefined" && "speechSynthesis" in window;
+  const canUseBrowserSpeech = typeof window !== "undefined" && "speechSynthesis" in window;
+  const canUseAudioPlayback = typeof window !== "undefined" && typeof Audio !== "undefined";
+
+  // Preload browser speech voices asynchronously so fallback voice selection picks the best Italian voice
+  useEffect(() => {
+    if (!canUseBrowserSpeech) return;
+    const refreshVoices = () => {
+      try {
+        const list = window.speechSynthesis.getVoices();
+        if (list && list.length > 0) {
+          speechVoicesRef.current = list;
+        }
+      } catch {}
+    };
+    refreshVoices();
+    try {
+      window.speechSynthesis.addEventListener("voiceschanged", refreshVoices);
+      return () => {
+        window.speechSynthesis.removeEventListener("voiceschanged", refreshVoices);
+      };
+    } catch {
+      return undefined;
+    }
+  }, [canUseBrowserSpeech]);
+
   const stopSpeech = useCallback(() => {
+    try {
+      if (ttsAbortRef.current) {
+        ttsAbortRef.current.abort();
+        ttsAbortRef.current = null;
+      }
+    } catch {}
+    try {
+      if (ttsAudioRef.current) {
+        ttsAudioRef.current.onended = null;
+        ttsAudioRef.current.onerror = null;
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.currentTime = 0;
+        ttsAudioRef.current = null;
+      }
+    } catch {}
     try {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
     } catch {}
+    setLoadingSpeechId(null);
     setSpeakingId(null);
   }, []);
 
-  const speakText = useCallback((text: string, id: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const cleanText = String(text || "").trim();
-    if (!cleanText) return;
+  useEffect(() => {
+    speechRateRef.current = speechRate;
+    if (ttsAudioRef.current) {
+      try {
+        ttsAudioRef.current.playbackRate = speechRate;
+      } catch {}
+    }
+  }, [speechRate]);
+
+  const playBrowserSpeechFallback = useCallback((cleanText: string, id: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      setLoadingSpeechId(null);
+      setSpeakingId(null);
+      return;
+    }
     try {
       window.speechSynthesis.cancel();
-      if (speakingId === id) {
-        setSpeakingId(null);
-        return;
-      }
       const utter = new SpeechSynthesisUtterance(cleanText);
       utter.lang = "it-IT";
-      utter.rate = 0.95;
+      utter.rate = Math.max(0.7, Math.min(1.25, 0.94 * speechRateRef.current));
+      utter.pitch = 1.0;
+      const availableVoices: SpeechSynthesisVoice[] =
+        speechVoicesRef.current.length > 0
+          ? speechVoicesRef.current
+          : window.speechSynthesis.getVoices();
+      const bestVoice = pickBestItalianSpeechVoice<SpeechSynthesisVoice>(availableVoices);
+      if (bestVoice) {
+        utter.voice = bestVoice;
+        utter.lang = bestVoice.lang || "it-IT";
+      }
       utter.onend = () => setSpeakingId((curr) => (curr === id ? null : curr));
       utter.onerror = () => setSpeakingId((curr) => (curr === id ? null : curr));
+      setLoadingSpeechId(null);
       setSpeakingId(id);
       window.speechSynthesis.speak(utter);
     } catch {
+      setLoadingSpeechId(null);
       setSpeakingId(null);
     }
-  }, [speakingId]);
+  }, []);
+
+  const playCachedOrBlobAudio = useCallback(
+    (objectUrl: string, id: string, fallbackText: string) => {
+      try {
+        const audio = new Audio(objectUrl);
+        audio.playbackRate = speechRateRef.current;
+        ttsAudioRef.current = audio;
+        audio.onended = () => {
+          if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+          setSpeakingId((curr) => (curr === id ? null : curr));
+        };
+        audio.onerror = () => {
+          if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+          playBrowserSpeechFallback(fallbackText, id);
+        };
+        setLoadingSpeechId(null);
+        setSpeakingId(id);
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(() => {
+            if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+            playBrowserSpeechFallback(fallbackText, id);
+          });
+        }
+      } catch {
+        playBrowserSpeechFallback(fallbackText, id);
+      }
+    },
+    [playBrowserSpeechFallback]
+  );
+
+  const speakText = useCallback(
+    async (text: string, id: string) => {
+      if (!allowQuestionReadAloudSession) return;
+      const wasActive = speakingId === id || loadingSpeechId === id;
+      stopSpeech();
+      if (wasActive) return;
+
+      const cleanText = prepareTextForSpeech(text);
+      if (!cleanText) return;
+
+      const cacheKey = `${speechVoice}|${cleanText}`;
+
+      // Instant replay from client-side ObjectURL cache if already synthesized for this voice
+      const cachedUrl = ttsBlobCacheRef.current.get(cacheKey);
+      if (cachedUrl && canUseAudioPlayback) {
+        playCachedOrBlobAudio(cachedUrl, id, cleanText);
+        return;
+      }
+
+      if (!canUseAudioPlayback) {
+        playBrowserSpeechFallback(cleanText, id);
+        return;
+      }
+
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
+      setLoadingSpeechId(id);
+      let timedOut = false;
+
+      try {
+        const timeoutId = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, 14000);
+        const resp = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: cleanText,
+            pin: sessionPin,
+            voice: speechVoice,
+          }),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timeoutId));
+
+        if (controller.signal.aborted && !timedOut) return;
+
+        const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
+        if (!resp.ok || !contentType.startsWith("audio/")) {
+          playBrowserSpeechFallback(cleanText, id);
+          return;
+        }
+
+        const audioBlob = await resp.blob();
+        if (controller.signal.aborted && !timedOut) return;
+        if (!audioBlob || audioBlob.size < 44) {
+          playBrowserSpeechFallback(cleanText, id);
+          return;
+        }
+
+        const objectUrl = URL.createObjectURL(audioBlob);
+        // Keep client blob cache bounded (max 40 clips) to prevent memory growth
+        if (ttsBlobCacheRef.current.size >= 40) {
+          const oldestKey = ttsBlobCacheRef.current.keys().next().value;
+          if (oldestKey) {
+            const oldestUrl = ttsBlobCacheRef.current.get(oldestKey);
+            ttsBlobCacheRef.current.delete(oldestKey);
+            if (oldestUrl) {
+              try { URL.revokeObjectURL(oldestUrl); } catch {}
+            }
+          }
+        }
+        ttsBlobCacheRef.current.set(cacheKey, objectUrl);
+        if (ttsAbortRef.current === controller) {
+          ttsAbortRef.current = null;
+        }
+        playCachedOrBlobAudio(objectUrl, id, cleanText);
+      } catch (err: any) {
+        if (err?.name === "AbortError" && !timedOut) {
+          // Aborted intentionally by user clicking Stop or another question
+          return;
+        }
+        if (ttsAbortRef.current === controller) {
+          ttsAbortRef.current = null;
+        }
+        playBrowserSpeechFallback(cleanText, id);
+      }
+    },
+    [
+      allowQuestionReadAloudSession,
+      canUseAudioPlayback,
+      loadingSpeechId,
+      playBrowserSpeechFallback,
+      playCachedOrBlobAudio,
+      sessionPin,
+      speakingId,
+      speechVoice,
+      stopSpeech,
+    ]
+  );
+
+  useEffect(() => {
+    if (!allowQuestionReadAloudSession || examLocked) {
+      stopSpeech();
+    }
+  }, [allowQuestionReadAloudSession, examLocked, stopSpeech]);
+
+  useEffect(() => {
+    if (!allowAudioAnswersSession) {
+      if (audioTimerRef.current) {
+        clearInterval(audioTimerRef.current);
+        audioTimerRef.current = null;
+      }
+      try {
+        audioAbortRef.current?.abort();
+        audioAbortRef.current = null;
+      } catch {}
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+          mediaRecorderRef.current.onstop = null;
+          mediaRecorderRef.current.stop();
+          mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
+        }
+      } catch {}
+      setRecordingAudioForId(null);
+      setTranscribingAudioForId(null);
+    }
+  }, [allowAudioAnswersSession]);
 
   useEffect(() => {
     if (activeScreen !== "exam-space") {
@@ -609,15 +851,42 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         audioTimerRef.current = null;
       }
       try {
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.stop();
+        audioAbortRef.current?.abort();
+        audioAbortRef.current = null;
+      } catch {}
+      try {
+        if (mediaRecorderRef.current) {
+          mediaRecorderRef.current.onstop = null;
+          if (mediaRecorderRef.current.state !== "inactive") {
+            mediaRecorderRef.current.stop();
+          }
+          mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
+          mediaRecorderRef.current = null;
         }
       } catch {}
+      setRecordingAudioForId(null);
+      setTranscribingAudioForId(null);
+      setAudioRecordSeconds(0);
     }
   }, [activeScreen, stopSpeech]);
 
   useEffect(() => {
     return () => {
+      try {
+        if (ttsAbortRef.current) ttsAbortRef.current.abort();
+      } catch {}
+      try {
+        if (ttsAudioRef.current) {
+          ttsAudioRef.current.pause();
+          ttsAudioRef.current = null;
+        }
+      } catch {}
+      try {
+        for (const url of ttsBlobCacheRef.current.values()) {
+          URL.revokeObjectURL(url);
+        }
+        ttsBlobCacheRef.current.clear();
+      } catch {}
       try {
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
           window.speechSynthesis.cancel();
@@ -627,21 +896,36 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   }, []);
 
   const renderSpeakButton = (text: string, id: string) => {
-    if (!canUseSpeech || !text.trim()) return null;
+    if (!allowQuestionReadAloudSession || (!canUseAudioPlayback && !canUseBrowserSpeech) || !text.trim()) return null;
     const isSpeaking = speakingId === id;
+    const isLoading = loadingSpeechId === id;
     return (
       <button
         type="button"
-        onClick={() => speakText(text, id)}
+        onClick={() => void speakText(text, id)}
         className={`ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer align-middle ${
           isSpeaking
             ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+            : isLoading
+            ? "bg-teal-500/20 border-teal-400/50 text-teal-200"
             : "bg-slate-800/80 border-white/10 text-slate-300 hover:text-white hover:border-teal-400/40"
         }`}
-        title={isSpeaking ? "Ferma lettura vocale" : "Ascolta domanda con sintesi vocale (BES/DSA)"}
+        title={
+          isLoading
+            ? "Generazione voce naturale in corso — clicca per annullare"
+            : isSpeaking
+            ? "Ferma lettura vocale"
+            : "Ascolta domanda con voce naturale ad alta qualità"
+        }
       >
-        {isSpeaking ? <Square className="w-3 h-3 fill-current" /> : <Volume2 className="w-3 h-3" />}
-        <span>{isSpeaking ? "Stop" : "Ascolta"}</span>
+        {isLoading ? (
+          <Loader2 className="w-3 h-3 animate-spin" />
+        ) : isSpeaking ? (
+          <Square className="w-3 h-3 fill-current" />
+        ) : (
+          <Volume2 className="w-3 h-3" />
+        )}
+        <span>{isLoading ? "Caricamento..." : isSpeaking ? "Stop" : "Ascolta"}</span>
       </button>
     );
   };
@@ -650,8 +934,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     return () => {
       if (audioTimerRef.current) clearInterval(audioTimerRef.current);
       try {
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.stop();
+        audioAbortRef.current?.abort();
+        audioAbortRef.current = null;
+      } catch {}
+      try {
+        if (mediaRecorderRef.current) {
+          mediaRecorderRef.current.onstop = null;
+          if (mediaRecorderRef.current.state !== "inactive") {
+            mediaRecorderRef.current.stop();
+          }
+          mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
+          mediaRecorderRef.current = null;
         }
       } catch {}
     };
@@ -713,6 +1006,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       setAppAlert({ msg: "⚠️ Questo browser o dispositivo non supporta la registrazione vocale dal microfono." });
       return;
     }
+
+    // Ensure question read-aloud stops before opening the microphone so TTS audio isn't recorded
+    stopSpeech();
 
     isInteractingWithInAppDialogRef.current = true;
     try {
@@ -804,6 +1100,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             body: JSON.stringify({
               audioBase64: dataUrl,
               mimeType: blob.type || "audio/webm",
+              pin: sessionPin,
               studentName: user?.displayName || "",
               studentEmail: user?.email || "",
             }),
@@ -1627,6 +1924,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setSolutionsReleased(restoredUnlocked);
         setRemoteSolutionsReady(restoredUnlocked);
         setAllowAudioAnswersSession(!!sessionData.allowAudioAnswers);
+        setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
         setBackendUrl(sessionData.backendUrl || null);
         setTeacherEmail(sessionData.teacherEmail || "sconosciuto");
         setSeverityPreset(normalizeSeverityPreset(sessionData.severityPreset));
@@ -1816,6 +2114,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             : allowedArr
         );
         setSessionRestrictClasses(!!d?.restrictToAllowedClasses);
+        setAllowAudioAnswersSession(!!d?.allowAudioAnswers);
+        setAllowQuestionReadAloudSession(!!d?.allowQuestionReadAloud);
 
         const cNoticeAt = d?.classNoticeAt ? String(d.classNoticeAt) : "";
         const cNoticeText = d?.classNotice ? String(d.classNotice).trim() : "";
@@ -2321,6 +2621,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           }
           setExpiryTime(effectiveExpiry);
           setAllowAudioAnswersSession(!!sessionData.allowAudioAnswers);
+          setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
 
           // Mixed Fila A / Fila B deterministic selection under a single PIN
           const hasMixFila = !!(sessionData.mixFilaAB && sessionData.filaBData);
@@ -3409,6 +3710,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   };
 
   const handleSubmitQuizPrompt = () => {
+    if (recordingAudioForId) {
+      setAppAlert({
+        msg: "🎙️ Hai una registrazione vocale ancora attiva: premi 'Stop' per completare la trascrizione della risposta prima di consegnare.",
+      });
+      return;
+    }
+    if (transcribingAudioForId) {
+      setAppAlert({
+        msg: "⏳ Trascrizione vocale in corso: attendi qualche secondo che il testo appaia nella risposta prima di consegnare.",
+      });
+      return;
+    }
     // Flag dialog interaction so anti-cheat listeners never lock the exam during validation
     isInteractingWithInAppDialogRef.current = true;
     const missing = getMissingQuestions();
@@ -3418,6 +3731,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       return;
     }
     isInteractingWithInAppDialogRef.current = false;
+    stopSpeech();
     setActiveScreen("self-assessment");
     syncLiveProgress("self_evaluating");
   };
@@ -3846,6 +4160,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
 
     submittingEvalRef.current = true;
+    stopSpeech();
     setIsExamActive(false); // Disable timers & monitoring
     setActiveScreen("evaluating");
     setSavingStatus("Generazione della valutazione tramite IA e registrazione sessione...");
@@ -4121,8 +4436,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       audioTimerRef.current = null;
     }
     try {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
+      if (mediaRecorderRef.current) {
+        mediaRecorderRef.current.onstop = null;
+        if (mediaRecorderRef.current.state !== "inactive") {
+          mediaRecorderRef.current.stop();
+        }
+        mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
+        mediaRecorderRef.current = null;
       }
     } catch {}
     setRecordingAudioForId(null);
@@ -4159,6 +4479,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setAssignedFila(undefined);
     besExpiryIsoRef.current = null;
     setAllowAudioAnswersSession(false);
+    setAllowQuestionReadAloudSession(false);
+    stopSpeech();
     setDeferSolutionsSession(false);
     setSolutionsReleased(false);
     setRemoteSolutionsReady(false);
@@ -4327,11 +4649,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       type="text"
                       required
                       maxLength={40}
+                      autoCapitalize="characters"
+                      autoCorrect="off"
+                      spellCheck={false}
                       placeholder="ES. 3A, 4B INF"
                       value={studentClassInput}
                       onChange={(e) => {
                         const raw = e.target.value.slice(0, 40);
                         setStudentClassInput(raw);
+                        if (pinError) setPinError("");
                         const norm = normalizeClassLabel(raw);
                         saveScopedStudentClass(user?.email, norm, undefined, undefined, sharedPcActive);
                         if (user?.isDirectAccess && !sharedPcActive) {
@@ -4358,9 +4684,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                   <input
                     type="text"
+                    autoCapitalize="characters"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder="PIN SESSIONE (ES. COMPITO123)"
                     value={pin}
-                    onChange={(e) => setPin(e.target.value)}
+                    onChange={(e) => {
+                      setPin(e.target.value);
+                      if (pinError) setPinError("");
+                    }}
                     onKeyDown={(e) => e.key === "Enter" && handleCheckPin()}
                     className="w-full text-center py-4 px-5 text-xl font-display font-bold tracking-widest uppercase bg-slate-950/60 border border-white/10 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-colors"
                   />
@@ -5416,6 +5748,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 
                 {/* Fast shortcuts if bar collapsed */}
                 <div className="flex items-center gap-1.5 text-[11px]">
+                  {allowQuestionReadAloudSession && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const order: TtsSpeedRate[] = [0.85, 1, 1.15];
+                        const idx = order.indexOf(speechRate);
+                        setSpeechRate(order[(idx + 1) % order.length]);
+                      }}
+                      className="px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all bg-emerald-500/15 text-emerald-200 border-emerald-500/35 hover:bg-emerald-500/25 inline-flex items-center gap-1"
+                      title="Cambia velocemente la velocità della lettura vocale (0.85× Lenta, 1× Normale, 1.15× Rapida)"
+                    >
+                      <Volume2 className="w-3 h-3" />
+                      <span>{speechRate}×</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setReadingRuler(!readingRuler)}
@@ -5511,6 +5858,52 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       Guida Riga {readingRuler ? "✓" : ""}
                     </button>
                   </div>
+
+                  {/* Voice speed & timbre controls when Question Read-Aloud is enabled */}
+                  {allowQuestionReadAloudSession && (
+                    <div className="sm:col-span-3 pt-2 mt-0.5 border-t border-white/5 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] uppercase font-bold text-emerald-300 flex items-center gap-1">
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>Velocità Voce:</span>
+                        </span>
+                        {TTS_SPEED_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.rate}
+                            type="button"
+                            onClick={() => setSpeechRate(opt.rate)}
+                            className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border cursor-pointer transition-all ${
+                              speechRate === opt.rate
+                                ? "bg-emerald-500/25 border-emerald-400 text-emerald-200"
+                                : "bg-slate-900 text-slate-400 border-white/10 hover:text-white"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] uppercase font-bold text-slate-400">Timbro:</span>
+                        {TTS_VOICE_OPTIONS.map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => {
+                              setSpeechVoice(v.id);
+                              stopSpeech();
+                            }}
+                            className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border cursor-pointer transition-all ${
+                              speechVoice === v.id
+                                ? "bg-teal-500/25 border-teal-400 text-teal-200"
+                                : "bg-slate-900 text-slate-400 border-white/10 hover:text-white"
+                            }`}
+                          >
+                            {v.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -5937,14 +6330,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     {sec.sintesi && (
                       <p className="text-xs text-slate-400 border-l border-teal-500/30 pl-3 leading-relaxed italic">
                         {sec.sintesi}
+                        {renderSpeakButton(String(sec.sintesi || ""), `wb_sec_${sIdx}_sintesi`)}
                       </p>
                     )}
 
                     {sec.glossary && sec.glossary.length > 0 && (
                       <div className="p-3.5 bg-slate-950/40 border border-white/5 rounded-xl space-y-2">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-teal-400 flex items-center gap-1.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-teal-400 flex items-center gap-1.5 flex-wrap">
                           <BookOpen className="w-3.5 h-3.5" />
                           <span>Glossario: Concetti Chiave</span>
+                          {renderSpeakButton(
+                            sec.glossary
+                              .map((g: any) => `${g.term || ""}: ${g.definition || ""}`)
+                              .join(". "),
+                            `wb_sec_${sIdx}_glossary`
+                          )}
                         </p>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
                           {sec.glossary.map((g: any, gIdx: number) => (
@@ -7290,6 +7690,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           Full_Evaluation: evaluation,
           Risposte_Studente: answers,
           Domande_Esame: examData,
+          ...(activePlanHtml ? { Piano_Recupero: activePlanHtml } : {}),
           Soluzioni_Differite: deferSolutionsSession && !solutionsReleased,
           ...(assignedFilaRef.current ? { Assigned_Fila: assignedFilaRef.current } : {}),
           ...(oralQuestionIdsRef.current.size > 0 ? { Oral_Answers_Count: oralQuestionIdsRef.current.size } : {}),

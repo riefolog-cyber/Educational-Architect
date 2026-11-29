@@ -1,6 +1,18 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Printer, X, ShieldCheck, GraduationCap, Award } from "lucide-react";
-import { extractBreakdownFromSubmission, buildSubjectiveReviewEntries, collectQuizOpenEnded, collectWorkbookReflections, formatMarkdown, isSubmissionPendingGrade, isValidNumericScore, safeParseJson } from "../utils";
+import {
+  extractBreakdownFromSubmission,
+  buildSubjectiveReviewEntries,
+  collectExamMultipleChoice,
+  collectQuizOpenEnded,
+  collectWorkbookFillInTheBlank,
+  collectWorkbookReflections,
+  formatMarkdown,
+  isSubmissionPendingGrade,
+  isValidNumericScore,
+  safeParseJson,
+} from "../utils";
 import GradeCalculationReport from "./GradeCalculationReport";
 import { getSubmissionBlindCode } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
@@ -48,14 +60,45 @@ export default function PrintableReportModal({
   blindGradingMode = false,
   deferredSolutionsLocked = false,
 }: PrintableReportModalProps) {
+  const [includeRecoveryPlan, setIncludeRecoveryPlan] = useState(true);
+  const [includeSignatures, setIncludeSignatures] = useState(true);
+
   useEffect(() => {
     if (!isOpen) return;
+    document.body.classList.add("printing-report-modal");
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.classList.remove("printing-report-modal");
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [isOpen, onClose]);
+
+  const examObj = useMemo(() => safeParseJson(submission?.Domande_Esame), [submission?.Domande_Esame]);
+
+  const figureLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!examObj || typeof examObj !== "object") return map;
+    collectExamMultipleChoice(examObj).forEach((q: any, idx: number) => {
+      const id = String(q?.id ?? "").trim();
+      if (id) map.set(id, `Scelta multipla ${idx + 1}${q?.question ? ` — ${String(q.question).slice(0, 80)}` : ""}`);
+    });
+    collectWorkbookFillInTheBlank(examObj).forEach((f: any, idx: number) => {
+      const id = String(f?.id ?? "").trim();
+      if (id) map.set(id, `Completamento ${idx + 1}`);
+    });
+    collectQuizOpenEnded(examObj).forEach((q: any, idx: number) => {
+      const id = String(q?.id ?? "").trim();
+      if (id) map.set(id, `Quesito aperto ${idx + 1}${q?.question ? ` — ${String(q.question).slice(0, 80)}` : ""}`);
+    });
+    collectWorkbookReflections(examObj).forEach((q: any, idx: number) => {
+      const id = String(q?.id ?? "").trim();
+      if (id) map.set(id, `Riflessione ${idx + 1}${q?.question ? ` — ${String(q.question).slice(0, 80)}` : ""}`);
+    });
+    return map;
+  }, [examObj]);
 
   if (!isOpen || !submission) return null;
 
@@ -71,8 +114,9 @@ export default function PrintableReportModal({
 
   // Parse nested evaluation details safely
   const evaluationObj = safeParseJson(submission.Full_Evaluation);
-  const examObj = safeParseJson(submission.Domande_Esame);
   const answersObj = safeParseJson(submission.Risposte_Studente);
+  const recoveryPlanText = typeof submission.Piano_Recupero === "string" ? submission.Piano_Recupero.trim() : "";
+  const canShowRecoveryPlan = Boolean(recoveryPlanText && !deferredSolutionsLocked);
   const isQuiz = String(submission.Tipo || "").toLowerCase() === "quiz";
   const pendingEvaluation = isSubmissionPendingGrade(submission, evaluationObj);
   const subjectiveEntries = buildSubjectiveReviewEntries(
@@ -136,7 +180,7 @@ export default function PrintableReportModal({
   const splitScreens = Number(submission.AntiCopia_SchermoDiviso) || 0;
   const isSecurityClean = tabSwitches === 0 && pasteBlocked === 0 && splitScreens === 0;
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -144,17 +188,37 @@ export default function PrintableReportModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto animate-fadeIn"
+      className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto animate-fadeIn"
     >
       {/* Container */}
-      <div className="bg-slate-900 border border-white/20 rounded-3xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+      <div className="printable-report-shell bg-slate-900 border border-white/20 rounded-3xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-2xl overflow-hidden my-auto">
         {/* Modal Top Bar (Hidden during actual print) */}
-        <div className="print:hidden p-4 bg-slate-950/80 border-b border-white/10 flex items-center justify-between">
+        <div className="print:hidden p-4 bg-slate-950/80 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
             <GraduationCap className="w-5 h-5 text-indigo-400" />
             <h3 className="text-sm font-bold text-white">Scheda di Valutazione Ufficiale (Formato Stampa / PDF)</h3>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {canShowRecoveryPlan && (
+              <label className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-[11px] text-slate-300 flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeRecoveryPlan}
+                  onChange={(e) => setIncludeRecoveryPlan(e.target.checked)}
+                  className="accent-indigo-500 cursor-pointer"
+                />
+                <span>Piano di Recupero</span>
+              </label>
+            )}
+            <label className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-[11px] text-slate-300 flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeSignatures}
+                onChange={(e) => setIncludeSignatures(e.target.checked)}
+                className="accent-indigo-500 cursor-pointer"
+              />
+              <span>Firme</span>
+            </label>
             <button
               type="button"
               onClick={handlePrint}
@@ -174,8 +238,8 @@ export default function PrintableReportModal({
         </div>
 
         {/* Printable Area - Designed for crisp A4 paper printing */}
-        <div className="overflow-y-auto p-4 sm:p-8 bg-slate-950 text-left print:p-0 print:bg-white print:text-black">
-          <div className="max-w-3xl mx-auto bg-white text-slate-900 p-6 sm:p-10 rounded-2xl shadow-xl print:shadow-none print:p-6 print:rounded-none print:max-w-none text-xs font-sans space-y-6">
+        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-950 text-left print:p-0 print:bg-white print:text-black">
+          <div className="max-w-3xl mx-auto bg-white text-slate-900 p-6 sm:p-10 rounded-2xl shadow-xl print:shadow-none print:p-0 print:rounded-none print:max-w-none text-xs font-sans space-y-6">
             {/* School Header */}
             <div className="border-b-2 border-slate-900 pb-4 text-center space-y-1">
               <p className="text-[10px] tracking-widest uppercase font-bold text-slate-600">
@@ -222,7 +286,7 @@ export default function PrintableReportModal({
             </div>
 
             {/* Grade & Metacognitive Banner */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 print-break-avoid">
               <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center justify-between sm:col-span-2">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-indigo-900 tracking-wider block">
@@ -336,7 +400,7 @@ export default function PrintableReportModal({
                         ? String(entry.detail.score).trim().replace(",", ".")
                         : null;
                       return (
-                      <div key={entry.id || idx} className="p-3 bg-white border border-slate-200 rounded-xl space-y-1">
+                      <div key={entry.id || idx} className="p-3 bg-white border border-slate-200 rounded-xl space-y-1 print-break-avoid">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-900">
                           <span>{isQuiz ? `Quesito Aperto ${idx + 1}` : `Riflessione Critica ${idx + 1}`}</span>
                           <span className={`px-2 py-0.5 rounded font-mono ${hasValidScore ? "bg-indigo-100 text-indigo-800" : "bg-amber-100 text-amber-800"}`}>
@@ -375,6 +439,21 @@ export default function PrintableReportModal({
               )}
             </div>
 
+            {/* Personalized Recovery Plan (when available, unlocked, and toggled on) */}
+            {canShowRecoveryPlan && includeRecoveryPlan && (
+              <div className="p-4 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
+                  <span>🧭 Piano di Studio e Recupero Personalizzato</span>
+                </h3>
+                <div
+                  className="text-xs text-slate-800 leading-relaxed space-y-1.5 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-indigo-950 [&_h3]:mt-2 [&_strong]:text-slate-900 [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5"
+                  dangerouslySetInnerHTML={{
+                    __html: formatMarkdown(recoveryPlanText, "print"),
+                  }}
+                />
+              </div>
+            )}
+
             {/* Figure della prova */}
             {safeExamImages.length > 0 && (
               <div className="space-y-2.5">
@@ -382,17 +461,23 @@ export default function PrintableReportModal({
                   Figure della Prova
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {safeExamImages.map(([qid, src]) => (
-                    <div key={qid} className="border border-slate-200 rounded-xl p-2 bg-white">
-                      <img src={src} alt={`Figura ${qid}`} className="max-h-48 w-auto max-w-full object-contain mx-auto" />
-                    </div>
-                  ))}
+                  {safeExamImages.map(([qid, src]) => {
+                    const caption = figureLabelMap.get(qid) || `Figura ${qid}`;
+                    return (
+                      <div key={qid} className="border border-slate-200 rounded-xl p-2 bg-white space-y-1.5 print-break-avoid">
+                        <img src={src} alt={caption} className="max-h-48 w-auto max-w-full object-contain mx-auto" />
+                        <p className="text-[10px] text-slate-600 text-center font-medium truncate" title={caption}>
+                          {caption}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {/* Anti-Cheat & Regularity Section */}
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between print-break-avoid">
               <div className="flex items-center gap-2">
                 <ShieldCheck className={`w-4 h-4 ${isSecurityClean ? "text-emerald-600" : "text-amber-600"}`} />
                 <span className="text-[11px] font-semibold text-slate-800">
@@ -410,22 +495,24 @@ export default function PrintableReportModal({
             </div>
 
             {/* Signatures Footer */}
-            <div className="pt-8 border-t border-slate-300 grid grid-cols-3 gap-6 text-center">
-              <div className="space-y-8">
-                <p className="text-[10px] uppercase font-bold text-slate-600">Firma dell'Alunno</p>
-                <div className="border-b border-dotted border-slate-400 w-3/4 mx-auto"></div>
+            {includeSignatures && (
+              <div className="pt-8 border-t border-slate-300 grid grid-cols-3 gap-6 text-center print-break-avoid">
+                <div className="space-y-8">
+                  <p className="text-[10px] uppercase font-bold text-slate-600">Firma dell'Alunno</p>
+                  <div className="border-b border-dotted border-slate-400 w-3/4 mx-auto"></div>
+                </div>
+                <div className="space-y-8">
+                  <p className="text-[10px] uppercase font-bold text-slate-600">Firma del Docente</p>
+                  <div className="border-b border-dotted border-slate-400 w-3/4 mx-auto"></div>
+                </div>
+                <div className="space-y-8">
+                  <p className="text-[10px] uppercase font-bold text-slate-600">Presa Visione Genitore / Tutore</p>
+                  <div className="border-b border-dotted border-slate-400 w-3/4 mx-auto"></div>
+                </div>
               </div>
-              <div className="space-y-8">
-                <p className="text-[10px] uppercase font-bold text-slate-600">Firma del Docente</p>
-                <div className="border-b border-dotted border-slate-400 w-3/4 mx-auto"></div>
-              </div>
-              <div className="space-y-8">
-                <p className="text-[10px] uppercase font-bold text-slate-600">Presa Visione Genitore / Tutore</p>
-                <div className="border-b border-dotted border-slate-400 w-3/4 mx-auto"></div>
-              </div>
-            </div>
+            )}
 
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[10px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[10px] text-slate-600 flex flex-wrap items-center justify-between gap-2 print-break-avoid">
               <span>
                 Pseudonimo IA: <b className="font-mono">{blindCode}</b> · PII filtrate dal prompt:{" "}
                 <b>{Number(submission.PII_Oscurate_Count || 0)}</b>
@@ -450,4 +537,9 @@ export default function PrintableReportModal({
       </div>
     </div>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }
