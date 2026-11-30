@@ -1516,6 +1516,17 @@ export function isAppleMobile(): boolean {
   return /Macintosh/i.test(ua) && typeof document !== "undefined" && "ontouchend" in document;
 }
 
+/** Detects smartphones and touch tablets (Android, iPhone, iPad) where screen auto-sleep is OS-controlled. */
+export function isMobileTouchDevice(): boolean {
+  if (isAppleMobile()) return true;
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || (navigator as any).vendor || "";
+  if (/Android|Mobile|Tablet|IEMobile|Opera Mini/i.test(ua)) return true;
+  const coarsePointer =
+    typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+  return coarsePointer && (navigator.maxTouchPoints || 0) > 0 && window.innerWidth <= 1024;
+}
+
 // ---- Didactic (weighted) scoring helpers ----
 // Every item defaults to weight 1, so legacy exams behave exactly as before.
 function itemWeight(it: any): number {

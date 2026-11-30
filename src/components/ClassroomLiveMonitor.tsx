@@ -27,7 +27,7 @@ import {
   MicOff
 } from "lucide-react";
 import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch } from "firebase/firestore";
-import { dbFirestore } from "../firebase";
+import { dbFirestore, getAuthHeaders } from "../firebase";
 import type { LiveSessionSummary } from "../types";
 import { deriveStudentPseudonym } from "../utils/privacyPseudonym";
 import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping";
@@ -117,6 +117,7 @@ export default function ClassroomLiveMonitor({
   const cleanPin = (pin || "").trim().toUpperCase();
   const [students, setStudents] = useState<LiveStudentData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshingLive, setRefreshingLive] = useState(false);
   const [snapshotError, setSnapshotError] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "in_progress" | "submitted" | "alerts" | "locked" | "stuck" | "offline">("all");
@@ -152,6 +153,8 @@ export default function ClassroomLiveMonitor({
   // making heartbeat freshness immune to teacher/student clock skew (even on cached clients).
   const lastLiveTouchLocalRef = useRef<Record<string, number>>({});
   const hasInitialSnapshotRef = useRef(false);
+  const firestoreStudentsRef = useRef<LiveStudentData[]>([]);
+  const relayStudentsRef = useRef<LiveStudentData[]>([]);
 
   const CLASS_NOTICE_PRESETS = [
     "Ultimi 5 minuti prima della chiusura!",
@@ -238,6 +241,7 @@ export default function ClassroomLiveMonitor({
     setConfirmClear(false);
     setConfirmingPin(null);
     setSearch("");
+    setFilter("all");
     if (!dbFirestore || !cleanPin) {
       setActiveClassNotice(null);
       setClassNoticeInput("");
@@ -267,12 +271,243 @@ export default function ClassroomLiveMonitor({
     return () => unsubSession();
   }, [cleanPin]);
 
-  // Listen to Firestore real-time collection of live students in this session
+  const mapLiveSnapshotDocs = (snapshot: any, trackDocChanges: boolean) => {
+    const list: LiveStudentData[] = [];
+    const now = Date.now();
+    if (trackDocChanges) {
+      const isSubsequentSnapshot = hasInitialSnapshotRef.current;
+      if (typeof snapshot.docChanges === "function") {
+        for (const change of snapshot.docChanges()) {
+          if (change.type === "removed") {
+            delete lastLiveTouchLocalRef.current[change.doc.id];
+          } else if (change.type === "modified" || (isSubsequentSnapshot && change.type === "added")) {
+            lastLiveTouchLocalRef.current[change.doc.id] = now;
+          }
+        }
+      }
+      hasInitialSnapshotRef.current = true;
+    }
+
+    snapshot.forEach((docSnap: any) => {
+      const data = docSnap.data();
+      const ansCount = Number(data.answeredCount) || 0;
+      const prevTrack = progressChangedAtRef.current[docSnap.id];
+      if (!prevTrack || prevTrack.answered !== ansCount) {
+        progressChangedAtRef.current[docSnap.id] = { answered: ansCount, changedAt: now };
+      }
+      const rawServerTs = data.lastHeartbeatServer;
+      const lastHeartbeatServerMs =
+        rawServerTs && typeof rawServerTs.toMillis === "function"
+          ? rawServerTs.toMillis()
+          : rawServerTs && typeof rawServerTs.seconds === "number"
+          ? rawServerTs.seconds * 1000
+          : undefined;
+
+      list.push({
+        id: docSnap.id,
+        studentName: data.studentName || "Studente",
+        studentEmail: data.studentEmail || "",
+        studentClass: typeof data.studentClass === "string" ? data.studentClass : undefined,
+        answeredCount: ansCount,
+        totalQuestions: Number(data.totalQuestions) || 1,
+        mcDoneCount: typeof data.mcDoneCount === "number" ? data.mcDoneCount : undefined,
+        openDoneCount: typeof data.openDoneCount === "number" ? data.openDoneCount : undefined,
+        currentProgressPercent: Number(data.currentProgressPercent) || 0,
+        tabSwitches: Number(data.tabSwitches) || 0,
+        pasteAttempts: Number(data.pasteAttempts) || 0,
+        lastHeartbeat: data.lastHeartbeat || new Date().toISOString(),
+        lastHeartbeatServerMs,
+        status: data.status || "in_progress",
+        joinedAt: data.joinedAt,
+        locked: !!data.locked,
+        lockReason: data.lockReason || "",
+        lockedAt: data.lockedAt || "",
+        teacherNotice: typeof data.teacherNotice === "string" ? data.teacherNotice : undefined,
+        teacherNoticeAt: typeof data.teacherNoticeAt === "string" ? data.teacherNoticeAt : undefined,
+        teacherNoticeAckAt: typeof data.teacherNoticeAckAt === "string" ? data.teacherNoticeAckAt : undefined,
+        classNoticeAckAt: typeof data.classNoticeAckAt === "string" ? data.classNoticeAckAt : undefined,
+        assignedFila: data.assignedFila === "A" || data.assignedFila === "B" ? data.assignedFila : undefined,
+        besExpiryIso: typeof data.besExpiryIso === "string" ? data.besExpiryIso : undefined,
+        extendedExpiryIso: typeof data.extendedExpiryIso === "string" ? data.extendedExpiryIso : undefined,
+      });
+    });
+
+    list.sort((a, b) => {
+      const aAlerts = a.tabSwitches + a.pasteAttempts;
+      const bAlerts = b.tabSwitches + b.pasteAttempts;
+      if (bAlerts !== aAlerts) return bAlerts - aAlerts;
+      return a.studentName.localeCompare(b.studentName);
+    });
+
+    return list;
+  };
+
+  const mergeLiveSources = (fsList: LiveStudentData[], relayList: LiveStudentData[]): LiveStudentData[] => {
+    const byId = new Map<string, LiveStudentData>();
+    const getTs = (s: LiveStudentData) => {
+      if (typeof s.lastHeartbeatServerMs === "number" && Number.isFinite(s.lastHeartbeatServerMs)) {
+        return s.lastHeartbeatServerMs;
+      }
+      const parsed = Date.parse(s.lastHeartbeat || "");
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    for (const s of fsList) {
+      byId.set(s.id, s);
+    }
+    for (const r of relayList) {
+      const prev = byId.get(r.id);
+      if (!prev) {
+        byId.set(r.id, r);
+      } else {
+        const rTs = getTs(r);
+        const pTs = getTs(prev);
+        const newer = rTs >= pTs ? r : prev;
+        const older = rTs >= pTs ? prev : r;
+        byId.set(r.id, {
+          ...older,
+          ...newer,
+          tabSwitches: Math.max(prev.tabSwitches || 0, r.tabSwitches || 0),
+          pasteAttempts: Math.max(prev.pasteAttempts || 0, r.pasteAttempts || 0),
+          answeredCount: Math.max(prev.answeredCount || 0, r.answeredCount || 0),
+          status: prev.status === "submitted" || r.status === "submitted" ? "submitted" : newer.status,
+          locked: newer.locked,
+          lastHeartbeatServerMs: Math.max(prev.lastHeartbeatServerMs || 0, r.lastHeartbeatServerMs || 0) || undefined,
+        });
+      }
+    }
+    const merged = Array.from(byId.values());
+    merged.sort((a, b) => {
+      const aAlerts = a.tabSwitches + a.pasteAttempts;
+      const bAlerts = b.tabSwitches + b.pasteAttempts;
+      if (bAlerts !== aAlerts) return bAlerts - aAlerts;
+      return a.studentName.localeCompare(b.studentName);
+    });
+    return merged;
+  };
+
+  const applyMergedLiveStudents = () => {
+    setStudents(mergeLiveSources(firestoreStudentsRef.current, relayStudentsRef.current));
+  };
+
+  const fetchRelayStudents = async (opPin: string) => {
+    try {
+      const authHeaders = await getAuthHeaders();
+      const resp = await fetchWithTimeout(
+        `/api/live/students/${encodeURIComponent(opPin)}`,
+        { method: "GET", headers: authHeaders },
+        6_000
+      );
+      if (!resp.ok) return false;
+      const data = await resp.json().catch(() => null);
+      if (!mountedRef.current || activePinRef.current !== opPin) return false;
+      const serverMs = Number(data?.serverTimeMs);
+      if (Number.isFinite(serverMs) && serverMs > 1_700_000_000_000) {
+        setServerClockOffsetMs(serverMs - Date.now());
+      }
+      const rawList = Array.isArray(data?.students) ? data.students : [];
+      const now = Date.now();
+      const mapped: LiveStudentData[] = rawList.map((row: any) => {
+        const ansCount = Number(row.answeredCount) || 0;
+        const prevTrack = progressChangedAtRef.current[row.id];
+        if (!prevTrack || prevTrack.answered !== ansCount) {
+          progressChangedAtRef.current[row.id] = { answered: ansCount, changedAt: now };
+        }
+        return {
+          id: String(row.id || ""),
+          studentName: row.studentName || "Studente",
+          studentEmail: row.studentEmail || "",
+          studentClass: typeof row.studentClass === "string" ? row.studentClass : undefined,
+          answeredCount: ansCount,
+          totalQuestions: Number(row.totalQuestions) || 1,
+          mcDoneCount: typeof row.mcDoneCount === "number" ? row.mcDoneCount : undefined,
+          openDoneCount: typeof row.openDoneCount === "number" ? row.openDoneCount : undefined,
+          currentProgressPercent: Number(row.currentProgressPercent) || 0,
+          tabSwitches: Number(row.tabSwitches) || 0,
+          pasteAttempts: Number(row.pasteAttempts) || 0,
+          lastHeartbeat: row.lastHeartbeat || new Date().toISOString(),
+          lastHeartbeatServerMs:
+            typeof row.lastHeartbeatServerMs === "number" && Number.isFinite(row.lastHeartbeatServerMs)
+              ? row.lastHeartbeatServerMs
+              : undefined,
+          status: row.status || "in_progress",
+          joinedAt: row.joinedAt,
+          locked: !!row.locked,
+          lockReason: row.lockReason || "",
+          lockedAt: row.lockedAt || "",
+          teacherNotice: typeof row.teacherNotice === "string" ? row.teacherNotice : undefined,
+          teacherNoticeAt: typeof row.teacherNoticeAt === "string" ? row.teacherNoticeAt : undefined,
+          teacherNoticeAckAt: typeof row.teacherNoticeAckAt === "string" ? row.teacherNoticeAckAt : undefined,
+          classNoticeAckAt: typeof row.classNoticeAckAt === "string" ? row.classNoticeAckAt : undefined,
+          assignedFila: row.assignedFila === "A" || row.assignedFila === "B" ? row.assignedFila : undefined,
+          besExpiryIso: typeof row.besExpiryIso === "string" ? row.besExpiryIso : undefined,
+          extendedExpiryIso: typeof row.extendedExpiryIso === "string" ? row.extendedExpiryIso : undefined,
+        };
+      });
+      relayStudentsRef.current = mapped;
+      applyMergedLiveStudents();
+      if (mapped.length > 0) {
+        setSnapshotError("");
+      }
+      setLoading(false);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const mirrorRelayAction = async (opPin: string, payload: Record<string, any>) => {
+    try {
+      const authHeaders = await getAuthHeaders();
+      await fetch(`/api/live/action/${encodeURIComponent(opPin)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // Non-blocking best-effort mirror
+    }
+  };
+
+  const refreshLiveStudentsNow = async (silent = false) => {
+    if (!cleanPin) return;
+    const opPin = cleanPin;
+    if (!silent) setRefreshingLive(true);
+    try {
+      const relayOkPromise = fetchRelayStudents(opPin);
+      if (dbFirestore) {
+        const liveColRef = collection(dbFirestore, "active_sessions", opPin, "live_students");
+        const snap = await getDocs(liveColRef);
+        if (!mountedRef.current || activePinRef.current !== opPin) return;
+        firestoreStudentsRef.current = mapLiveSnapshotDocs(snap, false);
+        applyMergedLiveStudents();
+        setSnapshotError("");
+        setLoading(false);
+      }
+      await relayOkPromise;
+    } catch (err: any) {
+      if (!mountedRef.current || activePinRef.current !== opPin) return;
+      console.warn("Ricaricamento manuale presenze non riuscito:", err);
+      const relayOk = await fetchRelayStudents(opPin);
+      if (!silent && !relayOk && relayStudentsRef.current.length === 0) {
+        setSnapshotError(
+          err?.code === "permission-denied"
+            ? "Permessi Firestore insufficienti per la lettura del canale d'aula. Verifica le regole active_sessions."
+            : `Impossibile leggere le presenze d'aula: ${err?.message || "errore di rete"}`
+        );
+      }
+    } finally {
+      if (!silent && mountedRef.current) setRefreshingLive(false);
+    }
+  };
+
+  // Listen to Firestore real-time collection + same-origin server relay of live students in this session
   useEffect(() => {
     progressChangedAtRef.current = {};
     lastLiveTouchLocalRef.current = {};
     hasInitialSnapshotRef.current = false;
-    if (!dbFirestore || !cleanPin) {
+    firestoreStudentsRef.current = [];
+    relayStudentsRef.current = [];
+    if (!cleanPin) {
       setStudents([]);
       setLoading(false);
       return;
@@ -280,92 +515,65 @@ export default function ClassroomLiveMonitor({
 
     setLoading(true);
     setSnapshotError("");
-    const liveColRef = collection(dbFirestore, "active_sessions", cleanPin, "live_students");
-    const unsubscribe = onSnapshot(
-      liveColRef,
-      (snapshot) => {
-        const list: LiveStudentData[] = [];
-        const now = Date.now();
-        const isSubsequentSnapshot = hasInitialSnapshotRef.current;
-        if (typeof snapshot.docChanges === "function") {
-          for (const change of snapshot.docChanges()) {
-            if (change.type === "removed") {
-              delete lastLiveTouchLocalRef.current[change.doc.id];
-            } else if (change.type === "modified" || (isSubsequentSnapshot && change.type === "added")) {
-              lastLiveTouchLocalRef.current[change.doc.id] = now;
-            }
-          }
-        }
-        hasInitialSnapshotRef.current = true;
-
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data();
-          const ansCount = Number(data.answeredCount) || 0;
-          const prevTrack = progressChangedAtRef.current[docSnap.id];
-          if (!prevTrack || prevTrack.answered !== ansCount) {
-            progressChangedAtRef.current[docSnap.id] = { answered: ansCount, changedAt: now };
-          }
-          const rawServerTs = data.lastHeartbeatServer;
-          const lastHeartbeatServerMs =
-            rawServerTs && typeof rawServerTs.toMillis === "function"
-              ? rawServerTs.toMillis()
-              : rawServerTs && typeof rawServerTs.seconds === "number"
-              ? rawServerTs.seconds * 1000
-              : undefined;
-
-          list.push({
-            id: docSnap.id,
-            studentName: data.studentName || "Studente",
-            studentEmail: data.studentEmail || "",
-            studentClass: typeof data.studentClass === "string" ? data.studentClass : undefined,
-            answeredCount: ansCount,
-            totalQuestions: Number(data.totalQuestions) || 1,
-            mcDoneCount: typeof data.mcDoneCount === "number" ? data.mcDoneCount : undefined,
-            openDoneCount: typeof data.openDoneCount === "number" ? data.openDoneCount : undefined,
-            currentProgressPercent: Number(data.currentProgressPercent) || 0,
-            tabSwitches: Number(data.tabSwitches) || 0,
-            pasteAttempts: Number(data.pasteAttempts) || 0,
-            lastHeartbeat: data.lastHeartbeat || new Date().toISOString(),
-            lastHeartbeatServerMs,
-            status: data.status || "in_progress",
-            joinedAt: data.joinedAt,
-            locked: !!data.locked,
-            lockReason: data.lockReason || "",
-            lockedAt: data.lockedAt || "",
-            teacherNotice: typeof data.teacherNotice === "string" ? data.teacherNotice : undefined,
-            teacherNoticeAt: typeof data.teacherNoticeAt === "string" ? data.teacherNoticeAt : undefined,
-            teacherNoticeAckAt: typeof data.teacherNoticeAckAt === "string" ? data.teacherNoticeAckAt : undefined,
-            classNoticeAckAt: typeof data.classNoticeAckAt === "string" ? data.classNoticeAckAt : undefined,
-            assignedFila: data.assignedFila === "A" || data.assignedFila === "B" ? data.assignedFila : undefined,
-            besExpiryIso: typeof data.besExpiryIso === "string" ? data.besExpiryIso : undefined,
-            extendedExpiryIso: typeof data.extendedExpiryIso === "string" ? data.extendedExpiryIso : undefined,
-          });
-        });
-
-        // Sort: students with alerts first, then active in progress, then alphabetical
-        list.sort((a, b) => {
-          const aAlerts = a.tabSwitches + a.pasteAttempts;
-          const bAlerts = b.tabSwitches + b.pasteAttempts;
-          if (bAlerts !== aAlerts) return bAlerts - aAlerts;
-          return a.studentName.localeCompare(b.studentName);
-        });
-
-        setStudents(list);
-        setLoading(false);
-      },
-      (err) => {
-        console.warn("Classroom live monitor snapshot error:", err);
-        setSnapshotError(
-          err?.code === "permission-denied"
-            ? "Permessi Firestore insufficienti per la lettura del canale d'aula. Verifica le regole active_sessions."
-            : `Impossibile sincronizzare il flusso live: ${err?.message || "errore sconosciuto"}`
-        );
-        setLoading(false);
+    void fetchRelayStudents(cleanPin);
+    const relayPollTimer = window.setInterval(() => {
+      if (mountedRef.current && activePinRef.current === cleanPin) {
+        void fetchRelayStudents(cleanPin);
       }
-    );
+    }, 8_000);
 
-    return () => unsubscribe();
+    let unsubscribe: (() => void) | null = null;
+    if (dbFirestore) {
+      const liveColRef = collection(dbFirestore, "active_sessions", cleanPin, "live_students");
+      unsubscribe = onSnapshot(
+        liveColRef,
+        (snapshot) => {
+          firestoreStudentsRef.current = mapLiveSnapshotDocs(snapshot, true);
+          applyMergedLiveStudents();
+          setSnapshotError("");
+          setLoading(false);
+        },
+        (err) => {
+          console.warn("Classroom live monitor snapshot error:", err);
+          if (relayStudentsRef.current.length === 0) {
+            setSnapshotError(
+              err?.code === "permission-denied"
+                ? "Permessi Firestore insufficienti per la lettura del canale d'aula. Verifica le regole active_sessions."
+                : `Impossibile sincronizzare il flusso live: ${err?.message || "errore sconosciuto"}`
+            );
+          }
+          setLoading(false);
+        }
+      );
+    }
+
+    // Fallback direct fetch in case WebChannel streaming stalls behind a school proxy/firewall
+    const initialFallbackTimer = window.setTimeout(() => {
+      if (mountedRef.current && activePinRef.current === cleanPin) {
+        void refreshLiveStudentsNow(true);
+      }
+    }, 3500);
+
+    return () => {
+      window.clearInterval(relayPollTimer);
+      window.clearTimeout(initialFallbackTimer);
+      if (unsubscribe) unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanPin]);
+
+  // Safety net: while no students are visible in an active PIN, re-check via REST/getDocs every 20s
+  // so a silent WebChannel disconnect on school Wi-Fi never keeps the monitor empty.
+  useEffect(() => {
+    if (!cleanPin || students.length > 0) return;
+    const poll = window.setInterval(() => {
+      if (mountedRef.current && activePinRef.current === cleanPin) {
+        void refreshLiveStudentsNow(true);
+      }
+    }, 20_000);
+    return () => window.clearInterval(poll);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanPin, students.length]);
 
   const calibratedNowMs = currentTime + serverClockOffsetMs;
 
@@ -626,9 +834,12 @@ export default function ClassroomLiveMonitor({
         }
       }
 
+      void mirrorRelayAction(opPin, { action: "clear_room" });
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       // Also ensure local state is immediately cleared without waiting for listener
       progressChangedAtRef.current = {};
+      firestoreStudentsRef.current = [];
+      relayStudentsRef.current = [];
       setStudents([]);
       setClearSuccess(true);
       setConfirmClear(false);
@@ -646,17 +857,22 @@ export default function ClassroomLiveMonitor({
   // Remote unlock: the student app listens for a new remoteUnlockId on its own
   // live_students document and drops the blocking overlay as soon as it changes.
   const handleRemoteUnlock = async (studentId: string) => {
-    if (!dbFirestore || !cleanPin || unlockingId) return;
+    if (!cleanPin || unlockingId) return;
     const opPin = cleanPin;
     setUnlockingId(studentId);
+    const unlockId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     try {
-      await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
-        remoteUnlockId: `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        lockState: "unlocked",
-        locked: false,
-        unlockedAt: new Date().toISOString()
-      });
+      void mirrorRelayAction(opPin, { action: "unlock", studentId, remoteUnlockId: unlockId });
+      if (dbFirestore) {
+        await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
+          remoteUnlockId: unlockId,
+          lockState: "unlocked",
+          locked: false,
+          unlockedAt: new Date().toISOString()
+        }).catch(() => {});
+      }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
+      void fetchRelayStudents(opPin);
       setUnlockSuccessId(studentId);
       scheduleTimer(() => setUnlockSuccessId(null), 3500);
     } catch (err: any) {
@@ -671,7 +887,7 @@ export default function ClassroomLiveMonitor({
 
   // Batch remote unlock: unlocks locked students in the active class filter (or entire room when classFilter === "ALL")
   const handleUnlockAll = async () => {
-    if (!dbFirestore || !cleanPin || unlockingAll) return;
+    if (!cleanPin || unlockingAll) return;
     const opPin = cleanPin;
     const lockedStudents = resolvedStudents.filter((s) => {
       if (!s.locked) return false;
@@ -687,32 +903,23 @@ export default function ClassroomLiveMonitor({
     try {
       const nowIso = new Date().toISOString();
       const baseUnlockId = `u_all_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const results = await Promise.allSettled(
-        lockedStudents.map((s) =>
-          updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", s.id), {
-            remoteUnlockId: `${baseUnlockId}_${s.id}`,
-            lockState: "unlocked",
-            locked: false,
-            unlockedAt: nowIso
-          })
-        )
-      );
-      if (!mountedRef.current || activePinRef.current !== opPin) return;
-      const succeeded = results.filter((r) => r.status === "fulfilled").length;
-      const failed = results.length - succeeded;
-      if (succeeded > 0) {
-        setUnlockAllSuccess(true);
-        scheduleTimer(() => setUnlockAllSuccess(false), 3500);
-      }
-      if (failed > 0) {
-        console.warn("Sblocco cumulativo parziale o fallito:", results.filter((r) => r.status === "rejected"));
-        setNoticeError(
-          succeeded > 0
-            ? `Sbloccati ${succeeded} studenti su ${results.length}. ${failed} postazioni non erano più raggiungibili.`
-            : "Impossibile sbloccare le postazioni selezionate. Riprova tra qualche istante."
+      await mirrorRelayAction(opPin, { action: "unlock_all", remoteUnlockId: baseUnlockId });
+      if (dbFirestore) {
+        await Promise.allSettled(
+          lockedStudents.map((s) =>
+            updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", s.id), {
+              remoteUnlockId: `${baseUnlockId}_${s.id}`,
+              lockState: "unlocked",
+              locked: false,
+              unlockedAt: nowIso
+            })
+          )
         );
-        scheduleTimer(() => setNoticeError(null), 5000);
       }
+      if (!mountedRef.current || activePinRef.current !== opPin) return;
+      void fetchRelayStudents(opPin);
+      setUnlockAllSuccess(true);
+      scheduleTimer(() => setUnlockAllSuccess(false), 3500);
     } catch (err) {
       console.warn("Sblocco cumulativo aula non riuscito:", err);
       if (!mountedRef.current || activePinRef.current !== opPin) return;
@@ -730,7 +937,11 @@ export default function ClassroomLiveMonitor({
     const opPin = cleanPin;
     setRemovingId(studentId);
     try {
-      await deleteDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId));
+      void mirrorRelayAction(opPin, { action: "remove", studentId });
+      await deleteDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId)).catch(() => {});
+      relayStudentsRef.current = relayStudentsRef.current.filter((s) => s.id !== studentId);
+      firestoreStudentsRef.current = firestoreStudentsRef.current.filter((s) => s.id !== studentId);
+      applyMergedLiveStudents();
     } catch (err: any) {
       console.warn("Rimozione studente non riuscita:", err);
       if (!mountedRef.current || activePinRef.current !== opPin) return;
@@ -751,6 +962,7 @@ export default function ClassroomLiveMonitor({
     try {
       const currentAnchor = student.extendedExpiryIso || student.besExpiryIso || activeMonitoredSession?.expiry || null;
       const nextIso = addMinutesToExpiryIso(currentAnchor, minutesToAdd);
+      void mirrorRelayAction(opPin, { action: "extend", studentId: student.id, extendedExpiryIso: nextIso });
       await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", student.id), {
         extendedExpiryIso: nextIso,
       });
@@ -796,11 +1008,14 @@ export default function ClassroomLiveMonitor({
     setSendingNotice(true);
     setNoticeError(null);
     try {
+      const nowIso = new Date().toISOString();
+      void mirrorRelayAction(opPin, { action: "notice", studentId, teacherNotice: clean, teacherNoticeAt: nowIso });
       await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
         teacherNotice: clean,
-        teacherNoticeAt: new Date().toISOString(),
-      });
+        teacherNoticeAt: nowIso,
+      }).catch(() => {});
       if (!mountedRef.current || activePinRef.current !== opPin) return;
+      void fetchRelayStudents(opPin);
       setNoticeTargetId(null);
       setNoticeText("");
       setNoticeSentId(studentId);
@@ -824,10 +1039,11 @@ export default function ClassroomLiveMonitor({
     setClearingNoticeId(studentId);
     setNoticeError(null);
     try {
+      void mirrorRelayAction(opPin, { action: "clear_notice", studentId });
       await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
         teacherNotice: "",
         teacherNoticeAt: "",
-      });
+      }).catch(() => {});
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       if (noticeTargetId === studentId) {
         setNoticeTargetId(null);
@@ -989,11 +1205,14 @@ export default function ClassroomLiveMonitor({
             )}
             <button
               type="button"
-              onClick={onRefreshSessions}
+              onClick={() => {
+                onRefreshSessions?.();
+                void refreshLiveStudentsNow(false);
+              }}
               className="px-2.5 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-              title="Ricarica l'elenco delle sessioni"
+              title="Ricarica l'elenco delle sessioni e delle presenze in aula"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingSessions ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingSessions || refreshingLive ? "animate-spin" : ""}`} />
               <span>Aggiorna</span>
             </button>
           </div>
@@ -2140,6 +2359,17 @@ export default function ClassroomLiveMonitor({
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
               Gli studenti appariranno qui automaticamente appena inseriscono il PIN {cleanPin} ed entrano nella prova.
             </p>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => void refreshLiveStudentsNow(false)}
+                disabled={refreshingLive}
+                className="px-3.5 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingLive ? "animate-spin" : ""}`} />
+                <span>{refreshingLive ? "Verifica presenze..." : "Ricarica presenze"}</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="divide-y divide-white/5">

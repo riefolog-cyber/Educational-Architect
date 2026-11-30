@@ -79,6 +79,7 @@ import {
   SEVERITY_PRESETS,
   normalizeSeverityPreset,
   isAppleMobile,
+  isMobileTouchDevice,
   type SeverityPreset,
   SplitScreenDetection,
   computeGradeBreakdown,
@@ -141,6 +142,32 @@ import { normalizeQuestionImage } from "../utils/googleFormsLink";
 
 function getLiveStudentDocId(email?: string | null, targetPin?: string | null): string {
   return deriveStudentPseudonym(email || "anonimo", String(targetPin || "").trim().toUpperCase());
+}
+
+/**
+ * Verifies that a Firestore or server-relay payload represents an EXPLICIT
+ * teacher unlock for the student's current lock (never a missing `locked` field
+ * or an older unlock from a prior incident).
+ */
+function isValidRemoteUnlockForCurrentLock(
+  data: any,
+  localLockedAtMs: number,
+  localLockId: string,
+  lastSeenUnlockId: string | null
+): boolean {
+  if (!data || data.locked === true || data.lockState === "locked") return false;
+  if (data.locked !== false || data.lockState !== "unlocked") return false;
+  const rId = typeof data.remoteUnlockId === "string" ? data.remoteUnlockId.trim() : "";
+  if (!rId) return false;
+  const unlockedLockId = typeof data.unlockedLockId === "string" ? data.unlockedLockId.trim() : "";
+  if (unlockedLockId && localLockId) {
+    return unlockedLockId === localLockId;
+  }
+  const unlockedAtMs = data.unlockedAt ? Date.parse(String(data.unlockedAt)) : NaN;
+  if (!isNaN(unlockedAtMs) && localLockedAtMs > 0) {
+    return unlockedAtMs >= localLockedAtMs - 3000;
+  }
+  return lastSeenUnlockId !== null && rId !== lastSeenUnlockId;
 }
 
 export interface MissingQuestionItem {
@@ -505,6 +532,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [examLocked, setExamLocked] = useState(false);
   const [lockReason, setLockReason] = useState("");
   const lockedRef = useRef(false);
+  const lockReasonRef = useRef("");
+  const currentLockIdRef = useRef("");
+  const lockTimestampIsoRef = useRef("");
   const lockAppliedAtRef = useRef(0);
   const remoteUnlockSeenRef = useRef<string | null>(null);
 
@@ -1484,14 +1514,111 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         joinedAt,
         sessionRunId: String(activeRunId || "").slice(0, 128),
         status,
+        ...(lockedRef.current
+          ? {
+              locked: true,
+              lockState: "locked",
+              lockReason: String(lockReasonRef.current || "").slice(0, 400),
+              lockedAt: lockTimestampIsoRef.current || new Date().toISOString(),
+            }
+          : {}),
         ...(activeBesExpiry ? { besExpiryIso: String(activeBesExpiry).slice(0, 64) } : {}),
         ...(activeAssignedFila === "A" || activeAssignedFila === "B" ? { assignedFila: activeAssignedFila } : {}),
         ...draftFields,
       };
     };
 
+    const initialPayload = buildPayload();
+
+    // Dual-channel same-origin HTTPS relay: guarantees student presence appears in ClassroomLiveMonitor
+    // even if school Wi-Fi proxies or mobile browsers block/stall Firestore WebChannel writes.
+    const relayPromise = (async () => {
+      try {
+        const resp = await fetch("/api/live/heartbeat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pin: targetPin,
+            studentId: liveDocId,
+            studentName: initialPayload.studentName,
+            studentEmail: initialPayload.studentEmail,
+            studentClass: (initialPayload as any).studentClass,
+            answeredCount: initialPayload.answeredCount,
+            totalQuestions: initialPayload.totalQuestions,
+            mcDoneCount: initialPayload.mcDoneCount,
+            openDoneCount: initialPayload.openDoneCount,
+            currentProgressPercent: initialPayload.currentProgressPercent,
+            tabSwitches: initialPayload.tabSwitches,
+            pasteAttempts: initialPayload.pasteAttempts,
+            joinedAt: initialPayload.joinedAt,
+            sessionRunId: initialPayload.sessionRunId,
+            status: initialPayload.status,
+            ...(lockedRef.current
+              ? {
+                  locked: true,
+                  lockReason: String(lockReasonRef.current || "").slice(0, 400),
+                  lockId: currentLockIdRef.current || undefined,
+                  lockedAt: lockTimestampIsoRef.current || undefined,
+                }
+              : {}),
+            besExpiryIso: (initialPayload as any).besExpiryIso,
+            assignedFila: (initialPayload as any).assignedFila,
+          }),
+        });
+        if (!resp.ok) return;
+        const relayData = await resp.json().catch(() => null);
+        if (!relayData) return;
+
+        // Enforce server-authoritative lock if the student cleared local storage or switched tabs
+        if (relayData.locked === true) {
+          if (!lockedRef.current && activeScreenRef.current !== "results") {
+            applyExamLockRef.current(
+              String(relayData.lockReason || "Prova bloccata dal docente o dal sistema di integrità"),
+              typeof relayData.lockId === "string" && relayData.lockId ? relayData.lockId : undefined,
+              typeof relayData.lockedAt === "string" && relayData.lockedAt ? relayData.lockedAt : undefined
+            );
+          }
+        } else if (lockedRef.current) {
+          // Only lift the lock on an explicit teacher unlock matching this lock
+          const rUnlockId = typeof relayData.remoteUnlockId === "string" ? relayData.remoteUnlockId.trim() : "";
+          if (
+            rUnlockId &&
+            isValidRemoteUnlockForCurrentLock(
+              relayData,
+              lockAppliedAtRef.current,
+              currentLockIdRef.current,
+              remoteUnlockSeenRef.current
+            )
+          ) {
+            remoteUnlockSeenRef.current = rUnlockId;
+            releaseExamLockRef.current("remote");
+          }
+        }
+        const rNoticeAt = typeof relayData.teacherNoticeAt === "string" ? relayData.teacherNoticeAt : "";
+        const rNoticeText = typeof relayData.teacherNotice === "string" ? relayData.teacherNotice.trim() : "";
+        if (rNoticeAt && rNoticeText && rNoticeAt !== lastTeacherNoticeAtRef.current) {
+          lastTeacherNoticeAtRef.current = rNoticeAt;
+          if (dismissedTeacherNoticeAtRef.current !== rNoticeAt) {
+            setTeacherNoticeBanner({ text: rNoticeText, at: rNoticeAt });
+            setInfractionToastMsg(`📩 Avviso del docente: ${rNoticeText}`);
+          }
+        }
+        const rExtIso = typeof relayData.extendedExpiryIso === "string" ? relayData.extendedExpiryIso : "";
+        if (rExtIso && !isNaN(new Date(rExtIso).getTime()) && rExtIso !== lastExtendedExpiryIsoRef.current) {
+          lastExtendedExpiryIsoRef.current = rExtIso;
+          setExpiryTime((prevExpiry) => {
+            const prevMs = prevExpiry ? new Date(prevExpiry).getTime() : 0;
+            const nextMs = new Date(rExtIso).getTime();
+            return nextMs > prevMs ? rExtIso : prevExpiry;
+          });
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    })();
+
     try {
-      await setDoc(docRef, buildPayload(), { merge: true });
+      await setDoc(docRef, initialPayload, { merge: true });
     } catch (err: any) {
       // Self-heal once on permission-denied (e.g. student switched tab/device and local
       // joinedAt or tabSwitches fell behind the existing cloud document).
@@ -1516,6 +1643,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               }),
               { merge: true }
             );
+            await relayPromise;
             return;
           }
         } catch (retryErr) {
@@ -1524,6 +1652,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       }
       console.warn("Live progress sync skipped:", err);
     }
+    await relayPromise;
   }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry]);
 
   // Keeps the latest progress data available to the periodic heartbeat without
@@ -1545,15 +1674,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     return () => clearInterval(waitingInterval);
   }, [sessionPin, examData, isExamActive, user?.email, activeScreen]);
 
-  // Heartbeat syncing during active exam
+  // Heartbeat syncing during active exam (faster 4s polling while locked so teacher unlock arrives immediately over relay too)
   useEffect(() => {
     if (!isExamActive || !sessionPin || !user?.email) return;
     void syncLiveProgressRef.current("in_progress");
     const interval = setInterval(() => {
       void syncLiveProgressRef.current("in_progress");
-    }, 15_000);
+    }, examLocked ? 4_000 : 15_000);
     return () => clearInterval(interval);
-  }, [isExamActive, sessionPin, user?.email]);
+  }, [isExamActive, sessionPin, user?.email, examLocked]);
 
   // Debounced cloud draft sync while the student writes/selects answers during the exam
   useEffect(() => {
@@ -1636,8 +1765,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         };
       });
 
-      // Se l'uscita supera i 10 secondi, la prova si blocca e serve lo sblocco del docente
-      if (duration > 10) {
+      // Se l'uscita supera i 10 secondi su PC desktop, la prova si blocca e serve lo sblocco del docente
+      if (duration > 10 && !isMobileTouchDevice()) {
         applyExamLockRef.current(`Uscita da schermo intero superiore a 10s (${duration}s)`);
       }
     }
@@ -1656,30 +1785,74 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     return () => clearTimeout(t);
   }, [infractionToastMsg]);
 
-  // ---- Hard exam lock (released only by the teacher) ----------------------
-  const persistExamLock = (locked: boolean, reason?: string) => {
-    const pinToUse = (sessionPin || pin || "").trim().toUpperCase();
+  // ---- Hard exam lock (released only by an explicit teacher unlock) --------
+  const persistExamLock = (
+    locked: boolean,
+    reason?: string,
+    overridePin?: string,
+    lockId?: string,
+    timestampIso?: string
+  ) => {
+    const pinToUse = (overridePin || sessionPin || pin || "").trim().toUpperCase();
     if (locked) {
-      saveScopedExamLock(user?.email, pinToUse, true, reason || "", undefined, undefined, sharedPcActive);
+      saveScopedExamLock(
+        user?.email,
+        pinToUse,
+        true,
+        reason || "",
+        undefined,
+        undefined,
+        sharedPcActive,
+        lockId,
+        timestampIso
+      );
     } else {
       clearScopedExamLock(user?.email, pinToUse, undefined, undefined, sharedPcActive);
     }
   };
 
-  const syncLockState = async (locked: boolean, reason: string) => {
-    const pinToUse = (sessionPin || pin || "").trim().toUpperCase();
-    if (!dbFirestore || !pinToUse || !user?.email) return;
+  const syncLockState = async (
+    locked: boolean,
+    reason: string,
+    overridePin?: string,
+    lockId?: string,
+    lockedAtIso?: string
+  ) => {
+    const pinToUse = (overridePin || sessionPin || pin || "").trim().toUpperCase();
+    if (!pinToUse || !user?.email) return;
+    const liveDocId = getLiveStudentDocId(user.email, pinToUse);
+    const nowIso = lockedAtIso || new Date().toISOString();
+    const cleanName = String(user.displayName || "Studente").trim().slice(0, 200) || "Studente";
+    const cleanEmail = String(user.email || "").trim().slice(0, 200);
+    const cleanReason = locked ? String(reason || "").slice(0, 400) : "";
+
+    void fetch("/api/live/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({
+        pin: pinToUse,
+        studentId: liveDocId,
+        studentName: cleanName,
+        studentEmail: cleanEmail,
+        locked,
+        lockReason: cleanReason,
+        lockedAt: locked ? nowIso : "",
+        lockId: locked ? (lockId || currentLockIdRef.current || undefined) : undefined,
+      }),
+    }).catch(() => {});
+
+    if (!dbFirestore) return;
     try {
-      const liveDocId = getLiveStudentDocId(user.email, pinToUse);
       await setDoc(
         doc(dbFirestore, "active_sessions", pinToUse, "live_students", liveDocId),
         {
-          studentName: String(user.displayName || "Studente").trim().slice(0, 200) || "Studente",
-          studentEmail: String(user.email || "").trim().slice(0, 200),
+          studentName: cleanName,
+          studentEmail: cleanEmail,
           locked,
           lockState: locked ? "locked" : "unlocked",
-          lockReason: locked ? String(reason || "").slice(0, 400) : "",
-          lockedAt: locked ? new Date().toISOString() : "",
+          lockReason: cleanReason,
+          lockedAt: locked ? nowIso : "",
           lastHeartbeat: new Date().toISOString(),
           lastHeartbeatServer: serverTimestamp(),
         },
@@ -1690,23 +1863,34 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   };
 
-  const applyExamLock = useCallback((reason: string) => {
+  const applyExamLock = useCallback((reason: string, existingLockId?: string, existingTimestampIso?: string) => {
     if (lockedRef.current) return;
     if (isInteractingWithInAppDialogRef.current) {
       console.warn("applyExamLock ignorato: lo studente sta consultando un dialogo didattico interno dell'applicazione.");
       return;
     }
+    const nowMs = Date.now();
+    const tsIso = existingTimestampIso || new Date(nowMs).toISOString();
+    const parsedMs = Date.parse(tsIso);
+    const nextLockId = existingLockId || `lk_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
     lockedRef.current = true;
-    lockAppliedAtRef.current = Date.now();
+    lockReasonRef.current = reason;
+    currentLockIdRef.current = nextLockId;
+    lockTimestampIsoRef.current = tsIso;
+    lockAppliedAtRef.current = !isNaN(parsedMs) ? parsedMs : nowMs;
     setExamLocked(true);
     setLockReason(reason);
-    persistExamLock(true, reason);
-    void syncLockState(true, reason);
+    persistExamLock(true, reason, undefined, nextLockId, tsIso);
+    void syncLockState(true, reason, undefined, nextLockId, tsIso);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionPin, pin, user?.email]);
 
   const releaseExamLock = useCallback((via: "remote" | "direct" = "remote", skipCloudUnlock = false) => {
     lockedRef.current = false;
+    lockReasonRef.current = "";
+    currentLockIdRef.current = "";
+    lockTimestampIsoRef.current = "";
+    lockAppliedAtRef.current = 0;
     setExamLocked(false);
     setLockReason("");
     persistExamLock(false);
@@ -1720,7 +1904,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     fullscreenExitTimeRef.current = null;
     setIsFullscreenBlocked(false);
     // Back to fullscreen as soon as the block is lifted
-    if (!isAppleMobile()) void requestAppFullScreen();
+    if (!isAppleMobile() && !isMobileTouchDevice()) void requestAppFullScreen();
     setInfractionToastMsg(
       via === "remote"
         ? "🔓 Il docente ha sbloccato la prova dal monitor d'aula."
@@ -1795,36 +1979,50 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
 
         const remoteId = data?.remoteUnlockId;
-        const currentId = remoteId ? String(remoteId) : "";
-        const isDocLocked = data?.locked === true;
+        const currentId = remoteId ? String(remoteId).trim() : "";
+        const isDocLocked = data?.locked === true || data?.lockState === "locked";
         if (remoteUnlockSeenRef.current === null) {
-          // First snapshot: record the baseline and release if server says
-          // unlocked. Never undo a lock that was just applied locally while
-          // the "locked" write is still in flight.
+          // First snapshot: NEVER release a restored/active local lock unless Firestore contains
+          // an EXPLICIT teacher unlock (remoteUnlockId + unlocked state) strictly newer than this lock.
           remoteUnlockSeenRef.current = currentId;
           const freshlyAppliedLocalLock = Date.now() - lockAppliedAtRef.current < 5000;
-          if (
-            lockedRef.current &&
-            !isDocLocked &&
-            data?.lockState !== "locked" &&
-            !freshlyAppliedLocalLock
-          ) {
-            releaseExamLockRef.current("remote");
-          } else if (!lockedRef.current && isDocLocked && data?.lockState === "locked") {
-            // Se lo studente ha ricaricato o riaperto l'app mentre era bloccato, ripristina subito il blocco da Firestore
-            applyExamLockRef.current(data?.lockReason || "Prova precedentemente bloccata dal sistema o dal docente");
+          if (lockedRef.current) {
+            if (
+              !freshlyAppliedLocalLock &&
+              isValidRemoteUnlockForCurrentLock(
+                data,
+                lockAppliedAtRef.current,
+                currentLockIdRef.current,
+                remoteUnlockSeenRef.current
+              )
+            ) {
+              releaseExamLockRef.current("remote");
+            } else if (!isDocLocked) {
+              // Local lock was not yet written to Firestore (e.g. instant F5 after lock): re-broadcast it now
+              void syncLockState(true, lockReasonRef.current, cleanPin, currentLockIdRef.current, lockTimestampIsoRef.current);
+            }
+          } else if (isDocLocked && activeScreenRef.current !== "results") {
+            // Student reloaded or cleared local storage while locked in Firestore: restore lock immediately
+            applyExamLockRef.current(
+              data?.lockReason || "Prova precedentemente bloccata dal sistema o dal docente",
+              undefined,
+              typeof data?.lockedAt === "string" && data.lockedAt ? data.lockedAt : undefined
+            );
           }
           return;
         }
-        if (currentId !== remoteUnlockSeenRef.current) {
-          // Only an explicit teacher action (new remoteUnlockId) lifts the lock.
+        if (currentId && currentId !== remoteUnlockSeenRef.current && !isDocLocked && data?.lockState === "unlocked") {
+          // Explicit teacher action (new remoteUnlockId) lifts the lock.
           remoteUnlockSeenRef.current = currentId;
-          if (currentId && lockedRef.current) releaseExamLockRef.current("remote");
-        } else if (!lockedRef.current && isDocLocked && data?.lockState === "locked") {
-          applyExamLockRef.current(data?.lockReason || "Prova bloccata dal docente");
+          if (lockedRef.current) releaseExamLockRef.current("remote");
+        } else if (!lockedRef.current && isDocLocked && activeScreenRef.current !== "results") {
+          applyExamLockRef.current(
+            data?.lockReason || "Prova bloccata dal docente",
+            undefined,
+            typeof data?.lockedAt === "string" && data.lockedAt ? data.lockedAt : undefined
+          );
         }
-        // A stale `locked: false` snapshot (e.g. an older heartbeat write) must
-        // never release the block by itself.
+        // A stale or missing `locked` field must never release the block by itself.
       },
       (err) => console.warn("Ascolto sblocco docente non disponibile:", err)
     );
@@ -2153,9 +2351,59 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
 
         restoreDraftWithCloudFallback(savedPin, restoredRunId, cloudStudentData);
-        if (cloudStudentData?.locked === false && cloudStudentData?.lockState === "unlocked") {
+
+        // Verify with BOTH Firestore and the same-origin live relay whether an explicit teacher unlock occurred while reloading
+        let relayLockData: any = null;
+        if (user?.email) {
+          try {
+            const liveDocId = getLiveStudentDocId(user.email, savedPin);
+            const relayResp = await fetchWithTimeout(
+              "/api/live/heartbeat",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  pin: savedPin,
+                  studentId: liveDocId,
+                  studentName: String(user.displayName || "Studente").trim().slice(0, 200) || "Studente",
+                  studentEmail: String(user.email || "").trim().slice(0, 200),
+                  locked: true,
+                  lockReason: lockReasonRef.current || "Prova precedentemente bloccata dal docente o dal sistema",
+                  lockId: currentLockIdRef.current || undefined,
+                  lockedAt: lockTimestampIsoRef.current || undefined,
+                }),
+              },
+              3500
+            );
+            if (relayResp.ok) {
+              relayLockData = await relayResp.json().catch(() => null);
+            }
+          } catch {}
+        }
+
+        if (
+          isValidRemoteUnlockForCurrentLock(
+            cloudStudentData,
+            lockAppliedAtRef.current,
+            currentLockIdRef.current,
+            remoteUnlockSeenRef.current
+          ) ||
+          isValidRemoteUnlockForCurrentLock(
+            relayLockData,
+            lockAppliedAtRef.current,
+            currentLockIdRef.current,
+            remoteUnlockSeenRef.current
+          )
+        ) {
+          const seenId = String(cloudStudentData?.remoteUnlockId || relayLockData?.remoteUnlockId || "").trim();
+          if (seenId) remoteUnlockSeenRef.current = seenId;
           releaseExamLockRef.current("remote");
           return;
+        }
+
+        // Still locked: re-broadcast lock state to Firestore if the previous write had not landed before reload
+        if (cloudStudentData?.locked !== true && cloudStudentData?.lockState !== "locked") {
+          void syncLockState(true, lockReasonRef.current, savedPin, currentLockIdRef.current, lockTimestampIsoRef.current);
         }
       }
     } catch (e) {
@@ -2170,7 +2418,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const savedReason = String(scopedLock?.reason || "Prova precedentemente bloccata dal docente o dal sistema");
 
     if (scopedLock?.locked && savedPin) {
+      const savedTsIso = scopedLock.timestamp || new Date().toISOString();
+      const parsedTsMs = Date.parse(savedTsIso);
+      const savedLockId = scopedLock.lockId || `lk_restored_${!isNaN(parsedTsMs) ? parsedTsMs : Date.now()}`;
       lockedRef.current = true;
+      lockReasonRef.current = savedReason;
+      currentLockIdRef.current = savedLockId;
+      lockTimestampIsoRef.current = savedTsIso;
+      lockAppliedAtRef.current = !isNaN(parsedTsMs) ? parsedTsMs : Date.now();
       setExamLocked(true);
       setLockReason(savedReason);
       setSessionPin(savedPin);
@@ -2934,38 +3189,124 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             setStudentClassInput(sessionCls);
           }
 
-          // Restore a lock applied before a page reload scoped strictly to this student + PIN
+          // Restore a lock applied before a page reload scoped strictly to this student + PIN,
+          // checking local storage, Firestore, AND the same-origin live server relay.
           let isLockedNow = false;
           let currentLockReason = "";
+          let restoredLockId = "";
+          let restoredLockTsIso = "";
           const restoredLock = loadScopedExamLock(user?.email, formattedPin, undefined, undefined, sharedPcActive);
-          if (restoredLock) {
+          if (restoredLock?.locked) {
             isLockedNow = true;
             currentLockReason = restoredLock.reason || "Prova precedentemente bloccata per allontanamento";
+            restoredLockId = restoredLock.lockId || "";
+            restoredLockTsIso = restoredLock.timestamp || "";
+          }
+          const restoredLockMs = restoredLockTsIso ? Date.parse(restoredLockTsIso) : 0;
+
+          let relayProbe: any = null;
+          if (user?.email) {
+            try {
+              const liveDocId = getLiveStudentDocId(user.email, formattedPin);
+              const probeResp = await fetchWithTimeout(
+                "/api/live/heartbeat",
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    pin: formattedPin,
+                    studentId: liveDocId,
+                    studentName: String(user.displayName || "Studente").trim().slice(0, 200) || "Studente",
+                    studentEmail: String(user.email || "").trim().slice(0, 200),
+                    studentClass: declaredClass || undefined,
+                    status: isLockedNow ? "in_progress" : "waiting",
+                    ...(isLockedNow
+                      ? {
+                          locked: true,
+                          lockReason: currentLockReason,
+                          lockId: restoredLockId || undefined,
+                          lockedAt: restoredLockTsIso || undefined,
+                        }
+                      : {}),
+                  }),
+                },
+                3000
+              );
+              if (probeResp.ok) {
+                relayProbe = await probeResp.json().catch(() => null);
+              }
+            } catch {}
           }
 
           if (cloudStudentData) {
-            if (cloudStudentData?.locked === true && cloudStudentData?.lockState === "locked") {
+            if (cloudStudentData?.locked === true || cloudStudentData?.lockState === "locked") {
               isLockedNow = true;
               currentLockReason = String(cloudStudentData?.lockReason || currentLockReason || "Prova bloccata dal docente o dal sistema di integrità");
-            } else if (cloudStudentData?.locked === false && cloudStudentData?.lockState === "unlocked") {
+              if (!restoredLockTsIso && typeof cloudStudentData?.lockedAt === "string") {
+                restoredLockTsIso = cloudStudentData.lockedAt;
+              }
+            } else if (
+              isLockedNow &&
+              isValidRemoteUnlockForCurrentLock(
+                cloudStudentData,
+                restoredLockMs,
+                restoredLockId,
+                remoteUnlockSeenRef.current
+              )
+            ) {
+              isLockedNow = false;
+            }
+          }
+
+          if (relayProbe) {
+            if (relayProbe.locked === true) {
+              isLockedNow = true;
+              currentLockReason = String(relayProbe.lockReason || currentLockReason || "Prova bloccata dal docente o dal sistema di integrità");
+              if (typeof relayProbe.lockId === "string" && relayProbe.lockId) {
+                restoredLockId = relayProbe.lockId;
+              }
+              if (!restoredLockTsIso && typeof relayProbe.lockedAt === "string") {
+                restoredLockTsIso = relayProbe.lockedAt;
+              }
+            } else if (
+              isLockedNow &&
+              isValidRemoteUnlockForCurrentLock(
+                relayProbe,
+                restoredLockMs,
+                restoredLockId,
+                remoteUnlockSeenRef.current
+              )
+            ) {
               isLockedNow = false;
             }
           }
 
           const currentRunId = String(sessionData.sessionId || sessionData.sessionRunId || "");
           if (isLockedNow) {
+            const finalTsIso = restoredLockTsIso || new Date().toISOString();
+            const finalTsMs = Date.parse(finalTsIso);
+            const finalLockId = restoredLockId || `lk_${!isNaN(finalTsMs) ? finalTsMs : Date.now()}`;
             lockedRef.current = true;
+            lockReasonRef.current = currentLockReason;
+            currentLockIdRef.current = finalLockId;
+            lockTimestampIsoRef.current = finalTsIso;
+            lockAppliedAtRef.current = !isNaN(finalTsMs) ? finalTsMs : Date.now();
             setExamLocked(true);
             setLockReason(currentLockReason);
-            persistExamLock(true, currentLockReason);
+            persistExamLock(true, currentLockReason, formattedPin, finalLockId, finalTsIso);
+            void syncLockState(true, currentLockReason, formattedPin, finalLockId, finalTsIso);
             setIsExamActive(true);
             restoreDraftWithCloudFallback(formattedPin, currentRunId, cloudStudentData);
             setActiveScreen("exam-space");
           } else {
             lockedRef.current = false;
+            lockReasonRef.current = "";
+            currentLockIdRef.current = "";
+            lockTimestampIsoRef.current = "";
+            lockAppliedAtRef.current = 0;
             setExamLocked(false);
             setLockReason("");
-            persistExamLock(false);
+            persistExamLock(false, "", formattedPin);
             restoreDraftWithCloudFallback(formattedPin, currentRunId, cloudStudentData);
             setActiveScreen("warning");
           }
@@ -3133,6 +3474,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
     let pageLeaveLockTimer: ReturnType<typeof setTimeout> | null = null;
     const GRACE_MS = sev.graceMs;
+    const isMobileDevice = isMobileTouchDevice();
 
     const scheduleLeave = (reason: string) => {
       if (isInteractingWithInAppDialogRef.current) return;
@@ -3146,34 +3488,37 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         leaveTimeRef.current = Date.now();
         triggerInfraction("abbandono_pagina", reason);
 
-        // Blocco proattivo in tempo reale: se l'assenza supera la soglia di tolleranza (10s),
-        // blocca immediatamente la prova e notifica Firestore senza attendere che l'alunno rientri!
-        if (pageLeaveLockTimer) clearTimeout(pageLeaveLockTimer);
-        pageLeaveLockTimer = setTimeout(() => {
-          if (leaveTimeRef.current && !lockedRef.current) {
-            const elapsed = Math.max(sev.avvisoMaxSec, Math.round((Date.now() - leaveTimeRef.current) / 1000));
-            setBehavior(prev => {
-              const logs = [...prev.infractionsLog];
-              for (let i = logs.length - 1; i >= 0; i--) {
-                if (logs[i].type === "abbandono_pagina" && logs[i].durationSeconds === undefined) {
-                  logs[i] = {
-                    ...logs[i],
-                    durationSeconds: elapsed,
-                    severity: "grave",
-                    details: (logs[i].details || "") + ` (${elapsed}s fuori app)`,
-                  };
-                  break;
+        // Su smartphone/tablet lo spegnimento automatico dello schermo attiva lo stesso evento
+        // visibilitychange di un cambio app: evitiamo il blocco duro della prova su mobile
+        // (registriamo comunque l'assenza per il docente al rientro). Su PC resta il blocco immediato.
+        if (!isMobileDevice) {
+          if (pageLeaveLockTimer) clearTimeout(pageLeaveLockTimer);
+          pageLeaveLockTimer = setTimeout(() => {
+            if (leaveTimeRef.current && !lockedRef.current) {
+              const elapsed = Math.max(sev.avvisoMaxSec, Math.round((Date.now() - leaveTimeRef.current) / 1000));
+              setBehavior(prev => {
+                const logs = [...prev.infractionsLog];
+                for (let i = logs.length - 1; i >= 0; i--) {
+                  if (logs[i].type === "abbandono_pagina" && logs[i].durationSeconds === undefined) {
+                    logs[i] = {
+                      ...logs[i],
+                      durationSeconds: elapsed,
+                      severity: "grave",
+                      details: (logs[i].details || "") + ` (${elapsed}s fuori app)`,
+                    };
+                    break;
+                  }
                 }
-              }
-              return {
-                ...prev,
-                tabSwitches: prev.tabSwitches + 1,
-                infractionsLog: logs,
-              };
-            });
-            applyExamLockRef.current(`Assenza prolungata dalla pagina di ${elapsed}s`);
-          }
-        }, sev.avvisoMaxSec * 1000);
+                return {
+                  ...prev,
+                  tabSwitches: prev.tabSwitches + 1,
+                  infractionsLog: logs,
+                };
+              });
+              applyExamLockRef.current(`Assenza prolungata dalla pagina di ${elapsed}s`);
+            }
+          }, sev.avvisoMaxSec * 1000);
+        }
       }, GRACE_MS);
     };
 
@@ -3240,11 +3585,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           };
         });
 
-        // Real block: a serious absence freezes the exam. Brief notification
-        // peeks (below avvisoMaxSec) stay a light warning, so the lock never
-        // punishes an iOS banner or a Control Center glance.
+        // Real block on desktop PCs; on mobile phones screen-off / auto-sleep triggers the
+        // exact same visibilitychange event, so we log the absence for the teacher without locking the exam.
         if (isGrave) {
-          applyExamLockRef.current(`Assenza dalla pagina di ${duration}s`);
+          if (isMobileDevice) {
+            setInfractionToastMsg(
+              `📱 Schermo riattivato dopo ${duration}s: evento annotato nel log docente, puoi continuare la prova.`
+            );
+          } else {
+            applyExamLockRef.current(`Assenza dalla pagina di ${duration}s`);
+          }
         }
       }
     };
@@ -3280,9 +3630,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const handleFullscreenChange = () => {
       if (isInteractingWithInAppDialogRef.current) return;
       if (!isAppFullScreen()) {
-        if (!isAppleMobile()) {
-          setIsFullscreenBlocked(true);
+        // Mobile browsers exit fullscreen automatically when the phone screen sleeps or keyboard opens:
+        // never hard-lock mobile devices on fullscreen exit.
+        if (isMobileDevice) {
+          setIsFullscreenBlocked(false);
+          return;
         }
+        setIsFullscreenBlocked(true);
         if (!fullscreenExitTimeRef.current) {
           fullscreenExitTimeRef.current = Date.now();
         }
@@ -3672,9 +4026,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       return;
     }
 
-    // 2. Request browser full screen
+    // 2. Request browser full screen (best-effort on mobile phones, enforced on desktop PCs)
     const fsOk = await requestAppFullScreen();
-    if (!fsOk && !isAppleMobile()) {
+    if (!fsOk && !isMobileTouchDevice()) {
       if (!isAppFullScreen()) {
         setIsFullscreenBlocked(true);
       }

@@ -235,36 +235,36 @@ service cloud.firestore {
           'remoteUnlockId', 'unlockedAt', 'unlockedBy',
           'teacherNotice', 'teacherNoticeAt', 'teacherNoticeAckAt', 'classNoticeAckAt'
         ]) &&
-        (!('studentName' in data) || (data.studentName is string && data.studentName.size() <= 200)) &&
+        (!('studentName' in data) || data.studentName == null || (data.studentName is string && data.studentName.size() <= 200)) &&
         (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 200)) &&
-        (!('studentClass' in data) || (data.studentClass is string && data.studentClass.size() <= 40)) &&
-        (!('draftAnswersJson' in data) || (data.draftAnswersJson is string && data.draftAnswersJson.size() <= 220000)) &&
-        (!('draftUpdatedAt' in data) || (data.draftUpdatedAt is string && data.draftUpdatedAt.size() <= 64)) &&
-        (!('lastHeartbeat' in data) || (data.lastHeartbeat is string && data.lastHeartbeat.size() <= 64)) &&
-        (!('lastHeartbeatServer' in data) || data.lastHeartbeatServer is timestamp) &&
-        (!('joinedAt' in data) || (data.joinedAt is string && data.joinedAt.size() <= 64)) &&
-        (!('sessionRunId' in data) || (data.sessionRunId is string && data.sessionRunId.size() <= 128)) &&
-        (!('besExpiryIso' in data) || (data.besExpiryIso is string && data.besExpiryIso.size() <= 64)) &&
-        (!('extendedExpiryIso' in data) || (data.extendedExpiryIso is string && data.extendedExpiryIso.size() <= 64)) &&
-        (!('assignedFila' in data) || data.assignedFila in ['A', 'B']) &&
+        (!('studentClass' in data) || data.studentClass == null || (data.studentClass is string && data.studentClass.size() <= 40)) &&
+        (!('draftAnswersJson' in data) || data.draftAnswersJson == null || (data.draftAnswersJson is string && data.draftAnswersJson.size() <= 220000)) &&
+        (!('draftUpdatedAt' in data) || data.draftUpdatedAt == null || (data.draftUpdatedAt is string && data.draftUpdatedAt.size() <= 64)) &&
+        (!('lastHeartbeat' in data) || data.lastHeartbeat == null || (data.lastHeartbeat is string && data.lastHeartbeat.size() <= 64)) &&
+        (!('lastHeartbeatServer' in data) || data.lastHeartbeatServer == null || data.lastHeartbeatServer is timestamp || (data.lastHeartbeatServer is string && data.lastHeartbeatServer.size() <= 64)) &&
+        (!('joinedAt' in data) || data.joinedAt == null || (data.joinedAt is string && data.joinedAt.size() <= 64)) &&
+        (!('sessionRunId' in data) || data.sessionRunId == null || (data.sessionRunId is string && data.sessionRunId.size() <= 128)) &&
+        (!('besExpiryIso' in data) || data.besExpiryIso == null || (data.besExpiryIso is string && data.besExpiryIso.size() <= 64)) &&
+        (!('extendedExpiryIso' in data) || data.extendedExpiryIso == null || (data.extendedExpiryIso is string && data.extendedExpiryIso.size() <= 64)) &&
+        (!('assignedFila' in data) || data.assignedFila == null || data.assignedFila in ['A', 'B', '']) &&
         (!('locked' in data) || data.locked is bool) &&
-        (!('lockState' in data) || data.lockState in ['locked', 'unlocked']) &&
-        (!('lockReason' in data) || (data.lockReason is string && data.lockReason.size() <= 400)) &&
-        (!('lockedAt' in data) || (data.lockedAt is string && data.lockedAt.size() <= 64)) &&
-        (!('answeredCount' in data) || (data.answeredCount is int && data.answeredCount >= 0 && data.answeredCount <= 500)) &&
-        (!('totalQuestions' in data) || (data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 500)) &&
-        (!('mcDoneCount' in data) || (data.mcDoneCount is int && data.mcDoneCount >= 0 && data.mcDoneCount <= 500)) &&
-        (!('openDoneCount' in data) || (data.openDoneCount is int && data.openDoneCount >= 0 && data.openDoneCount <= 500)) &&
-        (!('currentProgressPercent' in data) || (data.currentProgressPercent is int && data.currentProgressPercent >= 0 && data.currentProgressPercent <= 100)) &&
-        (!('tabSwitches' in data) || (data.tabSwitches is int && data.tabSwitches >= 0 && data.tabSwitches <= 10000)) &&
-        (!('pasteAttempts' in data) || (data.pasteAttempts is int && data.pasteAttempts >= 0 && data.pasteAttempts <= 10000)) &&
-        (!('remoteUnlockId' in data) || (data.remoteUnlockId is string && data.remoteUnlockId.size() <= 128)) &&
-        (!('unlockedAt' in data) || (data.unlockedAt is string && data.unlockedAt.size() <= 64)) &&
-        (!('unlockedBy' in data) || (data.unlockedBy is string && data.unlockedBy.size() <= 200)) &&
-        (!('teacherNotice' in data) || (data.teacherNotice is string && data.teacherNotice.size() <= 300)) &&
-        (!('teacherNoticeAt' in data) || (data.teacherNoticeAt is string && data.teacherNoticeAt.size() <= 64)) &&
-        (!('teacherNoticeAckAt' in data) || (data.teacherNoticeAckAt is string && data.teacherNoticeAckAt.size() <= 64)) &&
-        (!('classNoticeAckAt' in data) || (data.classNoticeAckAt is string && data.classNoticeAckAt.size() <= 64)) &&
+        (!('lockState' in data) || data.lockState == null || data.lockState in ['locked', 'unlocked', '']) &&
+        (!('lockReason' in data) || data.lockReason == null || (data.lockReason is string && data.lockReason.size() <= 400)) &&
+        (!('lockedAt' in data) || data.lockedAt == null || (data.lockedAt is string && data.lockedAt.size() <= 64)) &&
+        (!('answeredCount' in data) || (data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 500)) &&
+        (!('totalQuestions' in data) || (data.totalQuestions is number && data.totalQuestions >= 0 && data.totalQuestions <= 500)) &&
+        (!('mcDoneCount' in data) || (data.mcDoneCount is number && data.mcDoneCount >= 0 && data.mcDoneCount <= 500)) &&
+        (!('openDoneCount' in data) || (data.openDoneCount is number && data.openDoneCount >= 0 && data.openDoneCount <= 500)) &&
+        (!('currentProgressPercent' in data) || (data.currentProgressPercent is number && data.currentProgressPercent >= 0 && data.currentProgressPercent <= 100)) &&
+        (!('tabSwitches' in data) || (data.tabSwitches is number && data.tabSwitches >= 0 && data.tabSwitches <= 10000)) &&
+        (!('pasteAttempts' in data) || (data.pasteAttempts is number && data.pasteAttempts >= 0 && data.pasteAttempts <= 10000)) &&
+        (!('remoteUnlockId' in data) || data.remoteUnlockId == null || (data.remoteUnlockId is string && data.remoteUnlockId.size() <= 128)) &&
+        (!('unlockedAt' in data) || data.unlockedAt == null || (data.unlockedAt is string && data.unlockedAt.size() <= 64)) &&
+        (!('unlockedBy' in data) || data.unlockedBy == null || (data.unlockedBy is string && data.unlockedBy.size() <= 200)) &&
+        (!('teacherNotice' in data) || data.teacherNotice == null || (data.teacherNotice is string && data.teacherNotice.size() <= 300)) &&
+        (!('teacherNoticeAt' in data) || data.teacherNoticeAt == null || (data.teacherNoticeAt is string && data.teacherNoticeAt.size() <= 64)) &&
+        (!('teacherNoticeAckAt' in data) || data.teacherNoticeAckAt == null || (data.teacherNoticeAckAt is string && data.teacherNoticeAckAt.size() <= 64)) &&
+        (!('classNoticeAckAt' in data) || data.classNoticeAckAt == null || (data.classNoticeAckAt is string && data.classNoticeAckAt.size() <= 64)) &&
         (!('status' in data) || data.status in ['waiting', 'in_progress', 'self_evaluating', 'submitted', 'offline']);
     }
 
@@ -289,10 +289,9 @@ service cloud.firestore {
         !incoming().diff(existing()).affectedKeys().hasAny([
           'remoteUnlockId', 'unlockedAt', 'unlockedBy', 'teacherNotice', 'teacherNoticeAt', 'extendedExpiryIso'
         ]) &&
-        (!('assignedFila' in existing()) || incoming().get('assignedFila', '') == existing().assignedFila) &&
-        (!('joinedAt' in existing()) || !(existing().joinedAt is string) || existing().joinedAt.size() == 0 || incoming().get('joinedAt', '') == existing().joinedAt) &&
-        incoming().get('tabSwitches', 0) >= existing().get('tabSwitches', 0) &&
-        incoming().get('pasteAttempts', 0) >= existing().get('pasteAttempts', 0) &&
+        (!('assignedFila' in existing()) || !(existing().assignedFila in ['A', 'B']) || incoming().get('assignedFila', '') == existing().assignedFila) &&
+        (!(existing().get('tabSwitches', 0) is number) || incoming().get('tabSwitches', 0) >= existing().get('tabSwitches', 0)) &&
+        (!(existing().get('pasteAttempts', 0) is number) || incoming().get('pasteAttempts', 0) >= existing().get('pasteAttempts', 0)) &&
         (
           (incoming().get('locked', false) == true && incoming().get('lockState', 'locked') == 'locked') ||
           (existing().get('locked', false) == false && existing().get('lockState', 'unlocked') != 'locked')
@@ -393,7 +392,7 @@ service cloud.firestore {
       allow delete: if isTeacher() && isValidId(sessionId) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', ''));
 
       match /live_students/{studentId} {
-        allow get: if isValidId(sessionId) && isValidId(studentId) && (
+        allow get: if isValidId(sessionId) && isValidDocId(studentId) && (
           isTeacher() ||
           !isSignedIn() ||
           resource == null ||
@@ -401,15 +400,15 @@ service cloud.firestore {
           (resource.data.studentEmail is string && resource.data.studentEmail.lower() == request.auth.token.email.lower())
         );
         allow list: if isTeacher();
-        allow create: if isValidId(sessionId) && isValidId(studentId) && (
+        allow create: if isValidId(sessionId) && isValidDocId(studentId) && (
           (isValidLiveStudentWrite(incoming()) && isSessionOwnerOrPrimaryTeacher(sessionId)) ||
           isStudentLiveCreate(incoming(), sessionId)
         );
-        allow update: if isValidId(sessionId) && isValidId(studentId) && (
+        allow update: if isValidId(sessionId) && isValidDocId(studentId) && (
           (isValidLiveStudentWrite(incoming()) && isSessionOwnerOrPrimaryTeacher(sessionId)) ||
           isStudentLiveUpdate(sessionId)
         );
-        allow delete: if isValidId(sessionId) && isValidId(studentId) && isSessionOwnerOrPrimaryTeacher(sessionId);
+        allow delete: if isValidId(sessionId) && isValidDocId(studentId) && isSessionOwnerOrPrimaryTeacher(sessionId);
       }
     }
   }

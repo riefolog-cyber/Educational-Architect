@@ -4,7 +4,6 @@ import {
   signInWithPopup, 
   signInWithRedirect,
   getRedirectResult,
-  signInAnonymously,
   signOut
 } from "firebase/auth";
 import { 
@@ -38,6 +37,7 @@ import { normalizeClassLabel } from "./utils/classGrouping";
 import {
   saveScopedStudentClass,
   loadScopedStudentClass,
+  loadScopedExamLock,
   isSharedPcSessionActive,
   setSharedPcSessionActive,
   wipeSharedPcStudentStorage,
@@ -330,11 +330,23 @@ export default function App() {
   };
 
   // Keep activePane aligned with auth & role (prevents stale teacher/student mounts after sign-out or role change)
+  // AND immediately return locked students into StudentView on page reload so F5 can never escape a hard exam lock.
   useEffect(() => {
     if (!user && activePane !== "home") {
       setActivePane("home");
     } else if (activePane === "teacher" && role !== "admin") {
       setActivePane("home");
+    } else if (user?.email && role !== "admin" && activePane === "home") {
+      const activeLock = loadScopedExamLock(
+        user.email,
+        undefined,
+        undefined,
+        undefined,
+        Boolean(user?.isSharedPc || isSharedPcSessionActive())
+      );
+      if (activeLock?.locked && activeLock.pin) {
+        setActivePane("student");
+      }
     }
   }, [user, role, activePane]);
 
@@ -529,7 +541,7 @@ export default function App() {
   };
 
   // Direct student access with name, surname and school email
-  const handleDirectStudentLogin = (e: React.FormEvent) => {
+  const handleDirectStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setDirectError("");
 
@@ -585,15 +597,16 @@ export default function App() {
       // Storage access blocked or restricted
     }
 
-    // Clear any stale Google Auth session on shared PCs so request.auth.token.email
-    // never conflicts with the student's direct-access email in Firestore rules.
-    if (auth) {
-      if (auth.currentUser && !auth.currentUser.isAnonymous) {
-        void signOut(auth)
-          .then(() => signInAnonymously(auth!).catch(() => {}))
-          .catch(() => {});
-      } else if (!auth.currentUser) {
-        void signInAnonymously(auth).catch(() => {});
+    // Clear any stale Google Auth session on shared PCs before entering StudentView
+    // so request.auth.token.email never conflicts with direct-access writes in Firestore rules.
+    if (auth?.currentUser) {
+      try {
+        await Promise.race([
+          signOut(auth),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      } catch {
+        // Non-blocking fallback
       }
     }
 

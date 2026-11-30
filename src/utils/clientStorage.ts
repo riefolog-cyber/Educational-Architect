@@ -151,6 +151,7 @@ export interface StoredExamLock {
   pin?: string;
   emailKey?: string;
   timestamp?: string;
+  lockId?: string;
 }
 
 export function saveScopedExamLock(
@@ -160,7 +161,9 @@ export function saveScopedExamLock(
   reason = "",
   localStore?: StorageLike | null,
   sessionStore: StorageLike | null = getDefaultSessionStorage(),
-  sharedPc?: boolean
+  sharedPc?: boolean,
+  lockId?: string,
+  timestampIso?: string
 ): void {
   const cleanPin = String(pin || "").trim().toUpperCase();
   const emailKey = normalizeIdentityKey(email);
@@ -177,7 +180,8 @@ export function saveScopedExamLock(
           reason,
           pin: cleanPin,
           emailKey,
-          timestamp: new Date().toISOString(),
+          timestamp: timestampIso || new Date().toISOString(),
+          ...(lockId ? { lockId } : {}),
         });
         if (cleanPin) store.setItem(scopedKey, payload);
         store.setItem(activeKey, payload);
@@ -229,6 +233,7 @@ export function loadScopedExamLock(
             pin: parsedPin,
             emailKey: String(parsed.emailKey || emailKey),
             timestamp: parsed.timestamp,
+            lockId: typeof parsed.lockId === "string" ? parsed.lockId : undefined,
           };
         }
       } catch {
@@ -253,6 +258,7 @@ export function loadScopedExamLock(
               pin: String(parsed.pin || k.slice(prefix.length)).trim().toUpperCase(),
               emailKey,
               timestamp: parsed.timestamp,
+              lockId: typeof parsed.lockId === "string" ? parsed.lockId : undefined,
             };
           }
         } catch {}

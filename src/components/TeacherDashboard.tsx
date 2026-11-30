@@ -853,14 +853,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     return effectiveEndMs > Date.now();
   };
 
+  const manualMonitorPinRef = useRef<string | null>(null);
+
   // Auto-select the most recent live session for ClassroomLiveMonitor whenever
-  // no PIN is selected yet (e.g. after page reload) or the previously selected PIN vanished.
+  // no live PIN is selected yet (unless the teacher explicitly clicked a specific session).
   useEffect(() => {
     const live = activeSessions.filter((s) => isSessionLive(s));
     if (live.length === 0) return;
     const currentClean = (monitorPin || "").trim().toUpperCase();
-    const stillValid = currentClean && activeSessions.some((s) => (s.pin || "").trim().toUpperCase() === currentClean);
-    if (!stillValid) {
+    const matchesLive = currentClean && live.some((s) => (s.pin || "").trim().toUpperCase() === currentClean);
+    const manuallySelectedStillExists =
+      manualMonitorPinRef.current &&
+      manualMonitorPinRef.current === currentClean &&
+      activeSessions.some((s) => (s.pin || "").trim().toUpperCase() === currentClean);
+    if (!matchesLive && !manuallySelectedStillExists) {
+      manualMonitorPinRef.current = null;
       setMonitorPin(live[0].pin);
     }
   }, [activeSessions, monitorPin]);
@@ -5538,6 +5545,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 isSessionLive={isSessionLive}
                 loadingSessions={loadingSessions}
                 onSelectPin={(next) => {
+                  manualMonitorPinRef.current = (next || "").trim().toUpperCase() || null;
                   setMonitorPin(next);
                   setPin(next);
                 }}

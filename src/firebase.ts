@@ -1,7 +1,7 @@
 import { initializeApp, getApp, getApps, FirebaseApp } from "firebase/app";
 import { getAuth, Auth, GoogleAuthProvider } from "firebase/auth";
 import { getDatabase, Database } from "firebase/database";
-import { getFirestore, Firestore, doc, getDocFromServer } from "firebase/firestore";
+import { getFirestore, initializeFirestore, Firestore, doc, getDocFromServer } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
 
 let app: FirebaseApp | null = null;
@@ -21,10 +21,18 @@ try {
   if ((firebaseConfig as any).databaseURL) {
     db = getDatabase(app);
   }
-  if (firebaseConfig.firestoreDatabaseId) {
-    dbFirestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  } else {
-    dbFirestore = getFirestore(app);
+  try {
+    dbFirestore = firebaseConfig.firestoreDatabaseId
+      ? initializeFirestore(
+          app,
+          { experimentalAutoDetectLongPolling: true },
+          firebaseConfig.firestoreDatabaseId
+        )
+      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    dbFirestore = firebaseConfig.firestoreDatabaseId
+      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+      : getFirestore(app);
   }
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({

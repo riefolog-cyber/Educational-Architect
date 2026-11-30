@@ -368,6 +368,13 @@ const teacherAiRateLimiter = createRateLimiter({
   message: "Limite di richieste IA docente raggiunto per questo minuto. Attendi qualche secondo e riprova."
 });
 
+// High-capacity school-NAT-safe limit for lightweight classroom live heartbeats
+const liveRelayRateLimiter = createRateLimiter({
+  maxRequests: 600,
+  windowMs: 60 * 1000,
+  message: "Troppe richieste di sincronizzazione live dallo stesso indirizzo."
+});
+
 // --- Security: Firebase Teacher Authentication Verification ---
 const PRIMARY_TEACHER_EMAILS = new Set([
   "riefolog@gmail.com",
@@ -2369,6 +2376,331 @@ app.get("/api/evaluate/warmup", (_req, res) => {
     serverTimeMs: Date.now(),
     message: "Connection warmed up and cookies verified successfully.",
   });
+});
+
+// --- Same-Origin Live Classroom Presence Relay (Dual-Channel Mirror alongside Firestore) ---
+// Ensures students always appear in ClassroomLiveMonitor even when school Wi-Fi proxies or
+// mobile firewalls drop Firestore WebChannel connections or stale auth tokens interfere.
+interface LiveRelayStudent {
+  id: string;
+  studentName: string;
+  studentEmail: string;
+  studentClass?: string;
+  answeredCount: number;
+  totalQuestions: number;
+  mcDoneCount?: number;
+  openDoneCount?: number;
+  currentProgressPercent: number;
+  tabSwitches: number;
+  pasteAttempts: number;
+  lastHeartbeat: string;
+  lastHeartbeatServerMs: number;
+  status: "waiting" | "in_progress" | "self_evaluating" | "submitted" | "offline";
+  joinedAt?: string;
+  sessionRunId?: string;
+  locked?: boolean;
+  lockState?: "locked" | "unlocked";
+  lockReason?: string;
+  lockedAt?: string;
+  lockId?: string;
+  unlockedLockId?: string;
+  assignedFila?: "A" | "B";
+  besExpiryIso?: string;
+  extendedExpiryIso?: string;
+  remoteUnlockId?: string;
+  unlockedAt?: string;
+  teacherNotice?: string;
+  teacherNoticeAt?: string;
+  teacherNoticeAckAt?: string;
+  classNoticeAckAt?: string;
+}
+
+const LIVE_RELAY_TTL_MS = 4 * 60 * 60 * 1000;
+const LIVE_RELAY_MAX_ROOMS = 100;
+const LIVE_RELAY_MAX_STUDENTS_PER_ROOM = 250;
+const liveRoomStore = new Map<string, { updatedAt: number; students: Map<string, LiveRelayStudent> }>();
+const livePinValidationCache = new Map<string, { valid: boolean; teacherEmail: string; expiresAt: number }>();
+
+async function verifyLiveSessionPin(cleanPin: string): Promise<{ valid: boolean; teacherEmail: string }> {
+  const cached = livePinValidationCache.get(cleanPin);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { valid: cached.valid, teacherEmail: cached.teacherEmail };
+  }
+  const snap = await fetchActiveSessionDoc(cleanPin).catch(() => ({ ok: false, status: 500, fields: null }));
+  const valid = Boolean(snap.ok && snap.fields && snap.fields?.active?.booleanValue !== false);
+  const teacherEmail = String(snap.fields?.teacherEmail?.stringValue || "").trim().toLowerCase();
+  livePinValidationCache.set(cleanPin, {
+    valid,
+    teacherEmail,
+    expiresAt: Date.now() + (valid ? 30_000 : 5_000),
+  });
+  if (livePinValidationCache.size > 500) {
+    const now = Date.now();
+    for (const [k, v] of livePinValidationCache) {
+      if (v.expiresAt <= now) livePinValidationCache.delete(k);
+    }
+  }
+  return { valid, teacherEmail };
+}
+
+function pruneLiveRoomStore() {
+  const cutoff = Date.now() - LIVE_RELAY_TTL_MS;
+  for (const [pinKey, room] of liveRoomStore) {
+    if (room.updatedAt < cutoff) {
+      liveRoomStore.delete(pinKey);
+    }
+  }
+  while (liveRoomStore.size > LIVE_RELAY_MAX_ROOMS) {
+    const oldest = liveRoomStore.keys().next().value;
+    if (oldest !== undefined) liveRoomStore.delete(oldest);
+    else break;
+  }
+}
+
+const liveRelayPruneTimer = setInterval(pruneLiveRoomStore, 10 * 60 * 1000);
+if (typeof liveRelayPruneTimer.unref === "function") liveRelayPruneTimer.unref();
+
+const VALID_LIVE_PIN_RE = /^[A-Z0-9_-]{1,40}$/;
+const VALID_LIVE_DOC_ID_RE = /^[A-Za-z0-9_.\-@]{1,128}$/;
+const ALLOWED_LIVE_STATUSES = new Set(["waiting", "in_progress", "self_evaluating", "submitted", "offline"]);
+
+app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const cleanPin = String(body.pin || "").trim().toUpperCase();
+    const docId = String(body.studentId || "").trim();
+    const studentEmail = String(body.studentEmail || "").trim().slice(0, 200);
+    if (!VALID_LIVE_PIN_RE.test(cleanPin) || !VALID_LIVE_DOC_ID_RE.test(docId) || !studentEmail) {
+      return res.status(400).json({ error: "Parametri heartbeat non validi." });
+    }
+
+    const pinInfo = await verifyLiveSessionPin(cleanPin);
+    if (!pinInfo.valid) {
+      return res.status(404).json({ error: "Sessione non attiva o PIN non trovato." });
+    }
+
+    let room = liveRoomStore.get(cleanPin);
+    if (!room) {
+      pruneLiveRoomStore();
+      room = { updatedAt: Date.now(), students: new Map() };
+      liveRoomStore.set(cleanPin, room);
+    }
+    if (!room.students.has(docId) && room.students.size >= LIVE_RELAY_MAX_STUDENTS_PER_ROOM) {
+      return res.status(429).json({ error: "Limite postazioni attive per sessione raggiunto." });
+    }
+
+    const existing = room.students.get(docId);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
+    };
+
+    const incomingStatus = String(body.status || "");
+    const status = ALLOWED_LIVE_STATUSES.has(incomingStatus)
+      ? (incomingStatus as LiveRelayStudent["status"])
+      : existing?.status || "in_progress";
+
+    const nextTabSwitches = Math.max(
+      existing?.tabSwitches || 0,
+      clampNum(body.tabSwitches, 0, 10000, existing?.tabSwitches || 0)
+    );
+    const nextPasteAttempts = Math.max(
+      existing?.pasteAttempts || 0,
+      clampNum(body.pasteAttempts, 0, 10000, existing?.pasteAttempts || 0)
+    );
+
+    // Student cannot self-unlock if currently locked; teacher unlock via /api/live/action sets locked=false and records unlockedLockId.
+    // If an offline/reloading student re-sends a lockId that the teacher ALREADY unlocked, keep it unlocked.
+    const incomingLockId = typeof body.lockId === "string" ? body.lockId.trim().slice(0, 128) : "";
+    const alreadyUnlockedThisLock = Boolean(
+      incomingLockId &&
+      existing?.unlockedLockId &&
+      incomingLockId === existing.unlockedLockId &&
+      existing.locked === false
+    );
+    const requestedLock = body.locked === true && !alreadyUnlockedThisLock;
+    const isLocked = requestedLock ? true : Boolean(existing?.locked);
+    const lockReason = requestedLock
+      ? String(body.lockReason || existing?.lockReason || "").trim().slice(0, 400)
+      : isLocked
+      ? existing?.lockReason || ""
+      : "";
+    const lockedAt = requestedLock
+      ? String(body.lockedAt || existing?.lockedAt || nowIso).slice(0, 64)
+      : isLocked
+      ? existing?.lockedAt || ""
+      : "";
+    const activeLockId = requestedLock
+      ? (incomingLockId || existing?.lockId || `lk_srv_${nowMs}`)
+      : isLocked
+      ? (existing?.lockId || "")
+      : "";
+    // When a brand-new lock is applied, clear any older remoteUnlockId so it can never unlock the new lock
+    const isNewLockEvent = requestedLock && (!existing?.locked || (incomingLockId && incomingLockId !== existing?.lockId));
+    const effectiveRemoteUnlockId = isLocked || isNewLockEvent ? "" : (existing?.remoteUnlockId || "");
+    const effectiveUnlockedAt = isLocked || isNewLockEvent ? "" : (existing?.unlockedAt || "");
+    const effectiveUnlockedLockId = isLocked || isNewLockEvent ? "" : (existing?.unlockedLockId || "");
+
+    const assignedFila =
+      existing?.assignedFila === "A" || existing?.assignedFila === "B"
+        ? existing.assignedFila
+        : body.assignedFila === "A" || body.assignedFila === "B"
+        ? body.assignedFila
+        : undefined;
+
+    const nextRecord: LiveRelayStudent = {
+      id: docId,
+      studentName: String(body.studentName || existing?.studentName || "Studente").trim().slice(0, 200) || "Studente",
+      studentEmail: existing?.studentEmail || studentEmail,
+      studentClass: String(body.studentClass || existing?.studentClass || "").trim().slice(0, 40) || undefined,
+      answeredCount: clampNum(body.answeredCount, 0, 500, existing?.answeredCount || 0),
+      totalQuestions: clampNum(body.totalQuestions, 1, 500, existing?.totalQuestions || 1),
+      mcDoneCount: typeof body.mcDoneCount === "number" ? clampNum(body.mcDoneCount, 0, 500, 0) : existing?.mcDoneCount,
+      openDoneCount: typeof body.openDoneCount === "number" ? clampNum(body.openDoneCount, 0, 500, 0) : existing?.openDoneCount,
+      currentProgressPercent: clampNum(body.currentProgressPercent, 0, 100, existing?.currentProgressPercent || 0),
+      tabSwitches: nextTabSwitches,
+      pasteAttempts: nextPasteAttempts,
+      lastHeartbeat: nowIso,
+      lastHeartbeatServerMs: nowMs,
+      status,
+      joinedAt: existing?.joinedAt || String(body.joinedAt || nowIso).slice(0, 64),
+      sessionRunId: String(body.sessionRunId || existing?.sessionRunId || "").slice(0, 128),
+      locked: isLocked,
+      lockState: isLocked ? "locked" : "unlocked",
+      lockReason,
+      lockedAt,
+      lockId: activeLockId,
+      unlockedLockId: effectiveUnlockedLockId,
+      assignedFila,
+      besExpiryIso: String(body.besExpiryIso || existing?.besExpiryIso || "").slice(0, 64) || undefined,
+      extendedExpiryIso: existing?.extendedExpiryIso,
+      remoteUnlockId: effectiveRemoteUnlockId,
+      unlockedAt: effectiveUnlockedAt,
+      teacherNotice: existing?.teacherNotice,
+      teacherNoticeAt: existing?.teacherNoticeAt,
+      teacherNoticeAckAt: String(body.teacherNoticeAckAt || existing?.teacherNoticeAckAt || "").slice(0, 64) || undefined,
+      classNoticeAckAt: String(body.classNoticeAckAt || existing?.classNoticeAckAt || "").slice(0, 64) || undefined,
+    };
+
+    room.updatedAt = nowMs;
+    room.students.set(docId, nextRecord);
+
+    return res.json({
+      ok: true,
+      serverTimeMs: nowMs,
+      locked: nextRecord.locked,
+      lockState: nextRecord.lockState,
+      lockReason: nextRecord.locked ? (nextRecord.lockReason || "") : "",
+      lockedAt: nextRecord.locked ? (nextRecord.lockedAt || "") : "",
+      lockId: nextRecord.locked ? (nextRecord.lockId || "") : "",
+      remoteUnlockId: nextRecord.locked ? "" : (nextRecord.remoteUnlockId || ""),
+      unlockedAt: nextRecord.locked ? "" : (nextRecord.unlockedAt || ""),
+      unlockedLockId: nextRecord.locked ? "" : (nextRecord.unlockedLockId || ""),
+      teacherNotice: nextRecord.teacherNotice || "",
+      teacherNoticeAt: nextRecord.teacherNoticeAt || "",
+      extendedExpiryIso: nextRecord.extendedExpiryIso || "",
+    });
+  } catch (err: any) {
+    console.warn("[LiveRelay] Heartbeat error:", err?.message || err);
+    return res.status(500).json({ error: "Errore sincronizzazione presenza live." });
+  }
+});
+
+app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  try {
+    const cleanPin = String(req.params.pin || "").trim().toUpperCase();
+    if (!VALID_LIVE_PIN_RE.test(cleanPin)) {
+      return res.status(400).json({ error: "PIN sessione non valido." });
+    }
+    const teacher = (req as any).teacherAuth as { email: string; uid: string };
+    if (!PRIMARY_TEACHER_EMAILS.has(teacher.email)) {
+      const pinInfo = await verifyLiveSessionPin(cleanPin);
+      if (pinInfo.teacherEmail && pinInfo.teacherEmail !== teacher.email) {
+        return res.status(403).json({ error: "Non sei autorizzato a monitorare questa sessione." });
+      }
+    }
+    const room = liveRoomStore.get(cleanPin);
+    const students = room ? Array.from(room.students.values()) : [];
+    return res.json({
+      ok: true,
+      serverTimeMs: Date.now(),
+      students,
+    });
+  } catch (err: any) {
+    console.warn("[LiveRelay] Read error:", err?.message || err);
+    return res.status(500).json({ error: "Errore lettura presenze live." });
+  }
+});
+
+app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  try {
+    const cleanPin = String(req.params.pin || "").trim().toUpperCase();
+    if (!VALID_LIVE_PIN_RE.test(cleanPin)) {
+      return res.status(400).json({ error: "PIN sessione non valido." });
+    }
+    const teacher = (req as any).teacherAuth as { email: string; uid: string };
+    if (!PRIMARY_TEACHER_EMAILS.has(teacher.email)) {
+      const pinInfo = await verifyLiveSessionPin(cleanPin);
+      if (pinInfo.teacherEmail && pinInfo.teacherEmail !== teacher.email) {
+        return res.status(403).json({ error: "Non sei autorizzato a gestire questa sessione." });
+      }
+    }
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const action = String(body.action || "");
+    const room = liveRoomStore.get(cleanPin);
+    if (!room) {
+      return res.json({ ok: true });
+    }
+    if (action === "clear_room") {
+      room.students.clear();
+      return res.json({ ok: true });
+    }
+    const studentId = String(body.studentId || "").trim();
+    const target = studentId ? room.students.get(studentId) : undefined;
+    if (action === "remove" && studentId) {
+      room.students.delete(studentId);
+      return res.json({ ok: true });
+    }
+    if (action === "unlock_all") {
+      const nowIso = new Date().toISOString();
+      const baseId = String(body.remoteUnlockId || `u_all_${Date.now()}`).slice(0, 100);
+      for (const st of room.students.values()) {
+        if (st.locked) {
+          st.unlockedLockId = st.lockId || "";
+          st.locked = false;
+          st.lockState = "unlocked";
+          st.remoteUnlockId = `${baseId}_${st.id}`.slice(0, 128);
+          st.unlockedAt = nowIso;
+        }
+      }
+      return res.json({ ok: true });
+    }
+    if (!target) {
+      return res.json({ ok: true });
+    }
+    if (action === "unlock") {
+      target.unlockedLockId = target.lockId || "";
+      target.locked = false;
+      target.lockState = "unlocked";
+      target.remoteUnlockId = String(body.remoteUnlockId || `u_${Date.now()}`).slice(0, 128);
+      target.unlockedAt = new Date().toISOString();
+    } else if (action === "notice") {
+      target.teacherNotice = String(body.teacherNotice || "").trim().slice(0, 300);
+      target.teacherNoticeAt = String(body.teacherNoticeAt || new Date().toISOString()).slice(0, 64);
+    } else if (action === "clear_notice") {
+      target.teacherNotice = "";
+      target.teacherNoticeAt = "";
+    } else if (action === "extend") {
+      target.extendedExpiryIso = String(body.extendedExpiryIso || "").slice(0, 64);
+    }
+    room.updatedAt = Date.now();
+    return res.json({ ok: true });
+  } catch (err: any) {
+    console.warn("[LiveRelay] Action error:", err?.message || err);
+    return res.status(500).json({ error: "Errore azione monitoraggio live." });
+  }
 });
 
 app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
