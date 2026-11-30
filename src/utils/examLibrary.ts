@@ -7,7 +7,7 @@
  */
 
 import { dbFirestore, handleFirestoreError, OperationType } from "../firebase";
-import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, deleteField, onSnapshot, query, where } from "firebase/firestore";
+import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import { sanitizeFibQuestion } from "./examStructureRepair";
 import { isWorkbookExamData } from "../utils";
 
@@ -25,8 +25,6 @@ export interface ExamLibraryItem {
   questionCount: number;
   createdAt: string;
   updatedAt: string;
-  /** Optional short code when shared with colleagues via shared_exams. */
-  sharedCode?: string;
   /** True when confirmed written/read from Cloud Firestore; false if awaiting upload. */
   syncedToCloud?: boolean;
 }
@@ -306,11 +304,6 @@ function firestoreDocToItem(id: string, data: any, fallbackEmail: string): ExamL
     } catch {}
   }
 
-  const cleanSharedCode =
-    typeof data.sharedCode === "string" && data.sharedCode.trim()
-      ? data.sharedCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "")
-      : "";
-
   return {
     id,
     teacherEmail: normalizeEmail(data.teacherEmail) || normalizeEmail(fallbackEmail) || "anon",
@@ -319,7 +312,6 @@ function firestoreDocToItem(id: string, data: any, fallbackEmail: string): ExamL
     examJson: sanitizeWorkbookExamJson(data.examJson),
     source: normalizeLibrarySource(data.source),
     questionCount,
-    ...(cleanSharedCode ? { sharedCode: cleanSharedCode } : {}),
     createdAt: data.createdAt || data.updatedAt || new Date().toISOString(),
     updatedAt: data.updatedAt || data.createdAt || new Date().toISOString(),
     syncedToCloud: true,
@@ -364,10 +356,6 @@ function clampNonNegativeInt(value: unknown, fallback = 0): number {
 }
 
 function buildFirestorePayload(item: ExamLibraryItem) {
-  const cleanSharedCode =
-    typeof item.sharedCode === "string" && item.sharedCode.trim()
-      ? item.sharedCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16)
-      : "";
   const safeTitle = String(item.title || "Verifica salvata").trim().slice(0, 300) || "Verifica salvata";
   const safeSource = normalizeLibrarySource(item.source).slice(0, 120) || "Editor";
   return {
@@ -378,10 +366,34 @@ function buildFirestorePayload(item: ExamLibraryItem) {
     examJson: String(item.examJson || ""),
     source: safeSource,
     questionCount: clampNonNegativeInt(item.questionCount, 0),
-    ...(cleanSharedCode ? { sharedCode: cleanSharedCode } : {}),
     createdAt: String(item.createdAt || new Date().toISOString()),
     updatedAt: String(item.updatedAt || new Date().toISOString()),
   };
+}
+
+/**
+ * Pure conflict-resolution check for listLibraryExams auto-push:
+ * returns true only when a local library item is absent from Cloud or is an unsynced
+ * local edit that is NOT older than the Cloud copy already resolved in `itemsMap`.
+ */
+export function shouldPushLocalLibraryItem(
+  localIt: Pick<ExamLibraryItem, "id" | "title" | "updatedAt" | "syncedToCloud" | "examJson">,
+  resolvedInMap: Pick<ExamLibraryItem, "updatedAt" | "syncedToCloud"> | undefined,
+  cloudIds: ReadonlySet<string>,
+  cloudCleanTitles: ReadonlySet<string>
+): boolean {
+  if (!localIt.examJson) return false;
+  if (
+    resolvedInMap &&
+    resolvedInMap.syncedToCloud === true &&
+    String(resolvedInMap.updatedAt || "").localeCompare(String(localIt.updatedAt || "")) > 0
+  ) {
+    return false;
+  }
+  const localCleanTitle = cleanExamTitle(localIt.title);
+  const alreadyInCloudById = cloudIds.has(localIt.id);
+  const alreadyInCloudByTitle = Boolean(localCleanTitle && cloudCleanTitles.has(localCleanTitle));
+  return localIt.syncedToCloud === false || (!alreadyInCloudById && !alreadyInCloudByTitle);
 }
 
 /**
@@ -449,16 +461,20 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
         }
       });
 
-      // Auto-sync any local-only or pending items up to Cloud Firestore so other devices find them
+      // Auto-sync any local-only or genuinely newer pending items up to Cloud Firestore
+      // without overwriting a newer version already saved from another device.
       for (const localIt of localItems) {
         if (deletedIds.has(localIt.id)) continue;
-        const localCleanTitle = cleanExamTitle(localIt.title);
-        const alreadyInCloudById = cloudIds.has(localIt.id);
-        const alreadyInCloudByTitle = localCleanTitle && cloudCleanTitles.has(localCleanTitle);
-        const needsPush =
-          localIt.syncedToCloud === false || (!alreadyInCloudById && !alreadyInCloudByTitle);
+        const resolvedInMap = itemsMap.get(localIt.id);
+        const needsPush = shouldPushLocalLibraryItem(
+          localIt,
+          resolvedInMap,
+          cloudIds,
+          cloudCleanTitles
+        );
 
         if (needsPush && localIt.examJson) {
+          const localCleanTitle = cleanExamTitle(localIt.title);
           try {
             const toUpload: ExamLibraryItem = {
               ...localIt,
@@ -573,18 +589,12 @@ export async function saveLibraryExam(
   const sanitizedJson = sanitizeWorkbookExamJson(item.examJson);
   const normalizedSource = normalizeLibrarySource(item.source);
 
-  const preservedSharedCode =
-    existingIndex >= 0 && items[existingIndex].sharedCode
-      ? items[existingIndex].sharedCode
-      : undefined;
-
   const fullItem: ExamLibraryItem = {
     ...item,
     id: finalId,
     teacherEmail: normEmail,
     examJson: sanitizedJson,
     source: normalizedSource,
-    ...(preservedSharedCode ? { sharedCode: preservedSharedCode } : {}),
     createdAt: existingIndex >= 0 ? items[existingIndex].createdAt || now : now,
     updatedAt: now,
     syncedToCloud: false,
@@ -833,14 +843,18 @@ export function buildLibraryBackup(items: ExamLibraryItem[]): string {
       kind: "exam-library-backup",
       version: 1,
       exportedAt: new Date().toISOString(),
-      items: items.map(({ id, syncedToCloud, sharedCode, ...rest }) => rest),
+      items: items.map((entry) => {
+        const { id: _id, syncedToCloud: _synced, ...rest } = entry as ExamLibraryItem & { sharedCode?: string };
+        delete (rest as { sharedCode?: string }).sharedCode;
+        return rest;
+      }),
     },
     null,
     2
   );
 }
 
-/** Parses a backup file; throws a human-readable (Italian) error if invalid. */
+/** Parses a backup file (full library bundle OR single exported exam JSON); throws a human-readable (Italian) error if invalid. */
 export function parseLibraryBackup(raw: string, teacherEmail: string): NewLibraryExam[] {
   let data: any;
   try {
@@ -848,6 +862,37 @@ export function parseLibraryBackup(raw: string, teacherEmail: string): NewLibrar
   } catch {
     throw new Error("Il file non è un JSON valido.");
   }
+
+  // Also support importing a single exported exam JSON downloaded via "Scarica JSON"
+  const isSingleExamObject =
+    data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    !Array.isArray(data.items) &&
+    (Array.isArray(data.multipleChoice) ||
+      Array.isArray(data.openEnded) ||
+      Array.isArray(data.sections) ||
+      Array.isArray(data.fillInTheBlank) ||
+      Array.isArray(data.reflectionQuestions));
+
+  if (isSingleExamObject) {
+    const detected = countLibraryQuestions(data);
+    const sanitizedJson = sanitizeWorkbookExamJson(JSON.stringify(data, null, 2));
+    return [
+      {
+        teacherEmail,
+        title:
+          String(data.title || "Verifica importata")
+            .trim()
+            .slice(0, 300) || "Verifica importata",
+        examType: detected.type,
+        examJson: sanitizedJson,
+        source: "File JSON importato",
+        questionCount: clampNonNegativeInt(detected.count, 0),
+      },
+    ];
+  }
+
   const arr = Array.isArray(data) ? data : data && typeof data === "object" ? data.items : null;
   if (!Array.isArray(arr) || arr.length === 0) {
     throw new Error("Nessuna verifica trovata nel file di backup.");
@@ -884,253 +929,6 @@ export function parseLibraryBackup(raw: string, teacherEmail: string): NewLibrar
       questionCount: resolvedCount,
     } as NewLibraryExam;
   });
-}
-
-// ---- Cross-teacher Exam Sharing via Short Code (Firestore 'shared_exams') ----
-
-function generateShareCode(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 unambiguous chars (power of 2 -> zero modulo bias)
-  const len = 8;
-  let code = "";
-  const cryptoObj = typeof globalThis !== "undefined" ? (globalThis as any).crypto : undefined;
-  if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
-    const bytes = new Uint8Array(len);
-    cryptoObj.getRandomValues(bytes);
-    for (let i = 0; i < len; i++) {
-      code += alphabet[bytes[i] & 31];
-    }
-    return code;
-  }
-  for (let i = 0; i < len; i++) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return code;
-}
-
-export interface SharedExamSummary {
-  shareCode: string;
-  title: string;
-  examType: LibraryExamType;
-  questionCount: number;
-  createdAt: string;
-}
-
-export async function publishSharedExam(
-  item: ExamLibraryItem & { sharedCode?: string },
-  teacherEmail: string
-): Promise<string> {
-  if (!dbFirestore) {
-    throw new Error("Database Cloud non disponibile: impossibile generare il codice di condivisione.");
-  }
-  const existingCode = String((item as any).sharedCode || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "");
-  const cleanCode = existingCode.length >= 6 ? existingCode : generateShareCode();
-  const normEmail = normalizeEmail(teacherEmail) || normalizeEmail(item.teacherEmail) || "anon";
-  const nowIso = new Date().toISOString();
-  try {
-    await setDoc(doc(dbFirestore, "shared_exams", cleanCode), {
-      shareCode: cleanCode,
-      teacherEmail: normEmail,
-      title: String(item.title || "Verifica condivisa").trim().slice(0, 300) || "Verifica condivisa",
-      examType: item.examType === "Workbook" ? "Workbook" : "Quiz",
-      examJson: sanitizeWorkbookExamJson(item.examJson),
-      questionCount: clampNonNegativeInt(item.questionCount, 0),
-      createdAt: nowIso,
-    });
-    // Persist sharedCode on the library item (cloud + local cache) so reloads reuse it
-    try {
-      await setDoc(
-        doc(dbFirestore, "exam_library", item.id),
-        { sharedCode: cleanCode, updatedAt: nowIso },
-        { merge: true }
-      );
-    } catch {}
-    try {
-      const localItems = readLocalAll(normEmail);
-      let changed = false;
-      const updatedLocal = localItems.map((it) => {
-        if (it.id === item.id) {
-          changed = true;
-          return { ...it, sharedCode: cleanCode, updatedAt: nowIso };
-        }
-        return it;
-      });
-      if (changed) writeLocalAll(normEmail, updatedLocal);
-    } catch {}
-    return cleanCode;
-  } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, `shared_exams/${cleanCode}`);
-    }
-    throw err;
-  }
-}
-
-export async function listMySharedExams(teacherEmail: string): Promise<SharedExamSummary[]> {
-  if (!dbFirestore || !teacherEmail) return [];
-  const aliases = getTeacherAliasEmails(teacherEmail);
-  const byCode = new Map<string, SharedExamSummary>();
-  await Promise.all(
-    aliases.map(async (aliasEmail) => {
-      try {
-        const q = query(collection(dbFirestore, "shared_exams"), where("teacherEmail", "==", aliasEmail));
-        const snap = await getDocs(q);
-        snap.docs.forEach((d) => {
-          const data = d.data() as any;
-          const shareCode = String(data.shareCode || d.id);
-          if (!byCode.has(shareCode)) {
-            byCode.set(shareCode, {
-              shareCode,
-              title: String(data.title || "Verifica condivisa"),
-              examType: data.examType === "Workbook" ? "Workbook" : "Quiz",
-              questionCount: Number(data.questionCount) || 0,
-              createdAt: String(data.createdAt || ""),
-            });
-          }
-        });
-      } catch {
-        // Ignore single-alias permission mismatch for secondary teachers
-      }
-    })
-  );
-  return Array.from(byCode.values()).sort((a, b) =>
-    String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
-  );
-}
-
-export async function revokeSharedExam(shareCode: string, teacherEmail?: string): Promise<void> {
-  if (!dbFirestore) return;
-  const cleanCode = String(shareCode || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "");
-  if (!cleanCode) return;
-  try {
-    await deleteDoc(doc(dbFirestore, "shared_exams", cleanCode));
-  } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      handleFirestoreError(err, OperationType.DELETE, `shared_exams/${cleanCode}`);
-    }
-    throw err;
-  }
-
-  // Clear revoked sharedCode from matching exam_library docs and local cache (best-effort)
-  try {
-    const q = query(collection(dbFirestore, "exam_library"), where("sharedCode", "==", cleanCode));
-    const snap = await getDocs(q);
-    await Promise.all(
-      snap.docs.map((d) =>
-        setDoc(
-          doc(dbFirestore, "exam_library", d.id),
-          { sharedCode: deleteField(), updatedAt: new Date().toISOString() },
-          { merge: true }
-        ).catch(() => {})
-      )
-    );
-  } catch {}
-  if (teacherEmail) {
-    try {
-      const localItems = readLocalAll(teacherEmail);
-      let changed = false;
-      const updated = localItems.map((it) => {
-        if (it.sharedCode === cleanCode) {
-          changed = true;
-          const { sharedCode: _removed, ...rest } = it;
-          return rest as ExamLibraryItem;
-        }
-        return it;
-      });
-      if (changed) writeLocalAll(teacherEmail, updated);
-    } catch {}
-  }
-}
-
-export interface SanitizedSharedExamImport {
-  title: string;
-  examType: "Quiz" | "Workbook";
-  examJson: string;
-  questionCount: number;
-}
-
-export function sanitizeSharedExamImport(
-  data: any,
-  cleanCode: string
-): SanitizedSharedExamImport {
-  if (!data?.examJson || typeof data.examJson !== "string") {
-    throw new Error("La verifica condivisa non contiene dati validi.");
-  }
-
-  let parsed: any;
-  try {
-    parsed = JSON.parse(data.examJson);
-  } catch {
-    throw new Error("La verifica condivisa contiene dati danneggiati e non può essere importata.");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("La verifica condivisa non ha una struttura valida.");
-  }
-
-  const { type, count } = countLibraryQuestions(parsed);
-  const rawTitle = String(data.title || "").trim() || String(parsed?.title || "").trim();
-  const title = (rawTitle || `Verifica condivisa (${cleanCode})`).slice(0, 300);
-  const rawCount = Number(data.questionCount);
-  const questionCount =
-    Number.isFinite(rawCount) && rawCount > 0
-      ? Math.min(Math.floor(rawCount), 5000)
-      : count;
-
-  const sanitizedJson = sanitizeWorkbookExamJson(data.examJson);
-
-  return {
-    title,
-    examType: data.examType === "Workbook" || type === "Workbook" ? "Workbook" : "Quiz",
-    examJson: sanitizedJson,
-    questionCount,
-  };
-}
-
-export async function importSharedExamByCode(
-  rawCode: string,
-  teacherEmail: string
-): Promise<{ title: string; questionCount: number; saveResult: SaveLibraryResult }> {
-  if (!dbFirestore) {
-    throw new Error("Database Cloud non disponibile: impossibile recuperare la verifica condivisa.");
-  }
-  const cleanCode = String(rawCode || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "");
-  if (cleanCode.length < 6) {
-    throw new Error("Inserisci un codice di condivisione valido (almeno 6 caratteri).");
-  }
-
-  let snap;
-  try {
-    snap = await getDoc(doc(dbFirestore, "shared_exams", cleanCode));
-  } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      handleFirestoreError(err, OperationType.GET, `shared_exams/${cleanCode}`);
-    }
-    throw err;
-  }
-
-  if (!snap.exists()) {
-    throw new Error(`Nessuna verifica trovata con il codice "${cleanCode}". Controlla che il collega lo abbia copiato correttamente.`);
-  }
-
-  const sanitized = sanitizeSharedExamImport(snap.data(), cleanCode);
-  const saveResult = await saveLibraryExam({
-    teacherEmail,
-    title: sanitized.title,
-    examType: sanitized.examType,
-    examJson: sanitized.examJson,
-    source: `Condivisa da collega (${cleanCode})`,
-    questionCount: sanitized.questionCount,
-  });
-
-  return { title: sanitized.title, questionCount: sanitized.questionCount, saveResult };
 }
 
 

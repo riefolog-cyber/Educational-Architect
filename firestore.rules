@@ -66,19 +66,6 @@ service cloud.firestore {
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
-    function isValidSharedExam(data) {
-      return data is map &&
-        data.keys().hasAll(['shareCode', 'teacherEmail', 'title', 'examType', 'examJson']) &&
-        data.keys().hasOnly(['shareCode', 'teacherEmail', 'title', 'examType', 'examJson', 'questionCount', 'createdAt']) &&
-        data.shareCode is string && data.shareCode.size() >= 6 && data.shareCode.size() <= 16 &&
-        data.teacherEmail is string && data.teacherEmail.size() > 0 && data.teacherEmail.size() <= 200 &&
-        data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
-        data.examType in ['Quiz', 'Workbook'] &&
-        data.examJson is string && data.examJson.size() > 2 && data.examJson.size() <= 900000 &&
-        (!('questionCount' in data) || data.questionCount is int) &&
-        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
-    }
-
     function isValidClassItem(val) {
       return val is string && val.size() > 0 && val.size() <= 40;
     }
@@ -367,15 +354,6 @@ service cloud.firestore {
         incoming().get('teacherEmail', '') == existing().get('teacherEmail', '')
       );
       allow delete: if isTeacher() && isValidId(docId) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', ''));
-    }
-
-    // Cross-teacher exam sharing templates via short code
-    match /shared_exams/{shareCode} {
-      allow get: if isTeacher() && isValidId(shareCode);
-      allow list: if isTeacher() && (isPrimaryTeacher() || resource.data.teacherEmail == request.auth.token.email);
-      allow create: if isTeacher() && isValidId(shareCode) && isValidSharedExam(incoming()) && isIncomingOwnerOrPrimaryTeacher(incoming().teacherEmail);
-      allow update: if isTeacher() && isValidId(shareCode) && isValidSharedExam(incoming()) && (isPrimaryTeacher() || (existing().teacherEmail is string && existing().teacherEmail.lower() == request.auth.token.email.lower())) && isIncomingOwnerOrPrimaryTeacher(incoming().teacherEmail);
-      allow delete: if isValidId(shareCode) && (isPrimaryTeacher() || (isTeacher() && existing().teacherEmail is string && existing().teacherEmail.lower() == request.auth.token.email.lower()));
     }
 
     // Collection for exam submissions and evaluations

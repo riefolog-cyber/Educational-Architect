@@ -5,7 +5,6 @@ import {
 } from "firebase/database";
 import { 
   collection, 
-  addDoc,
   doc,
   getDoc,
   setDoc,
@@ -110,6 +109,11 @@ import {
   computeDeterministicItemOrder,
   stripExamAnswers,
 } from "../utils/examSecurity";
+import {
+  fetchWithTimeout,
+  isTransientProxyStatus,
+  withPromiseTimeout,
+} from "../utils/networkResilience";
 import {
   saveScopedExamLock,
   loadScopedExamLock,
@@ -466,6 +470,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   // Final Evaluation state
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [savingStatus, setSavingStatus] = useState("");
+  const [pendingCloudSave, setPendingCloudSave] = useState<{
+    rescue: any;
+    finalEval: Evaluation;
+    errorMsg: string;
+  } | null>(null);
+  const [retryingCloudSave, setRetryingCloudSave] = useState(false);
   const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(null);
   const [activePlanHtml, setActivePlanHtml] = useState<string | null>(null);
   const [checkedChecklist, setCheckedChecklist] = useState<Record<string, boolean>>({});
@@ -3736,6 +3746,203 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     syncLiveProgress("self_evaluating");
   };
 
+  // Persists an already-evaluated submission to Cloud Firestore with retries and
+  // timeout protection. Local draft & rescue data are ONLY cleared after Cloud
+  // confirms persistence so a transient Wi-Fi drop never loses a graded exam.
+  const persistEvaluatedSubmissionToCloud = async (rescue: any, finalEval: Evaluation): Promise<boolean> => {
+    // Keep rescue payload upgraded with the completed evaluation until Cloud confirms save
+    const upgradedRescue = {
+      ...rescue,
+      completedEval: finalEval,
+      savedAt: Date.now(),
+    };
+    if (!upgradedRescue.fallbackDocId) {
+      upgradedRescue.fallbackDocId = `sub_local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    try {
+      saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(upgradedRescue), sharedPcActive);
+    } catch {}
+
+    const cleanupLocalAfterCloudSave = () => {
+      clearDraft(upgradedRescue.sessionPin);
+      removeStudentScopedStorageItem("active_eval_rescue", sharedPcActive);
+      try {
+        removeStudentScopedStorageItem("active_student_session", sharedPcActive);
+        if (upgradedRescue.sessionPin) {
+          removeStudentScopedStorageItem(
+            getMcOrderStorageKey(upgradedRescue.sessionPin, upgradedRescue.sessionRunId || ""),
+            sharedPcActive
+          );
+        }
+      } catch {}
+    };
+
+    if (!dbFirestore) {
+      setPendingCloudSave({
+        rescue: upgradedRescue,
+        finalEval,
+        errorMsg: "Database scolastico non connesso.",
+      });
+      setSavingStatus("⚠️ Database scolastico non connesso. Il voto resta salvato in locale: riprova appena torna la connessione.");
+      return false;
+    }
+
+    setRetryingCloudSave(true);
+    setSavingStatus("Registrazione dei risultati nel registro elettronico...");
+    try {
+      const timestamp = new Date().toISOString();
+      const cleanVal = (val: any) => (val === undefined || val === null) ? "" : val;
+
+      const resolvedPseudoId = String(
+        upgradedRescue.studentPseudoId ||
+        upgradedRescue.payload?.studentPseudoId ||
+        deriveStudentPseudonym(
+          user?.email || user?.displayName || "anonimo",
+          upgradedRescue.sessionRunId || upgradedRescue.sessionPin || ""
+        )
+      );
+
+      const resolvedFila = upgradedRescue.assignedFila || assignedFilaRef.current || undefined;
+      const effectiveClass =
+        normalizeClassLabel(upgradedRescue.studentClass) ||
+        resolvedStudentClass ||
+        normalizeClassLabel(loadScopedStudentClass(user?.email, undefined, undefined, sharedPcActive)) ||
+        "NON SPEC.";
+      const mcOrderObj =
+        upgradedRescue.mcOptionOrder && Object.keys(upgradedRescue.mcOptionOrder).length > 0
+          ? upgradedRescue.mcOptionOrder
+          : (mcOptionOrderRef.current || {});
+      const oralAnswersCount = Number(
+        upgradedRescue.oralAnswersCount ?? oralQuestionIdsRef.current.size ?? 0
+      );
+      const effectiveDeferredLock =
+        Boolean(finalEval.deferredSolutionsLocked) ||
+        ((Boolean(upgradedRescue.deferSolutions) || deferSolutionsSessionRef.current) && !solutionsReleasedRef.current);
+      if (finalEval.deferredSolutionsLocked && !deferSolutionsSessionRef.current) {
+        setDeferSolutionsSession(true);
+        setSolutionsReleased(false);
+      }
+
+      const submissionData: any = {
+        Timestamp: timestamp,
+        Docente_Email: cleanVal(upgradedRescue.teacherEmail),
+        Tipo: upgradedRescue.examType === "quiz" ? "Quiz" : "Workbook",
+        Pin: cleanVal(upgradedRescue.sessionPin),
+        Classe: effectiveClass,
+        Session_Id: cleanVal(upgradedRescue.sessionRunId),
+        Session_Titolo: cleanVal(upgradedRescue.examTitle),
+        Nome: user?.displayName || "Studente",
+        Email: user?.email || "scuola.utente@scuola.it",
+        Pseudo_Id: resolvedPseudoId,
+        PII_Oscurate_Count: Number(upgradedRescue.piiRedactionsCount ?? 0),
+        Voto_Suggerito: cleanVal(finalEval.suggestedGrade),
+        Autovalutazione: cleanVal(upgradedRescue.studentSelfGrade),
+        AntiCopia_TabSwitch: upgradedRescue.behavior?.tabSwitches || 0,
+        AntiCopia_IncollaBloccato: upgradedRescue.behavior?.pasteAttempts || 0,
+        AntiCopia_SchermoDiviso: upgradedRescue.behavior?.splitScreenAttempts || 0,
+        AntiCopia_InfractionsLog: JSON.stringify(upgradedRescue.behavior?.infractionsLog || []),
+        Full_Evaluation: JSON.stringify(finalEval),
+        Risposte_Studente: JSON.stringify(upgradedRescue.answers || {}),
+        Domande_Esame: serializeExamForSubmission(upgradedRescue.examData),
+        Soluzioni_Differite: effectiveDeferredLock,
+        ...(resolvedFila ? { Assigned_Fila: resolvedFila } : {}),
+        ...(Object.keys(mcOrderObj).length > 0 ? { MC_Order: JSON.stringify(mcOrderObj) } : {}),
+        ...(oralAnswersCount > 0 ? { Oral_Answers_Count: oralAnswersCount } : {}),
+      };
+
+      if (upgradedRescue.examType === "quiz") {
+        submissionData.Punteggio_MC = upgradedRescue.calculatedMCScore;
+        submissionData.Errori_Principali = cleanVal(finalEval.mainErrors);
+        submissionData.Feedback_Generale = cleanVal(finalEval.openEndedEvaluation);
+      } else {
+        submissionData.Punteggio_FIB = upgradedRescue.calculatedFIBScore;
+        if (
+          upgradedRescue.calculatedMCScore !== undefined &&
+          collectExamMultipleChoice(upgradedRescue.examData).length > 0
+        ) {
+          submissionData.Punteggio_MC = upgradedRescue.calculatedMCScore;
+        }
+        submissionData.Feedback_Generale = cleanVal(finalEval.overallFeedback);
+      }
+
+      const cleanRunId = String(upgradedRescue.sessionRunId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+      const pseudoKey = resolvedPseudoId.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const targetDocId = cleanRunId
+        ? `sub_${cleanRunId}_${pseudoKey}`
+        : String(upgradedRescue.fallbackDocId).replace(/[^a-zA-Z0-9_-]/g, "_");
+      const targetRef = doc(dbFirestore, "valutazioni", targetDocId);
+
+      const MAX_SAVE_ATTEMPTS = 3;
+      const SAVE_TIMEOUT_MS = 15_000;
+      let savedDocId = "";
+      let lastSaveErr: any = null;
+
+      for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
+        if (attempt > 1) {
+          setSavingStatus(`Connessione lenta: nuovo tentativo di salvataggio nel registro (${attempt}/${MAX_SAVE_ATTEMPTS})...`);
+          await new Promise((r) => setTimeout(r, 1200 * attempt));
+        }
+        try {
+          await withPromiseTimeout(
+            setDoc(targetRef, submissionData),
+            SAVE_TIMEOUT_MS,
+            "Timeout salvataggio nel registro docente."
+          );
+          savedDocId = targetDocId;
+          break;
+        } catch (detErr: any) {
+          // If Firestore rules block overwrite of an already-saved deterministic doc,
+          // verify whether the submission is already present before treating it as an error.
+          const existingSnap = await withPromiseTimeout(
+            getDoc(targetRef),
+            8_000,
+            "Timeout verifica consegna esistente."
+          ).catch(() => null);
+          if (existingSnap?.exists()) {
+            savedDocId = targetDocId;
+            break;
+          }
+          lastSaveErr = detErr;
+          const errCode = String(detErr?.code || "");
+          if (errCode === "permission-denied" || errCode === "invalid-argument") {
+            break;
+          }
+        }
+      }
+
+      if (!savedDocId) {
+        throw lastSaveErr || new Error("Salvataggio nel registro non riuscito.");
+      }
+
+      cleanupLocalAfterCloudSave();
+      setPendingCloudSave(null);
+      setActiveSubmissionId(savedDocId);
+      setSavingStatus("✓ Tutti i voti e le note di integrità sono salvati nel database del docente!");
+      void syncLiveProgress("submitted", {
+        pin: upgradedRescue.sessionPin,
+        runId: upgradedRescue.sessionRunId,
+        examType: upgradedRescue.examType,
+        examData: upgradedRescue.examData,
+        answers: upgradedRescue.answers,
+      });
+      return true;
+    } catch (dbErr: any) {
+      console.error("Errore salvataggio firestore:", dbErr);
+      const dbInfo = reportFirestoreError(dbErr, OperationType.CREATE, "valutazioni");
+      setPendingCloudSave({
+        rescue: upgradedRescue,
+        finalEval,
+        errorMsg: dbInfo.error,
+      });
+      setSavingStatus(
+        `⚠️ Registrazione su Cloud non riuscita (${dbInfo.error}). Il voto e le risposte sono al sicuro su questo dispositivo: premi "Riprova salvataggio" appena torna la rete.`
+      );
+      return false;
+    } finally {
+      setRetryingCloudSave(false);
+    }
+  };
+
   // OPTIMIZATION 3: Poll evaluation queue and save final results permanently on completion
   const pollJobStatusAndSave = async (jobId: string, rescue: any, isBackgroundResume = false) => {
     evalPollAbortRef.current?.abort();
@@ -3766,14 +3973,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       let finalEval: Evaluation;
       let isFirstPoll = true;
       let pollAttempts = 0;
+      let consecutiveNetErrors = 0;
       // Con due classi che consegnano insieme (40 elaborati) l'ultimo della coda
       // aspetta minuti, non secondi: il budget è in tempo, non in numero di tentativi.
       const MAX_WAIT_MS = 15 * 60 * 1000;
+      const POLL_FETCH_TIMEOUT_MS = 15_000;
+      const REENQUEUE_TIMEOUT_MS = 20_000;
       let pollingStartedAt = Date.now();
       let currentJobId = jobId;
       let currentJobToken = String(rescue?.jobToken || "");
       let reenqueues = 0;
       const MAX_REENQUEUES = 3; // Survive server restarts transparently
+
       while (true) {
         if (pollSignal.aborted || !mountedRef.current) return;
         pollAttempts++;
@@ -3782,9 +3993,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
 
         if (!isFirstPoll) {
-          // Attesa crescente con jitter: 40 studenti in coda non devono battere
-          // tutti sullo stesso secondo e pesare sul server.
-          const delay = Math.min(700 + pollAttempts * 120, 2600) + Math.random() * 350;
+          // Attesa crescente con jitter (e backoff leggermente più largo se la rete sta singhiozzando)
+          const baseDelay =
+            consecutiveNetErrors > 0
+              ? Math.min(2000 * consecutiveNetErrors, 5000)
+              : Math.min(700 + pollAttempts * 120, 2600);
+          const delay = baseDelay + Math.random() * 350;
           await sleepAbortable(delay);
           if (pollSignal.aborted || !mountedRef.current) return;
         }
@@ -3793,52 +4007,52 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         const statusUrl = currentJobToken
           ? `/api/evaluate/status/${encodeURIComponent(currentJobId)}?token=${encodeURIComponent(currentJobToken)}`
           : `/api/evaluate/status/${encodeURIComponent(currentJobId)}`;
-        // Retry ONLY transient network / 502-504 proxy blips; return 404/403 responses
-        // directly so the 404 server-restart auto-reenqueue path below actually runs!
+
         let statusResp: Response | null = null;
-        let pollFetchErr: any = null;
-        for (let rTry = 0; rTry < 3; rTry++) {
+        try {
+          statusResp = await fetchWithTimeout(
+            statusUrl,
+            currentJobToken ? { headers: { "x-job-token": currentJobToken } } : {},
+            POLL_FETCH_TIMEOUT_MS,
+            pollSignal
+          );
+        } catch (netErr: any) {
           if (pollSignal.aborted || !mountedRef.current) return;
-          try {
-            const resp = await fetch(
-              statusUrl,
-              currentJobToken
-                ? { headers: { "x-job-token": currentJobToken }, signal: pollSignal }
-                : { signal: pollSignal }
-            );
-            if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
-              pollFetchErr = new Error(`Servizio temporaneamente non raggiungibile (HTTP ${resp.status})`);
-              if (rTry < 2) {
-                await sleepAbortable(1000 * (rTry + 1));
-                continue;
-              }
-            }
-            statusResp = resp;
-            break;
-          } catch (netErr: any) {
-            if (netErr?.name === "AbortError" || pollSignal.aborted || !mountedRef.current) return;
-            pollFetchErr = netErr;
-            if (rTry < 2) {
-              await sleepAbortable(1000 * (rTry + 1));
-            }
-          }
+          consecutiveNetErrors++;
+          setSavingStatus(
+            `Connessione momentaneamente instabile: riconnessione automatica in corso (tentativo ${consecutiveNetErrors})... Non chiudere la pagina.`
+          );
+          continue;
         }
         if (pollSignal.aborted || !mountedRef.current) return;
-        if (!statusResp) {
-          throw pollFetchErr || new Error("Errore di rete durante la verifica dello stato della correzione.");
+
+        // Transient proxy/gateway/rate-limit blips: keep waiting within MAX_WAIT_MS instead of kicking the student out
+        if (isTransientProxyStatus(statusResp.status)) {
+          consecutiveNetErrors++;
+          setSavingStatus(
+            `Server momentaneamente occupato (HTTP ${statusResp.status}): riconnessione automatica in corso... Non chiudere la pagina.`
+          );
+          continue;
         }
+
+        consecutiveNetErrors = 0;
+
         if (!statusResp.ok) {
           if (statusResp.status === 404 && rescue.payload && reenqueues < MAX_REENQUEUES) {
             // Job lost (server restarted): re-enqueue the same payload automatically
             reenqueues++;
             setSavingStatus(`Il server si è riavviato: riconsegna automatica in corso (tentativo ${reenqueues} di ${MAX_REENQUEUES})...`);
             try {
-              const reEnqueueResp = await fetch("/api/evaluate/enqueue", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                signal: pollSignal,
-                body: JSON.stringify(rescue.payload)
-              });
+              const reEnqueueResp = await fetchWithTimeout(
+                "/api/evaluate/enqueue",
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(rescue.payload),
+                },
+                REENQUEUE_TIMEOUT_MS,
+                pollSignal
+              );
               if (pollSignal.aborted || !mountedRef.current) return;
               if (reEnqueueResp.ok) {
                 const reEnqueueData = await reEnqueueResp.json();
@@ -3853,10 +4067,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   isFirstPoll = true;
                   continue;
                 }
+              } else if (isTransientProxyStatus(reEnqueueResp.status)) {
+                await sleepAbortable(2500);
+                continue;
               }
             } catch (reErr: any) {
-              if (reErr?.name === "AbortError" || pollSignal.aborted || !mountedRef.current) return;
+              if (pollSignal.aborted || !mountedRef.current) return;
               console.warn("Riaccodamento automatico fallito:", reErr);
+              if (reenqueues < MAX_REENQUEUES) {
+                await sleepAbortable(2500);
+                continue;
+              }
             }
           }
           if (statusResp.status === 404) {
@@ -3875,13 +4096,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         let statusData;
         try {
           statusData = JSON.parse(statusRaw);
-        } catch (err) {
-          throw new Error(`Errore JSON in Status API. Ricevuto: ${statusRaw.substring(0, 200)}`);
+        } catch {
+          // A captive portal or proxy HTML page during a Wi-Fi blip should retry rather than abort
+          consecutiveNetErrors++;
+          setSavingStatus("Risposta di rete non completa: nuovo controllo automatico in corso...");
+          continue;
         }
 
         if (statusData.status === "pending") {
+          const posLabel = typeof statusData.position === "number" && statusData.position > 0
+            ? ` (posizione ${statusData.position})`
+            : "";
           setSavingStatus(
-            `Correzione in coda (posizione ${statusData.position}): attesa di qualche minuto, non chiudere la pagina.`
+            `Correzione in coda${posLabel}: attesa di qualche istante, non chiudere la pagina.`
           );
         } else if (statusData.status === "processing") {
           setSavingStatus("L'Intelligenza Artificiale sta completando la correzione della tua prova ora...");
@@ -3958,16 +4185,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       }
 
       setEvaluation(finalEval);
-      clearDraft(rescue.sessionPin);
-      removeStudentScopedStorageItem("active_eval_rescue", sharedPcActive); // Clean the rescue token on successful completion!
-      try {
-        removeStudentScopedStorageItem("active_student_session", sharedPcActive);
-        if (rescue.sessionPin) {
-          removeStudentScopedStorageItem(getMcOrderStorageKey(rescue.sessionPin, rescue.sessionRunId || ""), sharedPcActive);
-        }
-      } catch {}
       setActiveScreen("results");
-      setSavingStatus("");
 
       if (isEvaluationPending(finalEval)) {
         setAppAlert({
@@ -3976,120 +4194,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         });
       }
 
-      // Automatically store final grades into Cloud Firestore!
-      if (dbFirestore) {
-        setSavingStatus("Registrazione dei risultati nel registro elettronico Firebase...");
-        try {
-          const timestamp = new Date().toISOString();
-          const cleanVal = (val: any) => (val === undefined || val === null) ? "" : val;
-
-          const resolvedPseudoId = String(
-            rescue.studentPseudoId ||
-            rescue.payload?.studentPseudoId ||
-            deriveStudentPseudonym(
-              user?.email || user?.displayName || "anonimo",
-              rescue.sessionRunId || rescue.sessionPin || ""
-            )
-          );
-
-          const resolvedFila = rescue.assignedFila || assignedFilaRef.current || undefined;
-          const effectiveClass =
-            normalizeClassLabel(rescue.studentClass) ||
-            resolvedStudentClass ||
-            normalizeClassLabel(loadScopedStudentClass(user?.email, undefined, undefined, sharedPcActive)) ||
-            "NON SPEC.";
-          const mcOrderObj = mcOptionOrderRef.current || {};
-          const oralAnswersCount = oralQuestionIdsRef.current.size;
-          const effectiveDeferredLock =
-            Boolean(finalEval.deferredSolutionsLocked) ||
-            ((Boolean(rescue.deferSolutions) || deferSolutionsSessionRef.current) && !solutionsReleasedRef.current);
-          if (finalEval.deferredSolutionsLocked && !deferSolutionsSessionRef.current) {
-            setDeferSolutionsSession(true);
-            setSolutionsReleased(false);
-          }
-          const submissionData: any = {
-            Timestamp: timestamp,
-            Docente_Email: cleanVal(rescue.teacherEmail),
-            Tipo: rescue.examType === "quiz" ? "Quiz" : "Workbook",
-            Pin: cleanVal(rescue.sessionPin),
-            Classe: effectiveClass,
-            Session_Id: cleanVal(rescue.sessionRunId),
-            Session_Titolo: cleanVal(rescue.examTitle),
-            Nome: user?.displayName || "Studente",
-            Email: user?.email || "scuola.utente@scuola.it",
-            Pseudo_Id: resolvedPseudoId,
-            PII_Oscurate_Count: Number(rescue.piiRedactionsCount ?? 0),
-            Voto_Suggerito: cleanVal(finalEval.suggestedGrade),
-            Autovalutazione: cleanVal(rescue.studentSelfGrade),
-            AntiCopia_TabSwitch: rescue.behavior.tabSwitches,
-            AntiCopia_IncollaBloccato: rescue.behavior.pasteAttempts,
-            AntiCopia_SchermoDiviso: rescue.behavior.splitScreenAttempts || 0,
-            AntiCopia_InfractionsLog: JSON.stringify(rescue.behavior.infractionsLog),
-            Full_Evaluation: JSON.stringify(finalEval),
-            Risposte_Studente: JSON.stringify(rescue.answers),
-            Domande_Esame: serializeExamForSubmission(rescue.examData),
-            Soluzioni_Differite: effectiveDeferredLock,
-            ...(resolvedFila ? { Assigned_Fila: resolvedFila } : {}),
-            ...(Object.keys(mcOrderObj).length > 0 ? { MC_Order: JSON.stringify(mcOrderObj) } : {}),
-            ...(oralAnswersCount > 0 ? { Oral_Answers_Count: oralAnswersCount } : {}),
-          };
-
-          if (rescue.examType === "quiz") {
-            submissionData.Punteggio_MC = rescue.calculatedMCScore;
-            submissionData.Errori_Principali = cleanVal(finalEval.mainErrors);
-            submissionData.Feedback_Generale = cleanVal(finalEval.openEndedEvaluation);
-          } else {
-            submissionData.Punteggio_FIB = rescue.calculatedFIBScore;
-            if (
-              rescue.calculatedMCScore !== undefined &&
-              collectExamMultipleChoice(rescue.examData).length > 0
-            ) {
-              submissionData.Punteggio_MC = rescue.calculatedMCScore;
-            }
-            submissionData.Feedback_Generale = cleanVal(finalEval.overallFeedback);
-          }
-
-          const cleanRunId = String(rescue.sessionRunId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
-          let savedDocId = "";
-          if (cleanRunId) {
-            const pseudoKey = resolvedPseudoId.replace(/[^a-zA-Z0-9_-]/g, "_");
-            const deterministicId = `sub_${cleanRunId}_${pseudoKey}`;
-            const deterministicRef = doc(dbFirestore, "valutazioni", deterministicId);
-            try {
-              await setDoc(deterministicRef, submissionData);
-              savedDocId = deterministicId;
-            } catch (detErr: any) {
-              const existingSnap = await getDoc(deterministicRef).catch(() => null);
-              if (existingSnap?.exists()) {
-                savedDocId = deterministicId;
-              } else {
-                throw detErr;
-              }
-            }
-          } else {
-            const docRef = await addDoc(collection(dbFirestore, "valutazioni"), submissionData);
-            savedDocId = docRef.id;
-          }
-
-          setActiveSubmissionId(savedDocId);
-          setSavingStatus("✓ Tutti i voti e le note di integrità sono salvati nel database del docente!");
-          void syncLiveProgress("submitted", {
-            pin: rescue.sessionPin,
-            runId: rescue.sessionRunId,
-            examType: rescue.examType,
-            examData: rescue.examData,
-            answers: rescue.answers,
-          });
-        } catch (dbErr: any) {
-          console.error("Errore salvataggio firestore:", dbErr);
-          const dbInfo = reportFirestoreError(dbErr, OperationType.CREATE, "valutazioni");
-          setSavingStatus(
-            `⚠️ Registrazione su Cloud non riuscita (${dbInfo.error}). Le tue risposte restano comunque al sicuro in locale su questo dispositivo.`
-          );
-        }
-      } else {
-        setSavingStatus("⚠️ Database scolastico non connesso. I voti non sono stati scritti su Firebase permanente.");
-      }
+      // Persist to Cloud Firestore BEFORE deleting local draft/rescue data!
+      await persistEvaluatedSubmissionToCloud(rescue, finalEval);
 
     } catch (err: any) {
       console.error("Polling evaluation failed:", err);
@@ -4099,24 +4205,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setActiveScreen("enter-pin");
         return;
       }
-      setAppAlert({ msg: `Poller ripristinato: ${err.message}.\n\nSe i server dell'IA sono momentaneamente carichi, prova a ricaricare la pagina tra un minuto per riprendere la correzione automaticamente!` });
+      setAppAlert({ msg: `Correzione interrotta: ${err.message}.\n\nLe tue risposte sono rimaste salvate: puoi premere subito di nuovo "Consegna Definitivamente".` });
       // Don't strand the student on the spinner: back to self-assessment
       // with all answers intact so they can submit again immediately.
       setActiveScreen("self-assessment");
     }
   };
 
-  // Auto recovery for interrupted/crashed evaluations on mount
+  // Auto recovery for interrupted/crashed evaluations (or unsaved completed grades) on mount
   useEffect(() => {
     const rescued = loadStudentScopedStorageItem("active_eval_rescue", sharedPcActive);
     if (rescued) {
       try {
         const data = JSON.parse(rescued);
-        if (data && data.jobId) {
-          // Discard ancient rescue tokens: their server-side job is long gone
-          // (each Render restart wipes the in-memory queue).
+        if (data && (data.jobId || data.completedEval)) {
+          // Discard ancient rescue tokens unless an already-graded exam is waiting for Cloud sync (keep up to 24h)
           const ageMs = Date.now() - (data.savedAt || 0);
-          if (!data.savedAt || ageMs > 30 * 60 * 1000) {
+          const maxAgeMs = data.completedEval ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
+          if (!data.savedAt || ageMs > maxAgeMs) {
             removeStudentScopedStorageItem("active_eval_rescue", sharedPcActive);
             return;
           }
@@ -4140,8 +4246,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             const rescuedCls = normalizeClassLabel(data.studentClass);
             if (rescuedCls) setStudentClassInput(rescuedCls);
           }
-          setActiveScreen("evaluating");
 
+          if (data.completedEval) {
+            // Evaluation already succeeded before refresh/drop: show results immediately
+            // and retry Cloud Firestore persistence without calling AI again!
+            setEvaluation(data.completedEval);
+            setActiveScreen("results");
+            void persistEvaluatedSubmissionToCloud(data, data.completedEval);
+            return;
+          }
+
+          setActiveScreen("evaluating");
           pollJobStatusAndSave(data.jobId, data, true);
         }
       } catch (err) {
@@ -4339,21 +4454,53 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     try {
       setSavingStatus("Inizializzazione della sessione sicura...");
 
-      // 0. Client Cookie Warmup
+      // 0. Client Cookie Warmup (strict 4s timeout so a stalled connection never blocks submit)
       try {
-        await fetch("/api/evaluate/warmup");
+        await fetchWithTimeout("/api/evaluate/warmup", {}, 4_000);
       } catch (warmupErr) {
         console.warn("Warmup fallito (ignorato):", warmupErr);
       }
 
       setSavingStatus("Invio delle risposte al server per la valutazione...");
 
-      // 1. Accodamento job
-      const enqueueResponse = await fetch("/api/evaluate/enqueue", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
+      // 1. Accodamento job con timeout per tentativo e retry idempotente su errori temporanei
+      const MAX_ENQUEUE_ATTEMPTS = 3;
+      const ENQUEUE_TIMEOUT_MS = 20_000;
+      let enqueueResponse: Response | null = null;
+      let lastEnqueueErr: any = null;
+
+      for (let attempt = 1; attempt <= MAX_ENQUEUE_ATTEMPTS; attempt++) {
+        if (attempt > 1) {
+          setSavingStatus(`Rete lenta o occupata: nuovo invio al server (tentativo ${attempt}/${MAX_ENQUEUE_ATTEMPTS})...`);
+          await new Promise((r) => setTimeout(r, 1500 * attempt));
+        }
+        try {
+          const resp = await fetchWithTimeout(
+            "/api/evaluate/enqueue",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            },
+            ENQUEUE_TIMEOUT_MS
+          );
+          if (isTransientProxyStatus(resp.status) && attempt < MAX_ENQUEUE_ATTEMPTS) {
+            lastEnqueueErr = new Error(`Server temporaneamente occupato (HTTP ${resp.status}).`);
+            continue;
+          }
+          enqueueResponse = resp;
+          break;
+        } catch (netErr: any) {
+          lastEnqueueErr = netErr;
+          if (attempt >= MAX_ENQUEUE_ATTEMPTS) {
+            throw netErr;
+          }
+        }
+      }
+
+      if (!enqueueResponse) {
+        throw lastEnqueueErr || new Error("Impossibile contattare il server per l'invio della prova.");
+      }
 
       if (!enqueueResponse.ok) {
         let errMessage = `Errore di rete (${enqueueResponse.status}). `;
@@ -4370,11 +4517,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       let enqueueData;
       try {
         enqueueData = JSON.parse(enqueueRaw);
-      } catch (err) {
+      } catch {
         throw new Error(`Errore JSON in Enqueue. Ricevuto: ${enqueueRaw.substring(0, 200)}`);
       }
       const jobId = enqueueData.jobId;
       const jobToken = String(enqueueData.jobToken || "");
+      if (!jobId) {
+        throw new Error("Il server non ha restituito un identificativo di correzione valido. Riprova a consegnare.");
+      }
 
       // Persist the rescue anchor state in case of connection drop or refreshes.
       const rescuePayload = {
@@ -4389,6 +4539,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         examData,
         encryptedAnswerKey: encryptedAnswerKey || "",
         mcOptionOrder: mcOptionOrderRef.current || {},
+        oralAnswersCount: oralQuestionIdsRef.current.size,
         expiryTime,
         deferSolutions: deferSolutionsSession,
         solutionsReleased,
@@ -4412,9 +4563,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     } catch (err: any) {
       console.error("Submission failed:", err);
-      setAppAlert({ msg: `Errore critico durante la valutazione: ${err.message}.\n\n(Suggerimento: Se i server dell'IA sono momentaneamente carichi, le tue risposte non sono andate perse!)` });
-      setIsExamActive(true);
-      setActiveScreen("exam-space");
+      setAppAlert({ msg: `Errore durante l'invio della consegna: ${err.message}.\n\nLe tue risposte sono al sicuro: riprova subito a cliccare su "Consegna Definitivamente".` });
+      if (isTimeCurrentlyExpired()) {
+        // When exam time has already expired, stay on self-assessment so the student can immediately retry submit
+        setIsExamActive(false);
+        setActiveScreen("self-assessment");
+      } else {
+        setIsExamActive(true);
+        setActiveScreen("exam-space");
+      }
     } finally {
       submittingEvalRef.current = false;
     }
@@ -4499,6 +4656,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setStudentSelfGrade("");
     setEvaluation(null);
     setSavingStatus("");
+    setPendingCloudSave(null);
+    setRetryingCloudSave(false);
     setActiveSubmissionId(null);
     setActivePlanHtml(null);
     loadHistory(); // Also reload student history so their newly finished exam appears instantly!
@@ -7280,10 +7439,39 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               )}
             </div>
 
-            {/* Database storage confirmation bar */}
+            {/* Database storage confirmation bar & retry action if Cloud save failed */}
             {savingStatus && (
-              <div className="p-3 px-4 rounded-xl text-center text-xs font-mono font-semibold select-none bg-slate-950/60 text-slate-400 tracking-wide">
+              <div
+                className={`p-3 px-4 rounded-xl text-center text-xs font-mono font-semibold select-none tracking-wide ${
+                  pendingCloudSave
+                    ? "bg-amber-950/50 border border-amber-500/40 text-amber-200"
+                    : "bg-slate-950/60 text-slate-400"
+                }`}
+              >
                 {savingStatus}
+              </div>
+            )}
+
+            {pendingCloudSave && (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/40 space-y-3">
+                <div className="flex items-start gap-2.5 text-left">
+                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="text-xs text-amber-100 leading-relaxed">
+                    <p className="font-bold text-amber-300">Consegna non ancora sincronizzata nel registro docente</p>
+                    <p className="mt-1">
+                      Il tuo voto e tutte le risposte sono già salvati in locale su questo dispositivo. Premi il pulsante qui sotto appena torna la connessione per completare la consegna al docente (non rifarai la prova).
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={retryingCloudSave}
+                  onClick={() => void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval)}
+                  className="w-full py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
+                >
+                  <RefreshCw className={`w-4 h-4 ${retryingCloudSave ? "animate-spin" : ""}`} />
+                  <span>{retryingCloudSave ? "Salvataggio nel registro in corso..." : "Riprova salvataggio nel registro docente"}</span>
+                </button>
               </div>
             )}
 
@@ -7291,7 +7479,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               onClick={handleRestart}
               className="w-full py-4 bg-slate-800 text-white font-bold hover:bg-slate-700 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
             >
-              <span>Concludi e Torna alla Home</span>
+              <span>
+                {pendingCloudSave ? "Torna alla Home (salvataggio registro ancora in sospeso)" : "Concludi e Torna alla Home"}
+              </span>
             </button>
           </div>
         </div>

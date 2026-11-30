@@ -45,27 +45,78 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
     };
   }
 
-  // Pick the richest Domande_Esame schema present among submissions, prioritizing
-  // hydrated/keyed copies (so a stripped first submission never hides keys or expected answers).
+  // Pick the richest Domande_Esame schema as fallback for legacy submissions without Domande_Esame,
+  // and collect the union of questions across all submissions (preferring keyed copies) so mixed
+  // Fila A / Fila B sessions report accurate per-question stats without cross-track contamination.
   let referenceExam: any = null;
   let bestRefScore = -1;
+  const mcUnion: Array<{ id: string; q: any }> = [];
+  const mcUnionIdx = new Map<string, number>();
+  const fibUnion: Array<{ id: string; fib: any }> = [];
+  const fibUnionIdx = new Map<string, number>();
+  const oeUnion: Array<{ id: string; q: any; hasExplicitId: boolean; origIdx: number }> = [];
+  const oeUnionIdx = new Map<string, number>();
+  const rqUnion: Array<{ id: string; q: any; hasExplicitId: boolean; origIdx: number }> = [];
+  const rqUnionIdx = new Map<string, number>();
+
   for (const sub of submissions) {
     const parsed = safeParseJson(sub.Domande_Esame);
     if (!parsed || typeof parsed !== "object") continue;
     const mcItems = collectExamMultipleChoice(parsed);
     const fibItems = collectWorkbookFillInTheBlank(parsed);
+    const oeItems = collectQuizOpenEnded(parsed);
+    const rqItems = collectWorkbookReflections(parsed);
     const keyedMc = mcItems.filter((q: any) => evaluateMcSelection(q, undefined).hasCorrectKey).length;
     const keyedFib = fibItems.filter((f: any) => hasFibKey(f)).length;
-    const totalCount =
-      mcItems.length +
-      fibItems.length +
-      collectQuizOpenEnded(parsed).length +
-      collectWorkbookReflections(parsed).length;
+    const totalCount = mcItems.length + fibItems.length + oeItems.length + rqItems.length;
     const score = (keyedMc + keyedFib) * 1000 + totalCount;
     if (score > bestRefScore) {
       bestRefScore = score;
       referenceExam = parsed;
     }
+
+    mcItems.forEach((q: any, idx: number) => {
+      const qId = q?.id !== undefined && q?.id !== null && String(q.id) !== "" ? String(q.id) : `mc_${idx}`;
+      const existingIdx = mcUnionIdx.get(qId);
+      if (existingIdx === undefined) {
+        mcUnionIdx.set(qId, mcUnion.length);
+        mcUnion.push({ id: qId, q });
+      } else if (
+        !evaluateMcSelection(mcUnion[existingIdx].q, undefined).hasCorrectKey &&
+        evaluateMcSelection(q, undefined).hasCorrectKey
+      ) {
+        mcUnion[existingIdx] = { id: qId, q };
+      }
+    });
+
+    fibItems.forEach((fib: any, idx: number) => {
+      const fId = fib?.id !== undefined && fib?.id !== null && String(fib.id) !== "" ? String(fib.id) : `fib_${idx}`;
+      const existingIdx = fibUnionIdx.get(fId);
+      if (existingIdx === undefined) {
+        fibUnionIdx.set(fId, fibUnion.length);
+        fibUnion.push({ id: fId, fib });
+      } else if (!hasFibKey(fibUnion[existingIdx].fib) && hasFibKey(fib)) {
+        fibUnion[existingIdx] = { id: fId, fib };
+      }
+    });
+
+    oeItems.forEach((q: any, idx: number) => {
+      const hasExplicitId = q?.id !== undefined && q?.id !== null && String(q.id) !== "";
+      const qId = hasExplicitId ? String(q.id) : `open_ended_${idx + 1}`;
+      if (!oeUnionIdx.has(qId)) {
+        oeUnionIdx.set(qId, oeUnion.length);
+        oeUnion.push({ id: qId, q, hasExplicitId, origIdx: idx });
+      }
+    });
+
+    rqItems.forEach((q: any, idx: number) => {
+      const hasExplicitId = q?.id !== undefined && q?.id !== null && String(q.id) !== "";
+      const qId = hasExplicitId ? String(q.id) : `reflection_${idx + 1}`;
+      if (!rqUnionIdx.has(qId)) {
+        rqUnionIdx.set(qId, rqUnion.length);
+        rqUnion.push({ id: qId, q, hasExplicitId, origIdx: idx });
+      }
+    });
   }
   if (!referenceExam) {
     return {
@@ -78,7 +129,9 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
   }
 
   const parsedRecords = submissions.map((sub) => {
-    const domande = safeParseJson(sub.Domande_Esame) || referenceExam;
+    const parsedOwnExam = safeParseJson(sub.Domande_Esame);
+    const hasOwnExam = Boolean(parsedOwnExam && typeof parsedOwnExam === "object");
+    const domande = hasOwnExam ? parsedOwnExam : referenceExam;
     const answers = safeParseJson(sub.Risposte_Studente) || {};
     const evaluation = safeParseJson(sub.Full_Evaluation) || {};
 
@@ -88,20 +141,20 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
     const recRqQuestions = collectWorkbookReflections(domande);
 
     const mcById = new Map<string, any>();
-    for (const mq of recMcQuestions) {
-      const id = mq?.id !== undefined && mq?.id !== null && String(mq.id) !== "" ? String(mq.id) : "";
-      if (id && !mcById.has(id)) mcById.set(id, mq);
-    }
+    recMcQuestions.forEach((mq: any, i: number) => {
+      const id = mq?.id !== undefined && mq?.id !== null && String(mq.id) !== "" ? String(mq.id) : `mc_${i}`;
+      if (!mcById.has(id)) mcById.set(id, mq);
+    });
     const fibById = new Map<string, any>();
-    for (const fq of recFibQuestions) {
-      const id = fq?.id !== undefined && fq?.id !== null && String(fq.id) !== "" ? String(fq.id) : "";
-      if (id && !fibById.has(id)) fibById.set(id, fq);
-    }
+    recFibQuestions.forEach((fq: any, i: number) => {
+      const id = fq?.id !== undefined && fq?.id !== null && String(fq.id) !== "" ? String(fq.id) : `fib_${i}`;
+      if (!fibById.has(id)) fibById.set(id, fq);
+    });
 
     const oeEntries = buildSubjectiveReviewEntries(
       recOeQuestions,
       evaluation?.openEndedDetails || [],
-      (id) => String(answers?.oe?.[id] ?? answers?.openEnded?.[id] ?? ""),
+      (id) => String(answers?.oe?.[id] ?? answers?.openEnded?.[id] ?? answers?.open?.[id] ?? ""),
       (d) => d?.questionId ?? d?.id
     );
     const rqEntries = buildSubjectiveReviewEntries(
@@ -113,6 +166,7 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
 
     return {
       sub,
+      hasOwnExam,
       domande,
       answers,
       evaluation,
@@ -123,11 +177,9 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
     };
   });
 
-  // 1. Multiple Choice Questions (Quiz root + Workbook sections/root)
-  const mcQuestions: any[] = collectExamMultipleChoice(referenceExam);
-
-  const mcStats: McItemStat[] = mcQuestions.map((q: any, idx: number) => {
-    const qId = q?.id !== undefined && q?.id !== null && String(q.id) !== "" ? String(q.id) : `mc_${idx}`;
+  // 1. Multiple Choice Questions (Quiz root + Workbook sections/root, union across tracks)
+  const mcStats: McItemStat[] = mcUnion.map(({ id: qId, q }, idx: number) => {
+    let eligibleResponses = 0;
     let correctCount = 0;
     let errorCount = 0;
     let blankCount = 0;
@@ -136,8 +188,11 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
     const wrongCounts = new Map<string, number>();
 
     for (const rec of parsedRecords) {
-      // If exam was randomized for a student, resolve the question inside that student's Domande_Esame by id first
-      const studentQ = rec.mcById.get(qId) || q;
+      // Skip students whose assigned exam track/variant did not include this question
+      const studentQ = rec.mcById.get(qId);
+      if (!studentQ) continue;
+      eligibleResponses++;
+
       const sel = evaluateMcSelection(studentQ, rec.answers?.mc?.[qId]);
       if (!sel.hasCorrectKey) {
         unkeyedResponses++;
@@ -166,7 +221,7 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
       }
     }
 
-    const totalResponses = parsedRecords.length;
+    const totalResponses = eligibleResponses;
     const accuracyPercent = keyedResponses > 0 ? Math.round((correctCount / keyedResponses) * 100) : 0;
     return {
       id: qId,
@@ -184,18 +239,19 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
     };
   });
 
-  // 2. Fill-in-the-Blank Questions (Workbook sections + optional root fillInTheBlank)
-  const fibQuestions: any[] = collectWorkbookFillInTheBlank(referenceExam);
-
-  const fibStats: FibItemStat[] = fibQuestions.map((fib: any, idx: number) => {
-    const fId = fib?.id !== undefined && fib?.id !== null && String(fib.id) !== "" ? String(fib.id) : `fib_${idx}`;
+  // 2. Fill-in-the-Blank Questions (Workbook sections + optional root fillInTheBlank, union across tracks)
+  const fibStats: FibItemStat[] = fibUnion.map(({ id: fId, fib }, idx: number) => {
+    let eligibleResponses = 0;
     let correctCount = 0;
     let keyedResponses = 0;
     let unkeyedResponses = 0;
     const wrongAnswers = new Map<string, number>();
 
     for (const rec of parsedRecords) {
-      const studentFib = rec.fibById.get(fId) || fib;
+      const studentFib = rec.fibById.get(fId);
+      if (!studentFib) continue;
+      eligibleResponses++;
+
       const rawVal = rec.answers?.wbFib?.[fId] ?? rec.answers?.fib?.[fId];
       const val = typeof rawVal === "string" ? rawVal : String(rawVal?.[0] || "");
       if (!hasFibKey(studentFib)) {
@@ -219,7 +275,7 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
       }
     }
 
-    const totalResponses = parsedRecords.length;
+    const totalResponses = eligibleResponses;
     const accuracyPercent = keyedResponses > 0 ? Math.round((correctCount / keyedResponses) * 100) : 0;
     const resolvedExpected = extractFibExpected(fib);
     return {
@@ -237,18 +293,34 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
     };
   });
 
-  // 3. Subjective Questions (Open Ended in Quiz + Reflection Questions in Workbook)
-  const oeQuestions: any[] = collectQuizOpenEnded(referenceExam);
-  const rqQuestions: any[] = collectWorkbookReflections(referenceExam);
-
-  const subjDefs: Array<{ kind: "open_ended" | "reflection"; q: any; index: number }> = [
-    ...oeQuestions.map((q, idx) => ({ kind: "open_ended" as const, q, index: idx + 1 })),
-    ...rqQuestions.map((q, idx) => ({ kind: "reflection" as const, q, index: idx + 1 })),
+  // 3. Subjective Questions (Open Ended in Quiz + Reflection Questions in Workbook, union across tracks)
+  const subjDefs: Array<{
+    kind: "open_ended" | "reflection";
+    id: string;
+    q: any;
+    index: number;
+    hasExplicitId: boolean;
+    origIdx: number;
+  }> = [
+    ...oeUnion.map((item, idx) => ({
+      kind: "open_ended" as const,
+      id: item.id,
+      q: item.q,
+      index: idx + 1,
+      hasExplicitId: item.hasExplicitId,
+      origIdx: item.origIdx,
+    })),
+    ...rqUnion.map((item, idx) => ({
+      kind: "reflection" as const,
+      id: item.id,
+      q: item.q,
+      index: idx + 1,
+      hasExplicitId: item.hasExplicitId,
+      origIdx: item.origIdx,
+    })),
   ];
 
-  const subjectiveStats: SubjectiveItemStat[] = subjDefs.map(({ kind, q, index }) => {
-    const hasExplicitId = q?.id !== undefined && q?.id !== null && String(q.id) !== "";
-    const qId = hasExplicitId ? String(q.id) : `${kind}_${index}`;
+  const subjectiveStats: SubjectiveItemStat[] = subjDefs.map(({ kind, id: qId, q, index, hasExplicitId, origIdx }) => {
     let scoreSum = 0;
     let evaluatedCount = 0;
     let pendingCount = 0;
@@ -257,18 +329,18 @@ export function computeExamItemAnalysis(submissions: SavedSubmission[]): ExamIte
     for (const rec of parsedRecords) {
       const entryList = kind === "open_ended" ? rec.oeEntries : rec.rqEntries;
       const matchedEntry = hasExplicitId
-        ? entryList.find((e) => e.id === qId) || entryList[index - 1]
-        : entryList[index - 1];
+        ? entryList.find((e) => e.id === qId)
+        : entryList[origIdx];
 
-      const ansText = matchedEntry
-        ? String(matchedEntry.answer ?? "").trim()
-        : kind === "open_ended"
-        ? String(rec.answers?.oe?.[qId] ?? rec.answers?.openEnded?.[qId] ?? "").trim()
-        : String(rec.answers?.wbRq?.[qId] ?? rec.answers?.oe?.[qId] ?? "").trim();
+      // Skip students whose assigned exam track/variant did not contain this subjective item
+      if (!matchedEntry) {
+        continue;
+      }
 
+      const ansText = String(matchedEntry.answer ?? "").trim();
       if (!ansText || ansText === "[VUOTO]") blankCount++;
 
-      const detail = matchedEntry?.detail || null;
+      const detail = matchedEntry.detail || null;
       if (detail && isValidNumericScore(detail.score)) {
         scoreSum += Number(String(detail.score).trim().replace(",", "."));
         evaluatedCount++;
@@ -606,7 +678,7 @@ export function buildExamOutcomeMatrix(submissions: SavedSubmission[]): ExamOutc
     const oeEntries = buildSubjectiveReviewEntries(
       studentOeList,
       evaluation?.openEndedDetails || [],
-      (id) => String(answers?.oe?.[id] ?? answers?.openEnded?.[id] ?? ""),
+      (id) => String(answers?.oe?.[id] ?? answers?.openEnded?.[id] ?? answers?.open?.[id] ?? ""),
       (d) => d?.questionId ?? d?.id
     );
     const rqEntries = buildSubjectiveReviewEntries(
@@ -1064,6 +1136,8 @@ export function buildExamLedgerSummary(
       notesParts.push(`Ritoccato (orig. ${origGradeTrim})`);
     }
     if (sub.Soluzioni_Differite) notesParts.push("Soluzioni differite");
+    const oralCount = Number(sub.Oral_Answers_Count) || 0;
+    if (oralCount > 0) notesParts.push(`${oralCount} risp. orali BES`);
     if (violationsCount > 0) notesParts.push(`${violationsCount} segnalaz.`);
 
     return {

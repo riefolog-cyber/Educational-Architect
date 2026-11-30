@@ -78,6 +78,29 @@ function formatDateIt(iso: string | undefined): string {
   return d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
+/**
+ * Converts Markdown/HTML feedback text into clean single-line plain text
+ * suitable for Italian electronic register annotation columns (e.g. ClasseViva).
+ */
+export function formatPlainRegisterNote(raw: string, maxLength = 180): string {
+  const cleaned = String(raw || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(^|\n)\s{0,3}#{1,6}\s+/g, "$1")
+    .replace(/(^|\n)\s*[-*•]\s+/g, "$1")
+    .replace(/(\*\*|__)(.*?)\1/g, "$2")
+    .replace(/(\*|_)(.*?)\1/g, "$2")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (cleaned.length <= maxLength) return cleaned;
+  return `${cleaned.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
 export function buildElectronicRegisterCsv(
   submissions: SavedSubmission[],
   options: ElectronicRegisterExportOptions
@@ -204,18 +227,28 @@ export function buildElectronicRegisterCsv(
     }
 
     if (preset === "classeviva") {
-      const safeAnnotation = isPending
+      const oralTag = oralCount > 0 ? `[${oralCount} risp. orali BES]` : "";
+      const rawAnnotation = isPending
         ? "Valutazione in attesa di correzione del docente"
         : sub.Soluzioni_Differite
         ? `${sub.Feedback_Generale || "Soluzioni differite attive"}`
         : `${sub.Feedback_Generale || sub.Errori_Principali || ""}`;
+      const plainBody = formatPlainRegisterNote(
+        rawAnnotation,
+        oralTag ? Math.max(40, 180 - oralTag.length - 1) : 180
+      );
+      const safeAnnotation = oralTag
+        ? plainBody
+          ? `${plainBody} ${oralTag}`
+          : oralTag
+        : plainBody;
       return [
         displayName,
         formatted.registerDecimal,
         dateStr,
         `${examTitle} (${sub.Tipo || "Verifica"})`,
         isPending ? "In attesa" : sub.Convalida_Docente_At ? "Definitivo" : "Proposto IA",
-        safeAnnotation.slice(0, 180),
+        safeAnnotation,
       ];
     }
 

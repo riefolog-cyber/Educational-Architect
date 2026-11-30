@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Sparkles, X, BookOpen, Layers, CheckCircle2, AlertCircle, ArrowRight, Loader2, Clapperboard, FileUp, FileText, Trash2, ShieldCheck, CopyPlus } from "lucide-react";
+import { Sparkles, X, BookOpen, Layers, CheckCircle2, AlertCircle, ArrowRight, Loader2, Clapperboard, FileUp, FileText, Trash2, ShieldCheck, CopyPlus, Link2, Youtube } from "lucide-react";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS, type TranscriptFormat } from "../utils/transcriptParser";
+import { parseYoutubeUrl } from "../utils/youtubeLink";
+import { fetchWithTimeout } from "../utils/networkResilience";
 import { validateExamKeysForLaunch } from "../utils/examSecurity";
 import { collectExamMultipleChoice, collectQuizOpenEnded, evaluateMcSelection, isWorkbookExamData, safeParseJson } from "../utils";
 import { getAuthHeaders } from "../firebase";
@@ -44,6 +46,16 @@ export default function AiExamGeneratorModal({
     chars: number;
   } | null>(null);
   const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
+  const [youtubeUrlInput, setYoutubeUrlInput] = useState("");
+  const [youtubeMeta, setYoutubeMeta] = useState<{
+    videoId: string;
+    canonicalUrl: string;
+    thumbnailUrl: string;
+    title: string;
+    authorName: string;
+    metadataUnavailable?: boolean;
+  } | null>(null);
+  const [loadingYoutubeMeta, setLoadingYoutubeMeta] = useState(false);
   const transcriptInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const [pdfFileName, setPdfFileName] = useState<string | null>(null);
@@ -55,6 +67,7 @@ export default function AiExamGeneratorModal({
   const activeFileReaderRef = useRef<FileReader | null>(null);
   const isOpenRef = useRef<boolean>(isOpen);
   isOpenRef.current = isOpen;
+  const parsedYoutube = parseYoutubeUrl(youtubeUrlInput);
   const [generatedResult, setGeneratedResult] = useState<{
     title: string;
     formattedJson: string;
@@ -112,10 +125,87 @@ export default function AiExamGeneratorModal({
       setTranscriptFileName(null);
       setTranscriptMeta(null);
       setTranscriptNotice(null);
+      setYoutubeUrlInput("");
+      setYoutubeMeta(null);
       setGeneratedResult(null);
       setError(null);
     }
   }, [isOpen, initialPrefill]);
+
+  // Fetch lightweight YouTube title/channel preview when a valid link is pasted in Video / YouTube tab
+  useEffect(() => {
+    if (!isOpen || sourceTab !== "transcript" || !parsedYoutube) {
+      setYoutubeMeta(null);
+      setLoadingYoutubeMeta(false);
+      return;
+    }
+
+    const videoId = parsedYoutube.videoId;
+    const canonicalUrl = parsedYoutube.canonicalUrl;
+    const thumbnailUrl = parsedYoutube.thumbnailUrl;
+    const controller = new AbortController();
+    let active = true;
+
+    const timer = setTimeout(async () => {
+      if (!active) return;
+      setLoadingYoutubeMeta(true);
+      try {
+        const authHeaders = await getAuthHeaders();
+        if (!active || controller.signal.aborted) return;
+        const resp = await fetchWithTimeout(
+          `/api/youtube-metadata?url=${encodeURIComponent(canonicalUrl)}`,
+          { headers: { Accept: "application/json", ...authHeaders } },
+          6_000,
+          controller.signal
+        );
+        if (!active || controller.signal.aborted) return;
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (active && data) {
+            setYoutubeMeta({
+              videoId,
+              canonicalUrl,
+              thumbnailUrl: data.thumbnailUrl || thumbnailUrl,
+              title: String(data.title || ""),
+              authorName: String(data.authorName || ""),
+              metadataUnavailable: Boolean(data.metadataUnavailable),
+            });
+            setLoadingYoutubeMeta(false);
+            return;
+          }
+        }
+        if (active) {
+          setYoutubeMeta({
+            videoId,
+            canonicalUrl,
+            thumbnailUrl,
+            title: "",
+            authorName: "",
+            metadataUnavailable: true,
+          });
+        }
+      } catch {
+        if (active && !controller.signal.aborted) {
+          setYoutubeMeta({
+            videoId,
+            canonicalUrl,
+            thumbnailUrl,
+            title: "",
+            authorName: "",
+            metadataUnavailable: true,
+          });
+        }
+      } finally {
+        if (active) setLoadingYoutubeMeta(false);
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, sourceTab, parsedYoutube?.videoId]);
 
   useEffect(() => {
     return () => {
@@ -275,11 +365,19 @@ export default function AiExamGeneratorModal({
     if (isLoading) return;
     const activePdfBase64 = sourceTab === "pdf" ? pdfBase64 : null;
     const hasPdf = Boolean(activePdfBase64);
+    const activeYoutube = sourceTab === "transcript" ? parsedYoutube : null;
+    const hasYoutube = Boolean(activeYoutube);
     const trimmedTopic = topic.trim().slice(0, MAX_TRANSCRIPT_CHARS);
-    if (!trimmedTopic && !hasPdf) {
+
+    if (sourceTab === "transcript" && youtubeUrlInput.trim() && !activeYoutube) {
+      setError("Il link YouTube inserito non è valido. Incolla un URL completo di un video YouTube (es. https://www.youtube.com/watch?v=... o https://youtu.be/...).");
+      return;
+    }
+
+    if (!trimmedTopic && !hasPdf && !hasYoutube) {
       setError(
         sourceTab === "transcript"
-          ? "Carica prima un file di trascrizione (.srt, .vtt o .txt) oppure incolla il testo nel campo qui sotto."
+          ? "Incolla un link YouTube pubblico, carica una trascrizione (.srt, .vtt o .txt) oppure incolla il testo nel campo qui sotto."
           : sourceTab === "pdf"
           ? "Carica un documento PDF/appunti oppure aggiungi il testo guida qui sotto."
           : "Inserisci un argomento o incolla degli appunti/testo didattico per continuare."
@@ -293,7 +391,11 @@ export default function AiExamGeneratorModal({
     const { signal } = controller;
 
     setIsLoading(true);
-    setLoadingStatus("Generazione verifica principale (Fila A) con IA...");
+    setLoadingStatus(
+      hasYoutube
+        ? "Analisi del video YouTube e generazione verifica (Fila A) con IA..."
+        : "Generazione verifica principale (Fila A) con IA..."
+    );
     setError(null);
     setGeneratedResult(null);
 
@@ -307,6 +409,7 @@ export default function AiExamGeneratorModal({
         difficulty,
         strictSourceOnly:
           hasPdf ||
+          hasYoutube ||
           (sourceTab === "pdf" && Boolean(pdfFileName)) ||
           (sourceTab === "transcript" && (Boolean(transcriptFileName) || trimmedTopic.length >= 200))
             ? strictSourceOnly
@@ -322,12 +425,18 @@ export default function AiExamGeneratorModal({
         payload.pdfBase64 = activePdfBase64;
         payload.pdfMimeType = "application/pdf";
       }
+      if (activeYoutube) {
+        payload.youtubeUrl = activeYoutube.canonicalUrl;
+        if (youtubeMeta?.title) {
+          payload.youtubeTitle = youtubeMeta.title;
+        }
+      }
 
       const authHeaders = await getAuthHeaders();
       if (signal.aborted) return;
 
       try {
-        await fetch("/api/evaluate/warmup", { signal });
+        await fetchWithTimeout("/api/evaluate/warmup", {}, 4_000, signal);
       } catch {}
       if (signal.aborted) return;
 
@@ -342,9 +451,9 @@ export default function AiExamGeneratorModal({
         signal,
       });
 
-      // Allow GET fallback only for short topic-only prompts without PDF
+      // Allow GET fallback only for short topic-only prompts without PDF or YouTube video
       if (!resp.ok && (resp.status === 404 || resp.status === 405)) {
-        if (activePdfBase64 || trimmedTopic.length > 1500) {
+        if (activePdfBase64 || activeYoutube || trimmedTopic.length > 1500) {
           throw new Error(
             "La richiesta POST è stata bloccata dalla rete/proxy e la fonte selezionata supera il limite per il fallback URL."
           );
@@ -546,7 +655,7 @@ export default function AiExamGeneratorModal({
                   }`}
                 >
                   <Clapperboard className="w-3.5 h-3.5 shrink-0" />
-                  <span>Video (SRT/TXT)</span>
+                  <span>Video / YouTube</span>
                 </button>
               </div>
 
@@ -605,7 +714,98 @@ export default function AiExamGeneratorModal({
               )}
 
               {sourceTab === "transcript" && (
-                <div className="p-3.5 rounded-2xl bg-teal-950/30 border border-teal-500/20 space-y-2.5">
+                <div className="p-3.5 rounded-2xl bg-teal-950/30 border border-teal-500/20 space-y-3">
+                  {/* Direct YouTube Link Input */}
+                  <div className="space-y-2">
+                    <label className="font-bold uppercase tracking-wider text-teal-300 text-[10px] flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5">
+                        <Youtube className="w-3.5 h-3.5 text-rose-400" />
+                        <span>Link Video YouTube (Analisi diretta IA)</span>
+                      </span>
+                      <span className="text-[10px] font-normal normal-case text-teal-300/75">
+                        Video pubblici
+                      </span>
+                    </label>
+                    <div className="relative flex items-center">
+                      <Link2 className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
+                      <input
+                        type="url"
+                        value={youtubeUrlInput}
+                        onChange={(e) => {
+                          setYoutubeUrlInput(e.target.value);
+                          setError(null);
+                          setGeneratedResult(null);
+                        }}
+                        placeholder="Incolla link YouTube (es. https://www.youtube.com/watch?v=... o https://youtu.be/...)"
+                        className="w-full pl-9 pr-9 py-2.5 bg-slate-950/80 border border-white/10 focus:border-teal-400 rounded-xl text-white text-xs outline-none placeholder:text-slate-600"
+                      />
+                      {youtubeUrlInput && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setYoutubeUrlInput("");
+                            setYoutubeMeta(null);
+                            setError(null);
+                          }}
+                          title="Rimuovi link YouTube"
+                          className="p-1 text-slate-400 hover:text-white absolute right-2 rounded-lg hover:bg-white/5 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {youtubeUrlInput.trim() && !parsedYoutube && (
+                      <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Link non riconosciuto: incolla l'URL completo di un singolo video YouTube.</span>
+                      </p>
+                    )}
+
+                    {parsedYoutube && (
+                      <div className="flex items-center gap-3 p-2.5 bg-slate-950/75 border border-teal-500/30 rounded-xl">
+                        <img
+                          src={youtubeMeta?.thumbnailUrl || parsedYoutube.thumbnailUrl}
+                          alt="Anteprima video YouTube"
+                          className="w-24 h-14 object-cover rounded-lg border border-white/10 shrink-0 bg-slate-900"
+                          loading="lazy"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          {loadingYoutubeMeta ? (
+                            <p className="text-xs text-teal-300 flex items-center gap-1.5 font-medium">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Verifica dettagli video...</span>
+                            </p>
+                          ) : youtubeMeta?.title ? (
+                            <>
+                              <p className="text-white text-xs font-semibold line-clamp-1">{youtubeMeta.title}</p>
+                              {youtubeMeta.authorName && (
+                                <p className="text-[10px] text-slate-400 truncate">Canale: {youtubeMeta.authorName}</p>
+                              )}
+                            </>
+                          ) : (
+                            <p className="text-white text-xs font-semibold">Video YouTube pronto per l'analisi IA</p>
+                          )}
+                          <p className="text-[10px] text-teal-400/90 font-mono">
+                            ID: {parsedYoutube.videoId} • L'IA analizzerà audio e contenuti del video
+                          </p>
+                          {youtubeMeta?.metadataUnavailable && !loadingYoutubeMeta && (
+                            <p className="text-[10px] text-amber-300">
+                              ⚠️ Titolo non rilevato: verifica che il video sia impostato come pubblico su YouTube.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Subtle separator between YouTube URL and local transcript upload */}
+                  <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-slate-500 font-bold">
+                    <div className="h-px flex-1 bg-white/10" />
+                    <span>oppure carica trascrizione locale</span>
+                    <div className="h-px flex-1 bg-white/10" />
+                  </div>
+
                   <input
                     ref={transcriptInputRef}
                     type="file"
@@ -617,12 +817,12 @@ export default function AiExamGeneratorModal({
                     <button
                       type="button"
                       onClick={() => transcriptInputRef.current?.click()}
-                      className="w-full py-4 px-3 rounded-xl border-2 border-dashed border-teal-500/40 hover:border-teal-400 hover:bg-teal-500/10 text-teal-200 text-xs font-semibold flex flex-col items-center gap-1.5 cursor-pointer transition-all"
+                      className="w-full py-3 px-3 rounded-xl border-2 border-dashed border-teal-500/40 hover:border-teal-400 hover:bg-teal-500/10 text-teal-200 text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer transition-all"
                     >
-                      <FileUp className="w-5 h-5" />
+                      <FileUp className="w-4 h-4" />
                       <span>Carica trascrizione (.srt, .vtt o .txt)</span>
                       <span className="text-[10px] font-normal text-teal-300/70">
-                        Timestamp e doppioni vengono rimossi in automatico
+                        Utile anche per video privati o lezioni registrate — timestamp rimossi in automatico
                       </span>
                     </button>
                   ) : (
@@ -675,7 +875,15 @@ export default function AiExamGeneratorModal({
               {/* Topic / Prompt text */}
               <div className="space-y-1.5">
                 <label className="font-bold uppercase tracking-wider text-slate-400 text-[10px] flex items-center justify-between">
-                  <span>{sourceTab === "transcript" ? "Testo della trascrizione (modificabile) *" : "Argomento della Verifica o Testo Didattico *"}</span>
+                  <span>
+                    {sourceTab === "transcript"
+                      ? parsedYoutube && !transcriptFileName
+                        ? "Indicazioni aggiuntive sul video (facoltativo)"
+                        : "Testo della trascrizione (modificabile) *"
+                      : sourceTab === "pdf" && pdfBase64
+                      ? "Indicazioni aggiuntive sul PDF (facoltativo)"
+                      : "Argomento della Verifica o Testo Didattico *"}
+                  </span>
                   <span className={`font-mono text-[10px] ${topic.length > MAX_TRANSCRIPT_CHARS ? "text-amber-300 font-bold" : "text-slate-400"}`}>
                     {topic.length > 0
                       ? `${topic.length.toLocaleString("it-IT")} / ${MAX_TRANSCRIPT_CHARS.toLocaleString("it-IT")} caratteri`
@@ -683,10 +891,14 @@ export default function AiExamGeneratorModal({
                   </span>
                 </label>
                 <textarea
-                  rows={sourceTab === "transcript" ? 6 : 4}
+                  rows={sourceTab === "transcript" ? (parsedYoutube && !transcriptFileName ? 3 : 5) : 4}
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
-                  placeholder="Es. I primi 12 articoli della Costituzione Italiana: principi di democrazia, sovranità popolare, uguaglianza formale e sostanziale, diritto al lavoro e libertà personale... oppure incolla un riassunto o un capitolo."
+                  placeholder={
+                    sourceTab === "transcript" && parsedYoutube && !transcriptFileName
+                      ? "Facoltativo: specifica se concentrare i quesiti su un segmento del video (es. dal minuto 5 al 15), su definizioni chiave o su un taglio disciplinare specifico..."
+                      : "Es. I primi 12 articoli della Costituzione Italiana: principi di democrazia, sovranità popolare, uguaglianza formale e sostanziale, diritto al lavoro e libertà personale... oppure incolla un riassunto o un capitolo."
+                  }
                   className="w-full p-3 bg-slate-950/80 border border-white/10 focus:border-indigo-400 rounded-2xl text-white outline-none resize-y leading-relaxed placeholder:text-slate-600 font-sans"
                 />
                 {topic.length > MAX_TRANSCRIPT_CHARS && (
@@ -826,10 +1038,10 @@ export default function AiExamGeneratorModal({
                     <div>
                       <span className="font-bold text-amber-200 flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Ancora rigorosamente al documento</span>
+                        <span>Ancora rigorosamente alla fonte</span>
                       </span>
                       <p className="text-[10px] text-slate-300/80">
-                        I quesiti useranno esclusivamente i contenuti e le definizioni presenti nella tua dispensa o trascrizione, senza nozioni esterne.
+                        I quesiti useranno esclusivamente i contenuti e le definizioni presenti nella tua dispensa, nel video YouTube o nella trascrizione, senza nozioni esterne.
                       </p>
                     </div>
                   </label>
@@ -1004,7 +1216,14 @@ export default function AiExamGeneratorModal({
               <button
                 type="button"
                 onClick={handleGenerate}
-                disabled={isLoading || (sourceTab === "pdf" ? !pdfBase64 && !topic.trim() : !topic.trim())}
+                disabled={
+                  isLoading ||
+                  (sourceTab === "pdf"
+                    ? !pdfBase64 && !topic.trim()
+                    : sourceTab === "transcript"
+                    ? !parsedYoutube && !topic.trim()
+                    : !topic.trim())
+                }
                 className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/20 cursor-pointer transition-all active:scale-[0.98]"
               >
                 {isLoading ? (

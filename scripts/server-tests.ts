@@ -7,6 +7,13 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { stripExamAnswers } from "../src/utils/examSecurity";
+import {
+  fetchWithTimeout,
+  isRequestTimeoutError,
+  isTransientProxyStatus,
+  withPromiseTimeout,
+} from "../src/utils/networkResilience";
+import { parseYoutubeUrl } from "../src/utils/youtubeLink";
 
 process.env.DISABLE_AUTO_LISTEN = "1";
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || "test-key-integration-only";
@@ -76,6 +83,7 @@ async function main() {
     allocateUniqueExamId,
     publicBaseUrl,
     isAllowedFormImageContentType,
+    withJobWatchdog,
   } = await import("../server");
 
   const sampleRawExam = {
@@ -1760,6 +1768,114 @@ async function main() {
         answers: { mc: { m1: 0 } },
       });
       assert.equal(withImgRes.status, 403);
+    });
+
+    await runTest("Server Queue Watchdog: withJobWatchdog completa i job rapidi e sblocca quelli bloccati oltre il limite", async () => {
+      const fast = await withJobWatchdog(Promise.resolve("ok-eval"), 200, "Timeout test");
+      assert.equal(fast, "ok-eval");
+
+      let caughtMsg = "";
+      try {
+        await withJobWatchdog(new Promise(() => {}), 60, "Watchdog scattato");
+      } catch (err: any) {
+        caughtMsg = String(err?.message || "");
+      }
+      assert.equal(caughtMsg, "Watchdog scattato");
+    });
+
+    await runTest("Network Resilience: fetchWithTimeout distingue timeout da abort esterno, withPromiseTimeout e isTransientProxyStatus", async () => {
+      // Transient HTTP statuses
+      assert.equal(isTransientProxyStatus(502), true);
+      assert.equal(isTransientProxyStatus(503), true);
+      assert.equal(isTransientProxyStatus(504), true);
+      assert.equal(isTransientProxyStatus(429), true);
+      assert.equal(isTransientProxyStatus(408), true);
+      assert.equal(isTransientProxyStatus(400), false);
+      assert.equal(isTransientProxyStatus(403), false);
+      assert.equal(isTransientProxyStatus(404), false);
+      assert.equal(isTransientProxyStatus(500), false);
+
+      // Promise timeout guard
+      const fastVal = await withPromiseTimeout(Promise.resolve(42), 200);
+      assert.equal(fastVal, 42);
+      let promiseTimedOut = false;
+      try {
+        await withPromiseTimeout(new Promise(() => {}), 100, "Firestore bloccato");
+      } catch (err) {
+        promiseTimedOut = isRequestTimeoutError(err);
+      }
+      assert.equal(promiseTimedOut, true);
+
+      // External pre-aborted signal yields AbortError (not RequestTimeoutError)
+      const extCtrl = new AbortController();
+      extCtrl.abort();
+      let extErrName = "";
+      let extWasTimeout = false;
+      try {
+        await fetchWithTimeout(`http://127.0.0.1:${port}/api/evaluate/warmup`, {}, 5000, extCtrl.signal);
+      } catch (err: any) {
+        extErrName = String(err?.name || "");
+        extWasTimeout = isRequestTimeoutError(err);
+      }
+      assert.equal(extErrName, "AbortError");
+      assert.equal(extWasTimeout, false);
+
+      // Fast real request succeeds through fetchWithTimeout
+      const warmResp = await fetchWithTimeout(`http://127.0.0.1:${port}/api/evaluate/warmup`, {}, 5000);
+      assert.equal(warmResp.status, 200);
+      const warmJson = await warmResp.json();
+      assert.equal(warmJson.warmedUp, true);
+    });
+
+    await runTest("YouTube Link Generator: parseYoutubeUrl normalizza formati validi e blocca URL non YouTube o malevoli", async () => {
+      const watch = parseYoutubeUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s");
+      assert.equal(watch?.videoId, "dQw4w9WgXcQ");
+      assert.equal(watch?.canonicalUrl, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+      assert.equal(watch?.thumbnailUrl, "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+
+      assert.equal(parseYoutubeUrl("https://youtu.be/dQw4w9WgXcQ?si=abc")?.videoId, "dQw4w9WgXcQ");
+      assert.equal(parseYoutubeUrl("https://m.youtube.com/shorts/dQw4w9WgXcQ")?.videoId, "dQw4w9WgXcQ");
+      assert.equal(parseYoutubeUrl("https://www.youtube.com/live/dQw4w9WgXcQ")?.videoId, "dQw4w9WgXcQ");
+      assert.equal(parseYoutubeUrl("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ")?.videoId, "dQw4w9WgXcQ");
+
+      // Reject non-YouTube hosts, SSRF targets, credentials, javascript:, invalid IDs
+      assert.equal(parseYoutubeUrl("http://127.0.0.1/watch?v=dQw4w9WgXcQ"), null);
+      assert.equal(parseYoutubeUrl("http://169.254.169.254/latest/meta-data/"), null);
+      assert.equal(parseYoutubeUrl("https://evil-youtube.com/watch?v=dQw4w9WgXcQ"), null);
+      assert.equal(parseYoutubeUrl("https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ"), null);
+      assert.equal(parseYoutubeUrl("javascript:alert(1)"), null);
+      assert.equal(parseYoutubeUrl("https://www.youtube.com/watch?v=short"), null);
+      assert.equal(parseYoutubeUrl("https://www.youtube.com/playlist?list=PL123456"), null);
+    });
+
+    await runTest("YouTube Endpoints: /api/youtube-metadata richiede auth docente e rifiuta URL non validi (400); /api/generate-exam rifiuta youtubeUrl invalido (400)", async () => {
+      // Unauthenticated request to /api/youtube-metadata -> 401
+      const unauthMeta = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/youtube-metadata?url=" + encodeURIComponent("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+      );
+      assert.equal(unauthMeta.status, 401);
+
+      // Authenticated teacher with non-YouTube SSRF URL -> 400
+      const badMeta = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/youtube-metadata?url=" + encodeURIComponent("http://127.0.0.1:8080/watch?v=dQw4w9WgXcQ"),
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(badMeta.status, 400);
+
+      // Authenticated teacher POST /api/generate-exam with invalid youtubeUrl -> 400
+      const badGen = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/generate-exam",
+        { youtubeUrl: "https://example.com/not-youtube", examType: "quiz" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(badGen.status, 400);
     });
   } finally {
     globalThis.fetch = originalFetch;

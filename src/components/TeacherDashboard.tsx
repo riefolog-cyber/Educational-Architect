@@ -97,13 +97,8 @@ import {
   buildLibraryBackup,
   parseLibraryBackup,
   sanitizeWorkbookExamJson,
-  publishSharedExam,
-  importSharedExamByCode,
-  listMySharedExams,
-  revokeSharedExam,
   libraryFilename,
-  ExamLibraryItem,
-  SharedExamSummary
+  ExamLibraryItem
 } from "../utils/examLibrary";
 import AiExamGeneratorModal from "./AiExamGeneratorModal";
 import GoogleFormsImportModal from "./GoogleFormsImportModal";
@@ -112,11 +107,12 @@ import PrintableReportModal from "./PrintableReportModal";
 import ExamLibraryPanel from "./ExamLibraryPanel";
 import ExamItemAnalysisPanel from "./ExamItemAnalysisPanel";
 import SubmissionDetailModal from "./SubmissionDetailModal";
-import TeacherBulkGradingModal, { BulkValidationUpdate } from "./TeacherBulkGradingModal";
 import ExamPreviewModal from "./ExamPreviewModal";
 import { isDeferredUnlockedForStudent, addMinutesToExpiryIso } from "../utils/deferredSolutions";
 import { stripExamAnswers, restoreExamFromTeacherSources, validateExamKeysForLaunch } from "../utils/examSecurity";
 import { extractReusableExamFromSubmissions } from "../utils/examPreview";
+import { sanitizeCsvCell, formatPlainRegisterNote } from "../utils/gradebookExport";
+import { fetchWithTimeout, isTransientProxyStatus, withPromiseTimeout } from "../utils/networkResilience";
 
 interface TeacherDashboardProps {
   user: any;
@@ -261,12 +257,42 @@ async function requestAiReevaluation(
   throwIfAborted();
   const authHeaders = await getAuthHeaders();
   throwIfAborted();
-  const enqueueResp = await fetch("/api/evaluate/enqueue", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders },
-    signal,
-    body: JSON.stringify(payload)
-  });
+
+  const ENQUEUE_TIMEOUT_MS = 20_000;
+  const MAX_ENQUEUE_ATTEMPTS = 3;
+  let enqueueResp: Response | null = null;
+  let lastEnqueueErr: any = null;
+  for (let attempt = 1; attempt <= MAX_ENQUEUE_ATTEMPTS; attempt++) {
+    throwIfAborted();
+    if (attempt > 1) {
+      await sleepWithSignal(1200 * attempt);
+    }
+    try {
+      const resp = await fetchWithTimeout(
+        "/api/evaluate/enqueue",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify(payload),
+        },
+        ENQUEUE_TIMEOUT_MS,
+        signal
+      );
+      if (isTransientProxyStatus(resp.status) && attempt < MAX_ENQUEUE_ATTEMPTS) {
+        lastEnqueueErr = new Error(`Server temporaneamente occupato (HTTP ${resp.status}).`);
+        continue;
+      }
+      enqueueResp = resp;
+      break;
+    } catch (err: any) {
+      if (err?.name === "AbortError" || signal?.aborted) throw err;
+      lastEnqueueErr = err;
+      if (attempt >= MAX_ENQUEUE_ATTEMPTS) throw err;
+    }
+  }
+  if (!enqueueResp) {
+    throw lastEnqueueErr || new Error("Impossibile accodare il ricalcolo sul server.");
+  }
 
   const enqueueRaw = await enqueueResp.text();
   let enqueueData: any = {};
@@ -289,49 +315,54 @@ async function requestAiReevaluation(
   });
 
   const maxWaitMs = 10 * 60 * 1000;
+  const POLL_TIMEOUT_MS = 15_000;
+  const MAX_CONSECUTIVE_NET_ERRORS = 8;
   const startedAt = Date.now();
   let attempt = 0;
+  let consecutiveNetErrors = 0;
 
   while (Date.now() - startedAt < maxWaitMs) {
     throwIfAborted();
     if (attempt > 0) {
-      const delay = Math.min(800 + attempt * 150, 3000) + Math.random() * 300;
-      await sleepWithSignal(delay);
+      const baseDelay =
+        consecutiveNetErrors > 0
+          ? Math.min(1500 * consecutiveNetErrors, 4500)
+          : Math.min(800 + attempt * 150, 3000);
+      await sleepWithSignal(baseDelay + Math.random() * 300);
     }
     attempt++;
 
     const statusUrl = jobToken
       ? `/api/evaluate/status/${encodeURIComponent(jobId)}?token=${encodeURIComponent(jobToken)}`
       : `/api/evaluate/status/${encodeURIComponent(jobId)}`;
-    let statusResp: Response | null = null;
-    let pollNetErr: any = null;
-    for (let rTry = 0; rTry < 3; rTry++) {
-      throwIfAborted();
-      try {
-        const resp = await fetch(statusUrl, {
-          headers: jobToken ? { "x-job-token": jobToken } : undefined,
-          signal,
-        });
-        if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
-          pollNetErr = new Error(`Errore temporaneo del server (HTTP ${resp.status}).`);
-          if (rTry < 2) {
-            await sleepWithSignal(1000 * (rTry + 1));
-            continue;
-          }
-        }
-        statusResp = resp;
-        break;
-      } catch (err: any) {
-        if (err?.name === "AbortError" || signal?.aborted) throw err;
-        pollNetErr = err;
-        if (rTry < 2) {
-          await sleepWithSignal(1000 * (rTry + 1));
-        }
+
+    let statusResp: Response;
+    try {
+      statusResp = await fetchWithTimeout(
+        statusUrl,
+        { headers: jobToken ? { "x-job-token": jobToken } : undefined },
+        POLL_TIMEOUT_MS,
+        signal
+      );
+    } catch (err: any) {
+      if (err?.name === "AbortError" || signal?.aborted) throw err;
+      consecutiveNetErrors++;
+      if (consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+        throw err || new Error("Errore di rete prolungato durante la verifica della correzione IA.");
       }
+      continue;
     }
-    if (!statusResp) {
-      throw pollNetErr || new Error("Errore di rete durante la verifica della correzione IA.");
+
+    if (isTransientProxyStatus(statusResp.status)) {
+      consecutiveNetErrors++;
+      if (consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+        throw new Error(`Servizio temporaneamente non raggiungibile (HTTP ${statusResp.status}). Riprova tra qualche istante.`);
+      }
+      continue;
     }
+
+    consecutiveNetErrors = 0;
+
     if (statusResp.status === 404) {
       throw new Error("La sessione di correzione IA è scaduta o il server è stato riavviato. Riprova.");
     }
@@ -339,7 +370,17 @@ async function requestAiReevaluation(
       throw new Error(`Errore di rete durante la verifica della correzione (HTTP ${statusResp.status}).`);
     }
 
-    const statusData = await statusResp.json();
+    let statusData: any;
+    try {
+      statusData = await statusResp.json();
+    } catch {
+      consecutiveNetErrors++;
+      if (consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+        throw new Error("Risposta non valida dal server durante il ricalcolo. Riprova.");
+      }
+      continue;
+    }
+
     if (statusData.status === "pending" || statusData.status === "processing") {
       onQueueProgress?.({
         status: statusData.status,
@@ -375,6 +416,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [isExpiryCustom, setIsExpiryCustom] = useState(false);
   const timeInputRef = useRef<HTMLInputElement>(null);
   const reevalAbortRef = useRef<AbortController | null>(null);
+  const gradeMutationInFlightRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -416,7 +458,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [renamingLibraryId, setRenamingLibraryId] = useState<string | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
   const [isSavingRename, setIsSavingRename] = useState(false);
-  const [sharedExams, setSharedExams] = useState<SharedExamSummary[]>([]);
   const [generatingVariantId, setGeneratingVariantId] = useState<string | null>(null);
 
   // AI analysis of criteria state
@@ -521,7 +562,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const previewAbortRef = useRef<AbortController | null>(null);
   const [togglingReadAloudPin, setTogglingReadAloudPin] = useState<string | null>(null);
   const [togglingAudioAnswersPin, setTogglingAudioAnswersPin] = useState<string | null>(null);
-  const [showBulkGradingModal, setShowBulkGradingModal] = useState<boolean>(false);
   const [togglingSolutionsPin, setTogglingSolutionsPin] = useState<string | null>(null);
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [aiModalPrefill, setAiModalPrefill] = useState<AiModalPrefill | null>(null);
@@ -530,6 +570,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [printableSub, setPrintableSub] = useState<SavedSubmission | null>(null);
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
+  const [showGdprUpgradeMemo, setShowGdprUpgradeMemo] = useState<boolean>(false);
 
   // Cumulative ZIP export state
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
@@ -1567,68 +1608,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     };
   }, [submissions, activeSessions, togglingSolutionsPin]);
 
-  // Bulk grade override + validation from TeacherBulkGradingModal
-  const handleBulkValidationSave = async (updates: BulkValidationUpdate[]) => {
-    if (!dbFirestore || updates.length === 0) return;
-    const nowIso = new Date().toISOString();
-    const teacherEmailVal = user?.email || "docente";
-    const chunkSize = 400;
-    for (let i = 0; i < updates.length; i += chunkSize) {
-      const chunk = updates.slice(i, i + chunkSize);
-      const batch = writeBatch(dbFirestore);
-      chunk.forEach((upd) => {
-        const subRef = doc(dbFirestore!, "valutazioni", upd.id);
-        const existing = submissions.find((s) => s.id === upd.id);
-        const patch: Record<string, any> = {
-          Convalida_Docente_At: nowIso,
-          Convalida_Docente_Email: teacherEmailVal,
-        };
-        if (upd.nextGrade && upd.nextGrade !== existing?.Voto_Suggerito) {
-          patch.Voto_Suggerito = upd.nextGrade;
-          if (!existing?.Voto_Originale_IA && existing?.Voto_Suggerito) {
-            patch.Voto_Originale_IA = existing.Voto_Suggerito;
-          }
-        }
-        batch.update(subRef, patch);
-      });
-      await batch.commit();
-    }
-
-    const updateMap = new Map(updates.map((u) => [u.id, u]));
-    setSubmissions((prev) =>
-      prev.map((s) => {
-        const upd = updateMap.get(s.id);
-        if (!upd) return s;
-        return {
-          ...s,
-          Voto_Originale_IA:
-            !s.Voto_Originale_IA && upd.nextGrade && upd.nextGrade !== s.Voto_Suggerito
-              ? s.Voto_Suggerito
-              : s.Voto_Originale_IA,
-          Voto_Suggerito: upd.nextGrade || s.Voto_Suggerito,
-          Convalida_Docente_At: nowIso,
-          Convalida_Docente_Email: teacherEmailVal,
-        };
-      })
-    );
-    setSelectedSub((prev) => {
-      if (!prev) return prev;
-      const upd = updateMap.get(prev.id);
-      if (!upd) return prev;
-      return {
-        ...prev,
-        Voto_Originale_IA:
-          !prev.Voto_Originale_IA && upd.nextGrade && upd.nextGrade !== prev.Voto_Suggerito
-            ? prev.Voto_Suggerito
-            : prev.Voto_Originale_IA,
-        Voto_Suggerito: upd.nextGrade || prev.Voto_Suggerito,
-        Convalida_Docente_At: nowIso,
-        Convalida_Docente_Email: teacherEmailVal,
-      };
-    });
-    showNotify("success", `Convalidate ${updates.length} verifiche nel registro ufficiale.`);
-  };
-
   // Diagnostic checklist for JSON validation
   const validateExamJSON = (text: string): any => {
     setValidationError(null);
@@ -1713,20 +1692,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   // ---- Exam library (Cloud Firestore + local cache): save / load / sync across all devices ----
-  const loadSharedExams = async () => {
-    const emailToUse = user?.email || "";
-    if (!emailToUse) return;
-    try {
-      const shares = await listMySharedExams(emailToUse);
-      setSharedExams(shares);
-    } catch {}
-  };
-
   const loadLibrary = async () => {
     const emailToUse = user?.email || "docente_sandbox@scuola.it";
     setLibraryLoading(true);
     try {
-      const [items] = await Promise.all([listLibraryExams(emailToUse), loadSharedExams()]);
+      const items = await listLibraryExams(emailToUse);
       setLibrary(items);
     } catch (e: any) {
       console.warn("Libreria verifiche non caricata:", e);
@@ -1964,32 +1934,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     reader.readAsText(file);
   };
 
-  const handleShareLibraryItem = async (item: ExamLibraryItem): Promise<string> => {
-    const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
-    try {
-      const code = await publishSharedExam(item, effectiveEmail);
-      await Promise.all([loadLibrary(), loadSharedExams()]);
-      setLibraryMsg(`🔗 Codice condivisione generato per "${item.title}": ${code} (copiato negli appunti). Invialo a un collega per fargliela importare.`);
-      return code;
-    } catch (err: any) {
-      setLibraryMsg(`❌ Condivisione non riuscita: ${err?.message || "errore Cloud"}`);
-      throw err;
-    }
-  };
-
-  const handleRevokeShare = async (shareCode: string): Promise<void> => {
-    const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
-    try {
-      await revokeSharedExam(shareCode, effectiveEmail);
-      setSharedExams((prev) => prev.filter((s) => s.shareCode !== shareCode));
-      setLibrary((prev) => prev.map((it) => (it.sharedCode === shareCode ? { ...it, sharedCode: undefined } : it)));
-      setLibraryMsg(`🔒 Codice condiviso "${shareCode}" revocato: non è più utilizzabile per nuove importazioni.`);
-    } catch (err: any) {
-      setLibraryMsg(`❌ Revoca non riuscita: ${err?.message || "errore Cloud"}`);
-      throw err;
-    }
-  };
-
   const handleGenerateVariant = async (item: ExamLibraryItem): Promise<void> => {
     if (generatingVariantId) return;
     setGeneratingVariantId(item.id);
@@ -2014,18 +1958,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setLibraryMsg(`❌ Generazione Fila B non riuscita: ${err?.message || "riprova tra poco."}`);
     } finally {
       setGeneratingVariantId(null);
-    }
-  };
-
-  const handleImportSharedExamCode = async (code: string): Promise<void> => {
-    const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
-    try {
-      const res = await importSharedExamByCode(code, effectiveEmail);
-      await loadLibrary();
-      setLibraryMsg(`✅ Verifica condivisa "${res.title}" (${res.questionCount} quesiti) importata nella tua libreria!`);
-    } catch (err: any) {
-      setLibraryMsg(`❌ ${err?.message || "Impossibile importare il codice condiviso."}`);
-      throw err;
     }
   };
 
@@ -2988,18 +2920,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       if (updatePayload[k] === undefined) delete updatePayload[k];
     });
 
-    await updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload);
+    await withPromiseTimeout(
+      updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload),
+      15_000,
+      "Timeout durante il salvataggio del voto ricalcolato. Controlla la connessione e riprova."
+    );
 
     const updatedSub = { ...sub, ...updatePayload };
     setSubmissions(prev => prev.map(item => item.id === sub.id ? updatedSub : item));
-    if (selectedSub?.id === sub.id) {
-      setSelectedSub(updatedSub);
-    }
+    setSelectedSub(prev => (prev?.id === sub.id ? updatedSub : prev));
     return { grade: String(updatePayload.Voto_Suggerito || "N.V.") };
   };
 
   // Recalculates and repairs a single submission triggered from UI
   const handleRecalculateGrade = async (sub: SavedSubmission) => {
+    if (recalculatingId || bulkRecalculatingProgress) return;
     if (!dbFirestore) {
       setAppAlert({ msg: "⚠️ Database scolastico non disponibile." });
       return;
@@ -3062,6 +2997,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Manual teacher retouch of the suggested grade (borderline cases).
   // The first retouch preserves the original AI grade for audit trail.
   const handleManualGrade = async (sub: SavedSubmission, newGradeValue: string) => {
+    if (gradeMutationInFlightRef.current.has(sub.id)) return;
     if (!dbFirestore) {
       setAppAlert({ msg: "⚠️ Database scolastico non disponibile." });
       return;
@@ -3071,6 +3007,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setAppAlert({ msg: "⚠️ Inserisci un voto valido tra 0 e 10 (es. 0, 5½, 6, 6+, 7½, 8)." });
       return;
     }
+    gradeMutationInFlightRef.current.add(sub.id);
     try {
       const formatted = formatItalianScholasticGrade(Math.min(10, num));
       const payload: any = {
@@ -3081,10 +3018,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       if (!sub.Voto_Originale_IA && sub.Voto_Suggerito) {
         payload.Voto_Originale_IA = sub.Voto_Suggerito;
       }
-      await updateDoc(doc(dbFirestore, "valutazioni", sub.id), payload);
+      await withPromiseTimeout(
+        updateDoc(doc(dbFirestore, "valutazioni", sub.id), payload),
+        15_000,
+        "Timeout durante il salvataggio del voto manuale. Controlla la connessione e riprova."
+      );
       const updated = { ...sub, ...payload };
       setSubmissions((prev) => prev.map((item) => (item.id === sub.id ? updated : item)));
-      setSelectedSub(updated);
+      setSelectedSub((prev) => (prev?.id === sub.id ? updated : prev));
       showNotify(
         "success",
         `✅ Voto ritoccato e convalidato dal docente: ${formatted} (originale IA: ${payload.Voto_Originale_IA || sub.Voto_Originale_IA || "—"})`,
@@ -3092,11 +3033,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
     } catch (err: any) {
       setAppAlert({ msg: `Errore salvataggio voto: ${err.message}` });
+    } finally {
+      gradeMutationInFlightRef.current.delete(sub.id);
     }
   };
 
   // Explicit Human-in-the-Loop validation stamp (GDPR / MIM Opinion n. 787 & EU AI Act)
   const handleValidateSubmission = async (sub: SavedSubmission) => {
+    if (gradeMutationInFlightRef.current.has(sub.id)) return;
     if (!dbFirestore) {
       setAppAlert({ msg: "⚠️ Database scolastico non disponibile." });
       return;
@@ -3107,18 +3051,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       });
       return;
     }
+    gradeMutationInFlightRef.current.add(sub.id);
     setValidatingId(sub.id);
     try {
       const payload = {
         Convalida_Docente_At: new Date().toISOString(),
         Convalida_Docente_Email: String(user?.email || ""),
       };
-      await updateDoc(doc(dbFirestore, "valutazioni", sub.id), payload);
+      await withPromiseTimeout(
+        updateDoc(doc(dbFirestore, "valutazioni", sub.id), payload),
+        15_000,
+        "Timeout durante la convalida della valutazione. Controlla la connessione e riprova."
+      );
       const updated = { ...sub, ...payload };
       setSubmissions((prev) => prev.map((item) => (item.id === sub.id ? updated : item)));
-      if (selectedSub?.id === sub.id) {
-        setSelectedSub(updated);
-      }
+      setSelectedSub((prev) => (prev?.id === sub.id ? updated : prev));
       showNotify(
         "success",
         `✅ Valutazione convalidata ufficialmente dal docente (${new Date(payload.Convalida_Docente_At).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}).`,
@@ -3127,6 +3074,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     } catch (err: any) {
       setAppAlert({ msg: `Errore convalida valutazione: ${err.message}` });
     } finally {
+      gradeMutationInFlightRef.current.delete(sub.id);
       setValidatingId(null);
     }
   };
@@ -3199,6 +3147,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     newScore: number,
     newFeedback: string
   ) => {
+    if (gradeMutationInFlightRef.current.has(sub.id)) return;
     if (!dbFirestore) {
       setAppAlert({ msg: "⚠️ Database scolastico non disponibile." });
       return;
@@ -3208,6 +3157,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       return;
     }
     const clampedScore = Math.round(Math.max(0, Math.min(10, newScore)) * 10) / 10;
+    gradeMutationInFlightRef.current.add(sub.id);
     try {
       const domandeObj = safeParseJson(sub.Domande_Esame) || {};
       const ansObj = safeParseJson(sub.Risposte_Studente) || {};
@@ -3287,10 +3237,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         updatePayload.Voto_Originale_IA = sub.Voto_Suggerito;
       }
 
-      await updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload);
+      await withPromiseTimeout(
+        updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload),
+        15_000,
+        "Timeout durante il salvataggio del punteggio del quesito. Controlla la connessione e riprova."
+      );
       const updated = { ...sub, ...updatePayload };
       setSubmissions((prev) => prev.map((item) => (item.id === sub.id ? updated : item)));
-      setSelectedSub(updated);
+      setSelectedSub((prev) => (prev?.id === sub.id ? updated : prev));
       showNotify(
         "success",
         audit.complete
@@ -3300,6 +3254,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
     } catch (err: any) {
       setAppAlert({ msg: `Errore salvataggio punteggio quesito: ${err.message}` });
+    } finally {
+      gradeMutationInFlightRef.current.delete(sub.id);
     }
   };
 
@@ -3365,6 +3321,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     if (parsed && typeof parsed.title === "string" && parsed.title.trim()) {
       return parsed.title.trim();
     }
+    if (typeof sub.Session_Titolo === "string" && sub.Session_Titolo.trim()) {
+      return sub.Session_Titolo.trim();
+    }
     if (sub.Pin) {
       return `Prova con PIN: ${sub.Pin}`;
     }
@@ -3372,23 +3331,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   const downloadCsvFile = (filename: string, headers: string[], rows: Array<Array<unknown>>) => {
-    const escapeCSVString = (val: any) => {
-      if (val === undefined || val === null) return "";
-      let raw = String(val);
-      // Neutralize spreadsheet formula injection (=, +, -, @, tab, cr at cell start)
-      if (/^[=+\-@\t\r]/.test(raw)) {
-        raw = `'${raw}`;
-      }
-      const str = raw.replace(/"/g, '""');
-      if (str.includes(";") || str.includes(",") || str.includes("\n") || str.includes("\r") || str.includes('"')) {
-        return `"${str}"`;
-      }
-      return str;
-    };
-
     const csvContent =
       "\uFEFF" +
-      [headers.map(escapeCSVString).join(";"), ...rows.map((r) => r.map(escapeCSVString).join(";"))].join("\n");
+      [headers.map(sanitizeCsvCell).join(";"), ...rows.map((r) => r.map(sanitizeCsvCell).join(";"))].join("\r\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -3437,8 +3382,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
       sub.AntiCopia_IncollaBloccato || 0,
-      sub.Errori_Principali || "",
-      sub.Feedback_Generale || "",
+      formatPlainRegisterNote(sub.Errori_Principali || "", 500),
+      formatPlainRegisterNote(sub.Feedback_Generale || "", 500),
       sub.Timestamp ? new Date(sub.Timestamp).toLocaleString("it-IT") : "",
       sub.Convalida_Docente_At ? new Date(sub.Convalida_Docente_At).toLocaleString("it-IT") : "In attesa"
     ]);
@@ -3506,7 +3451,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const dateFormatted = new Date().toISOString().split("T")[0];
 
     // Branch A0: Aggregated Classes Export
-    if (submissionViewMode === "by_class") {
+    if (dashboardTab === "grouped_classes" || submissionViewMode === "by_class") {
       if (filteredClassSummaries.length === 0) {
         setAppAlert({ msg: "⚠️ Nessuna classe da esportare con i filtri attuali." });
         return;
@@ -3595,7 +3540,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
 
     // Branch B: Aggregated Exams Export
-    if (submissionViewMode === "by_exam") {
+    if (dashboardTab === "grouped_exams" || submissionViewMode === "by_exam") {
       if (filteredExamSummaries.length === 0) {
         setAppAlert({ msg: "⚠️ Nessuna prova da esportare con i filtri attuali." });
         return;
@@ -3632,6 +3577,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       ]);
 
       downloadCsvFile(`riepilogo_prove_esami_${dateFormatted}.csv`, headers, rows);
+      showNotify("success", "✅ Riepilogo prove esportato in CSV.", 4000);
       return;
     }
 
@@ -3645,13 +3591,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
       blindGradingMode ? "Modalità Privacy" : "Email",
       "Classe",
+      "Titolo Prova",
+      "Fila",
       "Tipologia",
       "PIN Sessione",
       "Data e Ora Consegna",
       "Voto IA Suggerito",
       "Autovalutazione",
+      "Risposte Orali BES",
       "Uscite Pagina (Tab Switch)",
       "Tentativi Incolla Bloccati",
+      "Schermo Diviso",
       "Errori Principali",
       "Feedback Generale",
       "Convalida Docente"
@@ -3660,16 +3610,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const rows = filteredSubmissions.map(sub => [
       blindGradingMode ? `Studente ${getSubmissionBlindCode(sub)}` : (sub.Nome || "Anonimo"),
       blindGradingMode ? "Identità anonimizzata (GDPR)" : (sub.Email || ""),
-      resolveSubmissionClass(sub),
+      submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub),
+      submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub),
+      sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
       sub.Tipo || "",
       sub.Pin || "",
-      sub.Timestamp || "",
+      sub.Timestamp ? new Date(sub.Timestamp).toLocaleString("it-IT") : "",
       displaySubmissionGrade(sub),
       sub.Autovalutazione || "",
+      sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
       sub.AntiCopia_IncollaBloccato || 0,
-      sub.Errori_Principali || "",
-      sub.Feedback_Generale || "",
+      sub.AntiCopia_SchermoDiviso || 0,
+      formatPlainRegisterNote(sub.Errori_Principali || "", 500),
+      formatPlainRegisterNote(sub.Feedback_Generale || "", 500),
       sub.Convalida_Docente_At ? new Date(sub.Convalida_Docente_At).toLocaleString("it-IT") : "In attesa"
     ]);
 
@@ -5420,10 +5374,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 onLoadItem={handleLoadLibraryItem}
                 onExportItem={handleExportLibraryItem}
                 onDeleteItem={handleDeleteLibraryItem}
-                onShareItem={handleShareLibraryItem}
-                onImportByShareCode={handleImportSharedExamCode}
-                sharedExams={sharedExams}
-                onRevokeShare={handleRevokeShare}
                 onGenerateVariant={handleGenerateVariant}
                 generatingVariantId={generatingVariantId}
                 libraryImportRef={libraryImportRef}
@@ -5689,16 +5639,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         </span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShowBulkGradingModal(true)}
-                      disabled={filteredSubmissions.length === 0}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 font-bold rounded-xl text-xs transition-colors cursor-pointer border border-emerald-500/35 disabled:opacity-40"
-                      title="Convalida massiva, arrotondamento voti e export per Argo DidUP, Axios e ClasseViva"
-                    >
-                      <Award className="w-3.5 h-3.5 text-emerald-300" />
-                      <span>Registro Rapido & CSV</span>
-                    </button>
                     <button
                       onClick={handleExportCSV}
                       className="flex items-center gap-1 py-1.5 px-3 bg-teal-600 hover:bg-teal-500 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer shadow-md"
@@ -7765,6 +7705,87 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             )}
           </div>
         </div>
+
+        {/* Collapsible teacher memo for future GDPR pure pseudonymization upgrade (documentation only) */}
+        <section
+          aria-label="Promemoria futuro upgrade pseudonimizzazione GDPR"
+          className="mt-8 bg-slate-900/45 border border-white/10 rounded-2xl overflow-hidden"
+        >
+          <button
+            type="button"
+            onClick={() => setShowGdprUpgradeMemo((v) => !v)}
+            aria-expanded={showGdprUpgradeMemo}
+            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-200 truncate">
+                  Promemoria futuro upgrade · Pseudonimizzazione GDPR pura (Zero-PII nel Cloud)
+                </p>
+                <p className="text-[11px] text-slate-400 truncate">
+                  Nota tecnica di progetto non ancora attiva nel codice — apri per consultare il flusso previsto.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[10px] font-mono uppercase tracking-wide text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-md">
+                Solo nota · Futuro upgrade
+              </span>
+              {showGdprUpgradeMemo ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </div>
+          </button>
+
+          {showGdprUpgradeMemo && (
+            <div className="px-4 pb-4 pt-2 border-t border-white/10 space-y-3 text-xs text-slate-300 leading-relaxed">
+              <p className="text-[11px] text-slate-400">
+                <strong className="text-slate-200">Stato attuale:</strong> l&apos;IA riceve già solo risposte ripulite senza nome/email, mentre il database cloud salva ancora anagrafica e codice nello stesso record. Per la pseudonimizzazione in senso stretto (art. 4 n. 5 GDPR), la tabella <span className="font-mono text-teal-300">codice ↔ studente</span> dovrà restare separata dal cloud.
+              </p>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
+                  <p className="text-[11px] font-bold text-teal-300">
+                    1. Prima della verifica (una volta l&apos;anno per classe)
+                  </p>
+                  <p className="text-[11px] text-slate-300">
+                    Carichi l&apos;elenco alunni <strong>solo in locale nel browser</strong> (mai inviato al cloud). L&apos;app genera codici casuali di 6 caratteri (es. <span className="font-mono text-white">K7M-4P</span>), fa scaricare un <strong>file chiave</strong> locale e i bigliettini stampabili da distribuire.
+                  </p>
+                </div>
+
+                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
+                  <p className="text-[11px] font-bold text-teal-300">
+                    2. Durante la verifica in aula
+                  </p>
+                  <p className="text-[11px] text-slate-300">
+                    Lo studente non usa login Google e non digita nome o email: entra solo con <strong>PIN + codice personale</strong>. In cloud e verso l&apos;IA viaggiano solo codice e risposte. Sul PC docente con file chiave caricato, il monitor live traduce localmente i codici nei nomi reali.
+                  </p>
+                </div>
+
+                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
+                  <p className="text-[11px] font-bold text-teal-300">
+                    3. Dopo la verifica (correzione, CSV e PDF)
+                  </p>
+                  <p className="text-[11px] text-slate-300">
+                    Sul dispositivo con il file chiave caricato vedi i nomi veri, correggi, esporti il CSV per il registro e scarichi i PDF nominativi (traduzione solo in memoria locale). Da un altro PC senza file chiave compaiono solo i codici.
+                  </p>
+                </div>
+
+                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
+                  <p className="text-[11px] font-bold text-amber-300">
+                    4. Aspetti operativi da valutare prima dell&apos;adozione
+                  </p>
+                  <p className="text-[11px] text-slate-300">
+                    Gestione codici dimenticati, prevenzione scambi tramite codici casuali (non progressivi), consultazione esiti con PIN + codice e custodia sicura del file chiave. Alternativa organizzativa: copertura del progetto cloud con <strong>DPA scolastico</strong> e nomina art. 28 GDPR.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
       </div>
 
       {(() => {
@@ -7836,15 +7857,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
           setAiModalPrefill(null);
         }}
-      />
-
-      {/* Bulk Validation & Electronic Register Export Modal */}
-      <TeacherBulkGradingModal
-        isOpen={showBulkGradingModal}
-        onClose={() => setShowBulkGradingModal(false)}
-        submissions={filteredSubmissions}
-        blindGradingMode={blindGradingMode}
-        onSaveBulkValidation={handleBulkValidationSave}
       />
 
       {/* Google Forms Import Modal */}

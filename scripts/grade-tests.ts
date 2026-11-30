@@ -104,6 +104,7 @@ import {
   roundScholasticGrade,
   formatGradeForRegister,
   sanitizeCsvCell,
+  formatPlainRegisterNote,
   buildElectronicRegisterCsv,
 } from "../src/utils/gradebookExport";
 import {
@@ -134,7 +135,12 @@ import { buildLinkedFormFromApi } from "../src/utils/googleFormsApi";
 import { sanitizePdfText, createSubmissionPdfDoc, createReviewSheetPdfDoc } from "../src/utils/pdfExport";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS } from "../src/utils/transcriptParser";
 import { parseGoogleFormsImport } from "../src/utils/googleFormsImport";
-import { buildLibraryBackup, parseLibraryBackup, countLibraryQuestions, sanitizeSharedExamImport } from "../src/utils/examLibrary";
+import {
+  buildLibraryBackup,
+  parseLibraryBackup,
+  countLibraryQuestions,
+  shouldPushLocalLibraryItem,
+} from "../src/utils/examLibrary";
 import { SavedSubmission } from "../src/types";
 
 let passed = 0;
@@ -3359,7 +3365,7 @@ test("Round 10 Fix: buildLibraryBackup omette sharedCode e parseLibraryBackup ri
       createdAt: "2026-11-26T09:00:00Z",
       updatedAt: "2026-11-26T09:00:00Z",
       sharedCode: "SECRET99",
-    },
+    } as any,
   ]);
   const parsedBackup = JSON.parse(backupStr);
   assert.equal("sharedCode" in parsedBackup.items[0], false);
@@ -4152,41 +4158,6 @@ test("Round 16 Fix: autoCorrectExamJSON priorita match testo opzione rispetto a 
   assert.equal("correctAnswer" in directFib, false);
 });
 
-test("Round 16 Fix: sanitizeSharedExamImport rifiuta array JSON, tronca titoli lunghi e normalizza questionCount", () => {
-  assert.throws(
-    () => sanitizeSharedExamImport({ examJson: JSON.stringify([{ question: "x" }]) }, "ABC123"),
-    /struttura valida/i
-  );
-
-  const validExam = JSON.stringify({
-    title: "Quiz Valido",
-    multipleChoice: [
-      { id: "q1", question: "D1", options: ["A", "B"], correctIndex: 0 },
-      { id: "q2", question: "D2", options: ["A", "B"], correctIndex: 1 },
-    ],
-  });
-  const longTitle = "T".repeat(450);
-  const resNeg = sanitizeSharedExamImport(
-    { examJson: validExam, title: `  ${longTitle}  `, questionCount: -10 },
-    "ABC123"
-  );
-  assert.equal(resNeg.title.length, 300);
-  assert.equal(resNeg.questionCount, 2, "Negative questionCount must fall back to real counted questions");
-
-  const resInf = sanitizeSharedExamImport(
-    { examJson: validExam, title: "   ", questionCount: Infinity },
-    "ABC123"
-  );
-  assert.equal(resInf.title, "Quiz Valido");
-  assert.equal(resInf.questionCount, 2, "Infinite questionCount must fall back to real counted questions");
-
-  const resHuge = sanitizeSharedExamImport(
-    { examJson: validExam, title: "Ok", questionCount: 99999.9 },
-    "ABC123"
-  );
-  assert.equal(resHuge.questionCount, 5000, "Huge questionCount must be capped at 5000");
-});
-
 test("Round 16 Fix: normalizeQuestionImage blocca schemi pericolosi/SVG e getPendingSubjectiveCount rileva consegne incomplete", () => {
   assert.equal(normalizeQuestionImage("data:image/svg+xml;base64,PHN2Zz4="), "");
   assert.equal(normalizeQuestionImage("javascript:alert(1)"), "");
@@ -4391,7 +4362,7 @@ test("Round 18 Fix: evaluateMcSelection, examPreview e stripExamAnswers gestisco
   }
 });
 
-test("Round 19 Fix: parseLibraryBackup limita questionCount a 5000 e sanitizeSharedExamImport ripulisce i completamenti [risposta]", () => {
+test("Round 19 Fix: parseLibraryBackup limita questionCount a 5000 e ripulisce i completamenti [risposta]", () => {
   const backupJson = JSON.stringify({
     items: [
       {
@@ -4403,33 +4374,29 @@ test("Round 19 Fix: parseLibraryBackup limita questionCount a 5000 e sanitizeSha
           multipleChoice: [{ id: "q1", question: "1+1?", options: ["1", "2"], correctIndex: 1 }],
         }),
       },
+      {
+        title: "Workbook backup",
+        examType: "Workbook",
+        examJson: JSON.stringify({
+          title: "Workbook backup",
+          sections: [
+            {
+              title: "Sezione 1",
+              sintesi: "Testo",
+              fillInTheBlank: [{ id: "f1", sentence: "La capitale d'Italia è [Roma].", answer: "" }],
+              reflectionQuestions: [],
+            },
+          ],
+        }),
+      },
     ],
   });
   const parsedBackup = parseLibraryBackup(backupJson, "prof@scuola.it");
-  assert.equal(parsedBackup.length, 1);
+  assert.equal(parsedBackup.length, 2);
   assert.equal(parsedBackup[0].questionCount, 5000);
-
-  const sharedWorkbook = sanitizeSharedExamImport(
-    {
-      title: "Workbook condiviso",
-      examType: "Workbook",
-      examJson: JSON.stringify({
-        title: "Workbook condiviso",
-        sections: [
-          {
-            title: "Sezione 1",
-            sintesi: "Testo",
-            fillInTheBlank: [{ id: "f1", sentence: "La capitale d'Italia è [Roma].", answer: "" }],
-            reflectionQuestions: [],
-          },
-        ],
-      }),
-    },
-    "SHARE123"
-  );
-  const parsedShared = JSON.parse(sharedWorkbook.examJson);
-  assert.equal(parsedShared.sections[0].fillInTheBlank[0].sentence, "La capitale d'Italia è ________.");
-  assert.equal(parsedShared.sections[0].fillInTheBlank[0].answer, "Roma");
+  const parsedWb = JSON.parse(parsedBackup[1].examJson);
+  assert.equal(parsedWb.sections[0].fillInTheBlank[0].sentence, "La capitale d'Italia è ________.");
+  assert.equal(parsedWb.sections[0].fillInTheBlank[0].answer, "Roma");
 });
 
 test("Round 19 Fix: normalizeExamStructure risolve opzioni a lettera singola e alias MC prima dello shorthand A..Z", () => {
@@ -4848,6 +4815,171 @@ test("clientStorage: loadScopedStudentClass isola sessionStorage su PC condiviso
   saveScopedStudentClass("luca@scuola.it", "4B", local, session, true);
   assert.equal(loadScopedStudentClass("luca@scuola.it", local, session, true), "4B");
   assert.equal(loadScopedStudentClass("luca@scuola.it", null, session, false), "4B");
+});
+
+test("CodeReview: computeExamItemAnalysis su Fila A/B miste non distorce l'accuratezza e buildExamLedgerSummary include risp. orali BES", () => {
+  const examA = {
+    title: "Verifica Mista A",
+    multipleChoice: [{ id: "mcA", question: "Domanda A", options: ["Giusta A", "Errata A"], correctIndex: 0 }],
+    fillInTheBlank: [{ id: "fibA", sentence: "Capitale Italia: ___", answer: "Roma" }],
+    openEnded: [{ id: "oeA", question: "Spiega A" }],
+  };
+  const examB = {
+    title: "Verifica Mista B",
+    multipleChoice: [{ id: "mcB", question: "Domanda B", options: ["Errata B", "Giusta B"], correctIndex: 1 }],
+    fillInTheBlank: [{ id: "fibB", sentence: "Capitale Francia: ___", answer: "Parigi" }],
+    openEnded: [{ id: "oeB", question: "Spiega B" }],
+  };
+
+  const subs: any[] = [
+    {
+      id: "mixA1",
+      Nome: "Chiara A",
+      Email: "chiara@scuola.it",
+      Tipo: "Quiz",
+      Assigned_Fila: "A",
+      Voto_Suggerito: "9.0 (9)",
+      Oral_Answers_Count: 2,
+      Domande_Esame: JSON.stringify(examA),
+      Risposte_Studente: JSON.stringify({ mc: { mcA: 0 }, fib: { fibA: "Roma" }, open: { oeA: "Risposta completa A" } }),
+      Full_Evaluation: JSON.stringify({ openEndedDetails: [{ questionId: "oeA", score: 9 }] }),
+    },
+    {
+      id: "mixB1",
+      Nome: "Marco B",
+      Email: "marco@scuola.it",
+      Tipo: "Quiz",
+      Assigned_Fila: "B",
+      Voto_Suggerito: "9.0 (9)",
+      Domande_Esame: JSON.stringify(examB),
+      Risposte_Studente: JSON.stringify({ mc: { mcB: 1 }, fib: { fibB: "Parigi" }, oe: { oeB: "Risposta completa B" } }),
+      Full_Evaluation: JSON.stringify({ openEndedDetails: [{ questionId: "oeB", score: 7 }] }),
+    },
+  ];
+
+  const overall = computeExamItemAnalysis(subs);
+  assert.equal(overall.mcStats.length, 2, "Deve includere sia mcA che mcB nell'analisi complessiva");
+  assert.equal(overall.fibStats.length, 2, "Deve includere sia fibA che fibB nell'analisi complessiva");
+  assert.equal(overall.subjectiveStats.length, 2, "Deve includere sia oeA che oeB");
+
+  const statMcA = overall.mcStats.find((s) => s.id === "mcA")!;
+  const statMcB = overall.mcStats.find((s) => s.id === "mcB")!;
+  assert.equal(statMcA.totalResponses, 1);
+  assert.equal(statMcA.accuracyPercent, 100);
+  assert.equal(statMcA.blankCount, 0);
+  assert.equal(statMcA.errorCount, 0);
+  assert.equal(statMcB.totalResponses, 1);
+  assert.equal(statMcB.accuracyPercent, 100);
+  assert.equal(statMcB.blankCount, 0);
+
+  const statFibA = overall.fibStats.find((s) => s.id === "fibA")!;
+  const statFibB = overall.fibStats.find((s) => s.id === "fibB")!;
+  assert.equal(statFibA.totalResponses, 1);
+  assert.equal(statFibA.accuracyPercent, 100);
+  assert.equal(statFibB.totalResponses, 1);
+  assert.equal(statFibB.accuracyPercent, 100);
+
+  const statOeA = overall.subjectiveStats.find((s) => s.id === "oeA")!;
+  const statOeB = overall.subjectiveStats.find((s) => s.id === "oeB")!;
+  assert.equal(statOeA.evaluatedCount, 1);
+  assert.equal(statOeA.pendingCount, 0);
+  assert.equal(statOeA.blankCount, 0);
+  assert.equal(statOeA.averageScore, 9);
+  assert.equal(statOeB.evaluatedCount, 1);
+  assert.equal(statOeB.averageScore, 7);
+
+  const ledger = buildExamLedgerSummary(subs);
+  const chiaraRow = ledger.rows.find((r) => r.submissionId === "mixA1")!;
+  assert.ok(chiaraRow.notes.includes("2 risp. orali BES"), "Il verbale deve annotare le risposte orali BES");
+});
+
+test("CodeReview: formatPlainRegisterNote & ClasseViva CSV ripuliscono Markdown/HTML e riportano tag BES", () => {
+  const dirty = "### Sintesi\n- **Ottimo lavoro** su `fotosintesi` e <p>respirazione cellulare</p>!";
+  assert.equal(formatPlainRegisterNote(dirty), "Sintesi Ottimo lavoro su fotosintesi e respirazione cellulare !");
+  assert.ok(formatPlainRegisterNote("a".repeat(220), 60).endsWith("…"));
+  assert.equal(formatPlainRegisterNote("a".repeat(220), 60).length, 60);
+
+  const sub: any = {
+    id: "cv_md_1",
+    Timestamp: "2026-11-29T10:00:00Z",
+    Tipo: "Quiz",
+    Nome: "Elena Verdi",
+    Email: "elena@scuola.it",
+    Voto_Suggerito: "8.0 (8)",
+    Oral_Answers_Count: 3,
+    Feedback_Generale: "### Esito\n**Buona** padronanza con _piccole_ imprecisioni.",
+    Convalida_Docente_At: "2026-11-29T11:00:00Z",
+    Full_Evaluation: "{}",
+    Risposte_Studente: "{}",
+  };
+  const csv = buildElectronicRegisterCsv([sub], {
+    preset: "classeviva",
+    roundingMode: "exact",
+    blindMode: false,
+  });
+  assert.ok(!csv.includes("###"), "Non deve esporre titoli Markdown nel registro ClasseViva");
+  assert.ok(!csv.includes("**"), "Non deve esporre marcatori bold Markdown");
+  assert.ok(csv.includes("Esito Buona padronanza con piccole imprecisioni."));
+  assert.ok(csv.includes("[3 risp. orali BES]"), "Deve annotare le risposte orali BES su ClasseViva");
+});
+
+test("CodeReview: examLibrary shouldPushLocalLibraryItem evita sovrascritture Cloud e parseLibraryBackup importa singoli JSON esame", () => {
+  const staleLocal = {
+    id: "lib_1",
+    title: "Storia",
+    updatedAt: "2026-11-29T10:00:00.000Z",
+    syncedToCloud: false,
+    examJson: '{"title":"Storia v1"}',
+  };
+  const newerCloud = {
+    updatedAt: "2026-11-29T10:05:00.000Z",
+    syncedToCloud: true,
+  };
+  const cloudIds = new Set(["lib_1"]);
+  const cloudTitles = new Set(["storia"]);
+
+  // Stale offline local copy MUST NOT clobber newer Cloud edit from another device
+  assert.equal(shouldPushLocalLibraryItem(staleLocal, newerCloud, cloudIds, cloudTitles), false);
+
+  // Newer offline local edit SHOULD push to Cloud
+  const newerLocal = { ...staleLocal, updatedAt: "2026-11-29T10:10:00.000Z" };
+  assert.equal(shouldPushLocalLibraryItem(newerLocal, newerLocal, cloudIds, cloudTitles), true);
+
+  // Brand new local exam absent from Cloud SHOULD push
+  const brandNew = {
+    id: "lib_2",
+    title: "Geografia",
+    updatedAt: "2026-11-29T10:12:00.000Z",
+    syncedToCloud: true,
+    examJson: '{"title":"Geografia"}',
+  };
+  assert.equal(shouldPushLocalLibraryItem(brandNew, brandNew, cloudIds, cloudTitles), true);
+
+  // parseLibraryBackup accepts a single exported Quiz JSON as well as a Workbook JSON
+  const singleQuizJson = JSON.stringify({
+    title: "Verifica Singola Scienze",
+    multipleChoice: [{ id: "q1", question: "H2O?", options: ["Acqua", "Aria"], correctIndex: 0 }],
+    openEnded: [{ id: "o1", question: "Descrivi il ciclo dell'acqua." }],
+  });
+  const importedQuiz = parseLibraryBackup(singleQuizJson, "docente@scuola.it");
+  assert.equal(importedQuiz.length, 1);
+  assert.equal(importedQuiz[0].title, "Verifica Singola Scienze");
+  assert.equal(importedQuiz[0].examType, "Quiz");
+  assert.equal(importedQuiz[0].questionCount, 2);
+
+  const singleWorkbookJson = JSON.stringify({
+    title: "Workbook Singolo",
+    sections: [
+      {
+        title: "Sezione 1",
+        fillInTheBlank: [{ id: "f1", sentence: "La terra gira intorno al ___.", answer: "Sole" }],
+      },
+    ],
+  });
+  const importedWb = parseLibraryBackup(singleWorkbookJson, "docente@scuola.it");
+  assert.equal(importedWb.length, 1);
+  assert.equal(importedWb[0].examType, "Workbook");
+  assert.equal(importedWb[0].questionCount, 1);
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

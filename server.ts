@@ -14,6 +14,7 @@ import { buildLinkedFormFromApi } from "./src/utils/googleFormsApi";
 import { deriveStudentPseudonym, scrubPromptPii, scrubAnswersForAi } from "./src/utils/privacyPseudonym";
 import { isDeferredUnlockedForStudent } from "./src/utils/deferredSolutions";
 import { prepareTextForSpeech, MAX_TTS_TEXT_CHARS } from "./src/utils/speechUtils";
+import { parseYoutubeUrl } from "./src/utils/youtubeLink";
 
 dotenv.config();
 
@@ -225,6 +226,14 @@ async function generateWithRetry(options: any, maxRetries = 6) {
         currentOptions.config = { ...currentOptions.config };
         delete currentOptions.config.thinkingConfig;
         console.warn(`[Gemini Thinking] '${currentOptions.model}' rejected thinkingConfig (400), retrying without thinkingConfig.`);
+        continue;
+      }
+
+      const isUnsupportedVideoInput =
+        errStatus === 400 &&
+        /unsupported.*(video|file|mime)|file_uri.*not supported|video.*not supported/i.test(`${errStr} ${errStringified}`);
+
+      if (isUnsupportedVideoInput && switchToNextModel("unsupported video input (400)")) {
         continue;
       }
 
@@ -574,6 +583,7 @@ interface EvaluationJob {
   result?: any;
   error?: string;
   createdAt: number;
+  startedAt?: number;
 }
 
 const jobStore = new Map<string, EvaluationJob>();
@@ -592,6 +602,11 @@ const MAX_CONCURRENT_WORKERS = Math.min(12, Math.max(1, Number(process.env.EVAL_
 const MAX_QUEUE_LENGTH = Math.max(50, Number(process.env.EVAL_MAX_QUEUE) || 200);
 /** Un esito resta leggibile dal browser per 30 minuti, poi viene liberato. */
 const JOB_TTL_MS = 30 * 60 * 1000;
+/** Watchdog massimo assoluto per una singola correzione/piano: impedisce di bloccare uno slot worker a tempo indeterminato. */
+const EVAL_JOB_WATCHDOG_MS = Math.max(10_000, Number(process.env.EVAL_JOB_WATCHDOG_MS) || 210_000);
+const RECOVERY_JOB_WATCHDOG_MS = Math.max(10_000, Number(process.env.RECOVERY_JOB_WATCHDOG_MS) || 150_000);
+/** Oltre 20 minuti un job ancora pending/processing è considerato bloccato/orfano e viene ripulito. */
+const STALE_ACTIVE_JOB_MS = Math.max(60_000, Number(process.env.STALE_ACTIVE_JOB_MS) || 20 * 60 * 1000);
 /** Numero massimo di job conclusi mantenuti in memoria (oltre alla TTL). */
 const MAX_FINISHED_JOBS = Math.max(100, Number(process.env.EVAL_MAX_FINISHED_JOBS) || 300);
 /**
@@ -601,6 +616,18 @@ const MAX_FINISHED_JOBS = Math.max(100, Number(process.env.EVAL_MAX_FINISHED_JOB
  */
 const MAX_RECOVERY_WORKERS = Math.min(6, Math.max(1, Number(process.env.RECOVERY_CONCURRENCY) || 2));
 const MAX_RECOVERY_QUEUE = Math.max(20, Number(process.env.RECOVERY_MAX_QUEUE) || 80);
+
+export function withJobWatchdog<T>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(timeoutMessage)), Math.max(50, ms));
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
 
 /**
  * Libera la memoria dei job già conclusi: il payload di una consegna contiene
@@ -681,9 +708,30 @@ function purgeOldJobs(now = Date.now()) {
     };
 
     for (const [id, job] of jobStore) {
-      if (job.status !== "completed" && job.status !== "failed") continue;
+      if (job.status === "pending" || job.status === "processing") {
+        const refTs = job.startedAt || job.createdAt;
+        if (now - refTs > STALE_ACTIVE_JOB_MS) {
+          job.status = "failed";
+          job.error = "Tempo massimo di elaborazione sul server superato. Riprova a consegnare: le tue risposte sono al sicuro.";
+          job.reqBody = undefined;
+          releaseJobHash(id);
+          const q = job.kind === "recovery" ? recoveryQueue : evaluationQueue;
+          const qIdx = q.indexOf(id);
+          if (qIdx !== -1) q.splice(qIdx, 1);
+          persistJobSnapshot(job);
+        }
+        continue;
+      }
       if (now - job.createdAt < JOB_TTL_MS) continue;
       deleteJob(id, job);
+    }
+
+    // Sweep stale dedup entries pointing to missing or failed jobs
+    for (const [hashKey, cachedJobId] of reqToJobCache.entries()) {
+      const target = jobStore.get(cachedJobId);
+      if (!target || target.status === "failed") {
+        reqToJobCache.delete(hashKey);
+      }
     }
 
     const finished: Array<[string, EvaluationJob]> = [];
@@ -2271,10 +2319,15 @@ function processQueue() {
 
     activeWorkers++;
     job.status = "processing";
+    job.startedAt = Date.now();
 
     (async (currentJob) => {
       try {
-        const result = await runEvaluationCore(currentJob.reqBody);
+        const result = await withJobWatchdog(
+          runEvaluationCore(currentJob.reqBody),
+          EVAL_JOB_WATCHDOG_MS,
+          "Tempo massimo di correzione sul server superato. Riprova a consegnare: le tue risposte restano salvate."
+        );
         currentJob.status = "completed";
         currentJob.result = result;
         persistJobSnapshot(currentJob);
@@ -2292,7 +2345,7 @@ function processQueue() {
         // Release hash immediately on error to allow fast retry
         releaseJobHash(currentJob.id);
       } finally {
-        activeWorkers--;
+        activeWorkers = Math.max(0, activeWorkers - 1);
         // Il payload completo non serve più: tenerlo per ogni job concluso è il modo
         // più rapido per esaurire la memoria dell'istanza.
         currentJob.reqBody = undefined;
@@ -2379,8 +2432,14 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
   reqToJobCache.set(reqHash, jobId);
   evaluationQueue.push(jobId);
   processQueue(); // trigger processing loop
-  
-  res.json({ jobId, jobToken, status: "pending", position: evaluationQueue.length });
+
+  const queuedIdx = evaluationQueue.indexOf(jobId);
+  res.json({
+    jobId,
+    jobToken,
+    status: job.status,
+    position: job.status === "pending" && queuedIdx !== -1 ? queuedIdx + 1 : 0,
+  });
 });
 
 app.get("/api/evaluate/status/:jobId", (req, res) => {
@@ -2399,7 +2458,26 @@ app.get("/api/evaluate/status/:jobId", (req, res) => {
 
   if (job.status === "pending") {
     const queue = job.kind === "recovery" ? recoveryQueue : evaluationQueue;
-    const position = queue.indexOf(jobId);
+    let position = queue.indexOf(jobId);
+    // Self-heal an orphaned pending job not present in its active queue
+    if (position === -1) {
+      const memJob = jobStore.get(jobId);
+      if (memJob && memJob.status === "pending" && memJob.reqBody) {
+        queue.push(jobId);
+        if (memJob.kind === "recovery") processRecoveryQueue();
+        else processQueue();
+        if (jobStore.get(jobId)?.status === "processing") {
+          return res.json({ status: "processing", kind: memJob.kind });
+        }
+        position = queue.indexOf(jobId);
+      } else {
+        return res.json({
+          status: "failed",
+          kind: job.kind,
+          error: "Sessione di coda interrotta sul server. Riprova a consegnare.",
+        });
+      }
+    }
     return res.json({ status: "pending", kind: job.kind, position: position !== -1 ? position + 1 : 0 });
   }
 
@@ -2554,10 +2632,15 @@ function processRecoveryQueue() {
 
     activeRecoveryWorkers++;
     job.status = "processing";
+    job.startedAt = Date.now();
 
     (async (currentJob) => {
       try {
-        currentJob.result = await runRecoveryCore(currentJob.reqBody);
+        currentJob.result = await withJobWatchdog(
+          runRecoveryCore(currentJob.reqBody),
+          RECOVERY_JOB_WATCHDOG_MS,
+          "Tempo massimo di generazione del piano di recupero superato. Riprova tra qualche istante."
+        );
         currentJob.status = "completed";
         persistJobSnapshot(currentJob);
         setTimeout(() => releaseJobHash(currentJob.id), 30000);
@@ -2568,7 +2651,7 @@ function processRecoveryQueue() {
         console.warn("[Piano di recupero]", currentJob.error);
         releaseJobHash(currentJob.id);
       } finally {
-        activeRecoveryWorkers--;
+        activeRecoveryWorkers = Math.max(0, activeRecoveryWorkers - 1);
         currentJob.reqBody = undefined;
         purgeOldJobs();
         processRecoveryQueue();
@@ -3228,6 +3311,57 @@ REGOLE TASSATIVE:
 });
 
 // API endpoint for generating a complete new exam from an educational topic/text using Gemini
+// Teacher-only: fetch lightweight YouTube oEmbed metadata (title, channel, thumbnail)
+// strictly using a canonical URL reconstructed from the validated 11-char video ID.
+app.get("/api/youtube-metadata", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const rawUrl = String(req.query?.url || "").trim();
+  const parsed = parseYoutubeUrl(rawUrl);
+  if (!parsed) {
+    return res.status(400).json({
+      error: "Link YouTube non valido. Inserisci un URL completo di un video YouTube (es. https://www.youtube.com/watch?v=... o https://youtu.be/...).",
+    });
+  }
+
+  const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(parsed.canonicalUrl)}&format=json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(oembedUrl, {
+      method: "GET",
+      redirect: "error",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      return res.json({
+        ...parsed,
+        title: "",
+        authorName: "",
+        metadataUnavailable: true,
+      });
+    }
+    const data: any = await resp.json().catch(() => null);
+    const title = typeof data?.title === "string" ? data.title.trim().slice(0, 200) : "";
+    const authorName = typeof data?.author_name === "string" ? data.author_name.trim().slice(0, 120) : "";
+    return res.json({
+      ...parsed,
+      title,
+      authorName,
+      metadataUnavailable: !title,
+    });
+  } catch {
+    return res.json({
+      ...parsed,
+      title: "",
+      authorName: "",
+      metadataUnavailable: true,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 app.all("/api/generate-exam", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
   if (req.method === "OPTIONS") {
     return res.status(204).end();
@@ -3245,6 +3379,8 @@ app.all("/api/generate-exam", teacherAiRateLimiter, requireTeacherAuth, async (r
   const sourceFileName = String(params.sourceFileName || "").trim();
   const pdfBase64Raw = !isGet && typeof params.pdfBase64 === "string" ? params.pdfBase64.trim() : "";
   const pdfMimeType = !isGet && typeof params.pdfMimeType === "string" ? params.pdfMimeType.trim() : "application/pdf";
+  const youtubeUrlRaw = !isGet && typeof params.youtubeUrl === "string" ? params.youtubeUrl.trim() : "";
+  const youtubeTitleRaw = !isGet && typeof params.youtubeTitle === "string" ? params.youtubeTitle.trim().slice(0, 200) : "";
 
   // If a simple ping / health check GET request is received without topic
   if (isGet && (!topic || !topic.trim())) {
@@ -3255,14 +3391,21 @@ app.all("/api/generate-exam", teacherAiRateLimiter, requireTeacherAuth, async (r
     });
   }
 
+  const youtubeParsed = youtubeUrlRaw ? parseYoutubeUrl(youtubeUrlRaw) : null;
+  if (youtubeUrlRaw && !youtubeParsed) {
+    return res.status(400).json({
+      error: "Il link YouTube inserito non è valido. Incolla un link completo di un video pubblico (es. https://www.youtube.com/watch?v=... o https://youtu.be/...).",
+    });
+  }
+
   if (!getApiKey()) {
     return res.status(500).json({ 
       error: "La chiave API di Gemini non è configurata nell'ambiente. Configura la chiave nei Secrets." 
     });
   }
 
-  if (!topic.trim() && !pdfBase64Raw) {
-    return res.status(400).json({ error: "Specificare un argomento, un testo o caricare un documento PDF per generare la verifica." });
+  if (!topic.trim() && !pdfBase64Raw && !youtubeParsed) {
+    return res.status(400).json({ error: "Specificare un argomento, un testo, un link YouTube o caricare un documento PDF per generare la verifica." });
   }
   if (topic.length > 120000) {
     return res.status(413).json({ error: "Il testo inserito supera il limite massimo consentito (120.000 caratteri)." });
@@ -3369,28 +3512,57 @@ REGOLE ESSENZIALI:
 4. Genera solo JSON valido conforme.`;
     }
 
-    const effectiveTopicText = topic.trim() || (sourceFileName ? `Documento allegato dal docente: ${sourceFileName}` : "Documento didattico PDF allegato dal docente");
+    const effectiveTopicText =
+      topic.trim() ||
+      (youtubeParsed
+        ? (youtubeTitleRaw ? `Video YouTube selezionato dal docente: ${youtubeTitleRaw}` : "Video didattico YouTube allegato dal docente")
+        : sourceFileName
+        ? `Documento allegato dal docente: ${sourceFileName}`
+        : "Documento didattico PDF allegato dal docente");
     const safeTopic = scrubPromptPii(effectiveTopicText).scrubbedText;
-    const textInstruction = `Argomento o indicazioni del docente per la verifica:\n${safeTopic}${safeTopic.trim().length > 15000 ? "\n\nNOTA BENE: il testo sopra è una trascrizione o dispensa lunga e completa. Distribuisci le domande in modo proporzionato su TUTTO l'arco del testo (inizio, parte centrale e finale), senza concentrarle solo sulla prima parte." : ""}${strictSourceOnly ? "\n\nRICHIESTA ESPLICITA: attieniti esclusivamente al documento/testo fornito." : ""}`;
+    const textInstruction = youtubeParsed
+      ? `Analizza attentamente l'intero video YouTube allegato (audio parlato, spiegazioni, slide/testi mostrati a schermo e concetti chiave dall'inizio alla fine) per creare la verifica didattica in italiano.${youtubeTitleRaw ? `\nTitolo del video: ${scrubPromptPii(youtubeTitleRaw).scrubbedText}` : ""}${topic.trim() ? `\n\nIndicazioni o trascrizione aggiuntiva del docente:\n${safeTopic}` : ""}\n\nNOTA BENE: Distribuisci le domande in modo equilibrato su TUTTA la durata del video (parte iniziale, centrale e conclusiva), senza concentrarle solo sui primi minuti.${strictSourceOnly ? "\n\nRICHIESTA ESPLICITA: attieniti esclusivamente ai contenuti effettivamente esposti nel video (e nelle eventuali indicazioni del docente)." : ""}`
+      : `Argomento o indicazioni del docente per la verifica:\n${safeTopic}${safeTopic.trim().length > 15000 ? "\n\nNOTA BENE: il testo sopra è una trascrizione o dispensa lunga e completa. Distribuisci le domande in modo proporzionato su TUTTO l'arco del testo (inizio, parte centrale e finale), senza concentrarle solo sulla prima parte." : ""}${strictSourceOnly ? "\n\nRICHIESTA ESPLICITA: attieniti esclusivamente al documento/testo fornito." : ""}`;
 
-    const requestContents: any = pdfBase64Raw
-      ? {
-          parts: [
-            {
-              inlineData: {
-                mimeType: "application/pdf",
-                data: pdfBase64Raw.replace(/^data:application\/pdf;base64,/, ""),
-              },
+    let requestContents: any = textInstruction;
+    if (youtubeParsed) {
+      const parts: any[] = [
+        {
+          fileData: {
+            fileUri: youtubeParsed.canonicalUrl,
+            mimeType: "video/mp4",
+          },
+        },
+      ];
+      if (pdfBase64Raw) {
+        parts.push({
+          inlineData: {
+            mimeType: "application/pdf",
+            data: pdfBase64Raw.replace(/^data:application\/pdf;base64,/, ""),
+          },
+        });
+      }
+      parts.push({ text: textInstruction });
+      requestContents = { parts };
+    } else if (pdfBase64Raw) {
+      requestContents = {
+        parts: [
+          {
+            inlineData: {
+              mimeType: "application/pdf",
+              data: pdfBase64Raw.replace(/^data:application\/pdf;base64,/, ""),
             },
-            { text: textInstruction },
-          ],
-        }
-      : textInstruction;
+          },
+          { text: textInstruction },
+        ],
+      };
+    }
 
     let modelUsed = TASK_MODEL_PREFERENCE["generate-exam"][0];
     const response = await generateWithRetry({
       model: TASK_MODEL_PREFERENCE["generate-exam"][0],
       models: TASK_MODEL_PREFERENCE["generate-exam"],
+      attemptTimeoutMs: youtubeParsed ? 140_000 : 110_000,
       onModelUsed: (m: string) => { modelUsed = m; },
       contents: requestContents,
       config: {
@@ -3414,7 +3586,10 @@ REGOLE ESSENZIALI:
 
     const hasGeneratedSections = Array.isArray(generatedData.sections) && generatedData.sections.length > 0;
     const examObj = {
-      title: generatedData.title || (sourceFileName ? sourceFileName.replace(/\.pdf$/i, "") : effectiveTopicText.substring(0, 40)),
+      title:
+        generatedData.title ||
+        youtubeTitleRaw ||
+        (sourceFileName ? sourceFileName.replace(/\.pdf$/i, "") : effectiveTopicText.substring(0, 40)),
       ...(isWorkbook
         ? {
             sections: generatedData.sections || [],
@@ -3457,9 +3632,20 @@ REGOLE ESSENZIALI:
 
   } catch (error: any) {
     console.error("AI Exam generation failed:", error);
+    const rawMsg = String(error?.message || "");
+    if (
+      youtubeParsed &&
+      /private|unlisted|unavailable|permission|not found|cannot access|invalid.*uri|file_uri|video|restricted|age/i.test(rawMsg)
+    ) {
+      return res.status(422).json({
+        error: "Impossibile analizzare direttamente questo video YouTube.",
+        details:
+          "Il video potrebbe essere privato, non in elenco, con restrizioni di età/area geografica o troppo lungo. Verifica che il video sia pubblico oppure carica la sua trascrizione (.srt, .vtt o .txt) nella stessa scheda.",
+      });
+    }
     return res.status(500).json({ 
       error: "La generazione assistita con IA non è andata a buon fine.", 
-      details: humanAiError(error?.message || "")
+      details: humanAiError(rawMsg)
     });
   }
 });

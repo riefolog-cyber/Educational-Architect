@@ -299,16 +299,6 @@ export interface ClassSummary {
   totalViolations: number;
 }
 
-export interface SharedExamRecord {
-  shareCode: string;
-  teacherEmail: string;
-  title: string;
-  examType: 'Quiz' | 'Workbook';
-  examJson: string;
-  questionCount: number;
-  createdAt: string;
-}
-
 export interface McItemStat {
   id: string;
   index: number;
