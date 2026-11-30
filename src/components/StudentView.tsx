@@ -53,7 +53,7 @@ import PrintableReportModal from "./PrintableReportModal";
 
 const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null && val !== "";
 
-import { db, dbFirestore, handleFirestoreError, reportFirestoreError, OperationType } from "../firebase";
+import { db, dbFirestore, getAuthHeaders, handleFirestoreError, reportFirestoreError, OperationType } from "../firebase";
 import { Answers, Behavior, Evaluation, Infraction, BesOptions } from "../types";
 import {
   prepareTextForSpeech,
@@ -113,6 +113,7 @@ import {
 } from "../utils/examSecurity";
 import {
   fetchWithTimeout,
+  isRequestTimeoutError,
   isTransientProxyStatus,
   withPromiseTimeout,
 } from "../utils/networkResilience";
@@ -239,15 +240,44 @@ function QuestionFigure({ src }: { src?: string }) {
  * sopra la soglia si salvano senza: il resto della prova resta identico.
  */
 const MAX_STORED_EXAM_CHARS = 450_000;
+const HARD_MAX_STORED_EXAM_CHARS = 580_000;
+function stripInlineBase64ImagesDeep(val: any): any {
+  if (typeof val === "string") {
+    return val.startsWith("data:image/") && val.length > 512 ? "" : val;
+  }
+  if (Array.isArray(val)) return val.map(stripInlineBase64ImagesDeep);
+  if (val && typeof val === "object") {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (k === "images") continue;
+      out[k] = stripInlineBase64ImagesDeep(v);
+    }
+    return out;
+  }
+  return val;
+}
 function serializeExamForSubmission(examData: any): string {
   try {
     const full = JSON.stringify(examData ?? {});
     if (full.length <= MAX_STORED_EXAM_CHARS) return full;
     const { images, ...withoutImages } = examData || {};
+    let compact = JSON.stringify(withoutImages);
+    if (compact.length > MAX_STORED_EXAM_CHARS) {
+      compact = JSON.stringify(stripInlineBase64ImagesDeep(withoutImages));
+    }
     console.warn(
       `[Firestore] Esame di ${Math.round(full.length / 1024)} KB: archivio la copia senza immagini (${images ? Object.keys(images).length : 0}) per stare nel limite del documento.`
     );
-    return JSON.stringify(withoutImages);
+    if (compact.length <= HARD_MAX_STORED_EXAM_CHARS) return compact;
+    // Last-resort safety cap so firestore.rules (<= 600KB) never rejects the submission
+    const minimal = {
+      title: String(examData?.title || "").slice(0, 300),
+      multipleChoice: Array.isArray(withoutImages?.multipleChoice) ? withoutImages.multipleChoice : undefined,
+      openEnded: Array.isArray(withoutImages?.openEnded) ? withoutImages.openEnded : undefined,
+      sections: Array.isArray(withoutImages?.sections) ? withoutImages.sections : undefined,
+    };
+    const minimalJson = JSON.stringify(stripInlineBase64ImagesDeep(minimal));
+    return minimalJson.length <= HARD_MAX_STORED_EXAM_CHARS ? minimalJson : JSON.stringify({ title: String(examData?.title || "").slice(0, 300) });
   } catch {
     return "{}";
   }
@@ -1375,7 +1405,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     [user?.email]
   );
 
-  // Live progress synchronization to Firestore for Teacher Dashboard
+  const getStudentRelayHeaders = useCallback(async (forceRefresh = false): Promise<Record<string, string>> => {
+    const base: Record<string, string> = { "Content-Type": "application/json" };
+    if (user?.isDirectAccess) return base;
+    try {
+      const auth = await getAuthHeaders(forceRefresh);
+      return { ...base, ...auth };
+    } catch {
+      return base;
+    }
+  }, [user?.isDirectAccess]);
+
+  // Live progress synchronization to Firestore + same-origin server relay for Teacher Dashboard
   const syncLiveProgress = useCallback(async (
     status: "waiting" | "in_progress" | "self_evaluating" | "submitted" = "in_progress",
     override?: {
@@ -1387,13 +1428,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   ) => {
     const targetPin = (override?.pin || sessionPin || "").trim().toUpperCase();
-    if (!dbFirestore || !targetPin || !user?.email) return;
+    if (!targetPin || !user?.email) return;
     const activeType = override?.examType || examType;
     const activeData = override?.examData || examData;
     const activeAns = override?.answers || answers;
     const activeRunId = override?.runId ?? sessionRunId;
     const liveDocId = getLiveStudentDocId(user.email, targetPin);
-    const docRef = doc(dbFirestore, "active_sessions", targetPin, "live_students", liveDocId);
+    const docRef = dbFirestore ? doc(dbFirestore, "active_sessions", targetPin, "live_students", liveDocId) : null;
     const joinedKey = `${targetPin}|${user.email}`;
 
     const buildPayload = (reconciled?: {
@@ -1534,9 +1575,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     // even if school Wi-Fi proxies or mobile browsers block/stall Firestore WebChannel writes.
     const relayPromise = (async () => {
       try {
+        const relayHeaders = await getStudentRelayHeaders();
         const resp = await fetch("/api/live/heartbeat", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: relayHeaders,
           body: JSON.stringify({
             pin: targetPin,
             studentId: liveDocId,
@@ -1565,7 +1607,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             assignedFila: (initialPayload as any).assignedFila,
           }),
         });
-        if (!resp.ok) return;
+        if (!resp.ok) {
+          console.warn("Live heartbeat relay rifiutato:", resp.status);
+          return;
+        }
         const relayData = await resp.json().catch(() => null);
         if (!relayData) return;
 
@@ -1617,43 +1662,45 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       }
     })();
 
-    try {
-      await setDoc(docRef, initialPayload, { merge: true });
-    } catch (err: any) {
-      // Self-heal once on permission-denied (e.g. student switched tab/device and local
-      // joinedAt or tabSwitches fell behind the existing cloud document).
-      if (err?.code === "permission-denied") {
-        try {
-          const existingSnap = await getDoc(docRef);
-          if (existingSnap.exists()) {
-            const ex = existingSnap.data() as any;
-            hydrateCloudLiveTelemetry(targetPin, ex);
-            const reconciledFila =
-              ex?.assignedFila === "A" || ex?.assignedFila === "B" ? ex.assignedFila : undefined;
-            if (reconciledFila) {
-              assignedFilaRef.current = reconciledFila;
+    if (docRef) {
+      try {
+        await setDoc(docRef, initialPayload, { merge: true });
+      } catch (err: any) {
+        // Self-heal once on permission-denied (e.g. student switched tab/device and local
+        // joinedAt or tabSwitches fell behind the existing cloud document).
+        if (err?.code === "permission-denied") {
+          try {
+            const existingSnap = await getDoc(docRef);
+            if (existingSnap.exists()) {
+              const ex = existingSnap.data() as any;
+              hydrateCloudLiveTelemetry(targetPin, ex);
+              const reconciledFila =
+                ex?.assignedFila === "A" || ex?.assignedFila === "B" ? ex.assignedFila : undefined;
+              if (reconciledFila) {
+                assignedFilaRef.current = reconciledFila;
+              }
+              await setDoc(
+                docRef,
+                buildPayload({
+                  joinedAt: typeof ex?.joinedAt === "string" && ex.joinedAt.trim() ? ex.joinedAt.trim() : undefined,
+                  tabSwitches: Number.isFinite(Number(ex?.tabSwitches)) ? Math.floor(Number(ex.tabSwitches)) : 0,
+                  pasteAttempts: Number.isFinite(Number(ex?.pasteAttempts)) ? Math.floor(Number(ex.pasteAttempts)) : 0,
+                  assignedFila: reconciledFila,
+                }),
+                { merge: true }
+              );
+              await relayPromise;
+              return;
             }
-            await setDoc(
-              docRef,
-              buildPayload({
-                joinedAt: typeof ex?.joinedAt === "string" && ex.joinedAt.trim() ? ex.joinedAt.trim() : undefined,
-                tabSwitches: Number.isFinite(Number(ex?.tabSwitches)) ? Math.floor(Number(ex.tabSwitches)) : 0,
-                pasteAttempts: Number.isFinite(Number(ex?.pasteAttempts)) ? Math.floor(Number(ex.pasteAttempts)) : 0,
-                assignedFila: reconciledFila,
-              }),
-              { merge: true }
-            );
-            await relayPromise;
-            return;
+          } catch (retryErr) {
+            console.warn("Live progress sync reconciliation failed:", retryErr);
           }
-        } catch (retryErr) {
-          console.warn("Live progress sync reconciliation failed:", retryErr);
         }
+        console.warn("Live progress sync skipped:", err);
       }
-      console.warn("Live progress sync skipped:", err);
     }
     await relayPromise;
-  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry]);
+  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry, getStudentRelayHeaders]);
 
   // Keeps the latest progress data available to the periodic heartbeat without
   // restarting the interval on every keystroke.
@@ -1826,9 +1873,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const cleanEmail = String(user.email || "").trim().slice(0, 200);
     const cleanReason = locked ? String(reason || "").slice(0, 400) : "";
 
+    const relayHeaders = await getStudentRelayHeaders();
     void fetch("/api/live/heartbeat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: relayHeaders,
       keepalive: true,
       body: JSON.stringify({
         pin: pinToUse,
@@ -2357,11 +2405,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         if (user?.email) {
           try {
             const liveDocId = getLiveStudentDocId(user.email, savedPin);
+            const relayHeaders = await getStudentRelayHeaders();
             const relayResp = await fetchWithTimeout(
               "/api/live/heartbeat",
               {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: relayHeaders,
                 body: JSON.stringify({
                   pin: savedPin,
                   studentId: liveDocId,
@@ -3208,11 +3257,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           if (user?.email) {
             try {
               const liveDocId = getLiveStudentDocId(user.email, formattedPin);
+              const relayHeaders = await getStudentRelayHeaders();
               const probeResp = await fetchWithTimeout(
                 "/api/live/heartbeat",
                 {
                   method: "POST",
-                  headers: { "Content-Type": "application/json" },
+                  headers: relayHeaders,
                   body: JSON.stringify({
                     pin: formattedPin,
                     studentId: liveDocId,
@@ -4347,43 +4397,53 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       } catch {}
     };
 
-    if (!dbFirestore) {
-      setPendingCloudSave({
-        rescue: upgradedRescue,
-        finalEval,
-        errorMsg: "Database scolastico non connesso.",
-      });
-      setSavingStatus("⚠️ Database scolastico non connesso. Il voto resta salvato in locale: riprova appena torna la connessione.");
-      return false;
-    }
-
     setRetryingCloudSave(true);
     setSavingStatus("Registrazione dei risultati nel registro elettronico...");
     try {
       const timestamp = new Date().toISOString();
-      const cleanVal = (val: any) => (val === undefined || val === null) ? "" : val;
+      const cleanStr = (val: any, maxLen: number) => {
+        const s = val === undefined || val === null ? "" : String(val);
+        return s.length > maxLen ? s.slice(0, maxLen) : s;
+      };
+      const cleanInt = (val: any, maxVal: number) =>
+        Math.min(maxVal, Math.max(0, Math.round(Number(val) || 0)));
+      const cleanNum = (val: any) => {
+        const n = Number(val);
+        return Number.isFinite(n) ? Math.min(1000, Math.max(0, n)) : 0;
+      };
 
-      const resolvedPseudoId = String(
+      const resolvedPseudoId = cleanStr(
         upgradedRescue.studentPseudoId ||
         upgradedRescue.payload?.studentPseudoId ||
         deriveStudentPseudonym(
           user?.email || user?.displayName || "anonimo",
           upgradedRescue.sessionRunId || upgradedRescue.sessionPin || ""
-        )
+        ),
+        64
       );
 
-      const resolvedFila = upgradedRescue.assignedFila || assignedFilaRef.current || undefined;
-      const effectiveClass =
+      const resolvedFila =
+        upgradedRescue.assignedFila === "A" || upgradedRescue.assignedFila === "B"
+          ? upgradedRescue.assignedFila
+          : assignedFilaRef.current === "A" || assignedFilaRef.current === "B"
+          ? assignedFilaRef.current
+          : undefined;
+      const rawEffectiveClass =
         normalizeClassLabel(upgradedRescue.studentClass) ||
         resolvedStudentClass ||
         normalizeClassLabel(loadScopedStudentClass(user?.email, undefined, undefined, sharedPcActive)) ||
         "NON SPEC.";
+      const effectiveClass = cleanStr(
+        rawEffectiveClass.length >= 2 ? rawEffectiveClass : "NON SPEC.",
+        40
+      );
       const mcOrderObj =
         upgradedRescue.mcOptionOrder && Object.keys(upgradedRescue.mcOptionOrder).length > 0
           ? upgradedRescue.mcOptionOrder
           : (mcOptionOrderRef.current || {});
-      const oralAnswersCount = Number(
-        upgradedRescue.oralAnswersCount ?? oralQuestionIdsRef.current.size ?? 0
+      const oralAnswersCount = cleanInt(
+        upgradedRescue.oralAnswersCount ?? oralQuestionIdsRef.current.size ?? 0,
+        100
       );
       const effectiveDeferredLock =
         Boolean(finalEval.deferredSolutionsLocked) ||
@@ -4393,90 +4453,159 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setSolutionsReleased(false);
       }
 
+      const serializeBoundedJson = (obj: any, maxLen: number, fallbackObj: any = {}) => {
+        try {
+          const s = JSON.stringify(obj ?? fallbackObj);
+          if (s.length <= maxLen) return s;
+        } catch {}
+        return JSON.stringify(fallbackObj);
+      };
+
+      const fullEvalJson = (() => {
+        const s = serializeBoundedJson(finalEval, 290_000, {});
+        if (s !== "{}") return s;
+        const { gradeBreakdown: _gb, ...slimmer } = (finalEval || {}) as any;
+        return serializeBoundedJson(slimmer, 290_000, {
+          suggestedGrade: cleanStr(finalEval?.suggestedGrade, 40),
+          evaluationMode: (finalEval as any)?.evaluationMode || "ai",
+        });
+      })();
+
       const submissionData: any = {
-        Timestamp: timestamp,
-        Docente_Email: cleanVal(upgradedRescue.teacherEmail),
+        Timestamp: cleanStr(timestamp, 64),
+        Docente_Email: cleanStr(upgradedRescue.teacherEmail, 200),
         Tipo: upgradedRescue.examType === "quiz" ? "Quiz" : "Workbook",
-        Pin: cleanVal(upgradedRescue.sessionPin),
+        Pin: cleanStr(upgradedRescue.sessionPin, 40),
         Classe: effectiveClass,
-        Session_Id: cleanVal(upgradedRescue.sessionRunId),
-        Session_Titolo: cleanVal(upgradedRescue.examTitle),
-        Nome: user?.displayName || "Studente",
-        Email: user?.email || "scuola.utente@scuola.it",
+        Session_Id: cleanStr(upgradedRescue.sessionRunId, 128),
+        Session_Titolo: cleanStr(upgradedRescue.examTitle, 300),
+        Nome: cleanStr(user?.displayName || "Studente", 200),
+        Email: cleanStr(user?.email || "scuola.utente@scuola.it", 200),
         Pseudo_Id: resolvedPseudoId,
-        PII_Oscurate_Count: Number(upgradedRescue.piiRedactionsCount ?? 0),
-        Voto_Suggerito: cleanVal(finalEval.suggestedGrade),
-        Autovalutazione: cleanVal(upgradedRescue.studentSelfGrade),
-        AntiCopia_TabSwitch: upgradedRescue.behavior?.tabSwitches || 0,
-        AntiCopia_IncollaBloccato: upgradedRescue.behavior?.pasteAttempts || 0,
-        AntiCopia_SchermoDiviso: upgradedRescue.behavior?.splitScreenAttempts || 0,
-        AntiCopia_InfractionsLog: JSON.stringify(upgradedRescue.behavior?.infractionsLog || []),
-        Full_Evaluation: JSON.stringify(finalEval),
-        Risposte_Studente: JSON.stringify(upgradedRescue.answers || {}),
+        PII_Oscurate_Count: cleanInt(upgradedRescue.piiRedactionsCount ?? 0, 10000),
+        Voto_Suggerito: cleanStr(finalEval.suggestedGrade || "N.V.", 40),
+        Autovalutazione: cleanStr(upgradedRescue.studentSelfGrade, 2000),
+        AntiCopia_TabSwitch: cleanInt(upgradedRescue.behavior?.tabSwitches || 0, 10000),
+        AntiCopia_IncollaBloccato: cleanInt(upgradedRescue.behavior?.pasteAttempts || 0, 10000),
+        AntiCopia_SchermoDiviso: cleanInt(upgradedRescue.behavior?.splitScreenAttempts || 0, 10000),
+        AntiCopia_InfractionsLog: serializeBoundedJson(
+          upgradedRescue.behavior?.infractionsLog || [],
+          95_000,
+          []
+        ),
+        Full_Evaluation: fullEvalJson,
+        Risposte_Studente: serializeBoundedJson(upgradedRescue.answers || {}, 240_000, {}),
         Domande_Esame: serializeExamForSubmission(upgradedRescue.examData),
         Soluzioni_Differite: effectiveDeferredLock,
         ...(resolvedFila ? { Assigned_Fila: resolvedFila } : {}),
-        ...(Object.keys(mcOrderObj).length > 0 ? { MC_Order: JSON.stringify(mcOrderObj) } : {}),
+        ...(Object.keys(mcOrderObj).length > 0
+          ? { MC_Order: serializeBoundedJson(mcOrderObj, 39_000, {}) }
+          : {}),
         ...(oralAnswersCount > 0 ? { Oral_Answers_Count: oralAnswersCount } : {}),
       };
 
       if (upgradedRescue.examType === "quiz") {
-        submissionData.Punteggio_MC = upgradedRescue.calculatedMCScore;
-        submissionData.Errori_Principali = cleanVal(finalEval.mainErrors);
-        submissionData.Feedback_Generale = cleanVal(finalEval.openEndedEvaluation);
+        submissionData.Punteggio_MC = cleanNum(upgradedRescue.calculatedMCScore);
+        submissionData.Errori_Principali = cleanStr(finalEval.mainErrors, 95_000);
+        submissionData.Feedback_Generale = cleanStr(finalEval.openEndedEvaluation, 95_000);
       } else {
-        submissionData.Punteggio_FIB = upgradedRescue.calculatedFIBScore;
+        submissionData.Punteggio_FIB = cleanNum(upgradedRescue.calculatedFIBScore);
         if (
           upgradedRescue.calculatedMCScore !== undefined &&
           collectExamMultipleChoice(upgradedRescue.examData).length > 0
         ) {
-          submissionData.Punteggio_MC = upgradedRescue.calculatedMCScore;
+          submissionData.Punteggio_MC = cleanNum(upgradedRescue.calculatedMCScore);
         }
-        submissionData.Feedback_Generale = cleanVal(finalEval.overallFeedback);
+        submissionData.Feedback_Generale = cleanStr(finalEval.overallFeedback, 95_000);
       }
 
       const cleanRunId = String(upgradedRescue.sessionRunId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
       const pseudoKey = resolvedPseudoId.replace(/[^a-zA-Z0-9_-]/g, "_");
-      const targetDocId = cleanRunId
+      const rawDocId = cleanRunId
         ? `sub_${cleanRunId}_${pseudoKey}`
         : String(upgradedRescue.fallbackDocId).replace(/[^a-zA-Z0-9_-]/g, "_");
-      const targetRef = doc(dbFirestore, "valutazioni", targetDocId);
+      const targetDocId = rawDocId.slice(0, 128);
 
-      const MAX_SAVE_ATTEMPTS = 3;
-      const SAVE_TIMEOUT_MS = 15_000;
       let savedDocId = "";
       let lastSaveErr: any = null;
 
-      for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
-        if (attempt > 1) {
-          setSavingStatus(`Connessione lenta: nuovo tentativo di salvataggio nel registro (${attempt}/${MAX_SAVE_ATTEMPTS})...`);
-          await new Promise((r) => setTimeout(r, 1200 * attempt));
-        }
-        try {
-          await withPromiseTimeout(
-            setDoc(targetRef, submissionData),
-            SAVE_TIMEOUT_MS,
-            "Timeout salvataggio nel registro docente."
-          );
-          savedDocId = targetDocId;
-          break;
-        } catch (detErr: any) {
-          // If Firestore rules block overwrite of an already-saved deterministic doc,
-          // verify whether the submission is already present before treating it as an error.
-          const existingSnap = await withPromiseTimeout(
-            getDoc(targetRef),
-            8_000,
-            "Timeout verifica consegna esistente."
-          ).catch(() => null);
-          if (existingSnap?.exists()) {
+      if (dbFirestore) {
+        const targetRef = doc(dbFirestore, "valutazioni", targetDocId);
+        const MAX_SAVE_ATTEMPTS = 2;
+        const SAVE_TIMEOUT_MS = 10_000;
+
+        for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
+          if (attempt > 1) {
+            setSavingStatus(`Connessione lenta: nuovo tentativo di salvataggio nel registro (${attempt}/${MAX_SAVE_ATTEMPTS})...`);
+            await new Promise((r) => setTimeout(r, 1000 * attempt));
+          }
+          try {
+            await withPromiseTimeout(
+              setDoc(targetRef, submissionData),
+              SAVE_TIMEOUT_MS,
+              "Timeout salvataggio nel registro docente."
+            );
             savedDocId = targetDocId;
             break;
+          } catch (detErr: any) {
+            lastSaveErr = detErr;
+            const errCode = String(detErr?.code || "");
+            // If Firestore rules block overwrite of an already-saved deterministic doc,
+            // verify whether the submission is already present before treating it as an error.
+            if (errCode === "permission-denied") {
+              const existingSnap = await withPromiseTimeout(
+                getDoc(targetRef),
+                6_000,
+                "Timeout verifica consegna esistente."
+              ).catch(() => null);
+              if (existingSnap?.exists()) {
+                savedDocId = targetDocId;
+                break;
+              }
+              break;
+            }
+            // If WebChannel timed out or is unavailable on school Wi-Fi, fail over immediately
+            // to the same-origin HTTPS fallback instead of burning another 20s on a dead socket.
+            if (isRequestTimeoutError(detErr) || errCode === "unavailable" || errCode === "invalid-argument") {
+              break;
+            }
           }
-          lastSaveErr = detErr;
-          const errCode = String(detErr?.code || "");
-          if (errCode === "permission-denied" || errCode === "invalid-argument") {
-            break;
+        }
+      }
+
+      // Same-origin HTTPS fallback via /api/submissions/save when school Wi-Fi / mobile proxies
+      // block Firestore WebChannel (still 100% validated by firestore.rules on the Firestore REST API).
+      if (!savedDocId) {
+        try {
+          setSavingStatus("Salvataggio alternativo nel registro tramite canale sicuro HTTPS...");
+          const sendViaRelay = async (forceRefresh: boolean) => {
+            const relayHeaders = await getStudentRelayHeaders(forceRefresh);
+            return fetchWithTimeout(
+              "/api/submissions/save",
+              {
+                method: "POST",
+                headers: relayHeaders,
+                body: JSON.stringify({ docId: targetDocId, submissionData }),
+              },
+              15_000
+            );
+          };
+          let restResp = await sendViaRelay(false);
+          // If the student's Firebase ID token expired during a long exam, refresh once and retry
+          if (restResp.status === 401 && !user?.isDirectAccess) {
+            restResp = await sendViaRelay(true);
           }
+          if (restResp.ok) {
+            const restData = await restResp.json().catch(() => ({}));
+            savedDocId = String(restData?.savedDocId || targetDocId);
+          } else {
+            const restErrData = await restResp.json().catch(() => ({}));
+            if (!lastSaveErr) {
+              lastSaveErr = new Error(restErrData?.error || `Errore salvataggio HTTP ${restResp.status}`);
+            }
+          }
+        } catch (restErr: any) {
+          if (!lastSaveErr) lastSaveErr = restErr;
         }
       }
 
@@ -4513,8 +4642,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   };
 
-  // OPTIMIZATION 3: Poll evaluation queue and save final results permanently on completion
-  const pollJobStatusAndSave = async (jobId: string, rescue: any, isBackgroundResume = false) => {
+  // OPTIMIZATION 3: Poll evaluation queue (or consume inline fast-path result) and save permanently
+  const pollJobStatusAndSave = async (
+    jobId: string,
+    rescue: any,
+    isBackgroundResume = false,
+    precomputedRawEval?: any
+  ) => {
     evalPollAbortRef.current?.abort();
     const pollController = new AbortController();
     evalPollAbortRef.current = pollController;
@@ -4536,11 +4670,37 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         pollSignal.addEventListener("abort", onAbort, { once: true });
       });
 
+    const unwrapServerEvaluation = (rawEvalInput: any): Evaluation => {
+      const rawEval: any = rawEvalInput || {};
+      const resolvedDomande = rawEval.resolvedDomande || rescue.examData;
+      if (resolvedDomande) {
+        rescue.examData = resolvedDomande;
+        setExamData(resolvedDomande);
+      }
+      if (typeof rawEval.calculatedMCScore === "number") {
+        rescue.calculatedMCScore = rawEval.calculatedMCScore;
+      }
+      if (typeof rawEval.calculatedFIBScore === "number") {
+        rescue.calculatedFIBScore = rawEval.calculatedFIBScore;
+      }
+      if (typeof rawEval.totalFIB === "number") {
+        rescue.totalFIB = rawEval.totalFIB;
+      }
+      const {
+        resolvedDomande: _omitDomande,
+        calculatedMCScore: _omitMc,
+        calculatedFIBScore: _omitFib,
+        totalFIB: _omitTotalFib,
+        ...cleanEval
+      } = rawEval;
+      return cleanEval as Evaluation;
+    };
+
     try {
       setActiveScreen("evaluating");
       setSavingStatus("Connessione e verifica dello stato della correzione...");
 
-      let finalEval: Evaluation;
+      let finalEval: Evaluation | null = precomputedRawEval ? unwrapServerEvaluation(precomputedRawEval) : null;
       let isFirstPoll = true;
       let pollAttempts = 0;
       let consecutiveNetErrors = 0;
@@ -4548,14 +4708,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       // aspetta minuti, non secondi: il budget è in tempo, non in numero di tentativi.
       const MAX_WAIT_MS = 15 * 60 * 1000;
       const POLL_FETCH_TIMEOUT_MS = 15_000;
-      const REENQUEUE_TIMEOUT_MS = 20_000;
+      const REENQUEUE_TIMEOUT_MS = 40_000;
       let pollingStartedAt = Date.now();
       let currentJobId = jobId;
       let currentJobToken = String(rescue?.jobToken || "");
       let reenqueues = 0;
-      const MAX_REENQUEUES = 3; // Survive server restarts transparently
+      const MAX_REENQUEUES = 6; // Survive Cloud Run multi-instance hops or restarts transparently
 
-      while (true) {
+      while (!finalEval) {
         if (pollSignal.aborted || !mountedRef.current) return;
         pollAttempts++;
         if (Date.now() - pollingStartedAt > MAX_WAIT_MS) {
@@ -4609,16 +4769,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
         if (!statusResp.ok) {
           if (statusResp.status === 404 && rescue.payload && reenqueues < MAX_REENQUEUES) {
-            // Job lost (server restarted): re-enqueue the same payload automatically
+            // Job lost (server restarted or Cloud Run routed to another instance): re-enqueue with inline fast-path
             reenqueues++;
-            setSavingStatus(`Il server si è riavviato: riconsegna automatica in corso (tentativo ${reenqueues} di ${MAX_REENQUEUES})...`);
+            setSavingStatus(`Riconnessione alla coda di correzione in corso (tentativo ${reenqueues} di ${MAX_REENQUEUES})...`);
             try {
               const reEnqueueResp = await fetchWithTimeout(
                 "/api/evaluate/enqueue",
                 {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(rescue.payload),
+                  body: JSON.stringify({ ...rescue.payload, preferInline: true }),
                 },
                 REENQUEUE_TIMEOUT_MS,
                 pollSignal
@@ -4626,6 +4786,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               if (pollSignal.aborted || !mountedRef.current) return;
               if (reEnqueueResp.ok) {
                 const reEnqueueData = await reEnqueueResp.json();
+                if (reEnqueueData.status === "completed" && reEnqueueData.evaluation) {
+                  finalEval = unwrapServerEvaluation(reEnqueueData.evaluation);
+                  break;
+                }
+                if (reEnqueueData.status === "failed") {
+                  throw new Error(reEnqueueData.error || "La valutazione ha riportato un fallimento interno al server.");
+                }
                 if (reEnqueueData.jobId) {
                   currentJobId = reEnqueueData.jobId;
                   currentJobToken = String(reEnqueueData.jobToken || "");
@@ -4683,29 +4850,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         } else if (statusData.status === "processing") {
           setSavingStatus("L'Intelligenza Artificiale sta completando la correzione della tua prova ora...");
         } else if (statusData.status === "completed") {
-          const rawEval: any = statusData.evaluation || {};
-          const resolvedDomande = rawEval.resolvedDomande || rescue.examData;
-          if (resolvedDomande) {
-            rescue.examData = resolvedDomande;
-            setExamData(resolvedDomande);
-          }
-          if (typeof rawEval.calculatedMCScore === "number") {
-            rescue.calculatedMCScore = rawEval.calculatedMCScore;
-          }
-          if (typeof rawEval.calculatedFIBScore === "number") {
-            rescue.calculatedFIBScore = rawEval.calculatedFIBScore;
-          }
-          if (typeof rawEval.totalFIB === "number") {
-            rescue.totalFIB = rawEval.totalFIB;
-          }
-          const {
-            resolvedDomande: _omitDomande,
-            calculatedMCScore: _omitMc,
-            calculatedFIBScore: _omitFib,
-            totalFIB: _omitTotalFib,
-            ...cleanEval
-          } = rawEval;
-          finalEval = cleanEval as Evaluation;
+          finalEval = unwrapServerEvaluation(statusData.evaluation);
           break;
         } else if (statusData.status === "failed") {
           throw new Error(statusData.error || "La valutazione ha riportato un fallimento interno al server.");
@@ -4733,7 +4878,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             : (finalEval.reflectionDetails || []),
           getAnswer: (id) => String(
             rescue.examType === "quiz"
-              ? (rescue.answers?.oe?.[id] ?? "")
+              ? (rescue.answers?.oe?.[id] ?? rescue.answers?.openEnded?.[id] ?? rescue.answers?.wbRq?.[id] ?? "")
               : (rescue.answers?.wbRq?.[id] ?? rescue.answers?.oe?.[id] ?? "")
           ),
           getDetailId: (d) =>
@@ -5033,11 +5178,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       setSavingStatus("Invio delle risposte al server per la valutazione...");
 
-      // 1. Accodamento job con timeout per tentativo e retry idempotente su errori temporanei
+      // 1. Accodamento job con fast-path inline (evita 404 multi-istanza Cloud Run) e retry idempotente
       const MAX_ENQUEUE_ATTEMPTS = 3;
-      const ENQUEUE_TIMEOUT_MS = 20_000;
+      const ENQUEUE_TIMEOUT_MS = 40_000;
       let enqueueResponse: Response | null = null;
       let lastEnqueueErr: any = null;
+      const enqueuePayload = { ...payload, preferInline: true };
 
       for (let attempt = 1; attempt <= MAX_ENQUEUE_ATTEMPTS; attempt++) {
         if (attempt > 1) {
@@ -5050,7 +5196,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload),
+              body: JSON.stringify(enqueuePayload),
             },
             ENQUEUE_TIMEOUT_MS
           );
@@ -5090,6 +5236,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       } catch {
         throw new Error(`Errore JSON in Enqueue. Ricevuto: ${enqueueRaw.substring(0, 200)}`);
       }
+      if (enqueueData.status === "failed") {
+        throw new Error(enqueueData.error || "La valutazione ha riportato un fallimento interno al server.");
+      }
       const jobId = enqueueData.jobId;
       const jobToken = String(enqueueData.jobToken || "");
       if (!jobId) {
@@ -5128,8 +5277,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       };
       saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(rescuePayload), sharedPcActive);
 
-      // 2. Start polling
-      await pollJobStatusAndSave(jobId, rescuePayload);
+      // 2. Consume inline completion directly or start polling if still queued
+      const inlineEval = enqueueData.status === "completed" && enqueueData.evaluation ? enqueueData.evaluation : undefined;
+      await pollJobStatusAndSave(jobId, rescuePayload, false, inlineEval);
 
     } catch (err: any) {
       console.error("Submission failed:", err);

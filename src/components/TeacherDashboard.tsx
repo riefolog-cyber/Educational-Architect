@@ -255,56 +255,90 @@ async function requestAiReevaluation(
     });
 
   throwIfAborted();
-  const authHeaders = await getAuthHeaders();
-  throwIfAborted();
 
-  const ENQUEUE_TIMEOUT_MS = 20_000;
+  const ENQUEUE_TIMEOUT_MS = 40_000;
   const MAX_ENQUEUE_ATTEMPTS = 3;
-  let enqueueResp: Response | null = null;
-  let lastEnqueueErr: any = null;
-  for (let attempt = 1; attempt <= MAX_ENQUEUE_ATTEMPTS; attempt++) {
+  const MAX_REENQUEUES = 4;
+
+  const enqueueOnce = async () => {
+    let authHeaders = await getAuthHeaders();
     throwIfAborted();
-    if (attempt > 1) {
-      await sleepWithSignal(1200 * attempt);
-    }
-    try {
-      const resp = await fetchWithTimeout(
-        "/api/evaluate/enqueue",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify(payload),
-        },
-        ENQUEUE_TIMEOUT_MS,
-        signal
-      );
-      if (isTransientProxyStatus(resp.status) && attempt < MAX_ENQUEUE_ATTEMPTS) {
-        lastEnqueueErr = new Error(`Server temporaneamente occupato (HTTP ${resp.status}).`);
-        continue;
+
+    let enqueueResp: Response | null = null;
+    let lastEnqueueErr: any = null;
+    const enqueueBody = JSON.stringify({ ...payload, preferInline: true });
+
+    for (let attempt = 1; attempt <= MAX_ENQUEUE_ATTEMPTS; attempt++) {
+      throwIfAborted();
+      if (attempt > 1) {
+        await sleepWithSignal(1200 * attempt);
       }
-      enqueueResp = resp;
-      break;
-    } catch (err: any) {
-      if (err?.name === "AbortError" || signal?.aborted) throw err;
-      lastEnqueueErr = err;
-      if (attempt >= MAX_ENQUEUE_ATTEMPTS) throw err;
+      try {
+        let resp = await fetchWithTimeout(
+          "/api/evaluate/enqueue",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: enqueueBody,
+          },
+          ENQUEUE_TIMEOUT_MS,
+          signal
+        );
+        if (resp.status === 401) {
+          authHeaders = await getAuthHeaders(true);
+          throwIfAborted();
+          resp = await fetchWithTimeout(
+            "/api/evaluate/enqueue",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...authHeaders },
+              body: enqueueBody,
+            },
+            ENQUEUE_TIMEOUT_MS,
+            signal
+          );
+        }
+        if (isTransientProxyStatus(resp.status) && attempt < MAX_ENQUEUE_ATTEMPTS) {
+          lastEnqueueErr = new Error(`Server temporaneamente occupato (HTTP ${resp.status}).`);
+          continue;
+        }
+        enqueueResp = resp;
+        break;
+      } catch (err: any) {
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+        lastEnqueueErr = err;
+        if (attempt >= MAX_ENQUEUE_ATTEMPTS) throw err;
+      }
     }
-  }
-  if (!enqueueResp) {
-    throw lastEnqueueErr || new Error("Impossibile accodare il ricalcolo sul server.");
+    if (!enqueueResp) {
+      throw lastEnqueueErr || new Error("Impossibile accodare il ricalcolo sul server.");
+    }
+
+    const enqueueRaw = await enqueueResp.text();
+    let enqueueData: any = {};
+    try {
+      enqueueData = enqueueRaw ? JSON.parse(enqueueRaw) : {};
+    } catch {}
+
+    if (!enqueueResp.ok) {
+      throw new Error(enqueueData?.error || `Errore di rete durante l'accodamento (HTTP ${enqueueResp.status}).`);
+    }
+    if (enqueueData?.status === "failed") {
+      throw new Error(enqueueData?.error || "La correzione IA è fallita sul server.");
+    }
+    return enqueueData;
+  };
+
+  let enqueueData = await enqueueOnce();
+  if (enqueueData?.status === "completed") {
+    if (!enqueueData.evaluation) {
+      throw new Error("Il server non ha restituito la valutazione IA.");
+    }
+    return enqueueData.evaluation;
   }
 
-  const enqueueRaw = await enqueueResp.text();
-  let enqueueData: any = {};
-  try {
-    enqueueData = enqueueRaw ? JSON.parse(enqueueRaw) : {};
-  } catch {}
-
-  if (!enqueueResp.ok) {
-    throw new Error(enqueueData?.error || `Errore di rete durante l'accodamento (HTTP ${enqueueResp.status}).`);
-  }
-  const jobId = enqueueData?.jobId;
-  const jobToken = String(enqueueData?.jobToken || "");
+  let jobId = enqueueData?.jobId;
+  let jobToken = String(enqueueData?.jobToken || "");
   if (!jobId) {
     throw new Error("Il server non ha restituito un identificativo della correzione IA.");
   }
@@ -320,6 +354,7 @@ async function requestAiReevaluation(
   const startedAt = Date.now();
   let attempt = 0;
   let consecutiveNetErrors = 0;
+  let reenqueues = 0;
 
   while (Date.now() - startedAt < maxWaitMs) {
     throwIfAborted();
@@ -364,6 +399,23 @@ async function requestAiReevaluation(
     consecutiveNetErrors = 0;
 
     if (statusResp.status === 404) {
+      if (reenqueues < MAX_REENQUEUES) {
+        reenqueues++;
+        await sleepWithSignal(1000 * reenqueues);
+        enqueueData = await enqueueOnce();
+        if (enqueueData?.status === "completed") {
+          if (!enqueueData.evaluation) {
+            throw new Error("Il server non ha restituito la valutazione IA.");
+          }
+          return enqueueData.evaluation;
+        }
+        if (enqueueData?.jobId) {
+          jobId = enqueueData.jobId;
+          jobToken = String(enqueueData.jobToken || "");
+          attempt = 0;
+          continue;
+        }
+      }
       throw new Error("La sessione di correzione IA è scaduta o il server è stato riavviato. Riprova.");
     }
     if (!statusResp.ok) {
@@ -745,37 +797,72 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
 
 
-  // Load submissions database from Cloud Firestore
+  // Load submissions database from Cloud Firestore (with HTTPS server fallback for blocked school Wi-Fi)
   const handleLoadSubmissions = async () => {
-    if (!dbFirestore) return;
     setLoadingSubmissions(true);
-    try {
-      const isSuperAdmin = belongsToTeacherEmail(user?.email, "riefolog@gmail.com");
-      let qSnap;
-      if (isSuperAdmin) {
-        qSnap = await getDocs(collection(dbFirestore, "valutazioni"));
-      } else {
-        const qDocenti = query(
-          collection(dbFirestore, "valutazioni"),
-          where("Docente_Email", "==", user?.email || "")
-        );
-        qSnap = await getDocs(qDocenti);
+    const loadViaServerFallback = async (): Promise<SavedSubmission[] | null> => {
+      try {
+        const callApi = async (forceRefresh: boolean) => {
+          const authHeaders = await getAuthHeaders(forceRefresh);
+          return fetchWithTimeout("/api/submissions/list", { method: "GET", headers: authHeaders }, 15_000);
+        };
+        let resp = await callApi(false);
+        if (resp.status === 401) {
+          resp = await callApi(true);
+        }
+        if (!resp.ok) return null;
+        const data = await resp.json().catch(() => null);
+        const rows = Array.isArray(data?.submissions) ? data.submissions : [];
+        const list = rows
+          .filter((r: any) => r && typeof r === "object" && r.id)
+          .map((r: any) => ({ ...r } as SavedSubmission));
+        list.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+        return list;
+      } catch {
+        return null;
       }
-      const list: SavedSubmission[] = [];
-      
-      qSnap.forEach(docSnap => {
-        const data = docSnap.data();
-        list.push({
-          id: docSnap.id,
-          ...data
-        } as SavedSubmission);
-      });
-      // Sort recently created submissions first (NaN-safe)
-      list.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
-      setSubmissions(list);
+    };
+
+    try {
+      if (dbFirestore) {
+        const isSuperAdmin = belongsToTeacherEmail(user?.email, "riefolog@gmail.com");
+        const qPromise = isSuperAdmin
+          ? getDocs(collection(dbFirestore, "valutazioni"))
+          : getDocs(
+              query(
+                collection(dbFirestore, "valutazioni"),
+                where("Docente_Email", "==", user?.email || "")
+              )
+            );
+        const qSnap = await withPromiseTimeout(
+          qPromise,
+          12_000,
+          "Timeout lettura consegne Firestore."
+        );
+        const list: SavedSubmission[] = [];
+        qSnap.forEach(docSnap => {
+          const data = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            ...data
+          } as SavedSubmission);
+        });
+        // Sort recently created submissions first (NaN-safe)
+        list.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+        setSubmissions(list);
+      } else {
+        const fallbackList = await loadViaServerFallback();
+        if (fallbackList !== null) setSubmissions(fallbackList);
+      }
     } catch (e: any) {
-      console.error("Error reading submissions:", e);
-      handleFirestoreError(e, OperationType.LIST, "valutazioni");
+      console.warn("Errore lettura consegne via Firestore SDK, provo canale server:", e);
+      const fallbackList = await loadViaServerFallback();
+      if (fallbackList !== null) {
+        setSubmissions(fallbackList);
+      } else {
+        console.error("Error reading submissions:", e);
+        handleFirestoreError(e, OperationType.LIST, "valutazioni");
+      }
     } finally {
       setLoadingSubmissions(false);
     }
@@ -787,49 +874,88 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   // Load the live sessions owned by this teacher (across aliases) so the monitor can target the right PIN
   const handleLoadActiveSessions = async () => {
-    if (!dbFirestore || !user?.email) return;
+    if (!user?.email) return;
     setLoadingSessions(true);
+    const mapSessionRow = (pinId: string, d: any): LiveSessionSummary | null => {
+      if (!belongsToTeacherEmail(d?.teacherEmail, user.email)) return null;
+      return {
+        pin: pinId,
+        title: d.title || "Esame attivato",
+        expiry: d.expiry || null,
+        maxExtendedExpiry: d.maxExtendedExpiry || null,
+        createdAt: d.createdAt || null,
+        sessionId: d.sessionId || "",
+        active: !!d.active,
+        archived: !!d.archived,
+        archivedAt: d.archivedAt || null,
+        teacherEmail: d.teacherEmail || user.email,
+        deferSolutions: !!d.deferSolutions,
+        solutionsReleased: d.deferSolutions ? !!d.solutionsReleased : true,
+        releasedClasses: Array.isArray(d.releasedClasses)
+          ? d.releasedClasses.map((c: any) => normalizeClassLabel(c)).filter(Boolean)
+          : undefined,
+        autoReleaseSolutions: !!d.autoReleaseSolutions,
+        solutionsReleasedAt: d.solutionsReleasedAt || null,
+        besOptions: d.besOptions || undefined,
+        mixFilaAB: !!d.mixFilaAB,
+        filaBTitle: d.filaBTitle || undefined,
+        allowAudioAnswers: !!d.allowAudioAnswers,
+        allowQuestionReadAloud: !!d.allowQuestionReadAloud,
+        targetClass: d.targetClass || undefined,
+        allowedClasses: Array.isArray(d.allowedClasses) ? d.allowedClasses : undefined,
+        restrictToAllowedClasses: !!d.restrictToAllowedClasses,
+        classNotice: d.classNotice || undefined,
+        classNoticeAt: d.classNoticeAt || undefined,
+      };
+    };
+
+    const loadViaServerFallback = async (): Promise<LiveSessionSummary[] | null> => {
+      try {
+        const callApi = async (forceRefresh: boolean) => {
+          const authHeaders = await getAuthHeaders(forceRefresh);
+          return fetch("/api/live/sessions", { method: "GET", headers: authHeaders });
+        };
+        let resp = await callApi(false);
+        if (resp.status === 401) {
+          resp = await callApi(true);
+        }
+        if (!resp.ok) return null;
+        const data = await resp.json().catch(() => null);
+        const rows = Array.isArray(data?.sessions) ? data.sessions : [];
+        const mapped: LiveSessionSummary[] = [];
+        for (const row of rows) {
+          const item = mapSessionRow(String(row?.pin || "").trim().toUpperCase(), row);
+          if (item && item.pin) mapped.push(item);
+        }
+        mapped.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
+        return mapped;
+      } catch {
+        return null;
+      }
+    };
+
     try {
-      const qSnap = await getDocs(collection(dbFirestore, "active_sessions"));
-      const list: LiveSessionSummary[] = [];
-      qSnap.forEach((docSnap) => {
-        const d = docSnap.data();
-        if (!belongsToTeacherEmail(d.teacherEmail, user.email)) return;
-        list.push({
-          pin: docSnap.id,
-          title: d.title || "Esame attivato",
-          expiry: d.expiry || null,
-          maxExtendedExpiry: d.maxExtendedExpiry || null,
-          createdAt: d.createdAt || null,
-          sessionId: d.sessionId || "",
-          active: !!d.active,
-          archived: !!d.archived,
-          archivedAt: d.archivedAt || null,
-          teacherEmail: d.teacherEmail || user.email,
-          deferSolutions: !!d.deferSolutions,
-          solutionsReleased: d.deferSolutions ? !!d.solutionsReleased : true,
-          releasedClasses: Array.isArray(d.releasedClasses)
-            ? d.releasedClasses.map((c: any) => normalizeClassLabel(c)).filter(Boolean)
-            : undefined,
-          autoReleaseSolutions: !!d.autoReleaseSolutions,
-          solutionsReleasedAt: d.solutionsReleasedAt || null,
-          besOptions: d.besOptions || undefined,
-          mixFilaAB: !!d.mixFilaAB,
-          filaBTitle: d.filaBTitle || undefined,
-          allowAudioAnswers: !!d.allowAudioAnswers,
-          allowQuestionReadAloud: !!d.allowQuestionReadAloud,
-          targetClass: d.targetClass || undefined,
-          allowedClasses: Array.isArray(d.allowedClasses) ? d.allowedClasses : undefined,
-          restrictToAllowedClasses: !!d.restrictToAllowedClasses,
-          classNotice: d.classNotice || undefined,
-          classNoticeAt: d.classNoticeAt || undefined,
+      if (dbFirestore) {
+        const qSnap = await getDocs(collection(dbFirestore, "active_sessions"));
+        const list: LiveSessionSummary[] = [];
+        qSnap.forEach((docSnap) => {
+          const item = mapSessionRow(docSnap.id, docSnap.data());
+          if (item) list.push(item);
         });
-      });
-      list.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
-      setActiveSessions(list);
+        list.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
+        setActiveSessions(list);
+      } else {
+        const fallbackList = await loadViaServerFallback();
+        setActiveSessions(fallbackList || []);
+      }
     } catch (e) {
-      console.warn("Impossibile leggere le sessioni attive:", e);
-      setActiveSessions([]);
+      console.warn("Impossibile leggere le sessioni attive via Firestore SDK, provo canale server:", e);
+      const fallbackList = await loadViaServerFallback();
+      if (fallbackList !== null) {
+        setActiveSessions(fallbackList);
+      } else {
+        setActiveSessions([]);
+      }
     } finally {
       setLoadingSessions(false);
     }
@@ -876,7 +1002,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [terminatingAll, setTerminatingAll] = useState(false);
 
   const purgeLiveStudents = async (cleanPin: string) => {
-    if (!dbFirestore || !cleanPin) return;
+    if (!cleanPin) return;
+    try {
+      const sendClear = async (forceRefresh: boolean) => {
+        const authHeaders = await getAuthHeaders(forceRefresh);
+        return fetch(`/api/live/action/${encodeURIComponent(cleanPin)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify({ action: "clear_room" }),
+        });
+      };
+      const resp = await sendClear(false);
+      if (resp.status === 401) {
+        await sendClear(true);
+      }
+    } catch {
+      // Non-blocking relay clear
+    }
+    if (!dbFirestore) return;
     try {
       const liveColRef = collection(dbFirestore, "active_sessions", cleanPin, "live_students");
       const snap = await getDocs(liveColRef);
@@ -2715,10 +2858,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       } else {
         const sanitizedAnswers = { ...(ansObj || {}), oe: { ...(ansObj?.oe || {}) } };
         oeList.forEach((q: any) => {
-          const text = String(ansObj.oe?.[q?.id] ?? ansObj.openEnded?.[q?.id] ?? "");
+          const text = String(ansObj.oe?.[q?.id] ?? ansObj.openEnded?.[q?.id] ?? ansObj.wbRq?.[q?.id] ?? "");
           if (detectGibberish(text)) sanitizedAnswers.oe[q.id] = "[VUOTO]";
-          else if (!sanitizedAnswers.oe[q.id] && ansObj.openEnded?.[q?.id]) {
-            sanitizedAnswers.oe[q.id] = String(ansObj.openEnded[q.id]);
+          else if (!sanitizedAnswers.oe[q.id] && text) {
+            sanitizedAnswers.oe[q.id] = text;
           }
         });
 
@@ -2965,11 +3108,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
     }
 
+    const clampStr = (v: any, max: number) => {
+      const s = typeof v === "string" ? v : "";
+      return s.length > max ? s.slice(0, max) : s;
+    };
     const updatePayload: any = {
-      Voto_Suggerito: newGrade ?? sub.Voto_Suggerito ?? "N.V.",
-      Full_Evaluation: JSON.stringify(evalObj),
-      Errori_Principali: typeof newErrors === "string" ? newErrors : "",
-      Feedback_Generale: typeof newFeedback === "string" ? newFeedback : ""
+      Voto_Suggerito: clampStr(String(newGrade ?? sub.Voto_Suggerito ?? "N.V."), 40),
+      Full_Evaluation: clampStr(JSON.stringify(evalObj), 295_000),
+      Errori_Principali: clampStr(typeof newErrors === "string" ? newErrors : "", 95_000),
+      Feedback_Generale: clampStr(typeof newFeedback === "string" ? newFeedback : "", 95_000)
     };
     if (updatedPunteggioMC !== undefined) {
       updatePayload.Punteggio_MC = updatedPunteggioMC;
@@ -2981,11 +3128,46 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       if (updatePayload[k] === undefined) delete updatePayload[k];
     });
 
-    await withPromiseTimeout(
-      updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload),
-      15_000,
-      "Timeout durante il salvataggio del voto ricalcolato. Controlla la connessione e riprova."
-    );
+    let updatedViaCloud = false;
+    let lastUpdateErr: any = null;
+    if (dbFirestore) {
+      try {
+        await withPromiseTimeout(
+          updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload),
+          12_000,
+          "Timeout durante il salvataggio del voto ricalcolato."
+        );
+        updatedViaCloud = true;
+      } catch (uErr: any) {
+        lastUpdateErr = uErr;
+      }
+    }
+    if (!updatedViaCloud) {
+      const patchViaServer = async (forceRefresh: boolean) => {
+        const authHeaders = await getAuthHeaders(forceRefresh);
+        return fetchWithTimeout(
+          `/api/submissions/update/${encodeURIComponent(sub.id)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify({ updatePayload }),
+          },
+          15_000
+        );
+      };
+      let patchResp = await patchViaServer(false);
+      if (patchResp.status === 401) {
+        patchResp = await patchViaServer(true);
+      }
+      if (!patchResp.ok) {
+        const errData = await patchResp.json().catch(() => ({}));
+        throw new Error(
+          errData?.error ||
+            lastUpdateErr?.message ||
+            `Impossibile salvare il voto ricalcolato (HTTP ${patchResp.status}).`
+        );
+      }
+    }
 
     const updatedSub = { ...sub, ...updatePayload };
     setSubmissions(prev => prev.map(item => item.id === sub.id ? updatedSub : item));
@@ -2996,10 +3178,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Recalculates and repairs a single submission triggered from UI
   const handleRecalculateGrade = async (sub: SavedSubmission) => {
     if (recalculatingId || bulkRecalculatingProgress) return;
-    if (!dbFirestore) {
-      setAppAlert({ msg: "⚠️ Database scolastico non disponibile." });
-      return;
-    }
 
     setRecalculatingId(sub.id);
     try {
@@ -3019,7 +3197,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   // Sequentially re-evaluates all pending (N.V.) submissions in current view
   const handleBulkRecalculatePending = async (targetSubs: SavedSubmission[]) => {
-    if (!dbFirestore || bulkRecalculatingProgress) return;
+    if (bulkRecalculatingProgress) return;
     const pendingList = targetSubs.filter((s) => {
       const meta = submissionMetaMap.get(s.id);
       return meta ? meta.isPending : isSubmissionPendingGrade(s);
@@ -3029,6 +3207,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setBulkRecalculatingProgress({ current: 0, total: pendingList.length });
     let completedCount = 0;
     let failedCount = 0;
+    let firstError = "";
     try {
       for (let i = 0; i < pendingList.length; i++) {
         const sub = pendingList[i];
@@ -3037,17 +3216,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         try {
           await recalculateSingleSubmission(sub, { silent: true });
           completedCount++;
-        } catch (err) {
+        } catch (err: any) {
           console.warn("Ricalcolo batch N.V. fallito per", sub.id, err);
+          if (!firstError && err?.message) firstError = String(err.message);
           failedCount++;
         }
       }
       if (completedCount > 0 && failedCount === 0) {
         showNotify("success", `✅ Ricalcolate e sbloccate tutte le ${completedCount} consegne sospese (N.V.).`, 5000);
       } else if (completedCount > 0) {
-        showNotify("success", `⚠️ Ricalcolate ${completedCount}/${pendingList.length} consegne N.V. (${failedCount} non ancora disponibili).`, 6000);
+        showNotify(
+          "success",
+          `⚠️ Ricalcolate ${completedCount}/${pendingList.length} consegne N.V. (${failedCount} non riuscite${firstError ? `: ${firstError}` : ""}).`,
+          7000
+        );
       } else {
-        setAppAlert({ msg: "❌ Nessuna delle consegne N.V. è riuscita a completare il ricalcolo. Riprova tra qualche minuto." });
+        setAppAlert({
+          msg: `❌ Nessuna delle consegne N.V. è riuscita a completare il ricalcolo.${firstError ? `\n\nMotivo: ${firstError}` : " Riprova tra qualche minuto."}`,
+        });
       }
     } finally {
       setRecalculatingId(null);
@@ -5468,10 +5654,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               <button
                 type="button"
                 onClick={() => {
+                  const wasLive = dashboardTab === "live_monitor";
                   setDashboardTab("submissions");
                   if (submissionViewMode === "by_exam" || submissionViewMode === "by_class") {
                     setSubmissionViewMode("chronological");
                   }
+                  if (wasLive) void handleLoadSubmissions();
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "submissions"
@@ -5486,8 +5674,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               <button
                 type="button"
                 onClick={() => {
+                  const wasLive = dashboardTab === "live_monitor";
                   setDashboardTab("grouped_exams");
                   setSubmissionViewMode("by_exam");
+                  if (wasLive) void handleLoadSubmissions();
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "grouped_exams"
@@ -5502,8 +5692,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               <button
                 type="button"
                 onClick={() => {
+                  const wasLive = dashboardTab === "live_monitor";
                   setDashboardTab("grouped_classes");
                   setSubmissionViewMode("by_class");
+                  if (wasLive) void handleLoadSubmissions();
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "grouped_classes"

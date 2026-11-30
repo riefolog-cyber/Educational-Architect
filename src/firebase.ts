@@ -117,11 +117,11 @@ if (typeof window !== "undefined") {
   void testConnection();
 }
 
-export async function getAuthHeaders(): Promise<Record<string, string>> {
+export async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   try {
     const currentUser = auth?.currentUser;
     if (!currentUser) return {};
-    const token = await currentUser.getIdToken();
+    const token = await currentUser.getIdToken(forceRefresh);
     return token ? { Authorization: `Bearer ${token}` } : {};
   } catch (err) {
     console.warn("Impossibile ottenere token auth Firebase:", err);

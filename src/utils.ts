@@ -1117,10 +1117,15 @@ export function auditSubjectiveEvaluation(params: {
       entry.detail !== undefined &&
       isValidNumericScore(entry.detail.score);
     if (hasDetail) {
-      details.push({
+      const normalizedDetail: any = {
         ...entry.detail,
         score: Math.min(10, Math.max(0, parseNumericScore(entry.detail.score))),
-      });
+      };
+      if (entry.question && entry.id) {
+        normalizedDetail.id = entry.id;
+        normalizedDetail.questionId = entry.id;
+      }
+      details.push(normalizedDetail);
       return;
     }
 

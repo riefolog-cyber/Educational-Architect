@@ -35,7 +35,7 @@ async function runTest(name: string, fn: () => Promise<void>) {
 
 function httpJsonRequest(
   port: number,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   reqPath: string,
   body?: unknown,
   headers?: Record<string, string>
@@ -1886,6 +1886,281 @@ async function main() {
         { Authorization: "Bearer test-primary-teacher-token" }
       );
       assert.equal(badGen.status, 400);
+    });
+
+    await runTest("Live Monitor Relay: richiede auth docente su /students, /sessions e /action; sincronizza heartbeat, blocco e sblocco", async () => {
+      // Unauthenticated teacher endpoints must return 401
+      const unauthStudents = await httpJsonRequest(port, "GET", "/api/live/students/LIVE1");
+      assert.equal(unauthStudents.status, 401);
+
+      const unauthSessions = await httpJsonRequest(port, "GET", "/api/live/sessions");
+      assert.equal(unauthSessions.status, 401);
+
+      const unauthAction = await httpJsonRequest(port, "POST", "/api/live/action/LIVE1", {
+        action: "clear_room",
+      });
+      assert.equal(unauthAction.status, 401);
+
+      // Invalid PIN format on heartbeat -> 400
+      const badHb = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "!!",
+        studentId: "stu_bad",
+      });
+      assert.equal(badHb.status, 400);
+
+      // Active session owned by riefolog@gmail.com
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_live_1" },
+      };
+
+      // Student sends heartbeat + lock state
+      const hb1 = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "LIVE1",
+        studentId: "stu_live_1",
+        studentName: "Marco Rossi",
+        studentEmail: "marco.rossi@scuola.it",
+        studentClass: "3A",
+        answeredCount: 2,
+        totalQuestions: 10,
+        status: "in_progress",
+        locked: true,
+        lockReason: "Cambio scheda rilevato",
+        lockId: "lk_test_1",
+      });
+      assert.equal(hb1.status, 200);
+      assert.equal(hb1.data.ok, true);
+      assert.equal(hb1.data.locked, true);
+
+      // Teacher lists live students and sees Marco Rossi locked
+      const listRes = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/LIVE1",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(listRes.status, 200);
+      assert.ok(Array.isArray(listRes.data.students));
+      const marco = listRes.data.students.find((s: any) => s.id === "stu_live_1");
+      assert.ok(marco, "Marco Rossi deve comparire nell'elenco live del docente");
+      assert.equal(marco.locked, true);
+      assert.equal(marco.answeredCount, 2);
+
+      // Teacher unlocks Marco Rossi via relay action
+      const unlockRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/LIVE1",
+        { action: "unlock", studentId: "stu_live_1", remoteUnlockId: "u_teacher_1" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(unlockRes.status, 200);
+      assert.equal(unlockRes.data.ok, true);
+
+      // Next student heartbeat receives unlocked state & remoteUnlockId
+      const hb2 = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "LIVE1",
+        studentId: "stu_live_1",
+        studentName: "Marco Rossi",
+        studentEmail: "marco.rossi@scuola.it",
+        locked: true,
+        lockId: "lk_test_1",
+      });
+      assert.equal(hb2.status, 200);
+      assert.equal(hb2.data.locked, false);
+      assert.equal(hb2.data.remoteUnlockId, "u_teacher_1");
+
+      // Teacher clears room
+      const clearRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/LIVE1",
+        { action: "clear_room" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(clearRes.status, 200);
+      const afterClear = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/LIVE1",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(afterClear.status, 200);
+      assert.equal(afterClear.data.students.length, 0);
+    });
+
+    await runTest("Grading Audit: PIN riattivato con _vaultMeta valido non azzera le chiavi e preferInline restituisce il voto inline", async () => {
+      const multiMcExam = {
+        title: "Verifica Riattivata",
+        multipleChoice: [
+          { id: "rmc1", question: "Capitale Francia?", options: ["Lione", "Parigi"], correctIndex: 1, explanation: "Parigi." },
+          { id: "rmc2", question: "5x2?", options: ["8", "10"], correctIndex: 1, explanation: "10." },
+        ],
+      };
+      const strippedOldRun = stripExamAnswers(multiMcExam);
+      const oldRunEncKey = encryptAnswerKey({
+        ...strippedOldRun.answerKey,
+        _vaultMeta: { pin: "REUSE1", sessionId: "run_old_class_3A", deferSolutions: false },
+      });
+      const newRunEncKey = encryptAnswerKey({
+        ...strippedOldRun.answerKey,
+        _vaultMeta: { pin: "REUSE1", sessionId: "run_new_class_3B", deferSolutions: false },
+      });
+
+      // Firestore active_sessions now holds the NEW run's encryptedAnswerKey for the same PIN
+      mockSessionDocFields = {
+        sessionId: { stringValue: "run_new_class_3B" },
+        deferSolutions: { booleanValue: false },
+        solutionsReleased: { booleanValue: true },
+        encryptedAnswerKey: { stringValue: newRunEncKey },
+      };
+
+      // Student from the EARLIER run submits with their authentic _vaultMeta-bound key + preferInline=true
+      const inlineResp = await httpJsonRequest(port, "POST", "/api/evaluate/enqueue", {
+        tipo: "Quiz",
+        preferInline: true,
+        studentPseudoId: "STU-OLD-RUN",
+        sessionPin: "REUSE1",
+        sessionId: "run_old_class_3A",
+        encryptedAnswerKey: oldRunEncKey,
+        deferSolutions: false,
+        report: {
+          domande: strippedOldRun.sanitizedExam,
+          risposte: { mc: { rmc1: 1, rmc2: 1 }, oe: {}, wbFib: {}, wbRq: {} },
+          autovalutazione: "9",
+        },
+      });
+      assert.equal(inlineResp.status, 200);
+      assert.equal(inlineResp.data.status, "completed");
+      assert.equal(inlineResp.data.inline, true);
+      assert.ok(inlineResp.data.evaluation);
+      assert.notEqual(inlineResp.data.evaluation.suggestedGrade, "N.V.");
+      assert.equal(inlineResp.data.evaluation.objectiveKeysMissing, undefined);
+      assert.equal(inlineResp.data.evaluation.calculatedMCScore, 2);
+      assert.equal(inlineResp.data.evaluation.suggestedGrade, "10 (Eccellente)");
+    });
+
+    await runTest("Grading Audit: alignSubjectiveDetailsToAnswered non azzera voti mancanti e allinea correttamente risposte miste vuote/compilate", async () => {
+      const { alignSubjectiveDetailsToAnswered } = await import("../server");
+      const { auditSubjectiveEvaluation } = await import("../src/utils");
+
+      const questions = [
+        { id: "oe_1", question: "Domanda 1 (lasciata vuota)" },
+        { id: "oe_2", question: "Domanda 2 (risposta scritta)" },
+      ];
+      const answersMap: Record<string, string> = {
+        oe_1: "",
+        oe_2: "La fotosintesi trasforma energia luminosa in energia chimica.",
+      };
+      const answeredItems = [{ id: "oe_2" }];
+
+      // Case 1: Model returns non-exact ID ("Q2") for the only answered question -> must map to oe_2, NOT oe_1
+      const aligned = alignSubjectiveDetailsToAnswered(
+        [{ questionId: "Q2", score: 7.5, feedback: "Ottima sintesi." }],
+        questions,
+        answeredItems,
+        (id) => answersMap[id] || "",
+        "Risposta vuota.",
+        "Valutata."
+      );
+      const auditOk = auditSubjectiveEvaluation({
+        questions,
+        details: aligned,
+        getAnswer: (id) => answersMap[id] || "",
+        getDetailId: (d) => d?.questionId ?? d?.id,
+        blankFeedback: "Risposta vuota.",
+      });
+      assert.equal(auditOk.complete, true);
+      const det1 = auditOk.details.find((d: any) => d.id === "oe_1");
+      const det2 = auditOk.details.find((d: any) => d.id === "oe_2");
+      assert.equal(det1?.score, 0);
+      assert.equal(det2?.score, 7.5);
+      assert.equal(det2?.questionId, "oe_2");
+
+      // Case 2: Model omits numeric score (score: undefined) -> MUST remain missing (NOT turned into 0!)
+      const missingScoreAligned = alignSubjectiveDetailsToAnswered(
+        [{ questionId: "oe_2", feedback: "Manca il punteggio." }],
+        questions,
+        answeredItems,
+        (id) => answersMap[id] || "",
+        "Risposta vuota.",
+        "Valutata."
+      );
+      const auditMissing = auditSubjectiveEvaluation({
+        questions,
+        details: missingScoreAligned,
+        getAnswer: (id) => answersMap[id] || "",
+        getDetailId: (d) => d?.questionId ?? d?.id,
+        blankFeedback: "Risposta vuota.",
+      });
+      assert.equal(auditMissing.complete, false);
+      assert.equal(auditMissing.missing.length, 1);
+      assert.equal(auditMissing.missing[0].id, "oe_2");
+    });
+
+    await runTest("Submissions Fallback API: valida input su /save, protegge /list e /update con auth docente", async () => {
+      // Bad docId -> 400
+      const badDocId = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+        docId: "../evil",
+        submissionData: {
+          Timestamp: new Date().toISOString(),
+          Tipo: "Quiz",
+          Email: "studente@scuola.it",
+          Classe: "3A",
+          Voto_Suggerito: "8",
+        },
+      });
+      assert.equal(badDocId.status, 400);
+
+      // Short Classe (< 2 chars) -> 400
+      const shortClass = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+        docId: "sub_test_short_class",
+        submissionData: {
+          Timestamp: new Date().toISOString(),
+          Tipo: "Quiz",
+          Email: "studente@scuola.it",
+          Classe: "3",
+          Voto_Suggerito: "8",
+        },
+      });
+      assert.equal(shortClass.status, 400);
+
+      // Invalid Assigned_Fila -> 400
+      const badFila = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+        docId: "sub_test_bad_fila",
+        submissionData: {
+          Timestamp: new Date().toISOString(),
+          Tipo: "Quiz",
+          Email: "studente@scuola.it",
+          Classe: "3A",
+          Voto_Suggerito: "8",
+          Assigned_Fila: "Z",
+        },
+      });
+      assert.equal(badFila.status, 400);
+
+      // Unauthenticated GET /api/submissions/list -> 401
+      const unauthList = await httpJsonRequest(port, "GET", "/api/submissions/list");
+      assert.equal(unauthList.status, 401);
+
+      // Unauthenticated PATCH /api/submissions/update/:docId -> 401
+      const unauthPatch = await httpJsonRequest(port, "PATCH", "/api/submissions/update/sub_123", {
+        updatePayload: { Voto_Suggerito: "7" },
+      });
+      assert.equal(unauthPatch.status, 401);
+
+      // Authenticated teacher PATCH with disallowed fields only -> 400
+      const badPatchFields = await httpJsonRequest(
+        port,
+        "PATCH",
+        "/api/submissions/update/sub_123",
+        { updatePayload: { Email: "hacker@evil.com", Tipo: "Quiz" } },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(badPatchFields.status, 400);
     });
   } finally {
     globalThis.fetch = originalFetch;

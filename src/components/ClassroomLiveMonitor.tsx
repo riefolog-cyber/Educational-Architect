@@ -155,6 +155,7 @@ export default function ClassroomLiveMonitor({
   const hasInitialSnapshotRef = useRef(false);
   const firestoreStudentsRef = useRef<LiveStudentData[]>([]);
   const relayStudentsRef = useRef<LiveStudentData[]>([]);
+  const lastRelaySeenHbRef = useRef<Record<string, number>>({});
 
   const CLASS_NOTICE_PRESETS = [
     "Ultimi 5 minuti prima della chiusura!",
@@ -391,29 +392,55 @@ export default function ClassroomLiveMonitor({
 
   const fetchRelayStudents = async (opPin: string) => {
     try {
-      const authHeaders = await getAuthHeaders();
-      const resp = await fetchWithTimeout(
-        `/api/live/students/${encodeURIComponent(opPin)}`,
-        { method: "GET", headers: authHeaders },
-        6_000
-      );
-      if (!resp.ok) return false;
+      const callRelay = async (forceRefresh: boolean) => {
+        const authHeaders = await getAuthHeaders(forceRefresh);
+        return fetchWithTimeout(
+          `/api/live/students/${encodeURIComponent(opPin)}`,
+          { method: "GET", headers: authHeaders },
+          6_000
+        );
+      };
+      let resp = await callRelay(false);
+      if (resp.status === 401) {
+        resp = await callRelay(true);
+      }
+      if (!resp.ok) {
+        console.warn("[LiveMonitor] Relay /api/live/students HTTP", resp.status);
+        return false;
+      }
       const data = await resp.json().catch(() => null);
       if (!mountedRef.current || activePinRef.current !== opPin) return false;
       const serverMs = Number(data?.serverTimeMs);
-      if (Number.isFinite(serverMs) && serverMs > 1_700_000_000_000) {
+      const validServerMs = Number.isFinite(serverMs) && serverMs > 1_700_000_000_000;
+      if (validServerMs) {
         setServerClockOffsetMs(serverMs - Date.now());
       }
       const rawList = Array.isArray(data?.students) ? data.students : [];
       const now = Date.now();
+      const seenIds = new Set<string>();
       const mapped: LiveStudentData[] = rawList.map((row: any) => {
+        const rowId = String(row.id || "");
+        seenIds.add(rowId);
         const ansCount = Number(row.answeredCount) || 0;
-        const prevTrack = progressChangedAtRef.current[row.id];
+        const prevTrack = progressChangedAtRef.current[rowId];
         if (!prevTrack || prevTrack.answered !== ansCount) {
-          progressChangedAtRef.current[row.id] = { answered: ansCount, changedAt: now };
+          progressChangedAtRef.current[rowId] = { answered: ansCount, changedAt: now };
+        }
+        const rowServerHbMs =
+          typeof row.lastHeartbeatServerMs === "number" && Number.isFinite(row.lastHeartbeatServerMs)
+            ? row.lastHeartbeatServerMs
+            : undefined;
+        const parsedHbMs = Date.parse(row.lastHeartbeat || "");
+        const effectiveHbMs = rowServerHbMs ?? (Number.isFinite(parsedHbMs) ? parsedHbMs : 0);
+        const prevSeenHb = lastRelaySeenHbRef.current[rowId] || 0;
+        if (effectiveHbMs > prevSeenHb) {
+          if (prevSeenHb > 0 || (validServerMs && serverMs - effectiveHbMs < 90_000)) {
+            lastLiveTouchLocalRef.current[rowId] = now;
+          }
+          lastRelaySeenHbRef.current[rowId] = effectiveHbMs;
         }
         return {
-          id: String(row.id || ""),
+          id: rowId,
           studentName: row.studentName || "Studente",
           studentEmail: row.studentEmail || "",
           studentClass: typeof row.studentClass === "string" ? row.studentClass : undefined,
@@ -425,10 +452,7 @@ export default function ClassroomLiveMonitor({
           tabSwitches: Number(row.tabSwitches) || 0,
           pasteAttempts: Number(row.pasteAttempts) || 0,
           lastHeartbeat: row.lastHeartbeat || new Date().toISOString(),
-          lastHeartbeatServerMs:
-            typeof row.lastHeartbeatServerMs === "number" && Number.isFinite(row.lastHeartbeatServerMs)
-              ? row.lastHeartbeatServerMs
-              : undefined,
+          lastHeartbeatServerMs: rowServerHbMs,
           status: row.status || "in_progress",
           joinedAt: row.joinedAt,
           locked: !!row.locked,
@@ -443,6 +467,11 @@ export default function ClassroomLiveMonitor({
           extendedExpiryIso: typeof row.extendedExpiryIso === "string" ? row.extendedExpiryIso : undefined,
         };
       });
+      for (const existingId of Object.keys(lastRelaySeenHbRef.current)) {
+        if (!seenIds.has(existingId)) {
+          delete lastRelaySeenHbRef.current[existingId];
+        }
+      }
       relayStudentsRef.current = mapped;
       applyMergedLiveStudents();
       if (mapped.length > 0) {
@@ -455,16 +484,27 @@ export default function ClassroomLiveMonitor({
     }
   };
 
-  const mirrorRelayAction = async (opPin: string, payload: Record<string, any>) => {
+  const mirrorRelayAction = async (opPin: string, payload: Record<string, any>): Promise<boolean> => {
     try {
-      const authHeaders = await getAuthHeaders();
-      await fetch(`/api/live/action/${encodeURIComponent(opPin)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify(payload),
-      });
+      const send = async (forceRefresh: boolean) => {
+        const authHeaders = await getAuthHeaders(forceRefresh);
+        return fetch(`/api/live/action/${encodeURIComponent(opPin)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify(payload),
+        });
+      };
+      let resp = await send(false);
+      if (resp.status === 401) {
+        resp = await send(true);
+      }
+      if (!resp.ok) {
+        console.warn("[LiveMonitor] Relay action HTTP", resp.status, payload.action);
+        return false;
+      }
+      return true;
     } catch {
-      // Non-blocking best-effort mirror
+      return false;
     }
   };
 
@@ -504,6 +544,7 @@ export default function ClassroomLiveMonitor({
   useEffect(() => {
     progressChangedAtRef.current = {};
     lastLiveTouchLocalRef.current = {};
+    lastRelaySeenHbRef.current = {};
     hasInitialSnapshotRef.current = false;
     firestoreStudentsRef.current = [];
     relayStudentsRef.current = [];
@@ -813,31 +854,43 @@ export default function ClassroomLiveMonitor({
   };
 
   const handleClearRoom = async () => {
-    if (!dbFirestore || !cleanPin || clearing) return;
+    if (!cleanPin || clearing) return;
     const opPin = cleanPin;
 
     setClearing(true);
     setClearError(null);
     try {
-      const liveColRef = collection(dbFirestore, "active_sessions", opPin, "live_students");
-      const snap = await getDocs(liveColRef);
+      let clearedAny = await mirrorRelayAction(opPin, { action: "clear_room" });
+      if (dbFirestore) {
+        try {
+          const liveColRef = collection(dbFirestore, "active_sessions", opPin, "live_students");
+          const snap = await getDocs(liveColRef);
 
-      if (!snap.empty) {
-        // Delete in batches of 400 to respect Firestore batch limit of 500
-        const docs = snap.docs;
-        const chunkSize = 400;
-        for (let i = 0; i < docs.length; i += chunkSize) {
-          const chunk = docs.slice(i, i + chunkSize);
-          const batch = writeBatch(dbFirestore);
-          chunk.forEach((d) => batch.delete(d.ref));
-          await batch.commit();
+          if (!snap.empty) {
+            // Delete in batches of 400 to respect Firestore batch limit of 500
+            const docs = snap.docs;
+            const chunkSize = 400;
+            for (let i = 0; i < docs.length; i += chunkSize) {
+              const chunk = docs.slice(i, i + chunkSize);
+              const batch = writeBatch(dbFirestore);
+              chunk.forEach((d) => batch.delete(d.ref));
+              await batch.commit();
+            }
+          }
+          clearedAny = true;
+        } catch (fsErr) {
+          if (!clearedAny) throw fsErr;
         }
       }
 
-      void mirrorRelayAction(opPin, { action: "clear_room" });
+      if (!clearedAny) {
+        throw new Error("Impossibile svuotare l'aula. Verifica i permessi o la connessione.");
+      }
+
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       // Also ensure local state is immediately cleared without waiting for listener
       progressChangedAtRef.current = {};
+      lastRelaySeenHbRef.current = {};
       firestoreStudentsRef.current = [];
       relayStudentsRef.current = [];
       setStudents([]);
@@ -862,7 +915,7 @@ export default function ClassroomLiveMonitor({
     setUnlockingId(studentId);
     const unlockId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     try {
-      void mirrorRelayAction(opPin, { action: "unlock", studentId, remoteUnlockId: unlockId });
+      await mirrorRelayAction(opPin, { action: "unlock", studentId, remoteUnlockId: unlockId });
       if (dbFirestore) {
         await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
           remoteUnlockId: unlockId,
@@ -933,12 +986,15 @@ export default function ClassroomLiveMonitor({
   const [removingId, setRemovingId] = useState<string | null>(null);
 
   const handleRemoveStudent = async (studentId: string) => {
-    if (!dbFirestore || !cleanPin || removingId) return;
+    if (!cleanPin || removingId) return;
     const opPin = cleanPin;
     setRemovingId(studentId);
     try {
-      void mirrorRelayAction(opPin, { action: "remove", studentId });
-      await deleteDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId)).catch(() => {});
+      await mirrorRelayAction(opPin, { action: "remove", studentId });
+      if (dbFirestore) {
+        await deleteDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId)).catch(() => {});
+      }
+      delete lastRelaySeenHbRef.current[studentId];
       relayStudentsRef.current = relayStudentsRef.current.filter((s) => s.id !== studentId);
       firestoreStudentsRef.current = firestoreStudentsRef.current.filter((s) => s.id !== studentId);
       applyMergedLiveStudents();
@@ -955,23 +1011,33 @@ export default function ClassroomLiveMonitor({
   const activeMonitoredSession = sessions.find((s) => (s.pin || "").trim().toUpperCase() === cleanPin);
 
   const handleExtendStudentTime = async (student: LiveStudentData, minutesToAdd: number) => {
-    if (!dbFirestore || !cleanPin || extendingId) return;
+    if (!cleanPin || extendingId) return;
     const opPin = cleanPin;
     setExtendingId(student.id);
     setNoticeError(null);
     try {
       const currentAnchor = student.extendedExpiryIso || student.besExpiryIso || activeMonitoredSession?.expiry || null;
       const nextIso = addMinutesToExpiryIso(currentAnchor, minutesToAdd);
-      void mirrorRelayAction(opPin, { action: "extend", studentId: student.id, extendedExpiryIso: nextIso });
-      await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", student.id), {
-        extendedExpiryIso: nextIso,
-      });
+      let extendedOkAny = await mirrorRelayAction(opPin, { action: "extend", studentId: student.id, extendedExpiryIso: nextIso });
+      if (dbFirestore) {
+        try {
+          await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", student.id), {
+            extendedExpiryIso: nextIso,
+          });
+          extendedOkAny = true;
+        } catch (fsErr) {
+          if (!extendedOkAny) throw fsErr;
+        }
+      }
+      if (!extendedOkAny) {
+        throw new Error("errore di rete");
+      }
       // Keep session-level maxExtendedExpiry up to date so autoReleaseSolutions waits for this extension
       const currentMaxMs = activeMonitoredSession?.maxExtendedExpiry
         ? Date.parse(String(activeMonitoredSession.maxExtendedExpiry))
         : 0;
       const nextMs = Date.parse(nextIso);
-      if (Number.isFinite(nextMs) && (!Number.isFinite(currentMaxMs) || nextMs > currentMaxMs)) {
+      if (dbFirestore && Number.isFinite(nextMs) && (!Number.isFinite(currentMaxMs) || nextMs > currentMaxMs)) {
         try {
           await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
             maxExtendedExpiry: nextIso,
@@ -982,6 +1048,7 @@ export default function ClassroomLiveMonitor({
         }
       }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
+      void fetchRelayStudents(opPin);
       setExtendedOk({ id: student.id, minutes: minutesToAdd });
       scheduleTimer(
         () =>
@@ -1003,17 +1070,19 @@ export default function ClassroomLiveMonitor({
 
   const handleSendNotice = async (studentId: string) => {
     const clean = noticeText.trim().slice(0, 280);
-    if (!dbFirestore || !cleanPin || !clean || sendingNotice) return;
+    if (!cleanPin || !clean || sendingNotice) return;
     const opPin = cleanPin;
     setSendingNotice(true);
     setNoticeError(null);
     try {
       const nowIso = new Date().toISOString();
-      void mirrorRelayAction(opPin, { action: "notice", studentId, teacherNotice: clean, teacherNoticeAt: nowIso });
-      await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
-        teacherNotice: clean,
-        teacherNoticeAt: nowIso,
-      }).catch(() => {});
+      await mirrorRelayAction(opPin, { action: "notice", studentId, teacherNotice: clean, teacherNoticeAt: nowIso });
+      if (dbFirestore) {
+        await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
+          teacherNotice: clean,
+          teacherNoticeAt: nowIso,
+        }).catch(() => {});
+      }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       void fetchRelayStudents(opPin);
       setNoticeTargetId(null);
@@ -1034,17 +1103,20 @@ export default function ClassroomLiveMonitor({
   };
 
   const handleClearNotice = async (studentId: string) => {
-    if (!dbFirestore || !cleanPin || clearingNoticeId) return;
+    if (!cleanPin || clearingNoticeId) return;
     const opPin = cleanPin;
     setClearingNoticeId(studentId);
     setNoticeError(null);
     try {
-      void mirrorRelayAction(opPin, { action: "clear_notice", studentId });
-      await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
-        teacherNotice: "",
-        teacherNoticeAt: "",
-      }).catch(() => {});
+      await mirrorRelayAction(opPin, { action: "clear_notice", studentId });
+      if (dbFirestore) {
+        await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
+          teacherNotice: "",
+          teacherNoticeAt: "",
+        }).catch(() => {});
+      }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
+      void fetchRelayStudents(opPin);
       if (noticeTargetId === studentId) {
         setNoticeTargetId(null);
         setNoticeText("");
