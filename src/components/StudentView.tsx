@@ -10,6 +10,7 @@ import {
   setDoc,
   query,
   where,
+  limit,
   getDocs,
   updateDoc,
   onSnapshot,
@@ -1406,8 +1407,41 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     [user?.email]
   );
 
-  const getStudentRelayHeaders = useCallback(async (forceRefresh = false): Promise<Record<string, string>> => {
+  const getStudentSessionTokenKey = useCallback((pinVal?: string) => {
+    const cleanPin = String(pinVal || sessionPin || "").trim().toUpperCase();
+    const cleanEmail = String(user?.email || "").trim().toLowerCase();
+    if (!cleanPin || !cleanEmail) return "";
+    return `ea_stu_tok_${cleanPin}_${cleanEmail}`;
+  }, [sessionPin, user?.email]);
+
+  const readStudentSessionToken = useCallback((pinVal?: string): string => {
+    try {
+      const key = getStudentSessionTokenKey(pinVal);
+      if (!key) return "";
+      return sessionStorage.getItem(key) || "";
+    } catch {
+      return "";
+    }
+  }, [getStudentSessionTokenKey]);
+
+  const saveStudentSessionToken = useCallback((token: unknown, pinVal?: string) => {
+    try {
+      const cleanToken = typeof token === "string" ? token.trim() : "";
+      const key = getStudentSessionTokenKey(pinVal);
+      if (cleanToken && key) {
+        sessionStorage.setItem(key, cleanToken);
+      }
+    } catch {
+      // Ignore storage quota / private-mode restrictions
+    }
+  }, [getStudentSessionTokenKey]);
+
+  const getStudentRelayHeaders = useCallback(async (forceRefresh = false, pinOverride?: string): Promise<Record<string, string>> => {
     const base: Record<string, string> = { "Content-Type": "application/json" };
+    const sessionToken = readStudentSessionToken(pinOverride);
+    if (sessionToken) {
+      base["x-student-session-token"] = sessionToken;
+    }
     if (user?.isDirectAccess) return base;
     try {
       const auth = await getAuthHeaders(forceRefresh);
@@ -1415,7 +1449,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     } catch {
       return base;
     }
-  }, [user?.isDirectAccess]);
+  }, [user?.isDirectAccess, readStudentSessionToken]);
 
   // Live progress synchronization to Firestore + same-origin server relay for Teacher Dashboard
   const syncLiveProgress = useCallback(async (
@@ -1602,9 +1636,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             : {}),
           besExpiryIso: (initialPayload as any).besExpiryIso,
           assignedFila: (initialPayload as any).assignedFila,
+          enforceSessionToken: true,
         });
         const sendRelay = async (forceRefresh: boolean) => {
-          const relayHeaders = await getStudentRelayHeaders(forceRefresh);
+          const relayHeaders = await getStudentRelayHeaders(forceRefresh, targetPin);
           return fetch("/api/live/heartbeat", {
             method: "POST",
             headers: relayHeaders,
@@ -1620,6 +1655,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           return;
         }
         let relayData = await resp.json().catch(() => null);
+        if (relayData?.studentSessionToken) {
+          saveStudentSessionToken(relayData.studentSessionToken, targetPin);
+        }
         if (relayData?.firestoreAuthExpired && !user?.isDirectAccess) {
           const retryResp = await sendRelay(true);
           if (retryResp.ok) {
@@ -2518,7 +2556,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     try {
       const q = query(
         collection(dbFirestore, "valutazioni"),
-        where("Email", "==", user.email)
+        where("Email", "==", user.email),
+        limit(100)
       );
       const querySnapshot = await getDocs(q);
       const list: any[] = [];
@@ -3136,7 +3175,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             const attemptsQuery = query(
               collection(dbFirestore, "valutazioni"),
               where("Pin", "==", formattedPin),
-              where("Email", "==", user?.email || "")
+              where("Email", "==", user?.email || ""),
+              limit(20)
             );
             const attemptsSnap = await getDocs(attemptsQuery);
             const currentRunId = String(sessionData.sessionId || "");

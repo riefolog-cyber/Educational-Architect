@@ -12,6 +12,7 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit && tsx scripts/check-secrets.ts",
+    "lint:rules": "eslint firestore.rules",
     "check:secrets": "tsx scripts/check-secrets.ts",
     "test:grades": "tsx scripts/grade-tests.ts",
     "test:server": "tsx scripts/server-tests.ts",

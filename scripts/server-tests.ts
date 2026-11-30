@@ -16,6 +16,7 @@ import {
 import { parseYoutubeUrl, formatYoutubeTimestamp } from "../src/utils/youtubeLink";
 
 process.env.DISABLE_AUTO_LISTEN = "1";
+process.env.DISABLE_AI_CALLS = process.env.DISABLE_AI_CALLS || "1";
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || "test-key-integration-only";
 
 let passed = 0;
@@ -2305,6 +2306,118 @@ async function main() {
       const rulesText = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"), "utf8");
       assert.equal(/\bis\s+number\b/.test(rulesText), false, "firestore.rules deve usare 'is int || is float' (helper isNum), mai 'is number'");
       assert.ok(/function\s+isNum\s*\(/.test(rulesText), "Helper isNum deve essere definito in firestore.rules");
+      assert.ok(rulesText.includes("request.query.limit <= 100"), "allow list su /valutazioni per !isSignedIn() deve imporre un limite massimo");
+    });
+
+    await runTest("StudentSessionToken & LiveRelay Anti-Spoofing: rilascia token firmato e blocca spoofing (403)", async () => {
+      const { signStudentSessionToken, verifyStudentSessionToken, parsePrimaryTeacherEmails } = await import("../server/studentSessionToken");
+
+      const emails = parsePrimaryTeacherEmails("admin2@scuola.it, ADMIN3@SCUOLA.IT", ["default@scuola.it"]);
+      assert.equal(emails.has("default@scuola.it"), true);
+      assert.equal(emails.has("admin2@scuola.it"), true);
+      assert.equal(emails.has("admin3@scuola.it"), true);
+
+      const tok = signStudentSessionToken("secret-key", {
+        pin: "SPOOF1",
+        studentId: "stu_1",
+        studentEmail: "mario@scuola.it",
+      });
+      assert.ok(tok.startsWith("v1."));
+      assert.equal(verifyStudentSessionToken("secret-key", tok, { pin: "SPOOF1", studentId: "stu_1", studentEmail: "mario@scuola.it" }).ok, true);
+      assert.equal(verifyStudentSessionToken("secret-key", tok, { pin: "OTHER", studentId: "stu_1", studentEmail: "mario@scuola.it" }).ok, false);
+      assert.equal(verifyStudentSessionToken("secret-key", tok, { pin: "SPOOF1", studentId: "stu_2", studentEmail: "mario@scuola.it" }).ok, false);
+      assert.equal(verifyStudentSessionToken("secret-key", `${tok}x`, { pin: "SPOOF1", studentId: "stu_1", studentEmail: "mario@scuola.it" }).ok, false);
+
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_spoof_1" },
+      };
+
+      // 1. Legitimate student joins with enforceSessionToken=true and receives a signed token
+      const joinHb = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "SPOOF1",
+        studentId: "stu_mario",
+        studentName: "Mario Rossi",
+        studentEmail: "mario@scuola.it",
+        answeredCount: 1,
+        totalQuestions: 10,
+        currentProgressPercent: 10,
+        status: "in_progress",
+        enforceSessionToken: true,
+      });
+      assert.equal(joinHb.status, 200);
+      assert.ok(typeof joinHb.data?.studentSessionToken === "string" && joinHb.data.studentSessionToken.startsWith("v1."));
+      const issuedToken = joinHb.data.studentSessionToken;
+
+      // 2. Spoofed request without token trying to lock Mario -> 403
+      const spoofNoTok = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "SPOOF1",
+        studentId: "stu_mario",
+        studentName: "Mario Rossi",
+        studentEmail: "mario@scuola.it",
+        locked: true,
+        tabSwitches: 99,
+        status: "in_progress",
+      });
+      assert.equal(spoofNoTok.status, 403);
+
+      // 3. Spoofed request with forged token -> 403
+      const spoofBadTok = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/heartbeat",
+        {
+          pin: "SPOOF1",
+          studentId: "stu_mario",
+          studentName: "Mario Rossi",
+          studentEmail: "mario@scuola.it",
+          locked: true,
+          status: "in_progress",
+        },
+        { "x-student-session-token": "v1.forged.signature" }
+      );
+      assert.equal(spoofBadTok.status, 403);
+
+      // 4. Legitimate student heartbeat with issued token -> 200 and still unlocked
+      const legitHb = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/heartbeat",
+        {
+          pin: "SPOOF1",
+          studentId: "stu_mario",
+          studentName: "Mario Rossi",
+          studentEmail: "mario@scuola.it",
+          answeredCount: 2,
+          totalQuestions: 10,
+          currentProgressPercent: 20,
+          status: "in_progress",
+        },
+        { "x-student-session-token": issuedToken }
+      );
+      assert.equal(legitHb.status, 200);
+      assert.equal(legitHb.data.locked, false);
+
+      // 5. Forged token on /api/submissions/save -> 403
+      const badSub = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/submissions/save",
+        {
+          docId: "sub_spoof_test_1",
+          submissionData: {
+            Timestamp: new Date().toISOString(),
+            Tipo: "Quiz",
+            Pin: "SPOOF1",
+            Email: "mario@scuola.it",
+            Classe: "3A",
+            Voto_Suggerito: "8",
+          },
+        },
+        { "x-student-session-token": "v1.forged.signature" }
+      );
+      assert.equal(badSub.status, 403);
     });
   } finally {
     globalThis.fetch = originalFetch;

@@ -324,11 +324,10 @@ service cloud.firestore {
 
     function isOwnerOrPrimaryTeacher(ownerEmail) {
       return isPrimaryTeacher() || (
-        isTeacher() && (
-          !(ownerEmail is string) ||
-          ownerEmail.size() == 0 ||
-          ownerEmail.lower() == request.auth.token.email.lower()
-        )
+        isTeacher() &&
+        ownerEmail is string &&
+        ownerEmail.size() > 0 &&
+        ownerEmail.lower() == request.auth.token.email.lower()
       );
     }
 
@@ -343,12 +342,11 @@ service cloud.firestore {
 
     function isSessionOwnerOrPrimaryTeacher(sessionId) {
       return isPrimaryTeacher() || (
-        isTeacher() && (
-          !exists(/databases/$(database)/documents/active_sessions/$(sessionId)) ||
-          !(get(/databases/$(database)/documents/active_sessions/$(sessionId)).data.get('teacherEmail', '') is string) ||
-          get(/databases/$(database)/documents/active_sessions/$(sessionId)).data.get('teacherEmail', '').size() == 0 ||
-          get(/databases/$(database)/documents/active_sessions/$(sessionId)).data.get('teacherEmail', '').lower() == request.auth.token.email.lower()
-        )
+        isTeacher() &&
+        exists(/databases/$(database)/documents/active_sessions/$(sessionId)) &&
+        get(/databases/$(database)/documents/active_sessions/$(sessionId)).data.get('teacherEmail', '') is string &&
+        get(/databases/$(database)/documents/active_sessions/$(sessionId)).data.get('teacherEmail', '').size() > 0 &&
+        get(/databases/$(database)/documents/active_sessions/$(sessionId)).data.get('teacherEmail', '').lower() == request.auth.token.email.lower()
       );
     }
 
@@ -373,7 +371,7 @@ service cloud.firestore {
       );
       allow list: if isTeacher() ||
         (isSignedIn() && resource.data.Email == request.auth.token.email) ||
-        (!isSignedIn() && resource.data.Email is string && resource.data.Email.size() > 0);
+        (!isSignedIn() && request.query.limit != null && request.query.limit <= 100 && resource.data.Email is string && resource.data.Email.size() > 0);
       allow create: if isValidId(valId) &&
         isValidSubmissionCreate(incoming()) &&
         (!isSignedIn() || isTeacher() || incoming().Email.lower() == request.auth.token.email.lower());

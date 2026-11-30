@@ -15,6 +15,12 @@ import { deriveStudentPseudonym, scrubPromptPii, scrubAnswersForAi } from "./src
 import { isDeferredUnlockedForStudent } from "./src/utils/deferredSolutions";
 import { prepareTextForSpeech, MAX_TTS_TEXT_CHARS } from "./src/utils/speechUtils";
 import { parseYoutubeUrl } from "./src/utils/youtubeLink";
+import {
+  signStudentSessionToken,
+  verifyStudentSessionToken,
+  hashStudentSessionToken,
+  parsePrimaryTeacherEmails,
+} from "./server/studentSessionToken";
 
 dotenv.config();
 
@@ -134,6 +140,10 @@ async function generateWithRetry(options: any, maxRetries = 6) {
     typeof options.attemptTimeoutMs === "number" && options.attemptTimeoutMs >= 5000
       ? options.attemptTimeoutMs
       : 110000;
+
+  if (process.env.DISABLE_AI_CALLS === "1") {
+    throw new Error("AI calls disabled (DISABLE_AI_CALLS=1).");
+  }
 
   const candidateKeys = getCandidateApiKeys();
   let keyIndex = 0;
@@ -404,10 +414,10 @@ const submissionRelayRateLimiter = createRateLimiter({
 });
 
 // --- Security: Firebase Teacher Authentication Verification ---
-const PRIMARY_TEACHER_EMAILS = new Set([
-  "riefolog@gmail.com",
-  "riefolo.giovanni@ferrarisfermiclass.it",
-]);
+const PRIMARY_TEACHER_EMAILS = parsePrimaryTeacherEmails(
+  process.env.PRIMARY_TEACHER_EMAILS,
+  ["riefolog@gmail.com", "riefolo.giovanni@ferrarisfermiclass.it"]
+);
 const teacherAuthCache = new Map<string, { email: string; uid: string; isTeacher: boolean; expiresAt: number }>();
 
 async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: string): Promise<boolean> {
@@ -2547,6 +2557,9 @@ interface LiveRelayStudent {
   teacherNoticeAt?: string;
   teacherNoticeAckAt?: string;
   classNoticeAckAt?: string;
+  /** Server-only anti-spoofing token hash (never persisted to Firestore or returned to clients). */
+  sessionTokenHash?: string;
+  sessionTokenEnforced?: boolean;
 }
 
 const LIVE_RELAY_TTL_MS = 4 * 60 * 60 * 1000;
@@ -2996,6 +3009,42 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
     const existing = room.students.get(docId);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
+
+    // Anti-spoofing: verify student session token if supplied or enforced for this active student
+    const tokenSecret = getSessionVaultKey().toString("hex");
+    const rawHeaderToken = req.headers["x-student-session-token"];
+    const incomingSessionToken = String(
+      (Array.isArray(rawHeaderToken) ? rawHeaderToken[0] : rawHeaderToken) ||
+        body.studentSessionToken ||
+        ""
+    ).trim();
+    const hasBearerAuth = typeof req.headers.authorization === "string" && /^Bearer\s+.+/i.test(req.headers.authorization);
+    let validatedSessionToken = "";
+    if (incomingSessionToken) {
+      const check = verifyStudentSessionToken(tokenSecret, incomingSessionToken, {
+        pin: cleanPin,
+        studentId: docId,
+        studentEmail: existing?.studentEmail || studentEmail,
+      });
+      if (!check.ok) {
+        return res.status(403).json({ error: "Token di sessione studente non valido o scaduto." });
+      }
+      validatedSessionToken = incomingSessionToken;
+    } else if (existing?.sessionTokenEnforced && !hasBearerAuth) {
+      return res.status(403).json({ error: "Sessione studente protetta: token di sessione richiesto." });
+    }
+    const issuedSessionToken =
+      validatedSessionToken ||
+      signStudentSessionToken(tokenSecret, {
+        pin: cleanPin,
+        studentId: docId,
+        studentEmail: existing?.studentEmail || studentEmail,
+      });
+    const nextSessionTokenHash =
+      existing?.sessionTokenHash || (issuedSessionToken ? hashStudentSessionToken(issuedSessionToken) : undefined);
+    const nextSessionTokenEnforced = Boolean(
+      existing?.sessionTokenEnforced || validatedSessionToken || body.enforceSessionToken === true
+    );
     const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
       const n = Number(v);
       return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
@@ -3085,6 +3134,8 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       teacherNoticeAt: existing?.teacherNoticeAt,
       teacherNoticeAckAt: String(body.teacherNoticeAckAt || existing?.teacherNoticeAckAt || "").slice(0, 64) || undefined,
       classNoticeAckAt: String(body.classNoticeAckAt || existing?.classNoticeAckAt || "").slice(0, 64) || undefined,
+      sessionTokenHash: nextSessionTokenHash,
+      sessionTokenEnforced: nextSessionTokenEnforced,
     };
 
     // Mirror to Firestore REST API (enforcing firestore.rules) so presence, locks, and teacher
@@ -3092,7 +3143,11 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
     const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
     const fsMirror = await mirrorLiveHeartbeatToFirestore(cleanPin, docId, nextRecord, authHeader);
     if (fsMirror.synced) {
-      nextRecord = mergeTwoLiveStudents(nextRecord, fsMirror.synced);
+      nextRecord = {
+        ...mergeTwoLiveStudents(nextRecord, fsMirror.synced),
+        sessionTokenHash: nextSessionTokenHash,
+        sessionTokenEnforced: nextSessionTokenEnforced,
+      };
     }
 
     room.updatedAt = nowMs;
@@ -3103,6 +3158,7 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       serverTimeMs: nowMs,
       firestoreSynced: Boolean(fsMirror.synced),
       ...(fsMirror.authExpired ? { firestoreAuthExpired: true } : {}),
+      ...(issuedSessionToken ? { studentSessionToken: issuedSessionToken } : {}),
       locked: nextRecord.locked,
       lockState: nextRecord.lockState,
       lockReason: nextRecord.locked ? (nextRecord.lockReason || "") : "",
@@ -3247,7 +3303,7 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
     return res.json({
       ok: true,
       serverTimeMs: Date.now(),
-      students: Array.from(mergedMap.values()),
+      students: Array.from(mergedMap.values()).map(({ sessionTokenHash: _h, sessionTokenEnforced: _e, ...publicStudent }) => publicStudent),
     });
   } catch (err: any) {
     console.warn("[LiveRelay] Read error:", err?.message || err);
@@ -3737,6 +3793,20 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
     const baseUrl = getFirestoreRestBaseUrl();
     if (!baseUrl) {
       return res.status(503).json({ error: "Database scolastico non configurato." });
+    }
+
+    // If a student session token is supplied, verify it matches the submitted PIN and student email
+    const rawSubToken = req.headers["x-student-session-token"];
+    const incomingSubToken = String(Array.isArray(rawSubToken) ? rawSubToken[0] : rawSubToken || "").trim();
+    const submissionPin = String(submissionData.Pin || "").trim().toUpperCase();
+    if (incomingSubToken && submissionPin) {
+      const tokenCheck = verifyStudentSessionToken(getSessionVaultKey().toString("hex"), incomingSubToken, {
+        pin: submissionPin,
+        studentEmail: email,
+      });
+      if (!tokenCheck.ok) {
+        return res.status(403).json({ error: "Token di sessione studente non valido per questa consegna." });
+      }
     }
 
     const fields = encodeSubmissionToFirestoreFields(submissionData);
@@ -5499,6 +5569,10 @@ app.post("/api/transcribe-audio", evalRateLimiter, async (req, res) => {
 
   const normalizedMime = baseMime === "audio/mp3" ? "audio/mpeg" : baseMime;
   const transcribeModels = ["gemini-3.5-transcribe", "gemini-4-hydrogen", "gemini-2.5-flash"];
+  if (process.env.DISABLE_AI_CALLS === "1") {
+    return res.status(503).json({ error: "Servizio di trascrizione vocale temporaneamente disabilitato." });
+  }
+
   const candidateKeys = getCandidateApiKeys();
   const keysToTry = candidateKeys.length > 0 ? candidateKeys : [""];
   let lastError: any = null;
@@ -5715,7 +5789,11 @@ app.post("/api/tts", ttsRateLimiter, async (req, res) => {
   let synthesisPromise = ttsInFlight.get(cacheKey);
   if (!synthesisPromise) {
     synthesisPromise = (async () => {
-      const candidateKeys = getCandidateApiKeys();
+      if (process.env.DISABLE_AI_CALLS === "1") {
+    throw new Error("AI calls disabled (DISABLE_AI_CALLS=1).");
+  }
+
+  const candidateKeys = getCandidateApiKeys();
       const keysToTry = candidateKeys.length > 0 ? candidateKeys : [""];
       let lastError: any = null;
 
@@ -5734,7 +5812,7 @@ app.post("/api/tts", ttsRateLimiter, async (req, res) => {
                       speechMetadata: {
                         style: "Insegnante italiano madrelingua: voce naturale, chiara, calma e ben scandita per la lettura scolastica di domande d'esame.",
                       },
-                    },
+                    } as any,
                   ],
                 },
               ],
