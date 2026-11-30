@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Sparkles, X, BookOpen, Layers, CheckCircle2, AlertCircle, ArrowRight, Loader2, Clapperboard, FileUp, FileText, Trash2, ShieldCheck, CopyPlus, Link2, Youtube } from "lucide-react";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS, type TranscriptFormat } from "../utils/transcriptParser";
-import { parseYoutubeUrl } from "../utils/youtubeLink";
+import { parseYoutubeUrl, formatYoutubeTimestamp } from "../utils/youtubeLink";
 import { fetchWithTimeout } from "../utils/networkResilience";
 import { validateExamKeysForLaunch } from "../utils/examSecurity";
 import { collectExamMultipleChoice, collectQuizOpenEnded, evaluateMcSelection, isWorkbookExamData, safeParseJson } from "../utils";
@@ -440,16 +440,20 @@ export default function AiExamGeneratorModal({
       } catch {}
       if (signal.aborted) return;
 
-      let resp = await fetch("/api/generate-exam", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-          ...authHeaders
+      let resp = await fetchWithTimeout(
+        "/api/generate-exam",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            ...authHeaders
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify(payload),
-        signal,
-      });
+        hasYoutube ? 165_000 : 130_000,
+        signal
+      );
 
       // Allow GET fallback only for short topic-only prompts without PDF or YouTube video
       if (!resp.ok && (resp.status === 404 || resp.status === 405)) {
@@ -466,14 +470,18 @@ export default function AiExamGeneratorModal({
           includeOpenEnded: String(includeOpenEnded),
           difficulty
         });
-        resp = await fetch(`/api/generate-exam?${queryParams.toString()}`, {
-          method: "GET",
-          headers: {
-            "Accept": "application/json",
-            ...authHeaders
+        resp = await fetchWithTimeout(
+          `/api/generate-exam?${queryParams.toString()}`,
+          {
+            method: "GET",
+            headers: {
+              "Accept": "application/json",
+              ...authHeaders
+            },
           },
-          signal,
-        });
+          130_000,
+          signal
+        );
       }
 
       const data = await resp.json().catch(() => null);
@@ -491,19 +499,23 @@ export default function AiExamGeneratorModal({
       if (generateParallelVariant && data.formattedJson) {
         setLoadingStatus("Generazione variante parallela (Fila B) per prevenzione copie...");
         try {
-          const varResp = await fetch("/api/generate-variant", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Accept": "application/json",
-              ...authHeaders
+          const varResp = await fetchWithTimeout(
+            "/api/generate-variant",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                ...authHeaders
+              },
+              body: JSON.stringify({
+                examJson: data.formattedJson,
+                title: data.title,
+              }),
             },
-            body: JSON.stringify({
-              examJson: data.formattedJson,
-              title: data.title,
-            }),
-            signal,
-          });
+            120_000,
+            signal
+          );
           if (signal.aborted) return;
           const varData = await varResp.json().catch(() => ({}));
           if (varResp.ok && varData?.formattedJson) {
@@ -787,8 +799,15 @@ export default function AiExamGeneratorModal({
                             <p className="text-white text-xs font-semibold">Video YouTube pronto per l'analisi IA</p>
                           )}
                           <p className="text-[10px] text-teal-400/90 font-mono">
-                            ID: {parsedYoutube.videoId} • L'IA analizzerà audio e contenuti del video
+                            ID: {parsedYoutube.videoId}
+                            {parsedYoutube.startSeconds ? ` • Da ${formatYoutubeTimestamp(parsedYoutube.startSeconds)}` : ""}
+                            {" • L'IA analizzerà audio e contenuti del video"}
                           </p>
+                          {transcriptFileName && (
+                            <p className="text-[10px] text-teal-200/90">
+                              ✓ Trascrizione allegata: verrà usata insieme al video per la generazione.
+                            </p>
+                          )}
                           {youtubeMeta?.metadataUnavailable && !loadingYoutubeMeta && (
                             <p className="text-[10px] text-amber-300">
                               ⚠️ Titolo non rilevato: verifica che il video sia impostato come pubblico su YouTube.

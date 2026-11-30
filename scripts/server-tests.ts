@@ -13,7 +13,7 @@ import {
   isTransientProxyStatus,
   withPromiseTimeout,
 } from "../src/utils/networkResilience";
-import { parseYoutubeUrl } from "../src/utils/youtubeLink";
+import { parseYoutubeUrl, formatYoutubeTimestamp } from "../src/utils/youtubeLink";
 
 process.env.DISABLE_AUTO_LISTEN = "1";
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || "test-key-integration-only";
@@ -1832,16 +1832,26 @@ async function main() {
       assert.equal(watch?.videoId, "dQw4w9WgXcQ");
       assert.equal(watch?.canonicalUrl, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
       assert.equal(watch?.thumbnailUrl, "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+      assert.equal(watch?.startSeconds, 42);
+      assert.equal(formatYoutubeTimestamp(42), "0:42");
+      assert.equal(formatYoutubeTimestamp(3725), "1:02:05");
+
+      // Scheme-less YouTube links + human timestamps
+      assert.equal(parseYoutubeUrl("youtu.be/dQw4w9WgXcQ?t=2m30s")?.startSeconds, 150);
+      assert.equal(parseYoutubeUrl("www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m3s")?.startSeconds, 3723);
+      assert.equal(parseYoutubeUrl("youtube.com/shorts/dQw4w9WgXcQ")?.videoId, "dQw4w9WgXcQ");
 
       assert.equal(parseYoutubeUrl("https://youtu.be/dQw4w9WgXcQ?si=abc")?.videoId, "dQw4w9WgXcQ");
       assert.equal(parseYoutubeUrl("https://m.youtube.com/shorts/dQw4w9WgXcQ")?.videoId, "dQw4w9WgXcQ");
       assert.equal(parseYoutubeUrl("https://www.youtube.com/live/dQw4w9WgXcQ")?.videoId, "dQw4w9WgXcQ");
       assert.equal(parseYoutubeUrl("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ")?.videoId, "dQw4w9WgXcQ");
 
-      // Reject non-YouTube hosts, SSRF targets, credentials, javascript:, invalid IDs
+      // Reject non-YouTube hosts, spoofed bare hosts, SSRF targets, credentials, javascript:, invalid IDs
       assert.equal(parseYoutubeUrl("http://127.0.0.1/watch?v=dQw4w9WgXcQ"), null);
       assert.equal(parseYoutubeUrl("http://169.254.169.254/latest/meta-data/"), null);
       assert.equal(parseYoutubeUrl("https://evil-youtube.com/watch?v=dQw4w9WgXcQ"), null);
+      assert.equal(parseYoutubeUrl("evil-youtube.com/watch?v=dQw4w9WgXcQ"), null);
+      assert.equal(parseYoutubeUrl("youtube.com.evil.org/watch?v=dQw4w9WgXcQ"), null);
       assert.equal(parseYoutubeUrl("https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ"), null);
       assert.equal(parseYoutubeUrl("javascript:alert(1)"), null);
       assert.equal(parseYoutubeUrl("https://www.youtube.com/watch?v=short"), null);

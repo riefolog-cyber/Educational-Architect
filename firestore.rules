@@ -20,7 +20,11 @@ service cloud.firestore {
 
     // --- Authentication & Role Helpers ---
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null &&
+        request.auth.token.get('email_verified', false) == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() > 0;
     }
 
     function isPrimaryTeacher() {
@@ -216,7 +220,7 @@ service cloud.firestore {
       return incoming().diff(existing()).affectedKeys().hasOnly(['Piano_Recupero']) &&
         incoming().Piano_Recupero is string &&
         incoming().Piano_Recupero.size() <= 40000 &&
-        (!isSignedIn() || existing().Email.lower() == request.auth.token.email.lower());
+        (!isSignedIn() || ('Email' in existing() && existing().Email is string && existing().Email.lower() == request.auth.token.email.lower()));
     }
 
     function isValidLiveStudentWrite(data) {
@@ -224,7 +228,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'studentName', 'studentEmail', 'studentClass', 'answeredCount', 'totalQuestions',
           'mcDoneCount', 'openDoneCount', 'currentProgressPercent',
-          'tabSwitches', 'pasteAttempts', 'lastHeartbeat', 'status',
+          'tabSwitches', 'pasteAttempts', 'lastHeartbeat', 'lastHeartbeatServer', 'status',
           'joinedAt', 'sessionRunId', 'locked', 'lockState', 'lockReason',
           'lockedAt', 'draftAnswersJson', 'draftUpdatedAt',
           'besExpiryIso', 'extendedExpiryIso', 'assignedFila',
@@ -237,6 +241,7 @@ service cloud.firestore {
         (!('draftAnswersJson' in data) || (data.draftAnswersJson is string && data.draftAnswersJson.size() <= 220000)) &&
         (!('draftUpdatedAt' in data) || (data.draftUpdatedAt is string && data.draftUpdatedAt.size() <= 64)) &&
         (!('lastHeartbeat' in data) || (data.lastHeartbeat is string && data.lastHeartbeat.size() <= 64)) &&
+        (!('lastHeartbeatServer' in data) || data.lastHeartbeatServer is timestamp) &&
         (!('joinedAt' in data) || (data.joinedAt is string && data.joinedAt.size() <= 64)) &&
         (!('sessionRunId' in data) || (data.sessionRunId is string && data.sessionRunId.size() <= 128)) &&
         (!('besExpiryIso' in data) || (data.besExpiryIso is string && data.besExpiryIso.size() <= 64)) &&
@@ -279,13 +284,13 @@ service cloud.firestore {
     function isStudentLiveUpdate(sessionId) {
       return isValidLiveStudentWrite(incoming()) &&
         exists(/databases/$(database)/documents/active_sessions/$(sessionId)) &&
-        (!isSignedIn() || isTeacher() || !('studentEmail' in existing()) || existing().studentEmail.lower() == request.auth.token.email.lower()) &&
-        (!('studentEmail' in existing()) || incoming().get('studentEmail', '').lower() == existing().studentEmail.lower()) &&
+        (!isSignedIn() || isTeacher() || !('studentEmail' in existing()) || !(existing().studentEmail is string) || existing().studentEmail.lower() == request.auth.token.email.lower()) &&
+        (!('studentEmail' in existing()) || !(existing().studentEmail is string) || incoming().get('studentEmail', '').lower() == existing().studentEmail.lower()) &&
         !incoming().diff(existing()).affectedKeys().hasAny([
           'remoteUnlockId', 'unlockedAt', 'unlockedBy', 'teacherNotice', 'teacherNoticeAt', 'extendedExpiryIso'
         ]) &&
         (!('assignedFila' in existing()) || incoming().get('assignedFila', '') == existing().assignedFila) &&
-        (!('joinedAt' in existing()) || existing().joinedAt.size() == 0 || incoming().get('joinedAt', '') == existing().joinedAt) &&
+        (!('joinedAt' in existing()) || !(existing().joinedAt is string) || existing().joinedAt.size() == 0 || incoming().get('joinedAt', '') == existing().joinedAt) &&
         incoming().get('tabSwitches', 0) >= existing().get('tabSwitches', 0) &&
         incoming().get('pasteAttempts', 0) >= existing().get('pasteAttempts', 0) &&
         (

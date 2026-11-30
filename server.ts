@@ -2364,7 +2364,11 @@ app.use("/api", (_req, res, next) => {
 
 // Queue API Endpoints
 app.get("/api/evaluate/warmup", (_req, res) => {
-  res.json({ warmedUp: true, message: "Connection warmed up and cookies verified successfully." });
+  res.json({
+    warmedUp: true,
+    serverTimeMs: Date.now(),
+    message: "Connection warmed up and cookies verified successfully.",
+  });
 });
 
 app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {

@@ -33,6 +33,7 @@ import { deriveStudentPseudonym } from "../utils/privacyPseudonym";
 import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping";
 import { addMinutesToExpiryIso } from "../utils/deferredSolutions";
 import { sanitizeCsvCell } from "../utils/gradebookExport";
+import { fetchWithTimeout } from "../utils/networkResilience";
 
 export interface LiveStudentData {
   id: string;
@@ -47,6 +48,7 @@ export interface LiveStudentData {
   tabSwitches: number;
   pasteAttempts: number;
   lastHeartbeat: string;
+  lastHeartbeatServerMs?: number;
   status: "waiting" | "in_progress" | "self_evaluating" | "submitted" | "offline";
   joinedAt?: string;
   /** True while the student is stuck on the "prova bloccata" screen. */
@@ -86,8 +88,8 @@ interface ClassroomLiveMonitorProps {
   extendingSessionPin?: string | null;
 }
 
-// A student is considered truly "in exam" only while the heartbeat keeps flowing
-const HEARTBEAT_STALE_SEC = 90;
+// A student is considered truly "in exam" while heartbeats flow within 2 minutes
+const HEARTBEAT_STALE_SEC = 120;
 
 export default function ClassroomLiveMonitor({
   pin,
@@ -117,8 +119,9 @@ export default function ClassroomLiveMonitor({
   const [loading, setLoading] = useState(true);
   const [snapshotError, setSnapshotError] = useState("");
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"all" | "in_progress" | "submitted" | "alerts" | "locked" | "stuck">("all");
+  const [filter, setFilter] = useState<"all" | "in_progress" | "submitted" | "alerts" | "locked" | "stuck" | "offline">("all");
   const [currentTime, setCurrentTime] = useState(Date.now());
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [clearing, setClearing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearSuccess, setClearSuccess] = useState(false);
@@ -145,6 +148,10 @@ export default function ClassroomLiveMonitor({
   const [extendingId, setExtendingId] = useState<string | null>(null);
   const [extendedOk, setExtendedOk] = useState<{ id: string; minutes: number } | null>(null);
   const progressChangedAtRef = useRef<Record<string, { answered: number; changedAt: number }>>({});
+  // Local monotonic touch timestamps whenever Firestore emits a live doc modification,
+  // making heartbeat freshness immune to teacher/student clock skew (even on cached clients).
+  const lastLiveTouchLocalRef = useRef<Record<string, number>>({});
+  const hasInitialSnapshotRef = useRef(false);
 
   const CLASS_NOTICE_PRESETS = [
     "Ultimi 5 minuti prima della chiusura!",
@@ -198,6 +205,28 @@ export default function ClassroomLiveMonitor({
     return () => clearInterval(timer);
   }, []);
 
+  // Calibrate local clock offset against server UTC so a skewed teacher PC clock
+  // (e.g. wrong date/time on a school lab computer) never hides connected students.
+  useEffect(() => {
+    const ctrl = new AbortController();
+    (async () => {
+      try {
+        const reqStartedAt = Date.now();
+        const resp = await fetchWithTimeout("/api/evaluate/warmup", { method: "GET" }, 5_000, ctrl.signal);
+        if (!resp.ok) return;
+        const data = await resp.json().catch(() => null);
+        const serverMs = Number(data?.serverTimeMs);
+        if (Number.isFinite(serverMs) && serverMs > 1_700_000_000_000) {
+          const midLocalMs = Math.round((reqStartedAt + Date.now()) / 2);
+          setServerClockOffsetMs(serverMs - midLocalMs);
+        }
+      } catch {
+        // Fallback to local clock + docChanges live touch tracking
+      }
+    })();
+    return () => ctrl.abort();
+  }, []);
+
   // Listen to active session document (for live classNotice broadcast state)
   useEffect(() => {
     setNoticeTargetId(null);
@@ -241,6 +270,8 @@ export default function ClassroomLiveMonitor({
   // Listen to Firestore real-time collection of live students in this session
   useEffect(() => {
     progressChangedAtRef.current = {};
+    lastLiveTouchLocalRef.current = {};
+    hasInitialSnapshotRef.current = false;
     if (!dbFirestore || !cleanPin) {
       setStudents([]);
       setLoading(false);
@@ -255,6 +286,18 @@ export default function ClassroomLiveMonitor({
       (snapshot) => {
         const list: LiveStudentData[] = [];
         const now = Date.now();
+        const isSubsequentSnapshot = hasInitialSnapshotRef.current;
+        if (typeof snapshot.docChanges === "function") {
+          for (const change of snapshot.docChanges()) {
+            if (change.type === "removed") {
+              delete lastLiveTouchLocalRef.current[change.doc.id];
+            } else if (change.type === "modified" || (isSubsequentSnapshot && change.type === "added")) {
+              lastLiveTouchLocalRef.current[change.doc.id] = now;
+            }
+          }
+        }
+        hasInitialSnapshotRef.current = true;
+
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
           const ansCount = Number(data.answeredCount) || 0;
@@ -262,6 +305,14 @@ export default function ClassroomLiveMonitor({
           if (!prevTrack || prevTrack.answered !== ansCount) {
             progressChangedAtRef.current[docSnap.id] = { answered: ansCount, changedAt: now };
           }
+          const rawServerTs = data.lastHeartbeatServer;
+          const lastHeartbeatServerMs =
+            rawServerTs && typeof rawServerTs.toMillis === "function"
+              ? rawServerTs.toMillis()
+              : rawServerTs && typeof rawServerTs.seconds === "number"
+              ? rawServerTs.seconds * 1000
+              : undefined;
+
           list.push({
             id: docSnap.id,
             studentName: data.studentName || "Studente",
@@ -275,6 +326,7 @@ export default function ClassroomLiveMonitor({
             tabSwitches: Number(data.tabSwitches) || 0,
             pasteAttempts: Number(data.pasteAttempts) || 0,
             lastHeartbeat: data.lastHeartbeat || new Date().toISOString(),
+            lastHeartbeatServerMs,
             status: data.status || "in_progress",
             joinedAt: data.joinedAt,
             locked: !!data.locked,
@@ -315,27 +367,41 @@ export default function ClassroomLiveMonitor({
     return () => unsubscribe();
   }, [cleanPin]);
 
+  const calibratedNowMs = currentTime + serverClockOffsetMs;
+
   const secondsSince = (isoString: string) => {
     const ts = Date.parse(isoString);
     return Number.isFinite(ts)
-      ? Math.max(0, Math.floor((currentTime - ts) / 1000))
+      ? Math.max(0, Math.floor((calibratedNowMs - ts) / 1000))
       : Number.MAX_SAFE_INTEGER;
   };
 
-  const isSendingSignal = (lastHeartbeatStr: string) => secondsSince(lastHeartbeatStr) < HEARTBEAT_STALE_SEC;
+  const secondsSinceStudent = (s: Pick<LiveStudentData, "id" | "lastHeartbeat" | "lastHeartbeatServerMs">) => {
+    const localTouchMs = lastLiveTouchLocalRef.current[s.id];
+    if (typeof localTouchMs === "number" && Number.isFinite(localTouchMs)) {
+      return Math.max(0, Math.floor((currentTime - localTouchMs) / 1000));
+    }
+    if (typeof s.lastHeartbeatServerMs === "number" && Number.isFinite(s.lastHeartbeatServerMs)) {
+      return Math.max(0, Math.floor((calibratedNowMs - s.lastHeartbeatServerMs) / 1000));
+    }
+    return secondsSince(s.lastHeartbeat);
+  };
+
+  const isSendingSignal = (s: Pick<LiveStudentData, "id" | "lastHeartbeat" | "lastHeartbeatServerMs">) =>
+    secondsSinceStudent(s) < HEARTBEAT_STALE_SEC;
 
   // Derive the live status of each student from the heartbeat, so a closed tab
   // or a crashed device stops being counted as "in progress".
   const effectiveStatus = (s: LiveStudentData): LiveStudentData["status"] => {
     if (s.status === "submitted") return "submitted";
-    if (!isSendingSignal(s.lastHeartbeat)) return "offline";
+    if (!isSendingSignal(s)) return "offline";
     return s.status;
   };
 
   const resolvedStudents = useMemo(
     () => students.map((s) => ({ ...s, status: effectiveStatus(s) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [students, currentTime]
+    [students, currentTime, serverClockOffsetMs]
   );
 
   const inProgressCount = resolvedStudents.filter(
@@ -345,6 +411,7 @@ export default function ClassroomLiveMonitor({
   const submittedCount = submittedStudents.length;
   const waitingCount = resolvedStudents.filter(s => s.status === "waiting").length;
   const lockedCount = resolvedStudents.filter(s => s.locked).length;
+  const offlineCount = resolvedStudents.filter(s => s.status === "offline" && !s.locked).length;
   const alertsCount = resolvedStudents.filter(
     s => (s.status !== "offline" || s.locked) && (s.locked || s.tabSwitches > 0 || s.pasteAttempts > 0)
   ).length;
@@ -365,12 +432,17 @@ export default function ClassroomLiveMonitor({
     ? `${getMonitorName(submittedStudents[0])} + ${submittedStudents.length - 1} altri`
     : "";
 
-  const getRelativeTime = (isoString: string) => {
-    const diffSec = secondsSince(isoString);
+  const formatRelativeSeconds = (diffSec: number) => {
+    if (!Number.isFinite(diffSec) || diffSec > 86400 * 7) return "—";
     if (diffSec < 10) return "adesso";
     if (diffSec < 60) return `${diffSec}s fa`;
-    return `${Math.floor(diffSec / 60)}m fa`;
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m fa`;
+    return `${Math.floor(diffSec / 3600)}h fa`;
   };
+
+  const getRelativeTime = (isoString: string) => formatRelativeSeconds(secondsSince(isoString));
+  const getStudentRelativeTime = (s: Pick<LiveStudentData, "id" | "lastHeartbeat" | "lastHeartbeatServerMs">) =>
+    formatRelativeSeconds(secondsSinceStudent(s));
 
   const distinctClasses = useMemo(() => {
     const clsSet = new Set<string>();
@@ -451,7 +523,8 @@ export default function ClassroomLiveMonitor({
       if (filter === "in_progress") return s.status === "in_progress" || s.status === "self_evaluating";
       if (filter === "submitted") return s.status === "submitted";
       if (filter === "alerts") return (s.status !== "offline" || s.locked) && (s.locked || s.tabSwitches > 0 || s.pasteAttempts > 0);
-      return s.status !== "offline" || s.locked || s.id === noticeTargetId;
+      if (filter === "offline") return s.status === "offline" && !s.locked;
+      return s.status !== "offline" || s.locked || s.id === noticeTargetId || (connectedCount === 0 && offlineCount > 0);
     })
     .sort((a, b) => {
       // 1. Locked students always float to the top
@@ -848,6 +921,14 @@ export default function ClassroomLiveMonitor({
     (s) => !(isSessionLive ? isSessionLive(s) : s.active) && s.deferSolutions
   );
   const [showArchivedDeferred, setShowArchivedDeferred] = useState(false);
+
+  // Defense in depth: if monitor opens with no PIN selected while live sessions exist, select the latest one.
+  useEffect(() => {
+    if (!cleanPin && liveSessions.length > 0 && onSelectPin) {
+      onSelectPin(liveSessions[0].pin);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanPin, liveSessions.length]);
 
   return (
     <div className="space-y-5 animate-fadeIn text-left">
@@ -1938,7 +2019,8 @@ export default function ClassroomLiveMonitor({
             { id: "all", label: "Tutti in aula", count: connectedCount },
             { id: "in_progress", label: "In prova", count: inProgressCount },
             { id: "submitted", label: "Consegnati", count: submittedCount },
-            { id: "alerts", label: "Segnalazioni", count: alertsCount }
+            { id: "alerts", label: "Segnalazioni", count: alertsCount },
+            ...(offlineCount > 0 ? [{ id: "offline", label: "Segnale fermo", count: offlineCount }] : []),
           ].map(({ id, label, count }) => (
             <button
               key={id}
@@ -1960,6 +2042,28 @@ export default function ClassroomLiveMonitor({
           ))}
         </div>
       </div>
+
+      {offlineCount > 0 && filter !== "offline" && (
+        <div className="p-3 rounded-2xl bg-amber-950/35 border border-amber-500/30 text-amber-100 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              {connectedCount === 0
+                ? `${offlineCount} ${offlineCount === 1 ? "studente registrato" : "studenti registrati"} in sessione senza segnale recente (mostrati comunque qui sotto).`
+                : `${offlineCount} ${offlineCount === 1 ? "studente" : "studenti"} con segnale fermo da oltre 2 minuti.`}
+            </span>
+          </span>
+          {connectedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setFilter("offline")}
+              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 text-[11px] font-bold cursor-pointer transition-colors"
+            >
+              Mostra segnale fermo ({offlineCount})
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Multi-class quick filter & per-class delivery progress bar */}
       {distinctClasses.length > 1 && (
@@ -2363,7 +2467,7 @@ export default function ClassroomLiveMonitor({
 
                       {/* Relative heartbeat */}
                       <span className="text-[10px] text-slate-500 font-mono w-16 text-right shrink-0">
-                        {getRelativeTime(student.lastHeartbeat)}
+                        {getStudentRelativeTime(student)}
                       </span>
 
                       {/* Remove single student button (for offline, finished or ghost entries) */}

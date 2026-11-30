@@ -585,9 +585,16 @@ export default function App() {
       // Storage access blocked or restricted
     }
 
-    // Opportunistic silent anonymous sign-in (never blocks direct student login if disabled in Firebase Console)
-    if (auth && !auth.currentUser) {
-      void signInAnonymously(auth).catch(() => {});
+    // Clear any stale Google Auth session on shared PCs so request.auth.token.email
+    // never conflicts with the student's direct-access email in Firestore rules.
+    if (auth) {
+      if (auth.currentUser && !auth.currentUser.isAnonymous) {
+        void signOut(auth)
+          .then(() => signInAnonymously(auth!).catch(() => {}))
+          .catch(() => {});
+      } else if (!auth.currentUser) {
+        void signInAnonymously(auth).catch(() => {});
+      }
     }
 
     setDirectClass(classe);

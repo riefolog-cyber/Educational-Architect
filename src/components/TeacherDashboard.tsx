@@ -841,9 +841,29 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   const isSessionLive = (s: LiveSessionSummary) => {
     if (!s.active) return false;
-    if (!s.expiry) return true;
-    return new Date(s.expiry).getTime() > Date.now();
+    const expiryMs = s.expiry ? Date.parse(s.expiry) : NaN;
+    const maxExtMs = s.maxExtendedExpiry ? Date.parse(s.maxExtendedExpiry) : NaN;
+    const effectiveEndMs =
+      Number.isFinite(expiryMs) && Number.isFinite(maxExtMs)
+        ? Math.max(expiryMs, maxExtMs)
+        : Number.isFinite(maxExtMs)
+        ? maxExtMs
+        : expiryMs;
+    if (!Number.isFinite(effectiveEndMs)) return true;
+    return effectiveEndMs > Date.now();
   };
+
+  // Auto-select the most recent live session for ClassroomLiveMonitor whenever
+  // no PIN is selected yet (e.g. after page reload) or the previously selected PIN vanished.
+  useEffect(() => {
+    const live = activeSessions.filter((s) => isSessionLive(s));
+    if (live.length === 0) return;
+    const currentClean = (monitorPin || "").trim().toUpperCase();
+    const stillValid = currentClean && activeSessions.some((s) => (s.pin || "").trim().toUpperCase() === currentClean);
+    if (!stillValid) {
+      setMonitorPin(live[0].pin);
+    }
+  }, [activeSessions, monitorPin]);
 
   const [terminatingPin, setTerminatingPin] = useState<string | null>(null);
   const [terminatingAll, setTerminatingAll] = useState(false);
@@ -2127,18 +2147,44 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         const createdAtIso = new Date().toISOString();
         const newSessionId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const authHeaders = await getAuthHeaders();
-        const prepResp = await fetch("/api/session/prepare", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify({
-            examData: examObj,
-            ...(filaBExamObj ? { filaBExamData: filaBExamObj } : {}),
-            reduceDistractors: besReduceDistractors,
-            pin: targetPin,
-            sessionId: newSessionId,
-            deferSolutions: Boolean(deferSolutions),
-          }),
+        const prepBody = JSON.stringify({
+          examData: examObj,
+          ...(filaBExamObj ? { filaBExamData: filaBExamObj } : {}),
+          reduceDistractors: besReduceDistractors,
+          pin: targetPin,
+          sessionId: newSessionId,
+          deferSolutions: Boolean(deferSolutions),
         });
+        let prepResp: Response | null = null;
+        let lastPrepErr: any = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (attempt > 0) {
+            await new Promise((r) => setTimeout(r, 1200));
+          }
+          try {
+            const candidate = await fetchWithTimeout(
+              "/api/session/prepare",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json", ...authHeaders },
+                body: prepBody,
+              },
+              20_000
+            );
+            if (isTransientProxyStatus(candidate.status) && attempt === 0) {
+              lastPrepErr = new Error(`Server temporaneamente occupato (HTTP ${candidate.status}).`);
+              continue;
+            }
+            prepResp = candidate;
+            break;
+          } catch (netErr: any) {
+            lastPrepErr = netErr;
+            if (attempt === 1) throw netErr;
+          }
+        }
+        if (!prepResp) {
+          throw lastPrepErr || new Error("Impossibile proteggere le chiavi di risposta sul server.");
+        }
         const prepData = await prepResp.json().catch(() => ({}));
         if (!prepResp.ok || !prepData?.sanitizedExam || !prepData?.encryptedAnswerKey) {
           throw new Error(prepData?.error || "Impossibile proteggere le chiavi di risposta sul server.");
@@ -2265,28 +2311,32 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setIsAnalyzing(true);
     setAiAnalysis(null);
     try {
-      // Warmup GET request to establish any required cookie session inside the iframe
+      // Warmup GET request with strict 4s timeout so a stalled connection never blocks analysis
       try {
-        await fetch("/api/evaluate/warmup");
+        await fetchWithTimeout("/api/evaluate/warmup", {}, 4_000);
       } catch (warmupErr) {
         console.warn("Warmup fallito (ignorato):", warmupErr);
       }
 
       const authHeaders = await getAuthHeaders();
-      const response = await fetch("/api/analyze-exam", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({ 
-          examJson: jsonText,
-          customInstruction: aiCustomInstruction.trim() || undefined
-        }),
-      });
+      const response = await fetchWithTimeout(
+        "/api/analyze-exam",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify({ 
+            examJson: jsonText,
+            customInstruction: aiCustomInstruction.trim() || undefined
+          }),
+        },
+        120_000
+      );
       if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || "Errore di rete");
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.details || errData.error || `Errore di rete (HTTP ${response.status})`);
       }
-      const data = await response.json();
-      if (data.status === "success" && data.review) {
+      const data = await response.json().catch(() => null);
+      if (data?.status === "success" && data.review) {
         setAiAnalysis(data.review);
       } else {
         throw new Error("Formato di risposta IA non valido");
@@ -2365,23 +2415,27 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       });
 
       const authHeaders = await getAuthHeaders();
-      const res = await fetch("/api/extend-exam-json", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({
-          examJson: jsonText,
-          instruction: promptToSend,
-          additionType: additionType || "custom"
-        })
-      });
+      const res = await fetchWithTimeout(
+        "/api/extend-exam-json",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify({
+            examJson: jsonText,
+            instruction: promptToSend,
+            additionType: additionType || "custom"
+          })
+        },
+        120_000
+      );
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.details || errData.error || "Errore durante l'integrazione");
+        throw new Error(errData.details || errData.error || `Errore durante l'integrazione (HTTP ${res.status})`);
       }
 
-      const data = await res.json();
-      if (data.status === "success" && data.extendedJson) {
+      const data = await res.json().catch(() => null);
+      if (data?.status === "success" && data.extendedJson) {
         setJsonText(data.extendedJson);
         validateExamJSON(data.extendedJson);
         try {
@@ -5456,7 +5510,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
               <button
                 type="button"
-                onClick={() => setDashboardTab("live_monitor")}
+                onClick={() => {
+                  setDashboardTab("live_monitor");
+                  void handleLoadActiveSessions();
+                }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "live_monitor"
                     ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"

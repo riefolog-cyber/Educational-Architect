@@ -12,7 +12,8 @@ import {
   where,
   getDocs,
   updateDoc,
-  onSnapshot
+  onSnapshot,
+  serverTimestamp
 } from "firebase/firestore";
 import { 
   Play, 
@@ -260,6 +261,8 @@ async function requestRecoveryPlan(
   const deadline = Date.now() + 8 * 60 * 1000;
   let attempt = 0;
   let reenqueues = 0;
+  let consecutiveNetErrors = 0;
+  const MAX_CONSECUTIVE_NET_ERRORS = 6;
   let jobId = "";
   let jobToken = "";
 
@@ -268,12 +271,24 @@ async function requestRecoveryPlan(
       throw new DOMException("Richiesta annullata", "AbortError");
     }
     if (!jobId) {
-      const response = await fetchWithRetry("/api/generate-recovery-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal,
-      });
+      const response = await fetchWithTimeout(
+        "/api/generate-recovery-plan",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+        25_000,
+        signal
+      );
+      if (isTransientProxyStatus(response.status)) {
+        if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+          throw new Error(`Servizio momentaneamente occupato (HTTP ${response.status}). Riprova tra qualche istante.`);
+        }
+        await abortableDelay(Math.min(1500 * consecutiveNetErrors, 4500), signal);
+        continue;
+      }
+      consecutiveNetErrors = 0;
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         throw new Error(data?.error || `Errore di rete (${response.status}).`);
@@ -293,16 +308,40 @@ async function requestRecoveryPlan(
       continue;
     }
 
-    await abortableDelay(Math.min(900 + attempt * 150, 2500), signal);
+    const baseDelay =
+      consecutiveNetErrors > 0
+        ? Math.min(1500 * consecutiveNetErrors, 4500)
+        : Math.min(900 + attempt * 150, 2500);
+    await abortableDelay(baseDelay, signal);
     attempt++;
 
     const statusUrl = jobToken
       ? `/api/evaluate/status/${encodeURIComponent(jobId)}?token=${encodeURIComponent(jobToken)}`
       : `/api/evaluate/status/${encodeURIComponent(jobId)}`;
-    const statusResponse = await fetch(statusUrl, {
-      headers: jobToken ? { "x-job-token": jobToken } : undefined,
-      signal,
-    });
+    let statusResponse: Response;
+    try {
+      statusResponse = await fetchWithTimeout(
+        statusUrl,
+        { headers: jobToken ? { "x-job-token": jobToken } : undefined },
+        15_000,
+        signal
+      );
+    } catch (netErr: any) {
+      if (netErr?.name === "AbortError" || signal?.aborted) throw netErr;
+      if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+        throw netErr || new Error("Connessione interrotta durante l'attesa del piano. Riprova.");
+      }
+      continue;
+    }
+
+    if (isTransientProxyStatus(statusResponse.status)) {
+      if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+        throw new Error(`Servizio momentaneamente non raggiungibile (HTTP ${statusResponse.status}). Riprova.`);
+      }
+      continue;
+    }
+    consecutiveNetErrors = 0;
+
     if (statusResponse.status === 404) {
       // Server riavviato: il job non esiste più, si riaccoda (max 3 volte).
       if (++reenqueues > 3) {
@@ -317,7 +356,12 @@ async function requestRecoveryPlan(
     }
 
     const statusData = await statusResponse.json().catch(() => null);
-    if (!statusData) throw new Error("Risposta non valida dal server durante l'attesa del piano.");
+    if (!statusData) {
+      if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+        throw new Error("Risposta non valida dal server durante l'attesa del piano.");
+      }
+      continue;
+    }
     if (statusData.status === "pending") {
       onProgress?.({ status: "queued", position: Math.max(1, Number(statusData.position) || 1) });
     } else if (statusData.status === "processing") {
@@ -1103,18 +1147,48 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           if (audioController.signal.aborted || !mountedRef.current || activeScreenRef.current !== "exam-space") {
             return;
           }
-          const resp = await fetch("/api/transcribe-audio", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: audioController.signal,
-            body: JSON.stringify({
-              audioBase64: dataUrl,
-              mimeType: blob.type || "audio/webm",
-              pin: sessionPin,
-              studentName: user?.displayName || "",
-              studentEmail: user?.email || "",
-            }),
+          let resp: Response | null = null;
+          let lastAudioErr: any = null;
+          const audioBody = JSON.stringify({
+            audioBase64: dataUrl,
+            mimeType: blob.type || "audio/webm",
+            pin: sessionPin,
+            studentName: user?.displayName || "",
+            studentEmail: user?.email || "",
           });
+          for (let tryIdx = 0; tryIdx < 2; tryIdx++) {
+            if (audioController.signal.aborted || !mountedRef.current || activeScreenRef.current !== "exam-space") {
+              return;
+            }
+            if (tryIdx > 0) {
+              await abortableDelay(1200, audioController.signal);
+            }
+            try {
+              const candidate = await fetchWithTimeout(
+                "/api/transcribe-audio",
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: audioBody,
+                },
+                45_000,
+                audioController.signal
+              );
+              if (isTransientProxyStatus(candidate.status) && tryIdx === 0) {
+                lastAudioErr = new Error(`Servizio temporaneamente occupato (HTTP ${candidate.status}).`);
+                continue;
+              }
+              resp = candidate;
+              break;
+            } catch (netErr: any) {
+              if (netErr?.name === "AbortError" || audioController.signal.aborted) throw netErr;
+              lastAudioErr = netErr;
+              if (tryIdx === 1) throw netErr;
+            }
+          }
+          if (!resp) {
+            throw lastAudioErr || new Error("Trascrizione audio non riuscita.");
+          }
           const data = await resp.json().catch(() => ({}));
           if (audioController.signal.aborted || !mountedRef.current || activeScreenRef.current !== "exam-space") {
             return;
@@ -1229,9 +1303,47 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     };
   }, []);
 
-  // Original join time per session: heartbeats must not keep rewriting it,
-  // otherwise the teacher can no longer tell when the student actually joined.
+  // Original join time & monotonic infraction floors per session: heartbeats must
+  // preserve existing joinedAt and never regress tabSwitches/pasteAttempts after a reload,
+  // otherwise Firestore security rules reject updates with permission-denied.
   const joinedAtBySessionRef = useRef<Record<string, string>>({});
+  const infractionFloorBySessionRef = useRef<Record<string, { tabSwitches: number; pasteAttempts: number }>>({});
+
+  const hydrateCloudLiveTelemetry = useCallback(
+    (targetPin: string, cloudData: any) => {
+      if (!cloudData || !targetPin || !user?.email) return;
+      const cleanPin = targetPin.trim().toUpperCase();
+      const joinedKey = `${cleanPin}|${user.email}`;
+      const liveDocId = getLiveStudentDocId(user.email, cleanPin);
+
+      const cloudJoinedAt = typeof cloudData.joinedAt === "string" ? cloudData.joinedAt.trim() : "";
+      if (cloudJoinedAt) {
+        joinedAtBySessionRef.current[joinedKey] = cloudJoinedAt;
+        try {
+          sessionStorage.setItem(`exam_joined_${cleanPin}_${liveDocId}`, cloudJoinedAt);
+        } catch {}
+      }
+
+      const cloudTabs = Number.isFinite(Number(cloudData.tabSwitches)) ? Math.max(0, Math.floor(Number(cloudData.tabSwitches))) : 0;
+      const cloudPastes = Number.isFinite(Number(cloudData.pasteAttempts)) ? Math.max(0, Math.floor(Number(cloudData.pasteAttempts))) : 0;
+      const prevFloor = infractionFloorBySessionRef.current[joinedKey] || { tabSwitches: 0, pasteAttempts: 0 };
+      const nextFloor = {
+        tabSwitches: Math.max(prevFloor.tabSwitches, cloudTabs),
+        pasteAttempts: Math.max(prevFloor.pasteAttempts, cloudPastes),
+      };
+      infractionFloorBySessionRef.current[joinedKey] = nextFloor;
+
+      if (nextFloor.tabSwitches > 0 || nextFloor.pasteAttempts > 0) {
+        setBehavior((prev) => {
+          const nextTab = Math.max(prev.tabSwitches, nextFloor.tabSwitches);
+          const nextPaste = Math.max(prev.pasteAttempts, nextFloor.pasteAttempts);
+          if (nextTab === prev.tabSwitches && nextPaste === prev.pasteAttempts) return prev;
+          return { ...prev, tabSwitches: nextTab, pasteAttempts: nextPaste };
+        });
+      }
+    },
+    [user?.email]
+  );
 
   // Live progress synchronization to Firestore for Teacher Dashboard
   const syncLiveProgress = useCallback(async (
@@ -1250,8 +1362,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const activeData = override?.examData || examData;
     const activeAns = override?.answers || answers;
     const activeRunId = override?.runId ?? sessionRunId;
-    try {
-      const liveDocId = getLiveStudentDocId(user.email, targetPin);
+    const liveDocId = getLiveStudentDocId(user.email, targetPin);
+    const docRef = doc(dbFirestore, "active_sessions", targetPin, "live_students", liveDocId);
+    const joinedKey = `${targetPin}|${user.email}`;
+
+    const buildPayload = (reconciled?: {
+      joinedAt?: string;
+      tabSwitches?: number;
+      pasteAttempts?: number;
+      assignedFila?: "A" | "B";
+    }) => {
       let answeredCount = 0;
       let totalQuestions = 1;
       let mcDoneCount = 0;
@@ -1270,12 +1390,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           ? oeList.filter((q: any) => String(activeAns.oe?.[q.id] ?? "").trim().length > 0).length
           : Object.keys(activeAns.oe || {}).filter((k) => String(activeAns.oe?.[k] ?? "").trim().length > 0).length;
         const rqDone = rqList.filter((q: any) => String(activeAns.oe?.[q.id] ?? activeAns.wbRq?.[q.id] ?? "").trim().length > 0).length;
-        mcDoneCount = mcDone;
-        openDoneCount = oeDone + rqDone;
-        totalQuestions = Math.max(1, mcList.length + oeList.length + rqList.length);
+        mcDoneCount = Math.min(500, Math.max(0, mcDone));
+        openDoneCount = Math.min(500, Math.max(0, oeDone + rqDone));
+        totalQuestions = Math.min(500, Math.max(1, mcList.length + oeList.length + rqList.length));
         answeredCount = Math.min(totalQuestions, mcDoneCount + openDoneCount);
       } else {
-        const sections = Array.isArray(activeData?.sections) ? activeData.sections : [];
         const fibList = collectWorkbookFillInTheBlank(activeData);
         const rqList = collectWorkbookReflections(activeData);
         const mcList = collectExamMultipleChoice(activeData);
@@ -1288,18 +1407,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         const mcDone = mcList.length > 0
           ? mcList.filter((q: any) => hasMcAnswer(activeAns.mc?.[q.id])).length
           : Object.values(activeAns.mc || {}).filter(hasMcAnswer).length;
-        mcDoneCount = mcDone + fibDone;
-        openDoneCount = rqDone;
-        totalQuestions = Math.max(1, fibList.length + rqList.length + mcList.length);
+        mcDoneCount = Math.min(500, Math.max(0, mcDone + fibDone));
+        openDoneCount = Math.min(500, Math.max(0, rqDone));
+        totalQuestions = Math.min(500, Math.max(1, fibList.length + rqList.length + mcList.length));
         answeredCount = Math.min(totalQuestions, mcDoneCount + openDoneCount);
       }
 
-      const progressPercent = Math.min(100, Math.round((answeredCount / totalQuestions) * 100));
+      const progressPercent = Math.min(100, Math.max(0, Math.round((answeredCount / totalQuestions) * 100)));
 
-      // Stable join time: first value wins for the whole session (also across
-      // a page reload within the same tab).
-      const joinedKey = `${targetPin}|${user.email}`;
-      let joinedAt = joinedAtBySessionRef.current[joinedKey];
+      // Stable join time: first value wins for the whole session (also across reloads/devices).
+      let joinedAt = reconciled?.joinedAt || joinedAtBySessionRef.current[joinedKey];
       if (!joinedAt) {
         try {
           joinedAt = sessionStorage.getItem(`exam_joined_${targetPin}_${liveDocId}`) || "";
@@ -1307,13 +1424,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           joinedAt = "";
         }
         if (!joinedAt) joinedAt = new Date().toISOString();
-        joinedAtBySessionRef.current[joinedKey] = joinedAt;
-        try {
-          sessionStorage.setItem(`exam_joined_${targetPin}_${liveDocId}`, joinedAt);
-        } catch {
-          // Storage disabled: the in-memory ref still keeps it stable.
-        }
       }
+      joinedAtBySessionRef.current[joinedKey] = joinedAt;
+      try {
+        sessionStorage.setItem(`exam_joined_${targetPin}_${liveDocId}`, joinedAt);
+      } catch {}
 
       let draftFields: Record<string, string> = {};
       if (status === "in_progress" || status === "self_evaluating") {
@@ -1333,32 +1448,83 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         };
       }
 
-      const activeAssignedFila = assignedFilaRef.current || assignedFila;
+      const floor = infractionFloorBySessionRef.current[joinedKey] || { tabSwitches: 0, pasteAttempts: 0 };
+      const safeTabSwitches = Math.min(
+        10000,
+        Math.max(0, Math.floor(behavior.tabSwitches || 0), floor.tabSwitches, reconciled?.tabSwitches || 0)
+      );
+      const safePasteAttempts = Math.min(
+        10000,
+        Math.max(0, Math.floor(behavior.pasteAttempts || 0), floor.pasteAttempts, reconciled?.pasteAttempts || 0)
+      );
+      infractionFloorBySessionRef.current[joinedKey] = {
+        tabSwitches: safeTabSwitches,
+        pasteAttempts: safePasteAttempts,
+      };
+
+      const activeAssignedFila = reconciled?.assignedFila || assignedFilaRef.current || assignedFila;
       const activeBesExpiry = besExpiryIsoRef.current;
-      const docRef = doc(dbFirestore, "active_sessions", targetPin, "live_students", liveDocId);
-      await setDoc(docRef, {
-        studentName: user.displayName || "Studente",
-        studentEmail: user.email,
-        ...(resolvedStudentClass ? { studentClass: resolvedStudentClass } : {}),
+      const cleanName = String(user.displayName || "Studente").trim().slice(0, 200) || "Studente";
+      const cleanEmail = String(user.email || "").trim().slice(0, 200);
+      const cleanClass = String(resolvedStudentClass || "").trim().slice(0, 40);
+
+      return {
+        studentName: cleanName,
+        studentEmail: cleanEmail,
+        ...(cleanClass ? { studentClass: cleanClass } : {}),
         answeredCount,
         totalQuestions,
         mcDoneCount,
         openDoneCount,
         currentProgressPercent: progressPercent,
-        tabSwitches: behavior.tabSwitches,
-        pasteAttempts: behavior.pasteAttempts,
+        tabSwitches: safeTabSwitches,
+        pasteAttempts: safePasteAttempts,
         lastHeartbeat: new Date().toISOString(),
+        lastHeartbeatServer: serverTimestamp(),
         joinedAt,
-        sessionRunId: activeRunId,
+        sessionRunId: String(activeRunId || "").slice(0, 128),
         status,
-        ...(activeBesExpiry ? { besExpiryIso: activeBesExpiry } : {}),
-        ...(activeAssignedFila ? { assignedFila: activeAssignedFila } : {}),
+        ...(activeBesExpiry ? { besExpiryIso: String(activeBesExpiry).slice(0, 64) } : {}),
+        ...(activeAssignedFila === "A" || activeAssignedFila === "B" ? { assignedFila: activeAssignedFila } : {}),
         ...draftFields,
-      }, { merge: true });
-    } catch (err) {
+      };
+    };
+
+    try {
+      await setDoc(docRef, buildPayload(), { merge: true });
+    } catch (err: any) {
+      // Self-heal once on permission-denied (e.g. student switched tab/device and local
+      // joinedAt or tabSwitches fell behind the existing cloud document).
+      if (err?.code === "permission-denied") {
+        try {
+          const existingSnap = await getDoc(docRef);
+          if (existingSnap.exists()) {
+            const ex = existingSnap.data() as any;
+            hydrateCloudLiveTelemetry(targetPin, ex);
+            const reconciledFila =
+              ex?.assignedFila === "A" || ex?.assignedFila === "B" ? ex.assignedFila : undefined;
+            if (reconciledFila) {
+              assignedFilaRef.current = reconciledFila;
+            }
+            await setDoc(
+              docRef,
+              buildPayload({
+                joinedAt: typeof ex?.joinedAt === "string" && ex.joinedAt.trim() ? ex.joinedAt.trim() : undefined,
+                tabSwitches: Number.isFinite(Number(ex?.tabSwitches)) ? Math.floor(Number(ex.tabSwitches)) : 0,
+                pasteAttempts: Number.isFinite(Number(ex?.pasteAttempts)) ? Math.floor(Number(ex.pasteAttempts)) : 0,
+                assignedFila: reconciledFila,
+              }),
+              { merge: true }
+            );
+            return;
+          }
+        } catch (retryErr) {
+          console.warn("Live progress sync reconciliation failed:", retryErr);
+        }
+      }
       console.warn("Live progress sync skipped:", err);
     }
-  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila]);
+  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry]);
 
   // Keeps the latest progress data available to the periodic heartbeat without
   // restarting the interval on every keystroke.
@@ -1367,20 +1533,25 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     syncLiveProgressRef.current = syncLiveProgress;
   }, [syncLiveProgress]);
 
-  // Register presence as soon as the PIN is accepted, so the teacher sees the
-  // student in the classroom list even before pressing "Inizia la Prova".
+  // Register and keep presence alive while waiting on the pre-exam screen,
+  // so students reading instructions for >90s never vanish from ClassroomLiveMonitor.
   useEffect(() => {
-    if (!sessionPin || !examData || isExamActive) return;
-    syncLiveProgressRef.current("waiting");
-  }, [sessionPin, examData, isExamActive]);
+    if (!sessionPin || !examData || isExamActive || !user?.email) return;
+    if (activeScreen === "results" || activeScreen === "enter-pin") return;
+    void syncLiveProgressRef.current("waiting");
+    const waitingInterval = setInterval(() => {
+      void syncLiveProgressRef.current("waiting");
+    }, 20_000);
+    return () => clearInterval(waitingInterval);
+  }, [sessionPin, examData, isExamActive, user?.email, activeScreen]);
 
   // Heartbeat syncing during active exam
   useEffect(() => {
     if (!isExamActive || !sessionPin || !user?.email) return;
-    syncLiveProgressRef.current("in_progress");
+    void syncLiveProgressRef.current("in_progress");
     const interval = setInterval(() => {
-      syncLiveProgressRef.current("in_progress");
-    }, 15000);
+      void syncLiveProgressRef.current("in_progress");
+    }, 15_000);
     return () => clearInterval(interval);
   }, [isExamActive, sessionPin, user?.email]);
 
@@ -1403,6 +1574,32 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
   // Ref for tracking focus/visibility lifecycle
   const wakeLockRef = useRef<any>(null);
+  const lastWakeLockAttemptRef = useRef<number>(0);
+
+  const requestScreenWakeLock = useCallback(() => {
+    try {
+      const nav: any = navigator as any;
+      if (!nav || !("wakeLock" in nav)) return;
+      if (wakeLockRef.current && !wakeLockRef.current.released) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      lastWakeLockAttemptRef.current = Date.now();
+      nav.wakeLock
+        .request("screen")
+        .then((wl: any) => {
+          wakeLockRef.current = wl;
+          if (wl && typeof wl.addEventListener === "function") {
+            wl.addEventListener("release", () => {
+              if (wakeLockRef.current === wl) {
+                wakeLockRef.current = null;
+              }
+            });
+          }
+        })
+        .catch(() => {
+          /* WakeLock non supportato o risparmio energetico attivo */
+        });
+    } catch {}
+  }, []);
   // Anti-cheat tuning refs (false-positive guards, see triggerInfraction/checkScreen)
   const lastInfractionAtRef = useRef<Record<string, number>>({});
   const lastModalAtRef = useRef<number>(0);
@@ -1477,11 +1674,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       await setDoc(
         doc(dbFirestore, "active_sessions", pinToUse, "live_students", liveDocId),
         {
+          studentName: String(user.displayName || "Studente").trim().slice(0, 200) || "Studente",
+          studentEmail: String(user.email || "").trim().slice(0, 200),
           locked,
           lockState: locked ? "locked" : "unlocked",
-          lockReason: locked ? reason : "",
+          lockReason: locked ? String(reason || "").slice(0, 400) : "",
           lockedAt: locked ? new Date().toISOString() : "",
-          lastHeartbeat: new Date().toISOString()
+          lastHeartbeat: new Date().toISOString(),
+          lastHeartbeatServer: serverTimestamp(),
         },
         { merge: true }
       );
@@ -1867,6 +2067,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           const studentSnap = await getDoc(doc(dbFirestore, "active_sessions", savedPin, "live_students", liveDocId));
           if (studentSnap.exists()) {
             cloudStudentData = studentSnap.data();
+            hydrateCloudLiveTelemetry(savedPin, cloudStudentData);
           }
         }
 
@@ -2310,25 +2511,31 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
     const cleanPin = sessionPin.trim().toUpperCase();
     let cancelled = false;
+    const unlockCtrl = new AbortController();
     (async () => {
       try {
         setUnlockSolutionsError("");
-        const resp = await fetch("/api/session/unlock-solutions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            pin: cleanPin,
-            sessionId: sessionRunId || "",
-            studentEmail: user?.email || "",
-            studentClass: resolvedStudentClass || "",
-            assignedFila: assignedFilaRef.current || "",
-            encryptedAnswerKey: encryptedAnswerKey || "",
-            examData,
-            mcOptionOrder: mcOptionOrderRef.current || {},
-            answers,
-            tipo: examType === "quiz" ? "Quiz" : "Workbook",
-          }),
-        });
+        const resp = await fetchWithTimeout(
+          "/api/session/unlock-solutions",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              pin: cleanPin,
+              sessionId: sessionRunId || "",
+              studentEmail: user?.email || "",
+              studentClass: resolvedStudentClass || "",
+              assignedFila: assignedFilaRef.current || "",
+              encryptedAnswerKey: encryptedAnswerKey || "",
+              examData,
+              mcOptionOrder: mcOptionOrderRef.current || {},
+              answers,
+              tipo: examType === "quiz" ? "Quiz" : "Workbook",
+            }),
+          },
+          20_000,
+          unlockCtrl.signal
+        );
         const data = await resp.json().catch(() => null);
         if (cancelled) return;
         if (resp.ok && data?.unlocked) {
@@ -2352,14 +2559,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           );
         }
       } catch (unlockErr) {
-        console.warn("Errore sblocco soluzioni differite:", unlockErr);
-        if (!cancelled) {
+        if (!cancelled && !unlockCtrl.signal.aborted) {
+          console.warn("Errore sblocco soluzioni differite:", unlockErr);
           setUnlockSolutionsError("Connessione assente o instabile durante lo sblocco delle soluzioni. Premi Riprova.");
         }
       }
     })();
     return () => {
       cancelled = true;
+      unlockCtrl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeScreen, deferSolutionsSession, solutionsReleased, remoteSolutionsReady, sessionPin, sessionRunId, encryptedAnswerKey, examType, unlockRetryNonce]);
@@ -2372,6 +2580,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const cleanPin = String(selectedPastSub.Pin).trim().toUpperCase();
     if (!cleanPin) return;
     let cancelled = false;
+    const pastUnlockCtrl = new AbortController();
     setPastUnlockingId(selectedPastSub.id);
     getDoc(doc(dbFirestore, "active_sessions", cleanPin))
       .then(async (snap) => {
@@ -2414,21 +2623,26 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             const parsedExamData = safeParseJson(selectedPastSub.Domande_Esame) || {};
             const parsedAnswers = safeParseJson(selectedPastSub.Risposte_Studente) || {};
             const parsedMcOrder = safeParseJson(selectedPastSub.MC_Order) || undefined;
-            const resp = await fetch("/api/session/unlock-solutions", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                pin: cleanPin,
-                sessionId: subSessionId,
-                studentEmail: user?.email || selectedPastSub.Email || "",
-                studentClass: pastStudentCls === UNSPECIFIED_CLASS_LABEL ? "" : pastStudentCls,
-                assignedFila: selectedPastSub.Assigned_Fila || "",
-                mcOptionOrder: parsedMcOrder,
-                examData: parsedExamData,
-                answers: parsedAnswers,
-                tipo: selectedPastSub.Tipo || "Quiz",
-              }),
-            });
+            const resp = await fetchWithTimeout(
+              "/api/session/unlock-solutions",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  pin: cleanPin,
+                  sessionId: subSessionId,
+                  studentEmail: user?.email || selectedPastSub.Email || "",
+                  studentClass: pastStudentCls === UNSPECIFIED_CLASS_LABEL ? "" : pastStudentCls,
+                  assignedFila: selectedPastSub.Assigned_Fila || "",
+                  mcOptionOrder: parsedMcOrder,
+                  examData: parsedExamData,
+                  answers: parsedAnswers,
+                  tipo: selectedPastSub.Tipo || "Quiz",
+                }),
+              },
+              20_000,
+              pastUnlockCtrl.signal
+            );
             const data = await resp.json().catch(() => null);
             if (!cancelled && resp.ok && data?.unlocked) {
               setUnlockedPastSubmissions((prev) => ({
@@ -2444,7 +2658,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               setPastUnlockStatusMsg(data?.error || "Impossibile completare lo sblocco in questo momento.");
             }
           } catch {
-            if (!cancelled && pastUnlockRetryNonce > 0) {
+            if (!cancelled && !pastUnlockCtrl.signal.aborted && pastUnlockRetryNonce > 0) {
               setPastUnlockStatusMsg("Errore di rete durante il controllo dello sblocco.");
             }
           }
@@ -2462,6 +2676,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       });
     return () => {
       cancelled = true;
+      pastUnlockCtrl.abort();
     };
   }, [selectedPastSub, pastSessionSolutionsReleased, pastUnlockRetryNonce]);
 
@@ -2531,6 +2746,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               const studentSnap = await getDoc(doc(dbFirestore, "active_sessions", formattedPin, "live_students", liveDocId));
               if (studentSnap.exists()) {
                 cloudStudentData = studentSnap.data();
+                hydrateCloudLiveTelemetry(formattedPin, cloudStudentData);
               }
             } catch {}
           }
@@ -2970,16 +3186,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         clearTimeout(pageLeaveLockTimer);
         pageLeaveLockTimer = null;
       }
-      // Re-acquire screen wake lock on return (iOS may have dropped it,
-      // letting the display auto-lock mid-exam on the next idle period).
-      try {
-        const nav: any = navigator as any;
-        if (nav && "wakeLock" in nav && !wakeLockRef.current) {
-          nav.wakeLock.request("screen").then((wl: any) => {
-            wakeLockRef.current = wl;
-          }).catch(() => {});
-        }
-      } catch {}
+      // Re-acquire screen wake lock on return (mobile OSes drop it on any dim/switch)
+      requestScreenWakeLock();
       handleReturn();
     };
 
@@ -3242,12 +3450,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     document.addEventListener("contextmenu", handleContextMenu);
     document.addEventListener("keydown", handleKeyDown);
 
-    // Dynamic wakeLock to prevent display switching off
-    if ("wakeLock" in navigator) {
-      navigator.wakeLock.request("screen")
-        .then(wl => { wakeLockRef.current = wl; })
-        .catch(() => { /* WakeLock non supportato dal browser */ });
-    }
+    // Keep mobile screen awake: request immediately and re-acquire on user touch if OS dropped it
+    const handleWakeLockGesture = () => {
+      if (wakeLockRef.current && !wakeLockRef.current.released) return;
+      if (Date.now() - lastWakeLockAttemptRef.current < 15_000) return;
+      requestScreenWakeLock();
+    };
+    requestScreenWakeLock();
+    window.addEventListener("pointerdown", handleWakeLockGesture, { passive: true });
+    window.addEventListener("touchstart", handleWakeLockGesture, { passive: true });
 
     return () => {
       if (graceTimer) {
@@ -3271,6 +3482,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       document.removeEventListener("dragover", handleDragOver);
       document.removeEventListener("contextmenu", handleContextMenu);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("pointerdown", handleWakeLockGesture);
+      window.removeEventListener("touchstart", handleWakeLockGesture);
       
       if (fullscreenLockTimerRef.current) {
         clearTimeout(fullscreenLockTimerRef.current);
@@ -3282,7 +3495,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           .finally(() => { wakeLockRef.current = null; });
       }
     };
-  }, [isExamActive, severityPreset]);
+  }, [isExamActive, severityPreset, requestScreenWakeLock]);
 
   // "Always fullscreen" guard: while the exam is active, the student's first
   // tap or key press brings the exam back to fullscreen. Browsers refuse a
@@ -3468,6 +3681,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     } else {
       setIsFullscreenBlocked(false);
     }
+
+    // 3. Acquire screen wake lock directly inside the user click gesture (helps iOS/Android keep display awake)
+    requestScreenWakeLock();
 
     setIsExamActive(true);
     setActiveScreen("exam-space");
