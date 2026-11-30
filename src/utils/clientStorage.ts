@@ -389,7 +389,53 @@ const SHARED_PC_PREFIXES = [
   "ea_active_exam_lock_",
   "ea_bes_expiry_",
   "ea_student_class_",
+  "ea_stu_tok_",
 ];
+
+export function getScopedStudentSessionTokenKey(pin?: string | null, email?: string | null): string {
+  const cleanPin = String(pin || "").trim().toUpperCase();
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanPin || !cleanEmail) return "";
+  return `ea_stu_tok_${cleanPin}_${cleanEmail}`;
+}
+
+export function saveScopedStudentSessionToken(
+  token: string,
+  pin?: string | null,
+  email?: string | null,
+  sharedPc?: boolean,
+  localStore?: StorageLike | null,
+  sessionStore: StorageLike | null = getDefaultSessionStorage()
+): void {
+  const cleanToken = String(token || "").trim();
+  const key = getScopedStudentSessionTokenKey(pin, email);
+  if (!cleanToken || !key) return;
+  saveStudentScopedStorageItem(key, cleanToken, sharedPc, localStore, sessionStore);
+}
+
+export function loadScopedStudentSessionToken(
+  pin?: string | null,
+  email?: string | null,
+  sharedPc?: boolean,
+  localStore?: StorageLike | null,
+  sessionStore: StorageLike | null = getDefaultSessionStorage()
+): string {
+  const key = getScopedStudentSessionTokenKey(pin, email);
+  if (!key) return "";
+  return loadStudentScopedStorageItem(key, sharedPc, localStore, sessionStore) || "";
+}
+
+export function clearScopedStudentSessionToken(
+  pin?: string | null,
+  email?: string | null,
+  sharedPc?: boolean,
+  localStore?: StorageLike | null,
+  sessionStore: StorageLike | null = getDefaultSessionStorage()
+): void {
+  const key = getScopedStudentSessionTokenKey(pin, email);
+  if (!key) return;
+  removeStudentScopedStorageItem(key, sharedPc, localStore, sessionStore);
+}
 
 const DIRECT_EMAIL_REGEX = /^[^\s@]{2,}@[^\s@]+\.[^\s@]{2,}$/;
 

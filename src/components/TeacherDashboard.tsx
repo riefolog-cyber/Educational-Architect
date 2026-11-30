@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 // jspdf è caricato dinamicamente in handleExportPDF per non pesare il bundle iniziale
 
 import { 
@@ -100,14 +100,14 @@ import {
   libraryFilename,
   ExamLibraryItem
 } from "../utils/examLibrary";
-import AiExamGeneratorModal from "./AiExamGeneratorModal";
 import GoogleFormsImportModal from "./GoogleFormsImportModal";
-import ClassroomLiveMonitor from "./ClassroomLiveMonitor";
-import PrintableReportModal from "./PrintableReportModal";
 import ExamLibraryPanel from "./ExamLibraryPanel";
-import ExamItemAnalysisPanel from "./ExamItemAnalysisPanel";
-import SubmissionDetailModal from "./SubmissionDetailModal";
-import ExamPreviewModal from "./ExamPreviewModal";
+const AiExamGeneratorModal = lazy(() => import("./AiExamGeneratorModal"));
+const ClassroomLiveMonitor = lazy(() => import("./ClassroomLiveMonitor"));
+const PrintableReportModal = lazy(() => import("./PrintableReportModal"));
+const ExamItemAnalysisPanel = lazy(() => import("./ExamItemAnalysisPanel"));
+const SubmissionDetailModal = lazy(() => import("./SubmissionDetailModal"));
+const ExamPreviewModal = lazy(() => import("./ExamPreviewModal"));
 import { isDeferredUnlockedForStudent, addMinutesToExpiryIso } from "../utils/deferredSolutions";
 import { stripExamAnswers, restoreExamFromTeacherSources, validateExamKeysForLaunch } from "../utils/examSecurity";
 import { extractReusableExamFromSubmissions } from "../utils/examPreview";
@@ -5728,35 +5728,43 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             </div>
 
             {dashboardTab === "live_monitor" ? (
-              <ClassroomLiveMonitor
-                pin={monitorPin}
-                examTitle={
-                  activeSessions.find((s) => s.pin === monitorPin)?.title || materia || undefined
+              <Suspense
+                fallback={
+                  <div className="p-6 text-center text-sm text-slate-400">
+                    Caricamento monitoraggio aula...
+                  </div>
                 }
-                sessions={activeSessions}
-                isSessionLive={isSessionLive}
-                loadingSessions={loadingSessions}
-                onSelectPin={(next) => {
-                  manualMonitorPinRef.current = (next || "").trim().toUpperCase() || null;
-                  setMonitorPin(next);
-                  setPin(next);
-                }}
-                onRefreshSessions={handleLoadActiveSessions}
-                onTerminateSession={handleTerminateSession}
-                onTerminateAllSessions={handleTerminateAllSessions}
-                onToggleSolutionsReleased={handleToggleSolutionsReleased}
-                onToggleQuestionReadAloud={handleToggleQuestionReadAloud}
-                onToggleAudioAnswers={handleToggleAudioAnswers}
-                onExtendSessionTime={handleExtendSessionTime}
-                onSessionMaxExtended={handleSessionMaxExtended}
-                onPurgeArchivedSession={handlePurgeArchivedSession}
-                terminatingPin={terminatingPin}
-                terminatingAll={terminatingAll}
-                togglingSolutionsPin={togglingSolutionsPin}
-                togglingReadAloudPin={togglingReadAloudPin}
-                togglingAudioAnswersPin={togglingAudioAnswersPin}
-                extendingSessionPin={extendingSessionPin}
-              />
+              >
+                <ClassroomLiveMonitor
+                  pin={monitorPin}
+                  examTitle={
+                    activeSessions.find((s) => s.pin === monitorPin)?.title || materia || undefined
+                  }
+                  sessions={activeSessions}
+                  isSessionLive={isSessionLive}
+                  loadingSessions={loadingSessions}
+                  onSelectPin={(next) => {
+                    manualMonitorPinRef.current = (next || "").trim().toUpperCase() || null;
+                    setMonitorPin(next);
+                    setPin(next);
+                  }}
+                  onRefreshSessions={handleLoadActiveSessions}
+                  onTerminateSession={handleTerminateSession}
+                  onTerminateAllSessions={handleTerminateAllSessions}
+                  onToggleSolutionsReleased={handleToggleSolutionsReleased}
+                  onToggleQuestionReadAloud={handleToggleQuestionReadAloud}
+                  onToggleAudioAnswers={handleToggleAudioAnswers}
+                  onExtendSessionTime={handleExtendSessionTime}
+                  onSessionMaxExtended={handleSessionMaxExtended}
+                  onPurgeArchivedSession={handlePurgeArchivedSession}
+                  terminatingPin={terminatingPin}
+                  terminatingAll={terminatingAll}
+                  togglingSolutionsPin={togglingSolutionsPin}
+                  togglingReadAloudPin={togglingReadAloudPin}
+                  togglingAudioAnswersPin={togglingAudioAnswersPin}
+                  extendingSessionPin={extendingSessionPin}
+                />
+              </Suspense>
             ) : (
               <>
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4.5 border-b border-white/5 pb-4.5">
@@ -7441,17 +7449,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               {/* Expanded Roster for this Exam */}
                               {isExpanded && (
                                 <div className="p-4 bg-slate-900/70 border-t border-white/5 space-y-3 animate-fadeIn">
-                                  <ExamItemAnalysisPanel
-                                    submissions={exam.submissions}
-                                    examTitle={exam.title}
-                                    blindGradingMode={blindGradingMode}
-                                    getAuthHeaders={getAuthHeaders}
-                                    libraryExams={library}
-                                    onGenerateRecoveryExam={(prefill) => {
-                                      setAiModalPrefill(prefill);
-                                      setShowAiModal(true);
-                                    }}
-                                  />
+                                  <Suspense fallback={null}>
+                                    <ExamItemAnalysisPanel
+                                      submissions={exam.submissions}
+                                      examTitle={exam.title}
+                                      blindGradingMode={blindGradingMode}
+                                      getAuthHeaders={getAuthHeaders}
+                                      libraryExams={library}
+                                      onGenerateRecoveryExam={(prefill) => {
+                                        setAiModalPrefill(prefill);
+                                        setShowAiModal(true);
+                                      }}
+                                    />
+                                  </Suspense>
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/5 pb-2">
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
@@ -8045,7 +8055,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         </section>
       </div>
 
-      {(() => {
+      {selectedSub && (() => {
         const subMap = new Map(submissions.map((s) => [s.id, s]));
         const speedGraderList: SavedSubmission[] =
           speedGraderScopeIds && speedGraderScopeIds.length > 0
@@ -8053,68 +8063,74 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             : filteredSubmissions;
         const speedIdx = selectedSub ? speedGraderList.findIndex((s) => s.id === selectedSub.id) : -1;
         return (
-          <SubmissionDetailModal
-            submission={selectedSub}
-            blindGradingMode={blindGradingMode}
-            recalculatingId={recalculatingId}
-            hasGradeDiscrepancy={selectedSub ? hasGradeDiscrepancy(selectedSub) : false}
-            isBorderline={selectedSub ? isBorderlineSubmission(selectedSub) : false}
-            displayGrade={selectedSub ? displaySubmissionGrade(selectedSub) : ""}
-            clusterInfractionsHint={clusterInfractionsHint}
-            onClose={() => {
-              setSelectedSub(null);
-              setSpeedGraderScopeIds(null);
-            }}
-            onRecalculateGrade={handleRecalculateGrade}
-            onExportPDF={handleExportPDF}
-            onOpenPrintModal={(sub) => {
-              setPrintableSub(sub);
-              setShowPrintModal(true);
-            }}
-            onManualGradeSave={handleManualGrade}
-            onUpdateClass={handleUpdateSubmissionClass}
-            availableClassSuggestions={normalizedClassSuggestions}
-            onValidateSubmission={handleValidateSubmission}
-            validatingId={validatingId}
-            onRetouchSubjectiveItem={handleRetouchSubjectiveItem}
-            getAuthHeaders={getAuthHeaders}
-            libraryExams={library}
-            currentIndex={speedIdx >= 0 ? speedIdx : undefined}
-            totalCount={speedIdx >= 0 ? speedGraderList.length : undefined}
-            onNavigate={
-              speedIdx >= 0
-                ? (dir) => {
-                    const nextIdx = dir === "prev" ? speedIdx - 1 : speedIdx + 1;
-                    const nextSub = speedGraderList[nextIdx];
-                    if (nextSub) setSelectedSub(nextSub);
-                  }
-                : undefined
-            }
-          />
+          <Suspense fallback={null}>
+            <SubmissionDetailModal
+              submission={selectedSub}
+              blindGradingMode={blindGradingMode}
+              recalculatingId={recalculatingId}
+              hasGradeDiscrepancy={selectedSub ? hasGradeDiscrepancy(selectedSub) : false}
+              isBorderline={selectedSub ? isBorderlineSubmission(selectedSub) : false}
+              displayGrade={selectedSub ? displaySubmissionGrade(selectedSub) : ""}
+              clusterInfractionsHint={clusterInfractionsHint}
+              onClose={() => {
+                setSelectedSub(null);
+                setSpeedGraderScopeIds(null);
+              }}
+              onRecalculateGrade={handleRecalculateGrade}
+              onExportPDF={handleExportPDF}
+              onOpenPrintModal={(sub) => {
+                setPrintableSub(sub);
+                setShowPrintModal(true);
+              }}
+              onManualGradeSave={handleManualGrade}
+              onUpdateClass={handleUpdateSubmissionClass}
+              availableClassSuggestions={normalizedClassSuggestions}
+              onValidateSubmission={handleValidateSubmission}
+              validatingId={validatingId}
+              onRetouchSubjectiveItem={handleRetouchSubjectiveItem}
+              getAuthHeaders={getAuthHeaders}
+              libraryExams={library}
+              currentIndex={speedIdx >= 0 ? speedIdx : undefined}
+              totalCount={speedIdx >= 0 ? speedGraderList.length : undefined}
+              onNavigate={
+                speedIdx >= 0
+                  ? (dir) => {
+                      const nextIdx = dir === "prev" ? speedIdx - 1 : speedIdx + 1;
+                      const nextSub = speedGraderList[nextIdx];
+                      if (nextSub) setSelectedSub(nextSub);
+                    }
+                  : undefined
+              }
+            />
+          </Suspense>
         );
       })()}
 
       {/* AI Exam Generator Modal */}
-      <AiExamGeneratorModal
-        isOpen={showAiModal}
-        initialPrefill={aiModalPrefill}
-        onClose={() => {
-          setShowAiModal(false);
-          setAiModalPrefill(null);
-        }}
-        onApplyExam={async (generatedJson, newTitle, parallelVariant) => {
-          setLoadedLibraryItemId(null);
-          setJsonText(generatedJson);
-          if (newTitle) setMateria(newTitle);
-          validateExamJSON(generatedJson);
-          await handleSaveToLibrary("Generatore IA", generatedJson, newTitle, { asNew: true });
-          if (parallelVariant?.formattedJson) {
-            await handleSaveToLibrary("Generatore IA (Fila B)", parallelVariant.formattedJson, parallelVariant.title, { asNew: true });
-            showNotify("success", `Salvate entrambe le varianti in Libreria: "${newTitle}" e "${parallelVariant.title}".`);
-          }
-          setAiModalPrefill(null);
-        }}
-      />
+      {showAiModal && (
+        <Suspense fallback={null}>
+          <AiExamGeneratorModal
+            isOpen={showAiModal}
+            initialPrefill={aiModalPrefill}
+            onClose={() => {
+              setShowAiModal(false);
+              setAiModalPrefill(null);
+            }}
+            onApplyExam={async (generatedJson, newTitle, parallelVariant) => {
+              setLoadedLibraryItemId(null);
+              setJsonText(generatedJson);
+              if (newTitle) setMateria(newTitle);
+              validateExamJSON(generatedJson);
+              await handleSaveToLibrary("Generatore IA", generatedJson, newTitle, { asNew: true });
+              if (parallelVariant?.formattedJson) {
+                await handleSaveToLibrary("Generatore IA (Fila B)", parallelVariant.formattedJson, parallelVariant.title, { asNew: true });
+                showNotify("success", `Salvate entrambe le varianti in Libreria: "${newTitle}" e "${parallelVariant.title}".`);
+              }
+              setAiModalPrefill(null);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Google Forms Import Modal */}
       <GoogleFormsImportModal
@@ -8131,31 +8147,39 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       />
 
       {/* Printable Report Modal */}
-      <PrintableReportModal
-        isOpen={showPrintModal}
-        onClose={() => {
-          setShowPrintModal(false);
-          setPrintableSub(null);
-        }}
-        submission={printableSub}
-        blindGradingMode={blindGradingMode}
-        examTitle={
-          printableSub?.Session_Titolo ||
-          safeParseJson(printableSub?.Domande_Esame)?.title ||
-          printableSub?.Tipo ||
-          "Verifica Scolastica"
-        }
-        examImages={safeParseJson(printableSub?.Domande_Esame)?.images}
-      />
+      {showPrintModal && (
+        <Suspense fallback={null}>
+          <PrintableReportModal
+            isOpen={showPrintModal}
+            onClose={() => {
+              setShowPrintModal(false);
+              setPrintableSub(null);
+            }}
+            submission={printableSub}
+            blindGradingMode={blindGradingMode}
+            examTitle={
+              printableSub?.Session_Titolo ||
+              safeParseJson(printableSub?.Domande_Esame)?.title ||
+              printableSub?.Tipo ||
+              "Verifica Scolastica"
+            }
+            examImages={safeParseJson(printableSub?.Domande_Esame)?.images}
+          />
+        </Suspense>
+      )}
 
       {/* Pre-flight Student / BES Exam Preview Modal */}
-      <ExamPreviewModal
-        isOpen={showPreviewModal}
-        onClose={() => setShowPreviewModal(false)}
-        examData={safeParseJson(jsonText)}
-        titleOverride={materia}
-        defaultReadAloudEnabled={allowQuestionReadAloud}
-      />
+      {showPreviewModal && (
+        <Suspense fallback={null}>
+          <ExamPreviewModal
+            isOpen={showPreviewModal}
+            onClose={() => setShowPreviewModal(false)}
+            examData={safeParseJson(jsonText)}
+            titleOverride={materia}
+            defaultReadAloudEnabled={allowQuestionReadAloud}
+          />
+        </Suspense>
+      )}
 
       {/* Educational Access & Concurrency Help Modal */}
       {showAccessHelpModal && (

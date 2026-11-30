@@ -124,6 +124,28 @@ async function main() {
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
+      if (bodyStr.includes("test-secondary-teacher-token")) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: "uid_teacher_2", email: "collega@scuola.it", emailVerified: true }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    }
+    if (url.includes("firestore.googleapis.com") && url.includes("/documents/docenti/")) {
+      const authHeader = String((init?.headers as any)?.Authorization || "");
+      if (authHeader.includes("test-secondary-teacher-token")) {
+        return new Response(
+          JSON.stringify({
+            fields: {
+              email: { stringValue: "collega@scuola.it" },
+              role: { stringValue: "teacher" },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
     }
     return originalFetch(input, init);
   }) as typeof fetch;
@@ -2418,6 +2440,29 @@ async function main() {
         { "x-student-session-token": "v1.forged.signature" }
       );
       assert.equal(badSub.status, 403);
+
+      // 6. Secondary teacher cannot read or manage a session missing teacherEmail (403)
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        sessionId: { stringValue: "run_no_owner_1" },
+      };
+      const secStudents = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/NOOWN1",
+        undefined,
+        { Authorization: "Bearer test-secondary-teacher-token" }
+      );
+      assert.equal(secStudents.status, 403);
+
+      const secAction = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/NOOWN1",
+        { action: "clear_room" },
+        { Authorization: "Bearer test-secondary-teacher-token" }
+      );
+      assert.equal(secAction.status, 403);
     });
   } finally {
     globalThis.fetch = originalFetch;

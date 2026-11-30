@@ -3260,7 +3260,7 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
     const teacher = (req as any).teacherAuth as { email: string; uid: string };
     if (!PRIMARY_TEACHER_EMAILS.has(teacher.email)) {
       const pinInfo = await verifyLiveSessionPin(cleanPin);
-      if (pinInfo.teacherEmail && pinInfo.teacherEmail !== teacher.email) {
+      if (!pinInfo.teacherEmail || pinInfo.teacherEmail !== teacher.email) {
         return res.status(403).json({ error: "Non sei autorizzato a monitorare questa sessione." });
       }
     }
@@ -3320,7 +3320,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
     const teacher = (req as any).teacherAuth as { email: string; uid: string };
     if (!PRIMARY_TEACHER_EMAILS.has(teacher.email)) {
       const pinInfo = await verifyLiveSessionPin(cleanPin);
-      if (pinInfo.teacherEmail && pinInfo.teacherEmail !== teacher.email) {
+      if (!pinInfo.teacherEmail || pinInfo.teacherEmail !== teacher.email) {
         return res.status(403).json({ error: "Non sei autorizzato a gestire questa sessione." });
       }
     }

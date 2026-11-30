@@ -92,6 +92,9 @@ import {
   saveStudentScopedStorageItem,
   loadStudentScopedStorageItem,
   removeStudentScopedStorageItem,
+  saveScopedStudentSessionToken,
+  loadScopedStudentSessionToken,
+  clearScopedStudentSessionToken,
   validateDirectStudentEmail,
   type StorageLike,
 } from "../src/utils/clientStorage";
@@ -4980,6 +4983,38 @@ test("CodeReview: examLibrary shouldPushLocalLibraryItem evita sovrascritture Cl
   assert.equal(importedWb.length, 1);
   assert.equal(importedWb[0].examType, "Workbook");
   assert.equal(importedWb[0].questionCount, 1);
+});
+
+test("clientStorage: save/load/clearScopedStudentSessionToken isola PC condiviso e ripulisce al logout", () => {
+  const makeMem = (): StorageLike & { keys: () => string[] } => {
+    const map = new Map<string, string>();
+    return {
+      getItem: (k) => (map.has(k) ? map.get(k)! : null),
+      setItem: (k, v) => { map.set(k, v); },
+      removeItem: (k) => { map.delete(k); },
+      get length() { return map.size; },
+      key: (idx) => Array.from(map.keys())[idx] ?? null,
+      keys: () => Array.from(map.keys()),
+    };
+  };
+
+  // PC personale: salva in localStorage + sessionStorage (sopravvive alla chiusura della scheda)
+  const personalLocal = makeMem();
+  const personalSession = makeMem();
+  saveScopedStudentSessionToken("v1.abc.sig", "pin12", "Mario.Rossi@scuola.it", false, personalLocal, personalSession);
+  assert.equal(loadScopedStudentSessionToken("PIN12", "mario.rossi@scuola.it", false, personalLocal, makeMem()), "v1.abc.sig");
+  clearScopedStudentSessionToken("PIN12", "mario.rossi@scuola.it", false, personalLocal, personalSession);
+  assert.equal(loadScopedStudentSessionToken("PIN12", "mario.rossi@scuola.it", false, personalLocal, personalSession), "");
+
+  // PC condiviso: salva solo in sessionStorage e wipeSharedPcStudentStorage lo rimuove
+  const sharedLocal = makeMem();
+  const sharedSession = makeMem();
+  saveScopedStudentSessionToken("v1.shared.sig", "PIN99", "anna@scuola.it", true, sharedLocal, sharedSession);
+  assert.equal(sharedLocal.keys().length, 0);
+  assert.equal(loadScopedStudentSessionToken("PIN99", "anna@scuola.it", true, sharedLocal, sharedSession), "v1.shared.sig");
+  const removed = wipeSharedPcStudentStorage(sharedLocal, sharedSession);
+  assert.ok(removed >= 1);
+  assert.equal(loadScopedStudentSessionToken("PIN99", "anna@scuola.it", true, sharedLocal, sharedSession), "");
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

@@ -129,7 +129,9 @@ import {
   isSharedPcSessionActive,
   saveStudentScopedStorageItem,
   loadStudentScopedStorageItem,
-  removeStudentScopedStorageItem
+  removeStudentScopedStorageItem,
+  saveScopedStudentSessionToken,
+  loadScopedStudentSessionToken
 } from "../utils/clientStorage";
 import {
   normalizeClassLabel,
@@ -1407,34 +1409,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     [user?.email]
   );
 
-  const getStudentSessionTokenKey = useCallback((pinVal?: string) => {
-    const cleanPin = String(pinVal || sessionPin || "").trim().toUpperCase();
-    const cleanEmail = String(user?.email || "").trim().toLowerCase();
-    if (!cleanPin || !cleanEmail) return "";
-    return `ea_stu_tok_${cleanPin}_${cleanEmail}`;
-  }, [sessionPin, user?.email]);
-
   const readStudentSessionToken = useCallback((pinVal?: string): string => {
-    try {
-      const key = getStudentSessionTokenKey(pinVal);
-      if (!key) return "";
-      return sessionStorage.getItem(key) || "";
-    } catch {
-      return "";
-    }
-  }, [getStudentSessionTokenKey]);
+    return loadScopedStudentSessionToken(pinVal || sessionPin, user?.email, sharedPcActive);
+  }, [sessionPin, user?.email, sharedPcActive]);
 
   const saveStudentSessionToken = useCallback((token: unknown, pinVal?: string) => {
-    try {
-      const cleanToken = typeof token === "string" ? token.trim() : "";
-      const key = getStudentSessionTokenKey(pinVal);
-      if (cleanToken && key) {
-        sessionStorage.setItem(key, cleanToken);
-      }
-    } catch {
-      // Ignore storage quota / private-mode restrictions
-    }
-  }, [getStudentSessionTokenKey]);
+    const cleanToken = typeof token === "string" ? token.trim() : "";
+    if (!cleanToken) return;
+    saveScopedStudentSessionToken(cleanToken, pinVal || sessionPin, user?.email, sharedPcActive);
+  }, [sessionPin, user?.email, sharedPcActive]);
 
   const getStudentRelayHeaders = useCallback(async (forceRefresh = false, pinOverride?: string): Promise<Record<string, string>> => {
     const base: Record<string, string> = { "Content-Type": "application/json" };
@@ -1925,7 +1908,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const cleanEmail = String(user.email || "").trim().slice(0, 200);
     const cleanReason = locked ? String(reason || "").slice(0, 400) : "";
 
-    const relayHeaders = await getStudentRelayHeaders();
+    const relayHeaders = await getStudentRelayHeaders(false, pinToUse);
     void fetch("/api/live/heartbeat", {
       method: "POST",
       headers: relayHeaders,
@@ -1940,7 +1923,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         lockedAt: locked ? nowIso : "",
         lockId: locked ? (lockId || currentLockIdRef.current || undefined) : undefined,
       }),
-    }).catch(() => {});
+    })
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((data) => {
+        if (data?.studentSessionToken) {
+          saveStudentSessionToken(data.studentSessionToken, pinToUse);
+        }
+      })
+      .catch(() => {});
 
     if (!dbFirestore) return;
     try {
@@ -2457,7 +2447,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         if (user?.email) {
           try {
             const liveDocId = getLiveStudentDocId(user.email, savedPin);
-            const relayHeaders = await getStudentRelayHeaders();
+            const relayHeaders = await getStudentRelayHeaders(false, savedPin);
             const relayResp = await fetchWithTimeout(
               "/api/live/heartbeat",
               {
@@ -2478,6 +2468,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             );
             if (relayResp.ok) {
               relayLockData = await relayResp.json().catch(() => null);
+              if (relayLockData?.studentSessionToken) {
+                saveStudentSessionToken(relayLockData.studentSessionToken, savedPin);
+              }
             }
           } catch {}
         }
@@ -3311,7 +3304,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           if (user?.email) {
             try {
               const liveDocId = getLiveStudentDocId(user.email, formattedPin);
-              const relayHeaders = await getStudentRelayHeaders();
+              const relayHeaders = await getStudentRelayHeaders(false, formattedPin);
               const probeResp = await fetchWithTimeout(
                 "/api/live/heartbeat",
                 {
@@ -3324,6 +3317,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     studentEmail: String(user.email || "").trim().slice(0, 200),
                     studentClass: declaredClass || undefined,
                     status: isLockedNow ? "in_progress" : "waiting",
+                    enforceSessionToken: true,
                     ...(isLockedNow
                       ? {
                           locked: true,
@@ -3338,6 +3332,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               );
               if (probeResp.ok) {
                 relayProbe = await probeResp.json().catch(() => null);
+                if (relayProbe?.studentSessionToken) {
+                  saveStudentSessionToken(relayProbe.studentSessionToken, formattedPin);
+                }
               }
             } catch {}
           }
@@ -4707,7 +4704,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         try {
           setSavingStatus("Salvataggio alternativo nel registro tramite canale sicuro HTTPS...");
           const sendViaRelay = async (forceRefresh: boolean) => {
-            const relayHeaders = await getStudentRelayHeaders(forceRefresh);
+            const relayHeaders = await getStudentRelayHeaders(forceRefresh, sessionPin || String(submissionData.Pin || ""));
             return fetchWithTimeout(
               "/api/submissions/save",
               {

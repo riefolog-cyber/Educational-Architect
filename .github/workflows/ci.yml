@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript check
+        run: bun ./node_modules/typescript/bin/tsc --noEmit
+
+      - name: Secret leak check
+        run: bun scripts/check-secrets.ts
+
+      - name: Firestore security rules lint
+        run: npx eslint firestore.rules
+
+      - name: Grading & utility unit tests
+        run: bun scripts/grade-tests.ts
+
+      - name: Server integration tests
+        run: bun scripts/server-tests.ts
+
+      - name: Production build
+        run: bun run build
