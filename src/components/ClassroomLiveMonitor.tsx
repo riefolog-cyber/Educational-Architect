@@ -24,7 +24,8 @@ import {
   Volume2,
   VolumeX,
   Mic,
-  MicOff
+  MicOff,
+  Sparkles
 } from "lucide-react";
 import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch } from "firebase/firestore";
 import { dbFirestore, getAuthHeaders } from "../firebase";
@@ -77,6 +78,7 @@ interface ClassroomLiveMonitorProps {
   onToggleSolutionsReleased?: (pin: string, nextReleased: boolean, targetClass?: string) => Promise<void>;
   onToggleQuestionReadAloud?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleAudioAnswers?: (pin: string, nextEnabled: boolean) => Promise<void>;
+  onToggleRecoveryPlan?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onExtendSessionTime?: (pin: string, minutesToAdd: number) => Promise<void>;
   onSessionMaxExtended?: (pin: string, nextMaxIso: string) => void;
   onPurgeArchivedSession?: (pin: string) => Promise<void>;
@@ -85,6 +87,7 @@ interface ClassroomLiveMonitorProps {
   togglingSolutionsPin?: string | null;
   togglingReadAloudPin?: string | null;
   togglingAudioAnswersPin?: string | null;
+  togglingRecoveryPlanPin?: string | null;
   extendingSessionPin?: string | null;
 }
 
@@ -104,6 +107,7 @@ export default function ClassroomLiveMonitor({
   onToggleSolutionsReleased,
   onToggleQuestionReadAloud,
   onToggleAudioAnswers,
+  onToggleRecoveryPlan,
   onExtendSessionTime,
   onSessionMaxExtended,
   onPurgeArchivedSession,
@@ -112,6 +116,7 @@ export default function ClassroomLiveMonitor({
   togglingSolutionsPin = null,
   togglingReadAloudPin = null,
   togglingAudioAnswersPin = null,
+  togglingRecoveryPlanPin = null,
   extendingSessionPin = null
 }: ClassroomLiveMonitorProps) {
   const cleanPin = (pin || "").trim().toUpperCase();
@@ -1396,6 +1401,11 @@ export default function ClassroomLiveMonitor({
                           🔊 Lettura vocale
                         </span>
                       )}
+                      {s.allowRecoveryPlan && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 font-bold">
+                          ✨ Piano Recupero IA
+                        </span>
+                      )}
                     </div>
                   </button>
                   {onTerminateSession && (
@@ -1750,6 +1760,36 @@ export default function ClassroomLiveMonitor({
                     <MicOff className="w-3.5 h-3.5 text-slate-400" />
                   )}
                   <span>{audioOn ? "Risposte Vocali: ON" : "Risposte Vocali: OFF"}</span>
+                </button>
+              );
+            })()}
+          {activeMonitoredSession &&
+            onToggleRecoveryPlan &&
+            (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
+              const recoveryOn = !!activeMonitoredSession.allowRecoveryPlan;
+              const isBusyRecovery = togglingRecoveryPlanPin === activeMonitoredSession.pin;
+              return (
+                <button
+                  type="button"
+                  disabled={isBusyRecovery}
+                  onClick={() => onToggleRecoveryPlan(activeMonitoredSession.pin, !recoveryOn)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                    recoveryOn
+                      ? "bg-indigo-500/20 border-indigo-500/40 text-indigo-200 hover:bg-indigo-500/30"
+                      : "bg-slate-950/70 border-white/10 text-slate-300 hover:text-white hover:border-indigo-400/40"
+                  }`}
+                  title={
+                    recoveryOn
+                      ? "Disattiva Docenza Tutor: Piano di Recupero IA per questa sessione"
+                      : "Attiva Docenza Tutor: Piano di Recupero IA per gli studenti di questa sessione"
+                  }
+                >
+                  {isBusyRecovery ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className={`w-3.5 h-3.5 ${recoveryOn ? "text-indigo-300" : "text-slate-400"}`} />
+                  )}
+                  <span>{recoveryOn ? "Piano Recupero IA: ON" : "Piano Recupero IA: OFF"}</span>
                 </button>
               );
             })()}

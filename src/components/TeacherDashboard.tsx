@@ -607,6 +607,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [generatingFilaB, setGeneratingFilaB] = useState<boolean>(false);
   const [allowAudioAnswers, setAllowAudioAnswers] = useState<boolean>(false);
   const [allowQuestionReadAloud, setAllowQuestionReadAloud] = useState<boolean>(false);
+  const [allowRecoveryPlan, setAllowRecoveryPlan] = useState<boolean>(false);
   const [previewVoiceName, setPreviewVoiceName] = useState<TtsVoiceName>("Kore");
   const [previewVoiceState, setPreviewVoiceState] = useState<"idle" | "loading" | "playing">("idle");
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -614,6 +615,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const previewAbortRef = useRef<AbortController | null>(null);
   const [togglingReadAloudPin, setTogglingReadAloudPin] = useState<string | null>(null);
   const [togglingAudioAnswersPin, setTogglingAudioAnswersPin] = useState<string | null>(null);
+  const [togglingRecoveryPlanPin, setTogglingRecoveryPlanPin] = useState<string | null>(null);
   const [togglingSolutionsPin, setTogglingSolutionsPin] = useState<string | null>(null);
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [aiModalPrefill, setAiModalPrefill] = useState<AiModalPrefill | null>(null);
@@ -901,6 +903,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         filaBTitle: d.filaBTitle || undefined,
         allowAudioAnswers: !!d.allowAudioAnswers,
         allowQuestionReadAloud: !!d.allowQuestionReadAloud,
+        allowRecoveryPlan: !!d.allowRecoveryPlan,
         targetClass: d.targetClass || undefined,
         allowedClasses: Array.isArray(d.allowedClasses) ? d.allowedClasses : undefined,
         restrictToAllowedClasses: !!d.restrictToAllowedClasses,
@@ -1526,6 +1529,38 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showNotify("error", `Impossibile aggiornare la risposta vocale: ${err?.message || "errore"}`);
     } finally {
       setTogglingAudioAnswersPin(null);
+    }
+  };
+
+  // Live toggle of AI Recovery Plan ("Docenza Tutor") during an active exam session
+  const handleToggleRecoveryPlan = async (targetPin: string, nextEnabled: boolean) => {
+    const cleanPin = (targetPin || "").trim().toUpperCase();
+    if (!dbFirestore || !cleanPin || togglingRecoveryPlanPin === cleanPin) return;
+    setTogglingRecoveryPlanPin(cleanPin);
+    try {
+      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+        allowRecoveryPlan: nextEnabled,
+      });
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.pin === cleanPin ? { ...s, allowRecoveryPlan: nextEnabled } : s))
+      );
+      if (db) {
+        try {
+          await fbSet(fbRef(db, `sessions/${cleanPin}/allowRecoveryPlan`), nextEnabled);
+        } catch (rtdbErr) {
+          console.warn("RTDB recovery-plan sync failed (non-blocking):", rtdbErr);
+        }
+      }
+      showNotify(
+        "success",
+        nextEnabled
+          ? `Piano di Recupero IA attivato in tempo reale per la sessione ${cleanPin}.`
+          : `Piano di Recupero IA disattivato in tempo reale per la sessione ${cleanPin}.`
+      );
+    } catch (err: any) {
+      showNotify("error", `Impossibile aggiornare il Piano di Recupero IA: ${err?.message || "errore"}`);
+    } finally {
+      setTogglingRecoveryPlanPin(null);
     }
   };
 
@@ -2378,6 +2413,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           besOptions: besOptionsPayload,
           allowAudioAnswers,
           allowQuestionReadAloud,
+          allowRecoveryPlan,
           ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
           ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
           ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
@@ -2408,6 +2444,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           besOptions: besOptionsPayload,
           allowAudioAnswers,
           allowQuestionReadAloud,
+          allowRecoveryPlan,
           ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
           ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
           ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
@@ -4993,6 +5030,25 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   )}
                 </div>
 
+                {/* Optional AI Recovery Plan Toggle ("Docenza Tutor", default OFF) */}
+                <label className="flex items-center gap-2.5 p-2.5 bg-indigo-950/20 border border-indigo-500/20 rounded-xl cursor-pointer hover:bg-indigo-950/35 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={allowRecoveryPlan}
+                    onChange={(e) => setAllowRecoveryPlan(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
+                  />
+                  <div className="text-left">
+                    <span className="text-[11px] font-bold text-indigo-200 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Abilita Docenza Tutor: Piano di Recupero IA</span>
+                    </span>
+                    <p className="text-[10px] text-slate-300/80 leading-normal">
+                      Opzionale (disattivato di default): consente agli studenti di generare un piano di ripasso personalizzato con l'IA al termine della prova o dallo storico (attivabile/disattivabile anche dal vivo).
+                    </p>
+                  </div>
+                </label>
+
                 {/* Mixed Fila A / Fila B under Single PIN */}
                 <div className="p-3 bg-purple-950/20 border border-purple-500/25 rounded-xl space-y-2.5 text-left">
                   <label className="flex items-center gap-2.5 cursor-pointer">
@@ -5762,6 +5818,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   togglingSolutionsPin={togglingSolutionsPin}
                   togglingReadAloudPin={togglingReadAloudPin}
                   togglingAudioAnswersPin={togglingAudioAnswersPin}
+                  togglingRecoveryPlanPin={togglingRecoveryPlanPin}
+                  onToggleRecoveryPlan={handleToggleRecoveryPlan}
                   extendingSessionPin={extendingSessionPin}
                 />
               </Suspense>

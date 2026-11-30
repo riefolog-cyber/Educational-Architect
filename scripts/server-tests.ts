@@ -446,6 +446,7 @@ async function main() {
         solutionsReleased: { booleanValue: false },
         releasedClasses: { arrayValue: { values: [] } },
         autoReleaseSolutions: { booleanValue: false },
+        allowRecoveryPlan: { booleanValue: true },
       };
 
       const blockedRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
@@ -478,6 +479,45 @@ async function main() {
       });
       assert.equal(allowedRes.status, 200);
       assert.ok(allowedRes.data?.jobId);
+    });
+
+    await runTest("generate-recovery-plan: disattivato di default (403) finché il docente non abilita allowRecoveryPlan=true", async () => {
+      mockSessionDocFields = {
+        sessionId: { stringValue: "run_rec_opt_1" },
+        deferSolutions: { booleanValue: false },
+        solutionsReleased: { booleanValue: true },
+      };
+
+      const defaultDisabledRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
+        tipo: "Quiz",
+        sessionPin: "RECOPT1",
+        sessionId: "run_rec_opt_1",
+        studentClass: "3A",
+        studentPseudoId: "STU-REC-OPT",
+        suggestedGrade: "6",
+        studentSelfGrade: "6",
+        evaluation: { overallFeedback: "Prova buona" },
+        answers: { mc: { mc1: 0 } },
+        examData: sanitizedExam,
+      });
+      assert.equal(defaultDisabledRes.status, 403);
+      assert.ok(String(defaultDisabledRes.data?.error || "").toLowerCase().includes("non è stato abilitato"));
+
+      mockSessionDocFields.allowRecoveryPlan = { booleanValue: true };
+      const enabledRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
+        tipo: "Quiz",
+        sessionPin: "RECOPT1",
+        sessionId: "run_rec_opt_1",
+        studentClass: "3A",
+        studentPseudoId: "STU-REC-OPT",
+        suggestedGrade: "6",
+        studentSelfGrade: "6",
+        evaluation: { overallFeedback: "Prova buona" },
+        answers: { mc: { mc1: 0 } },
+        examData: sanitizedExam,
+      });
+      assert.equal(enabledRes.status, 200);
+      assert.ok(enabledRes.data?.jobId);
     });
 
     await runTest("forms-import, forms-script e generate-variant: richiedono autenticazione docente (401)", async () => {
@@ -1779,6 +1819,7 @@ async function main() {
         sessionId: { stringValue: "run_rec_img" },
         deferSolutions: { booleanValue: true },
         solutionsReleased: { booleanValue: false },
+        allowRecoveryPlan: { booleanValue: true },
       };
       const withImgRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
         sessionPin: "RECIMG1",

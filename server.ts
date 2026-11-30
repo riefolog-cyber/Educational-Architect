@@ -3234,6 +3234,7 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
           filaBTitle: parseFsString(f.filaBTitle) || undefined,
           allowAudioAnswers: parseFsBool(f.allowAudioAnswers),
           allowQuestionReadAloud: parseFsBool(f.allowQuestionReadAloud),
+          allowRecoveryPlan: parseFsBool(f.allowRecoveryPlan),
           targetClass: parseFsString(f.targetClass) || undefined,
           allowedClasses: parseStrArray(f.allowedClasses),
           restrictToAllowedClasses: parseFsBool(f.restrictToAllowedClasses),
@@ -3670,7 +3671,7 @@ const ALLOWED_SUBMISSION_CREATE_FIELDS = new Set([
   "AntiCopia_TabSwitch", "AntiCopia_IncollaBloccato", "AntiCopia_SchermoDiviso", "AntiCopia_InfractionsLog",
   "Errori_Principali", "Feedback_Generale", "Full_Evaluation",
   "Risposte_Studente", "Domande_Esame", "Soluzioni_Differite",
-  "Assigned_Fila", "MC_Order", "Oral_Answers_Count",
+  "Assigned_Fila", "MC_Order", "Oral_Answers_Count", "Piano_Recupero_Abilitato",
 ]);
 
 const INT_SUBMISSION_FIELDS = new Set([
@@ -3682,7 +3683,7 @@ const INT_SUBMISSION_FIELDS = new Set([
 ]);
 
 const NUMBER_SUBMISSION_FIELDS = new Set(["Punteggio_MC", "Punteggio_FIB"]);
-const BOOL_SUBMISSION_FIELDS = new Set(["Soluzioni_Differite"]);
+const BOOL_SUBMISSION_FIELDS = new Set(["Soluzioni_Differite", "Piano_Recupero_Abilitato"]);
 
 function encodeSubmissionToFirestoreFields(raw: Record<string, any>): Record<string, any> {
   const fields: Record<string, any> = {};
@@ -4238,6 +4239,12 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
           fsBesExtraPct,
         } = parseSessionDeferredFields(fsResult.fields);
         const sessionMatches = !requestedSessionId || !fsSessionId || requestedSessionId === fsSessionId;
+        const fsAllowRecovery = fsResult.fields?.allowRecoveryPlan?.booleanValue === true;
+        if (sessionMatches && !fsAllowRecovery) {
+          return res.status(403).json({
+            error: "Il Piano di Recupero IA non è stato abilitato dal docente per questa prova.",
+          });
+        }
         if (sessionMatches && fsDefer) {
           const unlockedForStudent = isDeferredUnlockedForStudent({
             deferSolutions: fsDefer,

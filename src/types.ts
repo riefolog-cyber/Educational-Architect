@@ -180,6 +180,8 @@ export interface SavedSubmission {
   MC_Order?: string;
   /** Count of open-ended answers recorded/transcribed orally during this exam. */
   Oral_Answers_Count?: number;
+  /** True when the teacher enabled AI Recovery Plan generation for this exam session. */
+  Piano_Recupero_Abilitato?: boolean;
 }
 
 export interface BesOptions {
@@ -237,6 +239,8 @@ export interface LiveSessionSummary {
   allowAudioAnswers?: boolean;
   /** When true, students see the high-quality Read Aloud button on questions and passages. */
   allowQuestionReadAloud?: boolean;
+  /** When true, students can generate an AI personalized recovery plan ("Docenza Tutor"). Default false. */
+  allowRecoveryPlan?: boolean;
 }
 
 export interface ExamSummary {

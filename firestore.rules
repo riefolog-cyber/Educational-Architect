@@ -122,7 +122,7 @@ service cloud.firestore {
           'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions',
           'solutionsReleased', 'releasedClasses', 'autoReleaseSolutions', 'solutionsReleasedAt', 'besOptions',
           'mixFilaAB', 'filaBData', 'encryptedFilaBAnswerKey', 'filaBTitle',
-          'allowAudioAnswers', 'allowQuestionReadAloud', 'severityPreset', 'unlockCode', 'active',
+          'allowAudioAnswers', 'allowQuestionReadAloud', 'allowRecoveryPlan', 'severityPreset', 'unlockCode', 'active',
           'classNotice', 'classNoticeAt', 'classNoticeTargetClass',
           'archived', 'archivedAt',
           'createdAt', 'sessionId', 'backendUrl'
@@ -156,6 +156,7 @@ service cloud.firestore {
         (!('mixFilaAB' in data) || data.mixFilaAB is bool) &&
         (!('allowAudioAnswers' in data) || data.allowAudioAnswers is bool) &&
         (!('allowQuestionReadAloud' in data) || data.allowQuestionReadAloud is bool) &&
+        (!('allowRecoveryPlan' in data) || data.allowRecoveryPlan is bool) &&
         (!('besOptions' in data) || data.besOptions is map) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
         (!('unlockCode' in data) || (data.unlockCode is string && data.unlockCode.size() <= 64)) &&
@@ -176,7 +177,7 @@ service cloud.firestore {
           'Errori_Principali', 'Feedback_Generale', 'Full_Evaluation',
           'Risposte_Studente', 'Domande_Esame', 'Piano_Recupero',
           'Convalida_Docente_At', 'Convalida_Docente_Email', 'Soluzioni_Differite',
-          'Assigned_Fila', 'MC_Order', 'Oral_Answers_Count'
+          'Assigned_Fila', 'MC_Order', 'Oral_Answers_Count', 'Piano_Recupero_Abilitato'
         ]) &&
         data.Timestamp is string && data.Timestamp.size() > 0 && data.Timestamp.size() <= 64 &&
         data.Tipo in ['Quiz', 'Workbook'] &&
@@ -209,7 +210,8 @@ service cloud.firestore {
         (!('Soluzioni_Differite' in data) || data.Soluzioni_Differite is bool) &&
         (!('Assigned_Fila' in data) || data.Assigned_Fila in ['A', 'B']) &&
         (!('MC_Order' in data) || (data.MC_Order is string && data.MC_Order.size() <= 40000)) &&
-        (!('Oral_Answers_Count' in data) || (data.Oral_Answers_Count is int && data.Oral_Answers_Count >= 0 && data.Oral_Answers_Count <= 100));
+        (!('Oral_Answers_Count' in data) || (data.Oral_Answers_Count is int && data.Oral_Answers_Count >= 0 && data.Oral_Answers_Count <= 100)) &&
+        (!('Piano_Recupero_Abilitato' in data) || data.Piano_Recupero_Abilitato is bool);
     }
 
     function isValidSubmissionCreate(data) {

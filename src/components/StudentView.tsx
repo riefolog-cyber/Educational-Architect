@@ -507,6 +507,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const besExpiryIsoRef = useRef<string | null>(null);
   const [allowAudioAnswersSession, setAllowAudioAnswersSession] = useState<boolean>(false);
   const [allowQuestionReadAloudSession, setAllowQuestionReadAloudSession] = useState<boolean>(false);
+  const [allowRecoveryPlanSession, setAllowRecoveryPlanSession] = useState<boolean>(false);
+  const allowRecoveryPlanSessionRef = useRef<boolean>(false);
+  allowRecoveryPlanSessionRef.current = allowRecoveryPlanSession;
   const [speechRate, setSpeechRate] = useState<TtsSpeedRate>(1);
   const [speechVoice, setSpeechVoice] = useState<TtsVoiceName>("Kore");
   const speechRateRef = useRef<TtsSpeedRate>(1);
@@ -2424,6 +2427,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setRemoteSolutionsReady(restoredUnlocked);
         setAllowAudioAnswersSession(!!sessionData.allowAudioAnswers);
         setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
+        setAllowRecoveryPlanSession(!!sessionData.allowRecoveryPlan);
         setBackendUrl(sessionData.backendUrl || null);
         setTeacherEmail(sessionData.teacherEmail || "sconosciuto");
         setSeverityPreset(normalizeSeverityPreset(sessionData.severityPreset));
@@ -2677,6 +2681,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setSessionRestrictClasses(!!d?.restrictToAllowedClasses);
         setAllowAudioAnswersSession(!!d?.allowAudioAnswers);
         setAllowQuestionReadAloudSession(!!d?.allowQuestionReadAloud);
+        setAllowRecoveryPlanSession(!!d?.allowRecoveryPlan);
 
         const cNoticeAt = d?.classNoticeAt ? String(d.classNoticeAt) : "";
         const cNoticeText = d?.classNotice ? String(d.classNotice).trim() : "";
@@ -3199,6 +3204,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           setExpiryTime(effectiveExpiry);
           setAllowAudioAnswersSession(!!sessionData.allowAudioAnswers);
           setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
+          setAllowRecoveryPlanSession(!!sessionData.allowRecoveryPlan);
 
           // Mixed Fila A / Fila B deterministic selection under a single PIN
           const hasMixFila = !!(sessionData.mixFilaAB && sessionData.filaBData);
@@ -4622,6 +4628,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         Risposte_Studente: serializeBoundedJson(upgradedRescue.answers || {}, 240_000, {}),
         Domande_Esame: serializeExamForSubmission(upgradedRescue.examData),
         Soluzioni_Differite: effectiveDeferredLock,
+        Piano_Recupero_Abilitato: Boolean(upgradedRescue.allowRecoveryPlan ?? allowRecoveryPlanSessionRef.current),
         ...(resolvedFila ? { Assigned_Fila: resolvedFila } : {}),
         ...(Object.keys(mcOrderObj).length > 0
           ? { MC_Order: serializeBoundedJson(mcOrderObj, 39_000, {}) }
@@ -5387,6 +5394,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         expiryTime,
         deferSolutions: deferSolutionsSession,
         solutionsReleased,
+        allowRecoveryPlan: allowRecoveryPlanSessionRef.current,
         assignedFila: assignedFilaRef.current || assignedFila,
         backendUrl,
         teacherEmail,
@@ -5482,6 +5490,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     besExpiryIsoRef.current = null;
     setAllowAudioAnswersSession(false);
     setAllowQuestionReadAloudSession(false);
+    setAllowRecoveryPlanSession(false);
     stopSpeech();
     setDeferSolutionsSession(false);
     setSolutionsReleased(false);
@@ -5833,6 +5842,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         )}
 
                         {/* AI Personalized Study & Recovery Plan Section */}
+                        {(Boolean(selectedPastSub.Piano_Recupero) || selectedPastSub.Piano_Recupero_Abilitato === true) && (
                         <div className="bg-gradient-to-br from-indigo-950/30 to-slate-950/60 border border-indigo-500/25 p-5 rounded-2xl space-y-4">
                           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-indigo-500/10 pb-3">
                             <div className="flex items-center gap-2 text-indigo-300">
@@ -5900,6 +5910,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             </div>
                           )}
                         </div>
+                        )}
 
                         {/* Feedback report card judgment */}
                         {selectedPastSub.Feedback_Generale && (
@@ -7843,6 +7854,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             )}
 
             {/* Real-time AI Personalized Study & Recovery Plan Section directly on the report card */}
+            {(allowRecoveryPlanSession || Boolean(activePlanHtml)) && (
             <div className="bg-gradient-to-br from-indigo-950/40 via-indigo-950/20 to-slate-950/60 border border-indigo-500/20 p-5 rounded-2xl space-y-4">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-indigo-500/10 pb-3">
                 <div className="flex items-center gap-2 text-indigo-300">
@@ -7969,6 +7981,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 </div>
               )}
             </div>
+            )}
 
             {/* MCQ Quiz/Workbook detailed correctness recap */}
             {((examData?.multipleChoice && examData.multipleChoice.length > 0) || (examData?.sections && examData.sections.some((s: any) => s.multipleChoice && s.multipleChoice.length > 0))) && (
