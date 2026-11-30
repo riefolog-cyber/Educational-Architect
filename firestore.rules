@@ -18,6 +18,10 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isNum(v) {
+      return v is int || v is float;
+    }
+
     // --- Authentication & Role Helpers ---
     function isSignedIn() {
       return request.auth != null &&
@@ -188,8 +192,8 @@ service cloud.firestore {
         (!('PII_Oscurate_Count' in data) || (data.PII_Oscurate_Count is int && data.PII_Oscurate_Count >= 0 && data.PII_Oscurate_Count <= 10000)) &&
         (!('Voto_Originale_IA' in data) || (data.Voto_Originale_IA is string && data.Voto_Originale_IA.size() <= 40)) &&
         (!('Autovalutazione' in data) || (data.Autovalutazione is string && data.Autovalutazione.size() <= 2000)) &&
-        (!('Punteggio_MC' in data) || (data.Punteggio_MC is number && data.Punteggio_MC >= 0 && data.Punteggio_MC <= 1000)) &&
-        (!('Punteggio_FIB' in data) || (data.Punteggio_FIB is number && data.Punteggio_FIB >= 0 && data.Punteggio_FIB <= 1000)) &&
+        (!('Punteggio_MC' in data) || (isNum(data.Punteggio_MC) && data.Punteggio_MC >= 0 && data.Punteggio_MC <= 1000)) &&
+        (!('Punteggio_FIB' in data) || (isNum(data.Punteggio_FIB) && data.Punteggio_FIB >= 0 && data.Punteggio_FIB <= 1000)) &&
         (!('AntiCopia_TabSwitch' in data) || (data.AntiCopia_TabSwitch is int && data.AntiCopia_TabSwitch >= 0 && data.AntiCopia_TabSwitch <= 10000)) &&
         (!('AntiCopia_IncollaBloccato' in data) || (data.AntiCopia_IncollaBloccato is int && data.AntiCopia_IncollaBloccato >= 0 && data.AntiCopia_IncollaBloccato <= 10000)) &&
         (!('AntiCopia_SchermoDiviso' in data) || (data.AntiCopia_SchermoDiviso is int && data.AntiCopia_SchermoDiviso >= 0 && data.AntiCopia_SchermoDiviso <= 10000)) &&
@@ -251,13 +255,13 @@ service cloud.firestore {
         (!('lockState' in data) || data.lockState == null || data.lockState in ['locked', 'unlocked', '']) &&
         (!('lockReason' in data) || data.lockReason == null || (data.lockReason is string && data.lockReason.size() <= 400)) &&
         (!('lockedAt' in data) || data.lockedAt == null || (data.lockedAt is string && data.lockedAt.size() <= 64)) &&
-        (!('answeredCount' in data) || (data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 500)) &&
-        (!('totalQuestions' in data) || (data.totalQuestions is number && data.totalQuestions >= 0 && data.totalQuestions <= 500)) &&
-        (!('mcDoneCount' in data) || (data.mcDoneCount is number && data.mcDoneCount >= 0 && data.mcDoneCount <= 500)) &&
-        (!('openDoneCount' in data) || (data.openDoneCount is number && data.openDoneCount >= 0 && data.openDoneCount <= 500)) &&
-        (!('currentProgressPercent' in data) || (data.currentProgressPercent is number && data.currentProgressPercent >= 0 && data.currentProgressPercent <= 100)) &&
-        (!('tabSwitches' in data) || (data.tabSwitches is number && data.tabSwitches >= 0 && data.tabSwitches <= 10000)) &&
-        (!('pasteAttempts' in data) || (data.pasteAttempts is number && data.pasteAttempts >= 0 && data.pasteAttempts <= 10000)) &&
+        (!('answeredCount' in data) || (isNum(data.answeredCount) && data.answeredCount >= 0 && data.answeredCount <= 500)) &&
+        (!('totalQuestions' in data) || (isNum(data.totalQuestions) && data.totalQuestions >= 0 && data.totalQuestions <= 500)) &&
+        (!('mcDoneCount' in data) || (isNum(data.mcDoneCount) && data.mcDoneCount >= 0 && data.mcDoneCount <= 500)) &&
+        (!('openDoneCount' in data) || (isNum(data.openDoneCount) && data.openDoneCount >= 0 && data.openDoneCount <= 500)) &&
+        (!('currentProgressPercent' in data) || (isNum(data.currentProgressPercent) && data.currentProgressPercent >= 0 && data.currentProgressPercent <= 100)) &&
+        (!('tabSwitches' in data) || (isNum(data.tabSwitches) && data.tabSwitches >= 0 && data.tabSwitches <= 10000)) &&
+        (!('pasteAttempts' in data) || (isNum(data.pasteAttempts) && data.pasteAttempts >= 0 && data.pasteAttempts <= 10000)) &&
         (!('remoteUnlockId' in data) || data.remoteUnlockId == null || (data.remoteUnlockId is string && data.remoteUnlockId.size() <= 128)) &&
         (!('unlockedAt' in data) || data.unlockedAt == null || (data.unlockedAt is string && data.unlockedAt.size() <= 64)) &&
         (!('unlockedBy' in data) || data.unlockedBy == null || (data.unlockedBy is string && data.unlockedBy.size() <= 200)) &&
@@ -290,8 +294,8 @@ service cloud.firestore {
           'remoteUnlockId', 'unlockedAt', 'unlockedBy', 'teacherNotice', 'teacherNoticeAt', 'extendedExpiryIso'
         ]) &&
         (!('assignedFila' in existing()) || !(existing().assignedFila in ['A', 'B']) || incoming().get('assignedFila', '') == existing().assignedFila) &&
-        (!(existing().get('tabSwitches', 0) is number) || incoming().get('tabSwitches', 0) >= existing().get('tabSwitches', 0)) &&
-        (!(existing().get('pasteAttempts', 0) is number) || incoming().get('pasteAttempts', 0) >= existing().get('pasteAttempts', 0)) &&
+        (!isNum(existing().get('tabSwitches', 0)) || incoming().get('tabSwitches', 0) >= existing().get('tabSwitches', 0)) &&
+        (!isNum(existing().get('pasteAttempts', 0)) || incoming().get('pasteAttempts', 0) >= existing().get('pasteAttempts', 0)) &&
         (
           (incoming().get('locked', false) == true && incoming().get('lockState', 'locked') == 'locked') ||
           (existing().get('locked', false) == false && existing().get('lockState', 'unlocked') != 'locked')

@@ -2298,6 +2298,14 @@ async function main() {
         globalThis.fetch = prevFetch;
       }
     });
+
+    await runTest("Firestore Rules Guard: firestore.rules non usa mai l'operatore CEL non valido 'is number'", async () => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const rulesText = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"), "utf8");
+      assert.equal(/\bis\s+number\b/.test(rulesText), false, "firestore.rules deve usare 'is int || is float' (helper isNum), mai 'is number'");
+      assert.ok(/function\s+isNum\s*\(/.test(rulesText), "Helper isNum deve essere definito in firestore.rules");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));
