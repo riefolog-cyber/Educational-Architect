@@ -2704,88 +2704,138 @@ async function mirrorLiveHeartbeatToFirestore(
   docId: string,
   record: LiveRelayStudent,
   authHeader?: string
-): Promise<LiveRelayStudent | null> {
+): Promise<{ synced: LiveRelayStudent | null; authExpired?: boolean; status?: number }> {
   const baseUrl = getFirestoreRestBaseUrl();
-  if (!baseUrl) return null;
-  const fields: Record<string, any> = {
-    studentName: { stringValue: record.studentName },
-    studentEmail: { stringValue: record.studentEmail },
-    answeredCount: { integerValue: String(record.answeredCount) },
-    totalQuestions: { integerValue: String(record.totalQuestions) },
-    currentProgressPercent: { integerValue: String(record.currentProgressPercent) },
-    tabSwitches: { integerValue: String(record.tabSwitches) },
-    pasteAttempts: { integerValue: String(record.pasteAttempts) },
-    lastHeartbeat: { stringValue: record.lastHeartbeat },
-    lastHeartbeatServer: { timestampValue: record.lastHeartbeat },
-    joinedAt: { stringValue: record.joinedAt || record.lastHeartbeat },
-    sessionRunId: { stringValue: record.sessionRunId || "" },
-    status: { stringValue: record.status },
+  if (!baseUrl) return { synced: null };
+
+  const buildFields = (rec: LiveRelayStudent): Record<string, any> => {
+    const fields: Record<string, any> = {
+      studentName: { stringValue: rec.studentName },
+      studentEmail: { stringValue: rec.studentEmail },
+      answeredCount: { integerValue: String(rec.answeredCount) },
+      totalQuestions: { integerValue: String(rec.totalQuestions) },
+      currentProgressPercent: { integerValue: String(rec.currentProgressPercent) },
+      tabSwitches: { integerValue: String(rec.tabSwitches) },
+      pasteAttempts: { integerValue: String(rec.pasteAttempts) },
+      lastHeartbeat: { stringValue: rec.lastHeartbeat },
+      lastHeartbeatServer: { timestampValue: rec.lastHeartbeat },
+      joinedAt: { stringValue: rec.joinedAt || rec.lastHeartbeat },
+      sessionRunId: { stringValue: rec.sessionRunId || "" },
+      status: { stringValue: rec.status },
+    };
+    if (rec.studentClass) {
+      fields.studentClass = { stringValue: rec.studentClass };
+    }
+    if (typeof rec.mcDoneCount === "number") {
+      fields.mcDoneCount = { integerValue: String(rec.mcDoneCount) };
+    }
+    if (typeof rec.openDoneCount === "number") {
+      fields.openDoneCount = { integerValue: String(rec.openDoneCount) };
+    }
+    if (rec.besExpiryIso) {
+      fields.besExpiryIso = { stringValue: rec.besExpiryIso };
+    }
+    if (rec.assignedFila === "A" || rec.assignedFila === "B") {
+      fields.assignedFila = { stringValue: rec.assignedFila };
+    }
+    if (rec.teacherNoticeAckAt) {
+      fields.teacherNoticeAckAt = { stringValue: rec.teacherNoticeAckAt };
+    }
+    if (rec.classNoticeAckAt) {
+      fields.classNoticeAckAt = { stringValue: rec.classNoticeAckAt };
+    }
+    if (rec.locked) {
+      fields.locked = { booleanValue: true };
+      fields.lockState = { stringValue: "locked" };
+      fields.lockReason = { stringValue: rec.lockReason || "" };
+      fields.lockedAt = { stringValue: rec.lockedAt || rec.lastHeartbeat };
+    }
+    return fields;
   };
-  if (record.studentClass) {
-    fields.studentClass = { stringValue: record.studentClass };
-  }
-  if (typeof record.mcDoneCount === "number") {
-    fields.mcDoneCount = { integerValue: String(record.mcDoneCount) };
-  }
-  if (typeof record.openDoneCount === "number") {
-    fields.openDoneCount = { integerValue: String(record.openDoneCount) };
-  }
-  if (record.besExpiryIso) {
-    fields.besExpiryIso = { stringValue: record.besExpiryIso };
-  }
-  if (record.assignedFila === "A" || record.assignedFila === "B") {
-    fields.assignedFila = { stringValue: record.assignedFila };
-  }
-  if (record.locked) {
-    fields.locked = { booleanValue: true };
-    fields.lockState = { stringValue: "locked" };
-    fields.lockReason = { stringValue: record.lockReason || "" };
-    fields.lockedAt = { stringValue: record.lockedAt || record.lastHeartbeat };
-  }
-  const maskParams = Object.keys(fields)
-    .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
-    .join("&");
-  const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students/${encodeURIComponent(docId)}?${maskParams}`;
+
+  const docUrlBase = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students/${encodeURIComponent(docId)}`;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (authHeader && /^Bearer\s+.+/i.test(authHeader)) {
     headers.Authorization = authHeader;
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
-  try {
-    const resp = await fetch(url, {
+  const sendPatch = (rec: LiveRelayStudent, signal: AbortSignal) => {
+    const fields = buildFields(rec);
+    const maskParams = Object.keys(fields)
+      .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
+      .join("&");
+    return fetch(`${docUrlBase}?${maskParams}`, {
       method: "PATCH",
       headers,
-      signal: controller.signal,
+      signal,
       body: JSON.stringify({ fields }),
     });
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await sendPatch(record, controller.signal);
     if (resp.ok) {
       const updatedDoc = await resp.json().catch(() => null);
-      return parseFirestoreLiveStudentDoc(updatedDoc);
+      return { synced: parseFirestoreLiveStudentDoc(updatedDoc), status: resp.status };
     }
-    // If update was rejected due to monotonic floor (e.g. cold container sent lower tabSwitches),
-    // read the existing Firestore doc once so this container reconciles its state.
+    if (resp.status === 401) {
+      console.warn(`[LiveRelay] Firestore mirror 401 (token scaduto) per PIN ${cleanPin}`);
+      return { synced: null, authExpired: true, status: 401 };
+    }
+    // If update was rejected due to monotonic floor or lock state (e.g. cold container sent
+    // lower tabSwitches or pre-lock payload), read existing Firestore doc and retry PATCH once
+    // with reconciled floors so lastHeartbeat & progress stay fresh across deployments.
     if (resp.status === 403) {
-      const getResp = await fetch(
-        `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students/${encodeURIComponent(docId)}`,
-        { method: "GET", headers, signal: controller.signal }
-      );
+      const getResp = await fetch(docUrlBase, {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+      });
       if (getResp.ok) {
         const exDoc = await getResp.json().catch(() => null);
-        return parseFirestoreLiveStudentDoc(exDoc);
+        const existingFs = parseFirestoreLiveStudentDoc(exDoc);
+        if (existingFs) {
+          const reconciled: LiveRelayStudent = {
+            ...record,
+            studentEmail: existingFs.studentEmail || record.studentEmail,
+            joinedAt: existingFs.joinedAt || record.joinedAt,
+            assignedFila: existingFs.assignedFila || record.assignedFila,
+            tabSwitches: Math.max(record.tabSwitches || 0, existingFs.tabSwitches || 0),
+            pasteAttempts: Math.max(record.pasteAttempts || 0, existingFs.pasteAttempts || 0),
+            locked: Boolean(record.locked || existingFs.locked),
+            lockState: record.locked || existingFs.locked ? "locked" : "unlocked",
+            lockReason: record.locked ? record.lockReason : existingFs.lockReason || "",
+            lockedAt: record.locked ? record.lockedAt : existingFs.lockedAt || "",
+          };
+          const retryResp = await sendPatch(reconciled, controller.signal);
+          if (retryResp.ok) {
+            const retryDoc = await retryResp.json().catch(() => null);
+            return { synced: parseFirestoreLiveStudentDoc(retryDoc) || existingFs, status: retryResp.status };
+          }
+          console.warn(`[LiveRelay] Firestore mirror retry HTTP ${retryResp.status} per PIN ${cleanPin}`);
+          return { synced: existingFs, status: retryResp.status };
+        }
       }
+      console.warn(`[LiveRelay] Firestore mirror 403 per PIN ${cleanPin} (get fallback HTTP ${getResp.status})`);
+      return { synced: null, status: 403 };
     }
-    return null;
-  } catch {
-    return null;
+    console.warn(`[LiveRelay] Firestore mirror HTTP ${resp.status} per PIN ${cleanPin}`);
+    return { synced: null, status: resp.status };
+  } catch (err: any) {
+    console.warn(`[LiveRelay] Firestore mirror error per PIN ${cleanPin}:`, err?.message || err);
+    return { synced: null };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchFirestoreLiveStudents(cleanPin: string, authHeader: string): Promise<LiveRelayStudent[] | null> {
+async function fetchFirestoreLiveStudents(
+  cleanPin: string,
+  authHeader: string
+): Promise<{ students: LiveRelayStudent[] | null; status: number }> {
   const baseUrl = getFirestoreRestBaseUrl();
-  if (!baseUrl || !authHeader) return null;
+  if (!baseUrl || !authHeader) return { students: null, status: 0 };
   const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students?pageSize=300`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
@@ -2795,7 +2845,10 @@ async function fetchFirestoreLiveStudents(cleanPin: string, authHeader: string):
       headers: { Authorization: authHeader },
       signal: controller.signal,
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      console.warn(`[LiveRelay] Firestore live_students read HTTP ${resp.status} per PIN ${cleanPin}`);
+      return { students: null, status: resp.status };
+    }
     const data: any = await resp.json().catch(() => null);
     const docs = Array.isArray(data?.documents) ? data.documents : [];
     const parsed: LiveRelayStudent[] = [];
@@ -2803,9 +2856,10 @@ async function fetchFirestoreLiveStudents(cleanPin: string, authHeader: string):
       const st = parseFirestoreLiveStudentDoc(d);
       if (st) parsed.push(st);
     }
-    return parsed;
-  } catch {
-    return null;
+    return { students: parsed, status: resp.status };
+  } catch (err: any) {
+    console.warn(`[LiveRelay] Firestore live_students read error per PIN ${cleanPin}:`, err?.message || err);
+    return { students: null, status: 0 };
   } finally {
     clearTimeout(timer);
   }
@@ -3036,9 +3090,9 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
     // Mirror to Firestore REST API (enforcing firestore.rules) so presence, locks, and teacher
     // remote unlocks stay 100% consistent across Cloud Run instances and school firewalls.
     const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
-    const fsSynced = await mirrorLiveHeartbeatToFirestore(cleanPin, docId, nextRecord, authHeader);
-    if (fsSynced) {
-      nextRecord = mergeTwoLiveStudents(nextRecord, fsSynced);
+    const fsMirror = await mirrorLiveHeartbeatToFirestore(cleanPin, docId, nextRecord, authHeader);
+    if (fsMirror.synced) {
+      nextRecord = mergeTwoLiveStudents(nextRecord, fsMirror.synced);
     }
 
     room.updatedAt = nowMs;
@@ -3047,6 +3101,8 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
     return res.json({
       ok: true,
       serverTimeMs: nowMs,
+      firestoreSynced: Boolean(fsMirror.synced),
+      ...(fsMirror.authExpired ? { firestoreAuthExpired: true } : {}),
       locked: nextRecord.locked,
       lockState: nextRecord.lockState,
       lockReason: nextRecord.locked ? (nextRecord.lockReason || "") : "",
@@ -3154,7 +3210,11 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
     }
 
     const authHeader = String(req.headers.authorization || "");
-    const fsStudents = await fetchFirestoreLiveStudents(cleanPin, authHeader);
+    const fsRes = await fetchFirestoreLiveStudents(cleanPin, authHeader);
+    if (fsRes.status === 401) {
+      return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+    }
+    const fsStudents = fsRes.students;
     const room = liveRoomStore.get(cleanPin);
 
     const mergedMap = new Map<string, LiveRelayStudent>();
@@ -3216,7 +3276,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
     if (action === "clear_room") {
       if (room) room.students.clear();
       livePinValidationCache.delete(cleanPin);
-      const fsStudents = await fetchFirestoreLiveStudents(cleanPin, authHeader);
+      const fsStudents = (await fetchFirestoreLiveStudents(cleanPin, authHeader)).students;
       if (fsStudents && fsStudents.length > 0) {
         await Promise.allSettled(
           fsStudents.map((st) => deleteFirestoreLiveDocAsTeacher(cleanPin, st.id, authHeader))
@@ -3250,7 +3310,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
           }
         }
       }
-      const fsStudents = await fetchFirestoreLiveStudents(cleanPin, authHeader);
+      const fsStudents = (await fetchFirestoreLiveStudents(cleanPin, authHeader)).students;
       if (fsStudents) {
         for (const st of fsStudents) {
           if (st.locked) lockedIds.add(st.id);

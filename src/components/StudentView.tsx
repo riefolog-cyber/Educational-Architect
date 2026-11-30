@@ -567,6 +567,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const lockTimestampIsoRef = useRef("");
   const lockAppliedAtRef = useRef(0);
   const remoteUnlockSeenRef = useRef<string | null>(null);
+  const lastUserInteractionAtRef = useRef<number>(Date.now());
 
   // Self assessment state
   const [studentSelfGrade, setStudentSelfGrade] = useState("");
@@ -1575,43 +1576,56 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     // even if school Wi-Fi proxies or mobile browsers block/stall Firestore WebChannel writes.
     const relayPromise = (async () => {
       try {
-        const relayHeaders = await getStudentRelayHeaders();
-        const resp = await fetch("/api/live/heartbeat", {
-          method: "POST",
-          headers: relayHeaders,
-          body: JSON.stringify({
-            pin: targetPin,
-            studentId: liveDocId,
-            studentName: initialPayload.studentName,
-            studentEmail: initialPayload.studentEmail,
-            studentClass: (initialPayload as any).studentClass,
-            answeredCount: initialPayload.answeredCount,
-            totalQuestions: initialPayload.totalQuestions,
-            mcDoneCount: initialPayload.mcDoneCount,
-            openDoneCount: initialPayload.openDoneCount,
-            currentProgressPercent: initialPayload.currentProgressPercent,
-            tabSwitches: initialPayload.tabSwitches,
-            pasteAttempts: initialPayload.pasteAttempts,
-            joinedAt: initialPayload.joinedAt,
-            sessionRunId: initialPayload.sessionRunId,
-            status: initialPayload.status,
-            ...(lockedRef.current
-              ? {
-                  locked: true,
-                  lockReason: String(lockReasonRef.current || "").slice(0, 400),
-                  lockId: currentLockIdRef.current || undefined,
-                  lockedAt: lockTimestampIsoRef.current || undefined,
-                }
-              : {}),
-            besExpiryIso: (initialPayload as any).besExpiryIso,
-            assignedFila: (initialPayload as any).assignedFila,
-          }),
+        const relayPayload = JSON.stringify({
+          pin: targetPin,
+          studentId: liveDocId,
+          studentName: initialPayload.studentName,
+          studentEmail: initialPayload.studentEmail,
+          studentClass: (initialPayload as any).studentClass,
+          answeredCount: initialPayload.answeredCount,
+          totalQuestions: initialPayload.totalQuestions,
+          mcDoneCount: initialPayload.mcDoneCount,
+          openDoneCount: initialPayload.openDoneCount,
+          currentProgressPercent: initialPayload.currentProgressPercent,
+          tabSwitches: initialPayload.tabSwitches,
+          pasteAttempts: initialPayload.pasteAttempts,
+          joinedAt: initialPayload.joinedAt,
+          sessionRunId: initialPayload.sessionRunId,
+          status: initialPayload.status,
+          ...(lockedRef.current
+            ? {
+                locked: true,
+                lockReason: String(lockReasonRef.current || "").slice(0, 400),
+                lockId: currentLockIdRef.current || undefined,
+                lockedAt: lockTimestampIsoRef.current || undefined,
+              }
+            : {}),
+          besExpiryIso: (initialPayload as any).besExpiryIso,
+          assignedFila: (initialPayload as any).assignedFila,
         });
+        const sendRelay = async (forceRefresh: boolean) => {
+          const relayHeaders = await getStudentRelayHeaders(forceRefresh);
+          return fetch("/api/live/heartbeat", {
+            method: "POST",
+            headers: relayHeaders,
+            body: relayPayload,
+          });
+        };
+        let resp = await sendRelay(false);
+        if (resp.status === 401 && !user?.isDirectAccess) {
+          resp = await sendRelay(true);
+        }
         if (!resp.ok) {
           console.warn("Live heartbeat relay rifiutato:", resp.status);
           return;
         }
-        const relayData = await resp.json().catch(() => null);
+        let relayData = await resp.json().catch(() => null);
+        if (relayData?.firestoreAuthExpired && !user?.isDirectAccess) {
+          const retryResp = await sendRelay(true);
+          if (retryResp.ok) {
+            relayData = (await retryResp.json().catch(() => null)) || relayData;
+          }
+        }
         if (!relayData) return;
 
         // Enforce server-authoritative lock if the student cleared local storage or switched tabs
@@ -3518,33 +3532,60 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     if (!isExamActive) return;
 
     // Visibility & Focus tracking with grace period.
-    // iOS fires blur/hidden for benign transient UI (notification peek, Control
-    // Center, incoming-call banner, Shake-to-Undo sheet, screenshot): only a
-    // loss lasting longer than GRACE_MS counts as leaving the exam.
+    // iOS/Android fire brief blur/hidden for benign transient UI (notification peek,
+    // Control Center, incoming-call banner): only a loss lasting longer than GRACE_MS
+    // counts as leaving the exam, while total absence duration is measured from the
+    // true departure moment so leaving for >= sev.avvisoMaxSec (e.g. 10s) reliably locks.
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
     let pageLeaveLockTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingLeaveStartedAt: number | null = null;
+    let leaveIsAutoSleep = false;
+    let lockTimerFiredForCurrentLeave = false;
     const GRACE_MS = sev.graceMs;
+    const MOBILE_AUTO_SLEEP_IDLE_MS = 14_000;
     const isMobileDevice = isMobileTouchDevice();
+    lastUserInteractionAtRef.current = Date.now();
 
-    const scheduleLeave = (reason: string) => {
+    const scheduleLeave = (reason: string, source: "visibility" | "blur") => {
       if (isInteractingWithInAppDialogRef.current) return;
       if (leaveTimeRef.current || graceTimer) return;
+      const leaveStartedAt = Date.now();
+      const idleMs = leaveStartedAt - lastUserInteractionAtRef.current;
+      // On smartphones/tablets, genuine screen auto-off from inactivity happens only after
+      // >= 14s without touches (Android min screen timeout is 15s, iOS is 30s) and triggers
+      // visibilitychange (document.hidden), NOT a visible window.blur.
+      // An active swipe/app-switch/tab-switch happens immediately after a touch (< 14s) and
+      // MUST lock the exam after sev.avvisoMaxSec (10s in normale).
+      const likelyMobileAutoSleep =
+        isMobileDevice && source === "visibility" && idleMs >= MOBILE_AUTO_SLEEP_IDLE_MS;
+      pendingLeaveStartedAt = leaveStartedAt;
+      leaveIsAutoSleep = likelyMobileAutoSleep;
+      lockTimerFiredForCurrentLeave = false;
+
       graceTimer = setTimeout(() => {
         if (isInteractingWithInAppDialogRef.current) {
           graceTimer = null;
+          pendingLeaveStartedAt = null;
+          leaveIsAutoSleep = false;
           return;
         }
         graceTimer = null;
-        leaveTimeRef.current = Date.now();
-        triggerInfraction("abbandono_pagina", reason);
+        // Preserve the true departure timestamp (including the grace window) so a 10s absence
+        // is measured as 10s and triggers lock right at sev.avvisoMaxSec instead of sev.avvisoMaxSec + GRACE_MS.
+        leaveTimeRef.current = pendingLeaveStartedAt || (Date.now() - GRACE_MS);
+        triggerInfraction(
+          "abbandono_pagina",
+          leaveIsAutoSleep
+            ? "Possibile spegnimento schermo per inattività su dispositivo mobile"
+            : reason
+        );
 
-        // Su smartphone/tablet lo spegnimento automatico dello schermo attiva lo stesso evento
-        // visibilitychange di un cambio app: evitiamo il blocco duro della prova su mobile
-        // (registriamo comunque l'assenza per il docente al rientro). Su PC resta il blocco immediato.
-        if (!isMobileDevice) {
+        if (!leaveIsAutoSleep) {
           if (pageLeaveLockTimer) clearTimeout(pageLeaveLockTimer);
+          const remainingMsToLock = Math.max(1000, sev.avvisoMaxSec * 1000 - GRACE_MS);
           pageLeaveLockTimer = setTimeout(() => {
             if (leaveTimeRef.current && !lockedRef.current) {
+              lockTimerFiredForCurrentLeave = true;
               const elapsed = Math.max(sev.avvisoMaxSec, Math.round((Date.now() - leaveTimeRef.current) / 1000));
               setBehavior(prev => {
                 const logs = [...prev.infractionsLog];
@@ -3567,7 +3608,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               });
               applyExamLockRef.current(`Assenza prolungata dalla pagina di ${elapsed}s`);
             }
-          }, sev.avvisoMaxSec * 1000);
+          }, remainingMsToLock);
         }
       }, GRACE_MS);
     };
@@ -3576,6 +3617,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       if (graceTimer) {
         clearTimeout(graceTimer);
         graceTimer = null;
+        pendingLeaveStartedAt = null;
+        leaveIsAutoSleep = false;
+        lockTimerFiredForCurrentLeave = false;
       }
       if (pageLeaveLockTimer) {
         clearTimeout(pageLeaveLockTimer);
@@ -3586,13 +3630,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       handleReturn();
     };
 
-    const handleLeave = (reason: string) => {
-      scheduleLeave(reason);
+    const handleLeave = (reason: string, source: "visibility" | "blur") => {
+      scheduleLeave(reason, source);
     };
 
     const handleReturn = () => {
       if (isInteractingWithInAppDialogRef.current) {
         leaveTimeRef.current = null;
+        pendingLeaveStartedAt = null;
+        leaveIsAutoSleep = false;
+        lockTimerFiredForCurrentLeave = false;
         if (graceTimer) {
           clearTimeout(graceTimer);
           graceTimer = null;
@@ -3606,52 +3653,82 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       if (leaveTimeRef.current) {
         const duration = Math.round((Date.now() - leaveTimeRef.current) / 1000);
+        const wasAutoSleep = leaveIsAutoSleep;
+        const alreadyLockedByTimer = lockTimerFiredForCurrentLeave;
         leaveTimeRef.current = null;
+        pendingLeaveStartedAt = null;
+        leaveIsAutoSleep = false;
+        lockTimerFiredForCurrentLeave = false;
         if (pageLeaveLockTimer) {
           clearTimeout(pageLeaveLockTimer);
           pageLeaveLockTimer = null;
         }
 
         // Two-tier severity: brief absences are mild warnings (log only),
-        // longer ones are real violations (counter++).
+        // absences >= sev.avvisoMaxSec (e.g. 10s) are grave violations (counter++ + exam lock),
+        // except genuine mobile inactivity screen auto-sleep (>= 14s idle before screen off).
         const isGrave = duration >= sev.avvisoMaxSec;
-        setBehavior(prev => {
-          const logs = [...prev.infractionsLog];
-          for (let i = logs.length - 1; i >= 0; i--) {
-            if (logs[i].type === "abbandono_pagina" && logs[i].durationSeconds === undefined) {
-              logs[i] = {
-                ...logs[i],
-                durationSeconds: duration,
-                severity: isGrave ? "grave" : "lieve",
-                details: (logs[i].details || "") + (isGrave ? "" : " (avviso lieve: assenza breve, senza penalità contatore)"),
-              };
-              break;
+        if (!alreadyLockedByTimer) {
+          const countsAsViolation = isGrave && !wasAutoSleep;
+          setBehavior(prev => {
+            const logs = [...prev.infractionsLog];
+            for (let i = logs.length - 1; i >= 0; i--) {
+              if (logs[i].type === "abbandono_pagina" && logs[i].durationSeconds === undefined) {
+                logs[i] = {
+                  ...logs[i],
+                  durationSeconds: duration,
+                  severity: countsAsViolation ? "grave" : "lieve",
+                  details:
+                    (logs[i].details || "") +
+                    (wasAutoSleep
+                      ? " (schermo spento per inattività su mobile: nessuna penalità contatore)"
+                      : isGrave
+                      ? ""
+                      : " (avviso lieve: assenza breve, senza penalità contatore)"),
+                };
+                break;
+              }
+            }
+            return {
+              ...prev,
+              tabSwitches: countsAsViolation ? prev.tabSwitches + 1 : prev.tabSwitches,
+              infractionsLog: logs,
+            };
+          });
+
+          if (isGrave) {
+            if (wasAutoSleep) {
+              setInfractionToastMsg(
+                `📱 Schermo riattivato dopo ${duration}s di inattività: evento annotato nel log docente, puoi continuare la prova.`
+              );
+            } else if (!lockedRef.current) {
+              applyExamLockRef.current(`Assenza dalla pagina di ${duration}s`);
             }
           }
-          return {
-            ...prev,
-            tabSwitches: isGrave ? prev.tabSwitches + 1 : prev.tabSwitches,
-            infractionsLog: logs,
-          };
-        });
-
-        // Real block on desktop PCs; on mobile phones screen-off / auto-sleep triggers the
-        // exact same visibilitychange event, so we log the absence for the teacher without locking the exam.
-        if (isGrave) {
-          if (isMobileDevice) {
-            setInfractionToastMsg(
-              `📱 Schermo riattivato dopo ${duration}s: evento annotato nel log docente, puoi continuare la prova.`
-            );
-          } else {
-            applyExamLockRef.current(`Assenza dalla pagina di ${duration}s`);
-          }
+        } else if (duration > sev.avvisoMaxSec) {
+          // Update the already-logged grave entry with the actual total away duration without double-counting tabSwitches
+          setBehavior(prev => {
+            const logs = [...prev.infractionsLog];
+            for (let i = logs.length - 1; i >= 0; i--) {
+              if (logs[i].type === "abbandono_pagina" && logs[i].severity === "grave") {
+                if ((logs[i].durationSeconds || 0) < duration) {
+                  logs[i] = {
+                    ...logs[i],
+                    durationSeconds: duration,
+                  };
+                }
+                break;
+              }
+            }
+            return { ...prev, infractionsLog: logs };
+          });
         }
       }
     };
 
     const handleVisibility = () => {
       if (document.hidden) {
-        handleLeave("Cambio scheda o finestra minimizzata");
+        handleLeave("Cambio scheda o finestra minimizzata", "visibility");
       } else {
         cancelLeave();
       }
@@ -3666,9 +3743,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       const isDualScreenOrTiled = !document.hidden && document.visibilityState === "visible";
       if (isDualScreenOrTiled) {
-        handleLeave("Click su secondo monitor o applicazione affiancata (perdita del focus visivo)");
+        handleLeave("Click su secondo monitor o applicazione affiancata (perdita del focus visivo)", "blur");
       } else {
-        handleLeave("Perdita focus finestra (interazione con altra app affiancata o barra di sistema)");
+        handleLeave("Perdita focus finestra (interazione con altra app affiancata o barra di sistema)", "blur");
       }
     };
 
@@ -3854,8 +3931,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     document.addEventListener("contextmenu", handleContextMenu);
     document.addEventListener("keydown", handleKeyDown);
 
-    // Keep mobile screen awake: request immediately and re-acquire on user touch if OS dropped it
+    // Track active user interaction to distinguish intentional mobile app-switch from
+    // prolonged inactivity screen auto-sleep, and keep mobile screen awake via Wake Lock.
+    const markUserInteraction = () => {
+      lastUserInteractionAtRef.current = Date.now();
+    };
     const handleWakeLockGesture = () => {
+      lastUserInteractionAtRef.current = Date.now();
       if (wakeLockRef.current && !wakeLockRef.current.released) return;
       if (Date.now() - lastWakeLockAttemptRef.current < 15_000) return;
       requestScreenWakeLock();
@@ -3863,6 +3945,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     requestScreenWakeLock();
     window.addEventListener("pointerdown", handleWakeLockGesture, { passive: true });
     window.addEventListener("touchstart", handleWakeLockGesture, { passive: true });
+    window.addEventListener("scroll", markUserInteraction, { passive: true });
+    document.addEventListener("input", markUserInteraction, { passive: true });
+    document.addEventListener("keydown", markUserInteraction, { passive: true });
 
     return () => {
       if (graceTimer) {
@@ -3888,6 +3973,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("pointerdown", handleWakeLockGesture);
       window.removeEventListener("touchstart", handleWakeLockGesture);
+      window.removeEventListener("scroll", markUserInteraction);
+      document.removeEventListener("input", markUserInteraction);
+      document.removeEventListener("keydown", markUserInteraction);
       
       if (fullscreenLockTimerRef.current) {
         clearTimeout(fullscreenLockTimerRef.current);

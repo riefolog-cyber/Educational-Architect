@@ -2162,6 +2162,142 @@ async function main() {
       );
       assert.equal(badPatchFields.status, 400);
     });
+
+    await runTest("LiveRelay Firestore Sync: riconcilia 403 con retry PATCH, segnala 401 firestoreAuthExpired e propaga 401 su /api/live/students", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_sync_test" },
+      };
+
+      let patchCalls = 0;
+      let secondPatchTabSwitches = -1;
+      let forceLiveStudents401 = false;
+      let forceHeartbeat401 = false;
+
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = String(init?.method || "GET").toUpperCase();
+
+        if (url.includes("/documents/active_sessions/SYNC1/live_students/stu_sync_1")) {
+          if (method === "PATCH") {
+            patchCalls++;
+            if (forceHeartbeat401) {
+              return new Response(JSON.stringify({ error: { code: 401 } }), {
+                status: 401,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            if (patchCalls === 1) {
+              // Simulate Firestore 403 because existing cloud doc has higher tabSwitches (2 > 0)
+              return new Response(JSON.stringify({ error: { code: 403 } }), {
+                status: 403,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            const parsedBody = JSON.parse(String(init?.body || "{}"));
+            secondPatchTabSwitches = Number(parsedBody?.fields?.tabSwitches?.integerValue ?? -1);
+            return new Response(
+              JSON.stringify({
+                name: "projects/test/databases/(default)/documents/active_sessions/SYNC1/live_students/stu_sync_1",
+                fields: parsedBody.fields,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          if (method === "GET") {
+            return new Response(
+              JSON.stringify({
+                name: "projects/test/databases/(default)/documents/active_sessions/SYNC1/live_students/stu_sync_1",
+                fields: {
+                  studentName: { stringValue: "Giulia Verdi" },
+                  studentEmail: { stringValue: "giulia@scuola.it" },
+                  tabSwitches: { integerValue: "2" },
+                  pasteAttempts: { integerValue: "1" },
+                  answeredCount: { integerValue: "3" },
+                  totalQuestions: { integerValue: "10" },
+                  currentProgressPercent: { integerValue: "30" },
+                  lastHeartbeat: { stringValue: new Date(Date.now() - 5000).toISOString() },
+                  status: { stringValue: "in_progress" },
+                  locked: { booleanValue: true },
+                  lockState: { stringValue: "locked" },
+                  lockReason: { stringValue: "Assenza dalla pagina di 12s" },
+                },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+        }
+
+        if (url.includes("/documents/active_sessions/SYNC1/live_students?pageSize=")) {
+          if (forceLiveStudents401) {
+            return new Response(JSON.stringify({ error: { code: 401 } }), {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+        }
+
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        // 1. Cold container sends tabSwitches=0 -> Firestore 403 -> GET existing (tabSwitches=2, locked=true) -> retry PATCH with tabSwitches=2
+        const hbRetry = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "SYNC1",
+          studentId: "stu_sync_1",
+          studentName: "Giulia Verdi",
+          studentEmail: "giulia@scuola.it",
+          answeredCount: 4,
+          totalQuestions: 10,
+          currentProgressPercent: 40,
+          tabSwitches: 0,
+          pasteAttempts: 0,
+          status: "in_progress",
+        });
+        assert.equal(hbRetry.status, 200);
+        assert.equal(patchCalls, 2, "Deve ritentare PATCH dopo 403 con i contatori riconciliati");
+        assert.equal(secondPatchTabSwitches, 2);
+        assert.equal(hbRetry.data.firestoreSynced, true);
+        assert.equal(hbRetry.data.locked, true);
+
+        // 2. Expired student token -> Firestore returns 401 -> heartbeat signals firestoreAuthExpired=true
+        forceHeartbeat401 = true;
+        const hbExpired = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/heartbeat",
+          {
+            pin: "SYNC1",
+            studentId: "stu_sync_1",
+            studentName: "Giulia Verdi",
+            studentEmail: "giulia@scuola.it",
+            answeredCount: 5,
+            totalQuestions: 10,
+            currentProgressPercent: 50,
+            status: "in_progress",
+          },
+          { Authorization: "Bearer expired-student-token" }
+        );
+        assert.equal(hbExpired.status, 200);
+        assert.equal(hbExpired.data.firestoreSynced, false);
+        assert.equal(hbExpired.data.firestoreAuthExpired, true);
+
+        // 3. Expired teacher token on Firestore list -> GET /api/live/students/:pin propagates 401 for client refresh
+        forceLiveStudents401 = true;
+        const listExpired = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/students/SYNC1",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(listExpired.status, 401);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));
