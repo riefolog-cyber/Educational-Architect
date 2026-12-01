@@ -51,7 +51,7 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
+interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
@@ -68,7 +68,7 @@ export interface FirestoreErrorInfo {
   }
 }
 
-export function buildFirestoreErrorInfo(error: unknown, operationType: OperationType, path: string | null): FirestoreErrorInfo {
+function buildFirestoreErrorInfo(error: unknown, operationType: OperationType, path: string | null): FirestoreErrorInfo {
   return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -98,7 +98,7 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function testConnection(): Promise<boolean> {
+async function testConnection(): Promise<boolean> {
   if (!dbFirestore) return false;
   try {
     await getDocFromServer(doc(dbFirestore, "active_sessions", "__connection_probe__"));
@@ -129,5 +129,4 @@ export async function getAuthHeaders(forceRefresh = false): Promise<Record<strin
   }
 }
 
-export { app, auth, db, dbFirestore, googleProvider };
-export { firebaseConfig };
+export { auth, db, dbFirestore, googleProvider };

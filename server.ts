@@ -25,6 +25,9 @@ import {
 dotenv.config();
 
 export const app = express();
+// Trust single reverse-proxy hop (Cloud Run / Nginx) so req.ip uses the proxy-appended IP
+// rather than trusting client-spoofed leading X-Forwarded-For entries.
+app.set("trust proxy", 1);
 const PORT = Number(process.env.PORT) || 3000;
 
 const splitSecretCandidates = (raw?: string): string[] =>
@@ -332,8 +335,7 @@ app.use(express.json({ limit: '10mb' }));
 
 // --- Security: Per-IP Sliding Window Rate Limiter ---
 function getClientIp(req: express.Request): string {
-  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  return fwd || req.ip || req.socket?.remoteAddress || "unknown";
+  return String(req.ip || req.socket?.remoteAddress || "unknown").trim();
 }
 
 function createRateLimiter(options: { maxRequests: number; windowMs: number; message: string }) {
@@ -428,7 +430,7 @@ const PRIMARY_TEACHER_EMAILS = parsePrimaryTeacherEmails(
   process.env.PRIMARY_TEACHER_EMAILS,
   ["riefolog@gmail.com", "riefolo.giovanni@ferrarisfermiclass.it"]
 );
-const teacherAuthCache = new Map<string, { email: string; uid: string; isTeacher: boolean; expiresAt: number }>();
+const teacherAuthCache = new Map<string, { email: string; uid: string; isTeacher: boolean; emailVerified: boolean; expiresAt: number }>();
 
 async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: string): Promise<boolean> {
   try {
@@ -575,6 +577,7 @@ async function verifyTeacherFromRequest(
       email: normEmail,
       uid: String(fbUser.localId),
       isTeacher,
+      emailVerified,
       expiresAt: Date.now() + 5 * 60 * 1000,
     });
     if (teacherAuthCache.size > 500) {
@@ -621,7 +624,7 @@ async function verifyFirebaseEmailFromRequest(
   }
   const teacherCached = teacherAuthCache.get(tokenHash);
   if (teacherCached && teacherCached.expiresAt > now) {
-    return { ok: true, email: teacherCached.email, emailVerified: true };
+    return { ok: true, email: teacherCached.email, emailVerified: teacherCached.emailVerified };
   }
 
   const apiKey = (firebaseConfig as any).apiKey;
@@ -846,6 +849,7 @@ function purgeOldJobs(now = Date.now()) {
           const q = job.kind === "recovery" ? recoveryQueue : evaluationQueue;
           const qIdx = q.indexOf(id);
           if (qIdx !== -1) q.splice(qIdx, 1);
+          job.resolveCompletion?.();
           persistJobSnapshot(job);
         }
         continue;
@@ -889,7 +893,8 @@ function purgeOldJobs(now = Date.now()) {
 }
 
 // Periodic cleanup timer every 5 minutes to continuously prevent memory leaks
-setInterval(() => purgeOldJobs(), 5 * 60 * 1000);
+const purgeJobsTimer = setInterval(() => purgeOldJobs(), 5 * 60 * 1000);
+if (typeof purgeJobsTimer.unref === "function") purgeJobsTimer.unref();
 
 // Hash mapping cache for preventing duplicate active evaluations from clicking submit twice or network drops
 const reqToJobCache = new Map<string, string>();
@@ -1516,7 +1521,11 @@ async function runEvaluationCore(reqBody: any) {
                 deferSolutions: parsedMetaFs.fsDefer,
                 solutionsReleased: parsedMetaFs.fsReleased,
                 releasedClasses: parsedMetaFs.fsReleasedClasses,
-                studentClass: String(reqBody?.studentClass || "").trim(),
+                studentClass: resolveAuthoritativeStudentClass(
+                  cleanSessionPin,
+                  String(reqBody?.studentClass || "").trim(),
+                  String(reqBody?.studentEmail || reqBody?.report?.email || "").trim().toLowerCase()
+                ),
                 autoReleaseSolutions: parsedMetaFs.fsAutoRelease,
                 expiry: parsedMetaFs.fsExpiry,
                 createdAt: parsedMetaFs.fsCreatedAt,
@@ -1550,7 +1559,11 @@ async function runEvaluationCore(reqBody: any) {
           deferSolutions: parsedFs.fsDefer,
           solutionsReleased: parsedFs.fsReleased,
           releasedClasses: parsedFs.fsReleasedClasses,
-          studentClass: String(reqBody?.studentClass || "").trim(),
+          studentClass: resolveAuthoritativeStudentClass(
+            cleanSessionPin,
+            String(reqBody?.studentClass || "").trim(),
+            String(reqBody?.studentEmail || reqBody?.report?.email || "").trim().toLowerCase()
+          ),
           autoReleaseSolutions: parsedFs.fsAutoRelease,
           expiry: parsedFs.fsExpiry,
           createdAt: parsedFs.fsCreatedAt,
@@ -2741,7 +2754,7 @@ function parseFirestoreLiveStudentDoc(docObj: any): LiveRelayStudent | null {
     extendedExpiryIso: parseFsString(f.extendedExpiryIso) || undefined,
     remoteUnlockId: parseFsString(f.remoteUnlockId) || undefined,
     unlockedAt: parseFsString(f.unlockedAt) || undefined,
-    teacherNotice: parseFsString(f.teacherNotice) || undefined,
+    teacherNotice: f.teacherNotice?.stringValue !== undefined ? String(f.teacherNotice.stringValue) : undefined,
     teacherNoticeAt: parseFsString(f.teacherNoticeAt) || undefined,
     teacherNoticeAckAt: parseFsString(f.teacherNoticeAckAt) || undefined,
     classNoticeAckAt: parseFsString(f.classNoticeAckAt) || undefined,
@@ -2750,11 +2763,29 @@ function parseFirestoreLiveStudentDoc(docObj: any): LiveRelayStudent | null {
   };
 }
 
+function omitUndefinedFields<T extends Record<string, any>>(obj: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      (out as any)[k] = v;
+    }
+  }
+  return out;
+}
+
 function mergeTwoLiveStudents(a: LiveRelayStudent, b: LiveRelayStudent): LiveRelayStudent {
   const aMs = a.lastHeartbeatServerMs || Date.parse(a.lastHeartbeat || "") || 0;
   const bMs = b.lastHeartbeatServerMs || Date.parse(b.lastHeartbeat || "") || 0;
   const newer = bMs >= aMs ? b : a;
   const older = bMs >= aMs ? a : b;
+
+  // Never merge progress, locks, or submission state across two distinct exam runs reusing the same PIN
+  const runA = String(a.sessionRunId || "").trim();
+  const runB = String(b.sessionRunId || "").trim();
+  if (runA && runB && runA !== runB) {
+    return { ...newer, lastHeartbeatServerMs: Math.max(aMs, bMs) };
+  }
+
   // Preserve explicit teacher unlock if it is newer than lock
   const unlockA = a.unlockedAt ? Date.parse(a.unlockedAt) : 0;
   const unlockB = b.unlockedAt ? Date.parse(b.unlockedAt) : 0;
@@ -2794,9 +2825,25 @@ function mergeTwoLiveStudents(a: LiveRelayStudent, b: LiveRelayStudent): LiveRel
       mergedDraftUpdatedAt = b.draftUpdatedAt;
     }
   }
+  // Resolve teacherNotice using teacherNoticeAt timestamp so an explicit clear_notice ("")
+  // cannot be resurrected by an older cache holding the cleared message.
+  const noticeAtA = a.teacherNoticeAt ? Date.parse(a.teacherNoticeAt) : 0;
+  const noticeAtB = b.teacherNoticeAt ? Date.parse(b.teacherNoticeAt) : 0;
+  let mergedNotice: string | undefined;
+  let mergedNoticeAt: string | undefined;
+  if ((noticeAtA || 0) > (noticeAtB || 0)) {
+    mergedNotice = a.teacherNotice;
+    mergedNoticeAt = a.teacherNoticeAt;
+  } else if ((noticeAtB || 0) > (noticeAtA || 0)) {
+    mergedNotice = b.teacherNotice;
+    mergedNoticeAt = b.teacherNoticeAt;
+  } else {
+    mergedNotice = newer.teacherNotice !== undefined ? newer.teacherNotice : older.teacherNotice;
+    mergedNoticeAt = newer.teacherNoticeAt !== undefined ? newer.teacherNoticeAt : older.teacherNoticeAt;
+  }
   return {
     ...older,
-    ...newer,
+    ...omitUndefinedFields(newer),
     studentName: newer.studentName || older.studentName || "Studente",
     studentEmail: newer.studentEmail || older.studentEmail,
     studentClass: newer.studentClass || older.studentClass,
@@ -2816,8 +2863,8 @@ function mergeTwoLiveStudents(a: LiveRelayStudent, b: LiveRelayStudent): LiveRel
     remoteUnlockId: mergedLocked ? "" : (newer.remoteUnlockId || older.remoteUnlockId || ""),
     unlockedAt: mergedLocked ? "" : (newer.unlockedAt || older.unlockedAt || ""),
     unlockedLockId: mergedLocked ? "" : (newer.unlockedLockId || older.unlockedLockId || ""),
-    teacherNotice: newer.teacherNotice !== undefined ? newer.teacherNotice : older.teacherNotice,
-    teacherNoticeAt: newer.teacherNoticeAt !== undefined ? newer.teacherNoticeAt : older.teacherNoticeAt,
+    teacherNotice: mergedNotice,
+    teacherNoticeAt: mergedNoticeAt,
     extendedExpiryIso: newer.extendedExpiryIso || older.extendedExpiryIso,
     lastHeartbeatServerMs: Math.max(aMs, bMs),
   };
@@ -3032,6 +3079,67 @@ async function patchFirestoreLiveDocAsTeacher(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function patchFirestoreSessionMaxExtendedExpiry(
+  cleanPin: string,
+  extIso: string,
+  authHeader: string
+): Promise<boolean> {
+  const baseUrl = getFirestoreRestBaseUrl();
+  if (!baseUrl || !authHeader) return false;
+  const nextMs = Date.parse(extIso);
+  if (!Number.isFinite(nextMs)) return false;
+  try {
+    const snap = await fetchActiveSessionDoc(cleanPin).catch(() => ({ ok: false, status: 0, fields: null }));
+    const currentMaxIso = snap.ok && snap.fields ? parseFsString(snap.fields.maxExtendedExpiry) : "";
+    const currentMaxMs = currentMaxIso ? Date.parse(currentMaxIso) : 0;
+    if (Number.isFinite(currentMaxMs) && currentMaxMs >= nextMs) {
+      return true;
+    }
+    const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}?updateMask.fieldPaths=maxExtendedExpiry`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const resp = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: authHeader },
+        signal: controller.signal,
+        body: JSON.stringify({ fields: { maxExtendedExpiry: { stringValue: extIso } } }),
+      });
+      return resp.ok;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return false;
+  }
+}
+
+function resolveAuthoritativeStudentClass(
+  cleanPin: string,
+  requestedClass: string,
+  studentEmail?: string,
+  studentId?: string
+): string {
+  const room = cleanPin ? liveRoomStore.get(cleanPin) : undefined;
+  if (!room || room.students.size === 0) return requestedClass;
+  const cleanId = String(studentId || "").trim();
+  if (cleanId) {
+    const byId = room.students.get(cleanId);
+    if (byId?.studentClass && byId.studentClass.trim()) {
+      return byId.studentClass.trim();
+    }
+  }
+  const normEmail = String(studentEmail || "").trim().toLowerCase();
+  if (normEmail) {
+    for (const st of room.students.values()) {
+      if (String(st.studentEmail || "").trim().toLowerCase() === normEmail && st.studentClass?.trim()) {
+        return st.studentClass.trim();
+      }
+    }
+  }
+  return requestedClass;
 }
 
 async function deleteFirestoreLiveDocAsTeacher(
@@ -3451,9 +3559,11 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
     const room = liveRoomStore.get(cleanPin);
 
     const mergedMap = new Map<string, LiveRelayStudent>();
+    const fsSyncedIds = new Set<string>();
     if (fsStudents) {
       for (const st of fsStudents) {
         mergedMap.set(st.id, st);
+        fsSyncedIds.add(st.id);
       }
     }
     if (room) {
@@ -3472,7 +3582,14 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
         liveRoomStore.set(cleanPin, targetRoom);
       }
       for (const [id, st] of mergedMap) {
-        targetRoom.students.set(id, st);
+        if (fsSyncedIds.has(id)) {
+          // Strip large draftAnswersJson from long-lived RAM cache when already persisted in Firestore
+          const { draftAnswersJson: _dropDraft, draftUpdatedAt: _dropDraftAt, ...ramCopy } = st;
+          targetRoom.students.set(id, ramCopy);
+        } else {
+          // Keep RAM-only draft intact for firewalled students whose Firestore mirror has not succeeded yet
+          targetRoom.students.set(id, st);
+        }
       }
       targetRoom.updatedAt = Date.now();
     }
@@ -3655,16 +3772,17 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         authHeader
       );
     } else if (action === "clear_notice") {
+      const clearedAt = new Date().toISOString();
       if (target) {
         target.teacherNotice = "";
-        target.teacherNoticeAt = "";
+        target.teacherNoticeAt = clearedAt;
       }
       patchResult = await patchFirestoreLiveDocAsTeacher(
         cleanPin,
         studentId,
         {
           teacherNotice: { stringValue: "" },
-          teacherNoticeAt: { stringValue: "" },
+          teacherNoticeAt: { stringValue: clearedAt },
         },
         authHeader
       );
@@ -3680,6 +3798,9 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
           { extendedExpiryIso: { stringValue: extIso } },
           authHeader
         );
+        // Also update active_sessions/{pin}.maxExtendedExpiry server-side so autoReleaseSolutions
+        // remains protected even on school networks where browser Firestore WebChannel is blocked.
+        void patchFirestoreSessionMaxExtendedExpiry(cleanPin, extIso, authHeader);
       }
     } else if (action === "mark_submitted") {
       const nowIso = new Date().toISOString();
@@ -4550,53 +4671,64 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
     });
   }
 
-  // Server-authoritative guard: if this recovery plan targets an active session
-  // whose deferred solutions are still locked for the student, block generation (403)
-  // so students cannot reconstruct solutions via tutor hints before release.
+  // Server-authoritative guard: non-teacher callers must supply a valid active session PIN
+  // with allowRecoveryPlan enabled and deferred solutions already unlocked (fail-closed).
   const cleanPin = String(sanitizedReqBody?.sessionPin || sanitizedReqBody?.pin || "").trim().toUpperCase();
   const requestedSessionId = String(sanitizedReqBody?.sessionId || "").trim();
-  const studentClass = String(sanitizedReqBody?.studentClass || "").trim();
-  if (cleanPin) {
-    const teacherCheck = await verifyTeacherFromRequest(req);
-    if (!teacherCheck.ok) {
-      const fsResult = await fetchActiveSessionDoc(cleanPin);
-      if (fsResult.ok && fsResult.fields) {
-        const {
-          fsSessionId,
-          fsDefer,
-          fsReleased,
-          fsReleasedClasses,
-          fsAutoRelease,
-          fsExpiry,
-          fsCreatedAt,
-          fsMaxExtendedExpiry,
-          fsBesExtraPct,
-        } = parseSessionDeferredFields(fsResult.fields);
-        const sessionMatches = !requestedSessionId || !fsSessionId || requestedSessionId === fsSessionId;
-        const fsAllowRecovery = fsResult.fields?.allowRecoveryPlan?.booleanValue === true;
-        if (sessionMatches && !fsAllowRecovery) {
-          return res.status(403).json({
-            error: "Il Piano di Recupero IA non è stato abilitato dal docente per questa prova.",
-          });
-        }
-        if (sessionMatches && fsDefer) {
-          const unlockedForStudent = isDeferredUnlockedForStudent({
-            deferSolutions: fsDefer,
-            solutionsReleased: fsReleased,
-            releasedClasses: fsReleasedClasses,
-            studentClass,
-            autoReleaseSolutions: fsAutoRelease,
-            expiry: fsExpiry,
-            createdAt: fsCreatedAt,
-            maxExtendedExpiry: fsMaxExtendedExpiry,
-            besExtraTimePercent: fsBesExtraPct,
-          });
-          if (!unlockedForStudent) {
-            return res.status(403).json({
-              error: "Il Piano di Recupero personalizzato sarà disponibile dopo la pubblicazione delle soluzioni da parte del docente.",
-            });
-          }
-        }
+  const rawStudentClass = String(sanitizedReqBody?.studentClass || "").trim();
+  const studentEmailForGuard = String(sanitizedReqBody?.studentEmail || "").trim().toLowerCase();
+  const studentClass = resolveAuthoritativeStudentClass(cleanPin, rawStudentClass, studentEmailForGuard);
+  const teacherCheck = await verifyTeacherFromRequest(req);
+  if (!teacherCheck.ok) {
+    if (!cleanPin) {
+      return res.status(403).json({
+        error: "PIN della sessione obbligatorio per richiedere il Piano di Recupero IA.",
+      });
+    }
+    const fsResult = await fetchActiveSessionDoc(cleanPin);
+    if (!fsResult.ok || !fsResult.fields) {
+      return res.status(403).json({
+        error: "Sessione non trovata o non più attiva per il Piano di Recupero IA.",
+      });
+    }
+    const {
+      fsSessionId,
+      fsDefer,
+      fsReleased,
+      fsReleasedClasses,
+      fsAutoRelease,
+      fsExpiry,
+      fsCreatedAt,
+      fsMaxExtendedExpiry,
+      fsBesExtraPct,
+    } = parseSessionDeferredFields(fsResult.fields);
+    if (requestedSessionId && fsSessionId && requestedSessionId !== fsSessionId) {
+      return res.status(403).json({
+        error: "Questo PIN appartiene a una sessione diversa.",
+      });
+    }
+    const fsAllowRecovery = fsResult.fields?.allowRecoveryPlan?.booleanValue === true;
+    if (!fsAllowRecovery) {
+      return res.status(403).json({
+        error: "Il Piano di Recupero IA non è stato abilitato dal docente per questa prova.",
+      });
+    }
+    if (fsDefer) {
+      const unlockedForStudent = isDeferredUnlockedForStudent({
+        deferSolutions: fsDefer,
+        solutionsReleased: fsReleased,
+        releasedClasses: fsReleasedClasses,
+        studentClass,
+        autoReleaseSolutions: fsAutoRelease,
+        expiry: fsExpiry,
+        createdAt: fsCreatedAt,
+        maxExtendedExpiry: fsMaxExtendedExpiry,
+        besExtraTimePercent: fsBesExtraPct,
+      });
+      if (!unlockedForStudent) {
+        return res.status(403).json({
+          error: "Il Piano di Recupero personalizzato sarà disponibile dopo la pubblicazione delle soluzioni da parte del docente.",
+        });
       }
     }
   }
@@ -5664,7 +5796,9 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
     const requestedSessionId = String(req.body?.sessionId || "").trim();
     const encryptedAnswerKey = String(req.body?.encryptedAnswerKey || "").trim();
     const studentEmail = String(req.body?.studentEmail || "").trim().toLowerCase();
-    const studentClass = String(req.body?.studentClass || "").trim();
+    const studentId = String(req.body?.studentId || "").trim();
+    const rawStudentClass = String(req.body?.studentClass || "").trim();
+    const studentClass = resolveAuthoritativeStudentClass(cleanPin, rawStudentClass, studentEmail, studentId);
     const examData = req.body?.examData;
     const rawMcOptionOrder = req.body?.mcOptionOrder;
     const answers = req.body?.answers;
@@ -7465,8 +7599,6 @@ export function allocateUniqueExamId(usedIds: Set<string>, prefix: string): stri
   usedIds.add(candidate);
   return candidate;
 }
-
-export { startServer };
 
 if (process.env.DISABLE_AUTO_LISTEN !== "1") {
   startServer();

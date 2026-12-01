@@ -14,6 +14,7 @@ import {
   formatItalianScholasticGrade,
   formatMarkdown,
   parseItalianGrade,
+  normalizeFibAnswer,
   isFibAnswerCorrect,
   buildSubjectiveReviewEntries,
   collectExamMultipleChoice,
@@ -48,6 +49,7 @@ import {
   MIN_SUBMIT_ELAPSED_RATIO,
 } from "../src/utils/examTimeGate";
 import { playExamExpirySound } from "../src/utils/examSoundAlert";
+import { serializeExamForSubmission, serializeBoundedJson } from "../src/utils/submissionSerialization";
 import {
   buildDeterministicSubmissionDocId,
   collectExtendedSessionDeadlines,
@@ -5496,6 +5498,55 @@ test("examExpiryGrading: mergeLiveExpirySnapshots unisce Firestore e relay prese
   const s3 = merged.find((s) => s.id === "stu_relay_only")!;
   assert.equal(s3.studentEmail, "luca@scuola.it");
   assert.deepEqual(JSON.parse(s3.draftAnswersJson || "{}"), { mc: { q1: 2 } });
+});
+
+test("Round 27 Fix: sanitizeAiHtml neutralizza bypass XSS multi-livello preservando HTML didattico", () => {
+  const nestedImg = sanitizeAiHtml("<<x>img src=x onerror=alert(1)>");
+  assert.ok(!/<img\b/i.test(nestedImg), `Unexpected <img> reconstructed: ${nestedImg}`);
+  assert.ok(!/onerror/i.test(nestedImg), `Unexpected event handler: ${nestedImg}`);
+
+  const tripleNestedScript = sanitizeAiHtml("<<<x>x>script>alert(1)<<x>/script><p><strong>Ripassa</strong> bene</p>");
+  assert.ok(!/<script\b/i.test(tripleNestedScript), `Unexpected <script> reconstructed: ${tripleNestedScript}`);
+  assert.ok(!/alert\(1\)/i.test(tripleNestedScript), `Unexpected script payload survived: ${tripleNestedScript}`);
+  assert.ok(tripleNestedScript.includes("<p><strong>Ripassa</strong> bene</p>"));
+
+  // Deep adversarial nesting (>10 levels) must fail-closed without leaving executable tags
+  const deepNested = "<".repeat(15) + "x>".repeat(15) + "img src=x onerror=alert(1)>";
+  const sanitizedDeep = sanitizeAiHtml(deepNested);
+  assert.ok(!/<img\b/i.test(sanitizedDeep), `Deep nesting bypassed sanitizer: ${sanitizedDeep}`);
+});
+
+test("Round 27 Fix: normalizeFibAnswer e isFibAnswerCorrect gestiscono valori non-stringa senza TypeError", () => {
+  assert.equal(normalizeFibAnswer(["  L'acqua  "]), "acqua");
+  assert.equal(normalizeFibAnswer(1945), "1945");
+  assert.equal(normalizeFibAnswer(null), "");
+  assert.equal(normalizeFibAnswer(undefined), "");
+  assert.equal(isFibAnswerCorrect(["mitocondri"] as any, "mitocondrio"), true);
+  assert.equal(isFibAnswerCorrect(1945 as any, "1945"), true);
+});
+
+test("Round 27 Fix: addMinutesToExpiryIso supporta anche il formato legacy HH:MM", () => {
+  const nowRef = new Date(2026, 10, 15, 9, 30, 0, 0).getTime(); // 09:30 locale
+  const extendedIso = addMinutesToExpiryIso("10:00", 15, nowRef);
+  const expectedMs = new Date(2026, 10, 15, 10, 15, 0, 0).getTime();
+  assert.equal(Date.parse(extendedIso), expectedMs);
+});
+
+test("Round 27 Fix: serializeExamForSubmission e serializeBoundedJson producono sempre JSON valido anche con immagini > 500 KB", () => {
+  const bigExam = {
+    title: "Verifica Scienze con Immagini",
+    multipleChoice: [{ id: "q1", question: "Cos'è la fotosintesi?", options: ["A", "B"], correctIndex: 0 }],
+    images: { q1: "data:image/png;base64," + "A".repeat(650_000) },
+  };
+  const serialized = serializeExamForSubmission(bigExam);
+  assert.ok(serialized.length <= 580_000);
+  const parsed = JSON.parse(serialized);
+  assert.equal(parsed.title, "Verifica Scienze con Immagini");
+  assert.equal(parsed.multipleChoice.length, 1);
+  assert.equal(parsed.images, undefined);
+
+  const bounded = serializeBoundedJson({ huge: "x".repeat(500) }, 120, { fallback: true });
+  assert.deepEqual(JSON.parse(bounded), { fallback: true });
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

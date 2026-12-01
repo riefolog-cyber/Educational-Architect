@@ -123,7 +123,12 @@ import {
   isRequestTimeoutError,
   isTransientProxyStatus,
   withPromiseTimeout,
+  sleepAbortable,
 } from "../utils/networkResilience";
+import {
+  serializeExamForSubmission,
+  serializeBoundedJson,
+} from "../utils/submissionSerialization";
 import {
   saveScopedExamLock,
   loadScopedExamLock,
@@ -242,84 +247,12 @@ function QuestionFigure({ src }: { src?: string }) {
 }
 
 /**
- * Copia dell'esame da archiviare nel documento Firestore della consegna.
- * Un documento ha un tetto di 1 MiB: con molte figure (compresse, ma pur sempre
- * base64) il JSON dell'esame da solo può superarlo, e la scrittura fallirebbe
- * per *tutti* gli studenti della classe nello stesso momento. Le immagini non
- * servono al registro (il docente rivede testi, opzioni e risposte), quindi
- * sopra la soglia si salvano senza: il resto della prova resta identico.
- */
-const MAX_STORED_EXAM_CHARS = 450_000;
-const HARD_MAX_STORED_EXAM_CHARS = 580_000;
-function stripInlineBase64ImagesDeep(val: any): any {
-  if (typeof val === "string") {
-    return val.startsWith("data:image/") && val.length > 512 ? "" : val;
-  }
-  if (Array.isArray(val)) return val.map(stripInlineBase64ImagesDeep);
-  if (val && typeof val === "object") {
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (k === "images") continue;
-      out[k] = stripInlineBase64ImagesDeep(v);
-    }
-    return out;
-  }
-  return val;
-}
-function serializeExamForSubmission(examData: any): string {
-  try {
-    const full = JSON.stringify(examData ?? {});
-    if (full.length <= MAX_STORED_EXAM_CHARS) return full;
-    const { images, ...withoutImages } = examData || {};
-    let compact = JSON.stringify(withoutImages);
-    if (compact.length > MAX_STORED_EXAM_CHARS) {
-      compact = JSON.stringify(stripInlineBase64ImagesDeep(withoutImages));
-    }
-    console.warn(
-      `[Firestore] Esame di ${Math.round(full.length / 1024)} KB: archivio la copia senza immagini (${images ? Object.keys(images).length : 0}) per stare nel limite del documento.`
-    );
-    if (compact.length <= HARD_MAX_STORED_EXAM_CHARS) return compact;
-    // Last-resort safety cap so firestore.rules (<= 600KB) never rejects the submission
-    const minimal = {
-      title: String(examData?.title || "").slice(0, 300),
-      multipleChoice: Array.isArray(withoutImages?.multipleChoice) ? withoutImages.multipleChoice : undefined,
-      openEnded: Array.isArray(withoutImages?.openEnded) ? withoutImages.openEnded : undefined,
-      sections: Array.isArray(withoutImages?.sections) ? withoutImages.sections : undefined,
-    };
-    const minimalJson = JSON.stringify(stripInlineBase64ImagesDeep(minimal));
-    return minimalJson.length <= HARD_MAX_STORED_EXAM_CHARS ? minimalJson : JSON.stringify({ title: String(examData?.title || "").slice(0, 300) });
-  } catch {
-    return "{}";
-  }
-}
-
-/**
  * Chiede il piano di recupero e aspetta che la coda del server lo produca.
  * La richiesta accoda soltanto (jobId immediato): qui si interroga lo stato con
  * attese crescenti, così tutta la classe può chiederlo insieme senza saturare
  * l'IA e senza rubare posti alle correzioni degli elaborati. `onProgress`
  * aggiorna il pulsante con la posizione in coda.
  */
-function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException("Richiesta annullata", "AbortError"));
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (signal) signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("Richiesta annullata", "AbortError"));
-    };
-    if (signal) {
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-  });
-}
-
 async function requestRecoveryPlan(
   payload: Record<string, unknown>,
   onProgress?: (progress: RecoveryProgress) => void,
@@ -352,7 +285,7 @@ async function requestRecoveryPlan(
         if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
           throw new Error(`Servizio momentaneamente occupato (HTTP ${response.status}). Riprova tra qualche istante.`);
         }
-        await abortableDelay(Math.min(1500 * consecutiveNetErrors, 4500), signal);
+        await sleepAbortable(Math.min(1500 * consecutiveNetErrors, 4500), signal);
         continue;
       }
       consecutiveNetErrors = 0;
@@ -379,7 +312,7 @@ async function requestRecoveryPlan(
       consecutiveNetErrors > 0
         ? Math.min(1500 * consecutiveNetErrors, 4500)
         : Math.min(900 + attempt * 150, 2500);
-    await abortableDelay(baseDelay, signal);
+    await sleepAbortable(baseDelay, signal);
     attempt++;
 
     const statusUrl = jobToken
@@ -496,7 +429,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [encryptedAnswerKey, setEncryptedAnswerKey] = useState<string>("");
   const mcOptionOrderRef = useRef<Record<string, number[]>>({});
   const [expiryTime, setExpiryTime] = useState<string | null>(null);
-  const [backendUrl, setBackendUrl] = useState<string | null>(null);
   const [teacherEmail, setTeacherEmail] = useState<string>("sconosciuto");
   const [deferSolutionsSession, setDeferSolutionsSession] = useState<boolean>(false);
   const [solutionsReleased, setSolutionsReleased] = useState<boolean>(true);
@@ -1245,7 +1177,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               return;
             }
             if (tryIdx > 0) {
-              await abortableDelay(1200, audioController.signal);
+              await sleepAbortable(1200, audioController.signal);
             }
             try {
               const candidate = await fetchWithTimeout(
@@ -2504,7 +2436,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setAllowAudioAnswersSession(!!sessionData.allowAudioAnswers);
         setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
         setAllowRecoveryPlanSession(!!sessionData.allowRecoveryPlan);
-        setBackendUrl(sessionData.backendUrl || null);
         setTeacherEmail(sessionData.teacherEmail || "sconosciuto");
         setSeverityPreset(normalizeSeverityPreset(sessionData.severityPreset));
         setSessionRunId(restoredRunId);
@@ -2960,10 +2891,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       return;
     }
     const checkDeadline = () => {
-      const baseExpiryIso =
-        lastBaseSessionExpiryMsRef.current > 0
-          ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
-          : expiryTime;
+      const hasBaseExpiry = lastBaseSessionExpiryMsRef.current > 0;
+      const baseExpiryIso = hasBaseExpiry
+        ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
+        : expiryTime;
       const ready = isDeferredUnlockedForStudent({
         deferSolutions: deferSolutionsSession,
         solutionsReleased: false,
@@ -2973,7 +2904,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         createdAt: sessionCreatedAt,
         maxExtendedExpiry: sessionMaxExtendedExpiry,
         studentClass: resolvedStudentClass,
-        besExtraTimePercent: besExtraTimePercent,
+        // Avoid double-applying BES extra time when falling back to expiryTime (already BES-adjusted)
+        besExtraTimePercent: hasBaseExpiry ? besExtraTimePercent : 0,
         nowMs: Date.now() + serverClockOffsetMsRef.current,
       });
       if (ready) {
@@ -3415,7 +3347,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           setSolutionsReleased(isReleasedNow);
           setRemoteSolutionsReady(isReleasedNow);
 
-          setBackendUrl(sessionData.backendUrl || null);
           setTeacherEmail(sessionData.teacherEmail || "sconosciuto");
           setSeverityPreset(normalizeSeverityPreset(sessionData.severityPreset));
           const sessionCls = normalizeClassLabel(sessionData.targetClass);
@@ -4241,7 +4172,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     const tickCountdown = () => {
       const now = Date.now() + serverClockOffsetMsRef.current;
-      setEarlySubmitGate(computeCurrentGate(now));
+      const nextGate = computeCurrentGate(now);
+      setEarlySubmitGate((prev) =>
+        prev.locked === nextGate.locked &&
+        prev.remainingLockLabel === nextGate.remainingLockLabel &&
+        prev.elapsedPercent === nextGate.elapsedPercent &&
+        prev.unlockAtTimeLabel === nextGate.unlockAtTimeLabel
+          ? prev
+          : nextGate
+      );
 
       if (expiryTime) {
         const target = parseExamExpiryMs(expiryTime, now);
@@ -4771,14 +4710,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setDeferSolutionsSession(true);
         setSolutionsReleased(false);
       }
-
-      const serializeBoundedJson = (obj: any, maxLen: number, fallbackObj: any = {}) => {
-        try {
-          const s = JSON.stringify(obj ?? fallbackObj);
-          if (s.length <= maxLen) return s;
-        } catch {}
-        return JSON.stringify(fallbackObj);
-      };
 
       const fullEvalJson = (() => {
         const s = serializeBoundedJson(finalEval, 290_000, {});
@@ -5345,7 +5276,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           setSolutionsReleased(data.deferSolutions ? !!data.solutionsReleased : true);
           assignedFilaRef.current = data.assignedFila || undefined;
           setAssignedFila(data.assignedFila || undefined);
-          setBackendUrl(data.backendUrl || null);
           setTeacherEmail(data.teacherEmail || "");
           setAnswers(data.answers || { mc: {}, oe: {}, wbFib: {}, wbRq: {} });
           setBehavior(data.behavior || { tabSwitches: 0, pasteAttempts: 0, rightClicks: 0, infractionsLog: [] });
@@ -5578,19 +5508,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       );
     }
 
+    const hasBaseExpiryAtSubmit = lastBaseSessionExpiryMsRef.current > 0;
     const autoUnlockedAtSubmit = isDeferredUnlockedForStudent({
       deferSolutions: deferSolutionsSession,
       solutionsReleased,
       releasedClasses: sessionReleasedClasses,
       autoReleaseSolutions: sessionAutoRelease,
-      expiry:
-        lastBaseSessionExpiryMsRef.current > 0
-          ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
-          : expiryTime,
+      expiry: hasBaseExpiryAtSubmit
+        ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
+        : expiryTime,
       createdAt: sessionCreatedAt,
       maxExtendedExpiry: sessionMaxExtendedExpiry,
       studentClass: resolvedStudentClass,
-      besExtraTimePercent,
+      besExtraTimePercent: hasBaseExpiryAtSubmit ? besExtraTimePercent : 0,
       nowMs: Date.now() + serverClockOffsetMsRef.current,
     });
     const shouldDeferOnSubmit = deferSolutionsSession && !autoUnlockedAtSubmit;
@@ -5731,7 +5661,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         solutionsReleased: solutionsReleased || autoUnlockedAtSubmit,
         allowRecoveryPlan: allowRecoveryPlanSessionRef.current,
         assignedFila: assignedFilaRef.current || assignedFila,
-        backendUrl,
         teacherEmail,
         answers: effectiveAnswers,
         behavior: finalBehavior,

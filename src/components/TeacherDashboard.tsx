@@ -62,7 +62,7 @@ import {
 import { db, dbFirestore, handleFirestoreError, OperationType, getAuthHeaders } from "../firebase";
 import { SavedSubmission, LiveSessionSummary, ExamSummary, StudentSummary, ClassSummary, AiModalPrefill, BesOptions } from "../types";
 import { TTS_VOICE_OPTIONS, TtsVoiceName, pickBestItalianSpeechVoice } from "../utils/speechUtils";
-export type { LiveSessionSummary, ExamSummary, ClassSummary };
+import { serializeExamForSubmission, serializeBoundedJson } from "../utils/submissionSerialization";
 import {
   normalizeClassLabel,
   parseAllowedClassList,
@@ -139,7 +139,7 @@ interface TeacherDashboardProps {
  * Sorting code expects -1 for "not assessable", while the shared parser
  * returns NaN to stay honest about the absence of a numeric grade.
  */
-export function parseSubmissionNumericGrade(val: any): number {
+function parseSubmissionNumericGrade(val: any): number {
   const n = parseItalianGrade(val);
   return Number.isFinite(n) ? n : -1;
 }
@@ -184,7 +184,7 @@ function safeTimeMs(value?: string | number | null): number {
 // Borderline case: math grade in [5.5, 6) but solid structured part (>=70%).
 // Never flag pending (N.V.) submissions that hold a stale numeric grade.
 // The final call belongs to the teacher, never to an automatic bump.
-export function isBorderlineSubmission(sub: SavedSubmission): boolean {
+function isBorderlineSubmission(sub: SavedSubmission): boolean {
   if (isSubmissionPendingGrade(sub)) return false;
   const n = parseSubmissionNumericGrade(sub.Voto_Suggerito);
   if (isNaN(n) || n < 5.5 || n >= 6) return false;
@@ -198,14 +198,14 @@ export function isBorderlineSubmission(sub: SavedSubmission): boolean {
  * A submission whose written open answers were never scored must read "N.V."
  * everywhere until a teacher explicitly validates a concrete manual grade.
  */
-export function displaySubmissionGrade(sub: any): string {
+function displaySubmissionGrade(sub: any): string {
   if (isSubmissionPendingGrade(sub)) return "N.V.";
   return sub?.Voto_Suggerito || "N/A";
 }
 
 // Suspicious-pattern hint: bursts of 3+ episodes within 2 minutes suggest// real external consultation; isolated brief episodes are physiological
 // (notifications, rotation, shake). Returns a hint string or null.
-export function clusterInfractionsHint(log: any[]): string | null {
+function clusterInfractionsHint(log: any[]): string | null {
   const times = (log || [])
     .map((inf) => parseInfractionClock(inf?.time))
     .filter((t): t is number => t !== null)
@@ -3460,21 +3460,23 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       const sessionTargetClass = String(sessionData.targetClass || "").trim();
       const sessionExpiry = typeof sessionData.expiry === "string" ? sessionData.expiry : null;
       const teacherEmailOwner = String(sessionData.teacherEmail || user?.email || "").trim().slice(0, 200);
-      const deferSolutionsLocked = !isDeferredUnlockedForStudent({
-        deferSolutions: Boolean(sessionData.deferSolutions),
-        solutionsReleased: Boolean(sessionData.solutionsReleased),
-        releasedClasses: Array.isArray(sessionData.releasedClasses) ? sessionData.releasedClasses : undefined,
-        autoReleaseSolutions: Boolean(sessionData.autoReleaseSolutions),
-        expiry: sessionExpiry,
-        createdAt: typeof sessionData.createdAt === "string" ? sessionData.createdAt : null,
-        maxExtendedExpiry: typeof sessionData.maxExtendedExpiry === "string" ? sessionData.maxExtendedExpiry : null,
-        besExtraTimePercent:
-          sessionData?.besOptions?.extraTimePercent === 50
-            ? 50
-            : sessionData?.besOptions?.extraTimePercent === 25
-            ? 25
-            : 0,
-      });
+      const isDeferredLockedForClass = (studentClass?: string): boolean =>
+        !isDeferredUnlockedForStudent({
+          deferSolutions: Boolean(sessionData.deferSolutions),
+          solutionsReleased: Boolean(sessionData.solutionsReleased),
+          releasedClasses: Array.isArray(sessionData.releasedClasses) ? sessionData.releasedClasses : undefined,
+          studentClass,
+          autoReleaseSolutions: Boolean(sessionData.autoReleaseSolutions),
+          expiry: sessionExpiry,
+          createdAt: typeof sessionData.createdAt === "string" ? sessionData.createdAt : null,
+          maxExtendedExpiry: typeof sessionData.maxExtendedExpiry === "string" ? sessionData.maxExtendedExpiry : null,
+          besExtraTimePercent:
+            sessionData?.besOptions?.extraTimePercent === 50
+              ? 50
+              : sessionData?.besOptions?.extraTimePercent === 25
+              ? 25
+              : 0,
+        });
       const allowRecoveryPlan = Boolean(sessionData.allowRecoveryPlan);
       const randomizeQuestionsFlag = Boolean(sessionData.randomizeQuestions);
 
@@ -3757,10 +3759,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           email: cand.studentEmail,
         });
 
+        const candDeferLocked = isDeferredLockedForClass(cand.studentClass);
         const evalReqBody = {
           tipo: tipoLabel,
           forceReevaluation: true,
-          deferSolutions: deferSolutionsLocked,
+          deferSolutions: candDeferLocked,
           randomizeQuestions: randomizeQuestionsFlag,
           ...(studentMcOrder && Object.keys(studentMcOrder).length > 0
             ? { mcOptionOrder: studentMcOrder }
@@ -3821,7 +3824,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           continue;
         }
 
-        const savedDomandeObj = deferSolutionsLocked
+        const savedDomandeObj = candDeferLocked
           ? stripExamAnswers(resolvedDomande).sanitizedExam
           : resolvedDomande;
 
@@ -3852,10 +3855,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             cleanEvalObj.openEndedEvaluation || cleanEvalObj.overallFeedback || "",
             100_000
           ),
-          Full_Evaluation: clampStr(JSON.stringify(cleanEvalObj), 295_000),
-          Risposte_Studente: clampStr(JSON.stringify(cand.answers), 245_000),
-          Domande_Esame: clampStr(JSON.stringify(savedDomandeObj), 590_000),
-          Soluzioni_Differite: deferSolutionsLocked,
+          Full_Evaluation: serializeBoundedJson(cleanEvalObj, 295_000, {
+            suggestedGrade: String(cleanEvalObj.suggestedGrade || "N.V."),
+          }),
+          Risposte_Studente: serializeBoundedJson(cand.answers, 245_000, {}),
+          Domande_Esame: serializeExamForSubmission(savedDomandeObj),
+          Soluzioni_Differite: candDeferLocked,
           Piano_Recupero_Abilitato: allowRecoveryPlan,
           Oral_Answers_Count: 0,
         };

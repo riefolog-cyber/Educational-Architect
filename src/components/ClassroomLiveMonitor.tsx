@@ -42,7 +42,7 @@ import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAler
 import { parseExamExpiryMs } from "../utils/examTimeGate";
 import { collectExtendedSessionDeadlines } from "../utils/examExpiryGrading";
 
-export interface LiveStudentData {
+interface LiveStudentData {
   id: string;
   studentName: string;
   studentEmail: string;
@@ -58,10 +58,12 @@ export interface LiveStudentData {
   lastHeartbeatServerMs?: number;
   status: "waiting" | "in_progress" | "self_evaluating" | "submitted" | "offline";
   joinedAt?: string;
+  sessionRunId?: string;
   /** True while the student is stuck on the "prova bloccata" screen. */
   locked?: boolean;
   lockReason?: string;
   lockedAt?: string;
+  unlockedAt?: string;
   teacherNotice?: string;
   teacherNoticeAt?: string;
   teacherNoticeAckAt?: string;
@@ -366,9 +368,11 @@ export default function ClassroomLiveMonitor({
         lastHeartbeatServerMs,
         status: data.status || "in_progress",
         joinedAt: data.joinedAt,
+        sessionRunId: typeof data.sessionRunId === "string" ? data.sessionRunId : undefined,
         locked: !!data.locked,
         lockReason: data.lockReason || "",
         lockedAt: data.lockedAt || "",
+        unlockedAt: typeof data.unlockedAt === "string" ? data.unlockedAt : undefined,
         teacherNotice: typeof data.teacherNotice === "string" ? data.teacherNotice : undefined,
         teacherNoticeAt: typeof data.teacherNoticeAt === "string" ? data.teacherNoticeAt : undefined,
         teacherNoticeAckAt: typeof data.teacherNoticeAckAt === "string" ? data.teacherNoticeAckAt : undefined,
@@ -391,6 +395,13 @@ export default function ClassroomLiveMonitor({
 
   const mergeLiveSources = (fsList: LiveStudentData[], relayList: LiveStudentData[]): LiveStudentData[] => {
     const byId = new Map<string, LiveStudentData>();
+    const omitUndefined = (obj: LiveStudentData): Partial<LiveStudentData> => {
+      const out: Partial<LiveStudentData> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (v !== undefined) (out as any)[k] = v;
+      }
+      return out;
+    };
     const getTs = (s: LiveStudentData) => {
       if (typeof s.lastHeartbeatServerMs === "number" && Number.isFinite(s.lastHeartbeatServerMs)) {
         return s.lastHeartbeatServerMs;
@@ -410,14 +421,64 @@ export default function ClassroomLiveMonitor({
         const pTs = getTs(prev);
         const newer = rTs >= pTs ? r : prev;
         const older = rTs >= pTs ? prev : r;
+
+        // Never merge state across different session runs reusing the same PIN
+        const runPrev = String(prev.sessionRunId || "").trim();
+        const runR = String(r.sessionRunId || "").trim();
+        if (runPrev && runR && runPrev !== runR) {
+          byId.set(r.id, newer);
+          continue;
+        }
+
+        // Resolve lock state via timestamps (unlockedAt vs lockedAt) to prevent lock/unlock flicker
+        const unlockPrev = prev.unlockedAt ? Date.parse(prev.unlockedAt) : 0;
+        const unlockR = r.unlockedAt ? Date.parse(r.unlockedAt) : 0;
+        const lockPrev = prev.lockedAt ? Date.parse(prev.lockedAt) : 0;
+        const lockR = r.lockedAt ? Date.parse(r.lockedAt) : 0;
+        const maxUnlock = Math.max(unlockPrev || 0, unlockR || 0);
+        const maxLock = Math.max(lockPrev || 0, lockR || 0);
+        let mergedLocked = Boolean(newer.locked);
+        if (prev.locked !== r.locked) {
+          if (maxUnlock > 0 && maxUnlock >= maxLock) {
+            mergedLocked = false;
+          } else if (maxLock > maxUnlock) {
+            mergedLocked = true;
+          }
+        }
+
+        // Resolve teacherNotice using teacherNoticeAt so an explicit clear ("") cannot be resurrected
+        const noticeAtPrev = prev.teacherNoticeAt ? Date.parse(prev.teacherNoticeAt) : 0;
+        const noticeAtR = r.teacherNoticeAt ? Date.parse(r.teacherNoticeAt) : 0;
+        let mergedNotice: string | undefined;
+        let mergedNoticeAt: string | undefined;
+        if ((noticeAtR || 0) > (noticeAtPrev || 0)) {
+          mergedNotice = r.teacherNotice;
+          mergedNoticeAt = r.teacherNoticeAt;
+        } else if ((noticeAtPrev || 0) > (noticeAtR || 0)) {
+          mergedNotice = prev.teacherNotice;
+          mergedNoticeAt = prev.teacherNoticeAt;
+        } else {
+          mergedNotice = newer.teacherNotice !== undefined ? newer.teacherNotice : older.teacherNotice;
+          mergedNoticeAt = newer.teacherNoticeAt !== undefined ? newer.teacherNoticeAt : older.teacherNoticeAt;
+        }
+
         byId.set(r.id, {
           ...older,
-          ...newer,
+          ...omitUndefined(newer),
+          studentName: newer.studentName || older.studentName || "Studente",
+          studentEmail: newer.studentEmail || older.studentEmail,
+          studentClass: newer.studentClass || older.studentClass,
           tabSwitches: Math.max(prev.tabSwitches || 0, r.tabSwitches || 0),
           pasteAttempts: Math.max(prev.pasteAttempts || 0, r.pasteAttempts || 0),
           answeredCount: Math.max(prev.answeredCount || 0, r.answeredCount || 0),
           status: prev.status === "submitted" || r.status === "submitted" ? "submitted" : newer.status,
-          locked: newer.locked,
+          locked: mergedLocked,
+          lockReason: mergedLocked ? (newer.lockReason || older.lockReason || "") : "",
+          lockedAt: mergedLocked ? (newer.lockedAt || older.lockedAt || "") : "",
+          unlockedAt: mergedLocked ? "" : (newer.unlockedAt || older.unlockedAt || ""),
+          teacherNotice: mergedNotice,
+          teacherNoticeAt: mergedNoticeAt,
+          extendedExpiryIso: newer.extendedExpiryIso || older.extendedExpiryIso,
           lastHeartbeatServerMs: Math.max(prev.lastHeartbeatServerMs || 0, r.lastHeartbeatServerMs || 0) || undefined,
         });
       }
@@ -501,9 +562,11 @@ export default function ClassroomLiveMonitor({
           lastHeartbeatServerMs: rowServerHbMs,
           status: row.status || "in_progress",
           joinedAt: row.joinedAt,
+          sessionRunId: typeof row.sessionRunId === "string" ? row.sessionRunId : undefined,
           locked: !!row.locked,
           lockReason: row.lockReason || "",
           lockedAt: row.lockedAt || "",
+          unlockedAt: typeof row.unlockedAt === "string" ? row.unlockedAt : undefined,
           teacherNotice: typeof row.teacherNotice === "string" ? row.teacherNotice : undefined,
           teacherNoticeAt: typeof row.teacherNoticeAt === "string" ? row.teacherNoticeAt : undefined,
           teacherNoticeAckAt: typeof row.teacherNoticeAckAt === "string" ? row.teacherNoticeAckAt : undefined,
@@ -1125,9 +1188,17 @@ export default function ClassroomLiveMonitor({
     const expiryIso = String(activeMonitoredSession.expiry);
     const expiryKey = `${cleanPin}|${expiryIso}`;
 
-    const triggerAutoFinalizeWithFollowUp = (opPin: string, initialDelayMs: number) => {
+    const triggerAutoFinalizeWithFollowUp = (
+      opPin: string,
+      initialDelayMs: number,
+      onCancelled?: () => void
+    ) => {
       scheduleTimer(async () => {
-        if (activePinRef.current !== opPin) return;
+        if (activePinRef.current !== opPin) {
+          // Do not burn the fired key if the teacher switched PIN during the grace window
+          onCancelled?.();
+          return;
+        }
         const result = await onFinalizeExpiredSessionRef.current?.(opPin, { autoTriggered: true, isFollowUpSweep: false });
         if (result && typeof result.deferredCount === "number" && result.deferredCount > 0) {
           scheduleTimer(() => {
@@ -1158,8 +1229,24 @@ export default function ClassroomLiveMonitor({
           autoFinalizeFiredKeyRef.current = expiryKey;
           // Give online students a 22s grace window to complete their own auto-submit first,
           // then grade disconnected/locked students and schedule a follow-up sweep if any are still evaluating.
-          triggerAutoFinalizeWithFollowUp(cleanPin, 22_000);
+          triggerAutoFinalizeWithFollowUp(cleanPin, 22_000, () => {
+            if (autoFinalizeFiredKeyRef.current === expiryKey) {
+              autoFinalizeFiredKeyRef.current = null;
+            }
+          });
         }
+      } else if (
+        sawFutureExpiryKeyRef.current[expiryKey] &&
+        onFinalizeExpiredSessionRef.current &&
+        autoFinalizeFiredKeyRef.current !== expiryKey
+      ) {
+        // Teacher returned to an already-expired PIN whose earlier grace timer was cancelled on PIN switch
+        autoFinalizeFiredKeyRef.current = expiryKey;
+        triggerAutoFinalizeWithFollowUp(cleanPin, 2_000, () => {
+          if (autoFinalizeFiredKeyRef.current === expiryKey) {
+            autoFinalizeFiredKeyRef.current = null;
+          }
+        });
       }
 
       // Track EVERY distinct BES / individually extended deadline so each cohort is auto-graded
@@ -1192,7 +1279,9 @@ export default function ClassroomLiveMonitor({
           extendedAutoFinalizeKeysRef.current.add(extKey);
           if (!triggeredExtSweepThisTick) {
             triggeredExtSweepThisTick = true;
-            triggerAutoFinalizeWithFollowUp(cleanPin, 22_000);
+            triggerAutoFinalizeWithFollowUp(cleanPin, 22_000, () => {
+              extendedAutoFinalizeKeysRef.current.delete(extKey);
+            });
           }
         }
       }
@@ -1210,8 +1299,9 @@ export default function ClassroomLiveMonitor({
     setNoticeError(null);
     try {
       const currentAnchor = student.extendedExpiryIso || student.besExpiryIso || activeMonitoredSession?.expiry || null;
-      const nextIso = addMinutesToExpiryIso(currentAnchor, minutesToAdd);
-      let extendedOkAny = await mirrorRelayAction(opPin, { action: "extend", studentId: student.id, extendedExpiryIso: nextIso });
+      const nextIso = addMinutesToExpiryIso(currentAnchor, minutesToAdd, Date.now() + serverClockOffsetMs);
+      const relayExtendedOk = await mirrorRelayAction(opPin, { action: "extend", studentId: student.id, extendedExpiryIso: nextIso });
+      let extendedOkAny = relayExtendedOk;
       if (dbFirestore) {
         try {
           await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", student.id), {
@@ -1230,14 +1320,20 @@ export default function ClassroomLiveMonitor({
         ? Date.parse(String(activeMonitoredSession.maxExtendedExpiry))
         : 0;
       const nextMs = Date.parse(nextIso);
-      if (dbFirestore && Number.isFinite(nextMs) && (!Number.isFinite(currentMaxMs) || nextMs > currentMaxMs)) {
-        try {
-          await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
-            maxExtendedExpiry: nextIso,
-          });
+      if (Number.isFinite(nextMs) && (!Number.isFinite(currentMaxMs) || nextMs > currentMaxMs)) {
+        let maxUpdated = relayExtendedOk;
+        if (dbFirestore) {
+          try {
+            await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
+              maxExtendedExpiry: nextIso,
+            });
+            maxUpdated = true;
+          } catch (syncMaxErr) {
+            console.warn("Aggiornamento maxExtendedExpiry sessione non riuscito (non bloccante):", syncMaxErr);
+          }
+        }
+        if (maxUpdated) {
           onSessionMaxExtended?.(opPin, nextIso);
-        } catch (syncMaxErr) {
-          console.warn("Aggiornamento maxExtendedExpiry sessione non riuscito (non bloccante):", syncMaxErr);
         }
       }
       if (!mountedRef.current || activePinRef.current !== opPin) return;

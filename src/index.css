@@ -44,22 +44,6 @@ body {
   animation: pulseGlow 12s ease-in-out infinite;
 }
 
-/* Glassmorphism subtle surface elevations */
-.glass-surface {
-  background: rgba(15, 23, 42, 0.55);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.glass-card {
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
-}
-
 /* Safe selections for dark inputs */
 select option {
   background-color: #0f172a !important;

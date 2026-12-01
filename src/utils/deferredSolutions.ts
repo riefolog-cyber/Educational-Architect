@@ -1,6 +1,7 @@
 import { normalizeClassLabel } from "./classGrouping";
+import { parseExamExpiryMs } from "./examTimeGate";
 
-export interface DeferredUnlockParams {
+interface DeferredUnlockParams {
   deferSolutions?: boolean;
   solutionsReleased?: boolean;
   releasedClasses?: string[];
@@ -127,7 +128,9 @@ export function addMinutesToExpiryIso(
     ? Math.max(1, Math.min(120, Math.round(rawMinutes)))
     : 5;
   const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const currentMs = currentExpiryIso ? Date.parse(String(currentExpiryIso)) : NaN;
-  const anchorMs = Number.isFinite(currentMs) ? Math.max(safeNowMs, currentMs) : safeNowMs;
+  const parsedCurrentMs = currentExpiryIso ? parseExamExpiryMs(String(currentExpiryIso), safeNowMs) : null;
+  const anchorMs = parsedCurrentMs !== null && Number.isFinite(parsedCurrentMs)
+    ? Math.max(safeNowMs, parsedCurrentMs)
+    : safeNowMs;
   return new Date(anchorMs + safeMinutes * 60 * 1000).toISOString();
 }

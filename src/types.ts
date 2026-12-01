@@ -74,13 +74,6 @@ export interface WorkbookExam {
   images?: Record<string, string>;
 }
 
-export interface Exam {
-  type: 'quiz' | 'workbook';
-  title: string;
-  quizData?: QuizExam;
-  workbookData?: WorkbookExam;
-}
-
 export interface Answers {
   mc: Record<string, number>;
   oe: Record<string, string>;
@@ -159,7 +152,6 @@ export interface SavedSubmission {
   Punteggio_FIB?: number;
   Errori_Principali?: string;
   Feedback_Generale?: string;
-  Dettagli_Aperte?: any;
   Domande_Esame?: any;
   Piano_Recupero?: string;
   Session_Id?: string;   // Unique run id of the live session (separates classes reusing the same PIN)
@@ -215,8 +207,6 @@ export interface LiveSessionSummary {
   classNoticeAt?: string;
   /** Optional class/section target when filtering class-wide broadcasts. */
   classNoticeTargetClass?: string;
-  /** 6-digit code the teacher gives to a student whose exam was locked. */
-  unlockCode?: string;
   /** If true, detailed solutions/explanations stay hidden from students until published. */
   deferSolutions?: boolean;
   /** True once the teacher publishes deferred solutions to the class. */

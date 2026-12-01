@@ -1785,8 +1785,9 @@ export function isAppFullScreen(): boolean {
 // ---- Teacher-like fill-in-the-blank grading ----
 // Normalizes a fill-in-the-blank answer the way a human teacher reads it:
 // case, accents, punctuation, curly quotes (iOS/Android) and leading articles don't change the meaning.
-export function normalizeFibAnswer(raw: string | undefined | null): string {
-  let s = (raw || "").toLowerCase().trim();
+export function normalizeFibAnswer(raw: unknown): string {
+  const unpacked = Array.isArray(raw) ? raw[0] : raw;
+  let s = (unpacked === null || unpacked === undefined ? "" : String(unpacked)).toLowerCase().trim();
   if (!s) return "";
 
   // Normalize all typographic/curly quotes and apostrophes to standard ASCII apostrophe:
@@ -2130,68 +2131,90 @@ const VOID_AI_HTML_TAGS = new Set(["br", "hr"]);
 export function sanitizeAiHtml(rawHtml: string): string {
   if (!rawHtml || typeof rawHtml !== "string") return "";
 
-  // 1 & 2a. Iteratively remove HTML comments and paired dangerous tags with their inner content
-  // to prevent nested-tag reconstruction (e.g. <scr<script></script>ipt>...</script>).
-  let working = rawHtml;
-  for (let pass = 0; pass < 6; pass++) {
-    const prev = working;
-    working = working.replace(/<!--[\s\S]*?-->/g, "");
-    for (const tag of STRIP_WITH_CONTENT_TAGS) {
-      const blockRe = new RegExp(`<\\s*${tag}\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>`, "gi");
-      working = working.replace(blockRe, "");
-    }
-    if (working === prev) break;
-  }
-
-  // 2b. Remove any leftover unpaired/self-closing dangerous tags
-  for (let pass = 0; pass < 3; pass++) {
-    const prev = working;
-    for (const tag of STRIP_WITH_CONTENT_TAGS) {
-      const selfRe = new RegExp(`<\\s*\\/?\\s*${tag}\\b[^>]*\\/?>`, "gi");
-      working = working.replace(selfRe, "");
-    }
-    if (working === prev) break;
-  }
-
-  // 3. Tokenize all remaining <...> tags against strict allowlist
-  return working.replace(/<\s*(\/?)\s*([a-zA-Z0-9:-]+)([^>]*)>/g, (_match, slash: string, rawTag: string, rawAttrs: string) => {
-    const tag = rawTag.toLowerCase();
-    if (!ALLOWED_AI_HTML_TAGS.has(tag)) {
-      return "";
-    }
-    if (slash === "/") {
-      return VOID_AI_HTML_TAGS.has(tag) ? "" : `</${tag}>`;
-    }
-    if (VOID_AI_HTML_TAGS.has(tag)) {
-      return `<${tag}>`;
-    }
-
-    const safeAttrs: string[] = [];
-    if (rawAttrs && rawAttrs.trim()) {
-      // Allow class="..." (safe characters only)
-      const classMatch = rawAttrs.match(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
-      if (classMatch) {
-        const cls = (classMatch[1] ?? classMatch[2] ?? "").replace(/[^a-zA-Z0-9_\-\s:/]/g, "").trim();
-        if (cls) safeAttrs.push(`class="${cls}"`);
+  const sanitizeAllowlistTags = (input: string): string =>
+    input.replace(/<\s*(\/?)\s*([a-zA-Z0-9:-]+)([^>]*)>/g, (_match, slash: string, rawTag: string, rawAttrs: string) => {
+      const tag = rawTag.toLowerCase();
+      if (STRIP_WITH_CONTENT_TAGS.has(tag)) {
+        // Defer stripping dangerous tags to the paired-content / unpaired passes
+        return _match;
+      }
+      if (!ALLOWED_AI_HTML_TAGS.has(tag)) {
+        return "";
+      }
+      if (slash === "/") {
+        return VOID_AI_HTML_TAGS.has(tag) ? "" : `</${tag}>`;
+      }
+      if (VOID_AI_HTML_TAGS.has(tag)) {
+        return `<${tag}>`;
       }
 
-      // On <a>, validate href protocol strictly (http/https/mailto/relative #hash)
-      if (tag === "a") {
-        const hrefMatch = rawAttrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
-        const rawHref = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? "").trim();
-        // Strip ASCII control characters & whitespace before protocol check
-        const normalizedHref = rawHref.replace(/[\u0000-\u0020\u007f]+/g, "");
-        if (/^(?:https?:\/\/|mailto:|#)/i.test(normalizedHref)) {
-          const escapedHref = rawHref.replace(/"/g, "&quot;");
-          safeAttrs.push(`href="${escapedHref}"`);
-          safeAttrs.push(`target="_blank"`);
-          safeAttrs.push(`rel="noopener noreferrer"`);
+      const safeAttrs: string[] = [];
+      if (rawAttrs && rawAttrs.trim()) {
+        // Allow class="..." (safe characters only)
+        const classMatch = rawAttrs.match(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+        if (classMatch) {
+          const cls = (classMatch[1] ?? classMatch[2] ?? "").replace(/[^a-zA-Z0-9_\-\s:/]/g, "").trim();
+          if (cls) safeAttrs.push(`class="${cls}"`);
+        }
+
+        // On <a>, validate href protocol strictly (http/https/mailto/relative #hash)
+        if (tag === "a") {
+          const hrefMatch = rawAttrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+          const rawHref = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? "").trim();
+          // Strip ASCII control characters & whitespace before protocol check
+          const normalizedHref = rawHref.replace(/[\u0000-\u0020\u007f]+/g, "");
+          if (/^(?:https?:\/\/|mailto:|#)/i.test(normalizedHref)) {
+            const escapedHref = rawHref.replace(/"/g, "&quot;");
+            safeAttrs.push(`href="${escapedHref}"`);
+            safeAttrs.push(`target="_blank"`);
+            safeAttrs.push(`rel="noopener noreferrer"`);
+          }
         }
       }
-    }
 
-    return safeAttrs.length > 0 ? `<${tag} ${safeAttrs.join(" ")}>` : `<${tag}>`;
-  });
+      return safeAttrs.length > 0 ? `<${tag} ${safeAttrs.join(" ")}>` : `<${tag}>`;
+    });
+
+  // Run comments + paired dangerous tags + allowlist to a fixed point FIRST so reconstructed
+  // paired blocks (e.g. <scr<script></script>ipt>...</script> or <<<x>x>script>alert(1)<<x>/script>)
+  // have their full inner body removed, then strip any leftover unpaired dangerous tags.
+  let working = rawHtml;
+  let converged = false;
+  for (let pass = 0; pass < 10; pass++) {
+    const prev = working;
+    // 1 & 2a. Iteratively remove HTML comments and paired dangerous tags with their inner content
+    for (let inner = 0; inner < 6; inner++) {
+      const innerPrev = working;
+      working = working.replace(/<!--[\s\S]*?-->/g, "");
+      for (const tag of STRIP_WITH_CONTENT_TAGS) {
+        const blockRe = new RegExp(`<\\s*${tag}\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>`, "gi");
+        working = working.replace(blockRe, "");
+      }
+      if (working === innerPrev) break;
+    }
+    // 3. Tokenize remaining tags against strict allowlist (skip dangerous tags until paired loop settles)
+    working = sanitizeAllowlistTags(working);
+    if (working === prev) {
+      // 2b. Only once comments + paired dangerous tags + allowlist have converged,
+      // strip any leftover unpaired/self-closing dangerous tags and re-verify convergence.
+      const beforeUnpaired = working;
+      for (const tag of STRIP_WITH_CONTENT_TAGS) {
+        const selfRe = new RegExp(`<\\s*\\/?\\s*${tag}\\b[^>]*\\/?>`, "gi");
+        working = working.replace(selfRe, "");
+      }
+      if (working === beforeUnpaired) {
+        converged = true;
+        break;
+      }
+    }
+  }
+
+  // Fail-closed if adversarial deeply-nested markup did not converge within 10 passes
+  if (!converged) {
+    working = working.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  return working;
 }
 
 /**

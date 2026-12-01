@@ -3084,6 +3084,167 @@ async function main() {
         globalThis.fetch = prevFetch;
       }
     });
+
+    await runTest("Round 27 Fix: /api/generate-recovery-plan fail-closed senza PIN o con sessionId errato, unlock-solutions anti-spoofing classe, auth cache emailVerified e sync maxExtendedExpiry", async () => {
+      // 1. /api/generate-recovery-plan without sessionPin (non-teacher) -> 403 fail-closed
+      const noPinRecovery = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
+        tipo: "Quiz",
+        examData: { title: "Prova", multipleChoice: [{ id: "m1", question: "Q1", options: ["A", "B"] }] },
+        answers: { mc: { m1: 0 } },
+      });
+      assert.equal(noPinRecovery.status, 403);
+
+      // 2. /api/generate-recovery-plan with mismatched sessionId -> 403 fail-closed (never bypass allowRecoveryPlan/deferSolutions)
+      mockSessionDocFields = {
+        sessionId: { stringValue: "run_r27_real" },
+        deferSolutions: { booleanValue: true },
+        solutionsReleased: { booleanValue: false },
+        allowRecoveryPlan: { booleanValue: false },
+      };
+      const wrongRunRecovery = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {
+        tipo: "Quiz",
+        sessionPin: "R27REC",
+        sessionId: "run_r27_FAKE",
+        examData: { title: "Prova", multipleChoice: [{ id: "m1", question: "Q1", options: ["A", "B"] }] },
+        answers: { mc: { m1: 0 } },
+      });
+      assert.equal(wrongRunRecovery.status, 403);
+
+      // 3. Anti-spoofing studentClass on /api/session/unlock-solutions using authoritative live_students class
+      const rawQuizR27 = {
+        title: "Storia R27",
+        multipleChoice: [{ id: "q1", question: "Anno?", options: ["1945", "1918"], correctIndex: 0 }],
+      };
+      const strippedR27 = stripExamAnswers(rawQuizR27);
+      const encKeyR27 = encryptAnswerKey(strippedR27.answerKey);
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_r27_cls" },
+        deferSolutions: { booleanValue: true },
+        solutionsReleased: { booleanValue: false },
+        releasedClasses: { arrayValue: { values: [{ stringValue: "3A" }] } },
+        encryptedAnswerKey: { stringValue: encKeyR27 },
+      };
+
+      // Register student in 3B via live heartbeat first
+      const hb3B = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "R27CLS",
+        studentId: "stu_3b_r27",
+        studentName: "Giulia 3B",
+        studentEmail: "giulia.3b@scuola.it",
+        studentClass: "3B",
+        status: "in_progress",
+      });
+      assert.equal(hb3B.status, 200);
+
+      // Student from 3B tries to spoof studentClass: "3A" to unlock deferred solutions -> MUST be 403
+      const spoofedUnlock = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", {
+        pin: "R27CLS",
+        sessionId: "run_r27_cls",
+        studentEmail: "giulia.3b@scuola.it",
+        studentClass: "3A",
+        encryptedAnswerKey: encKeyR27,
+        examData: strippedR27.sanitizedExam,
+      });
+      assert.equal(spoofedUnlock.status, 403);
+
+      // 4. teacherAuthCache must NOT poison verifyFirebaseEmailFromRequest with emailVerified=true for unverified accounts
+      // AND action="extend" must also PATCH active_sessions/{pin}.maxExtendedExpiry server-side
+      const prevFetch = globalThis.fetch;
+      let patchedSessionMaxExtIso = "";
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : input?.url || "";
+        if (url.includes("identitytoolkit.googleapis.com/v1/accounts:lookup")) {
+          const bodyObj = init?.body ? JSON.parse(String(init.body)) : {};
+          if (bodyObj.idToken === "unverified-student-token-r27") {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                users: [{ localId: "uid_unv_r27", email: "unverified.r27@scuola.it", emailVerified: false }],
+              }),
+            } as any;
+          }
+        }
+        if (
+          url.includes("firestore.googleapis.com") &&
+          url.includes("/documents/active_sessions/R27CLS") &&
+          url.includes("updateMask.fieldPaths=maxExtendedExpiry") &&
+          init?.method === "PATCH"
+        ) {
+          const bodyObj = init?.body ? JSON.parse(String(init.body)) : {};
+          patchedSessionMaxExtIso = String(bodyObj?.fields?.maxExtendedExpiry?.stringValue || "");
+          return { ok: true, status: 200, json: async () => ({}) } as any;
+        }
+        return prevFetch(input, init);
+      }) as any;
+
+      try {
+        // Call a teacher endpoint first with unverified token -> 403 (cached in teacherAuthCache with emailVerified: false)
+        const teacherDeny = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/sessions",
+          undefined,
+          { Authorization: "Bearer unverified-student-token-r27" }
+        );
+        assert.equal(teacherDeny.status, 403);
+
+        // Register legitimate owner for unverified.r27@scuola.it with session token enforcement active
+        const firstHbUnv = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "R27CLS",
+          studentId: "stu_unv_r27",
+          studentName: "Studente Unv",
+          studentEmail: "unverified.r27@scuola.it",
+          status: "in_progress",
+          enforceSessionToken: true,
+        });
+        assert.equal(firstHbUnv.status, 200);
+
+        // Unverified Firebase token must NOT be treated as emailVerified=true to bypass session token ownership!
+        const poisonedBypassAttempt = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/heartbeat",
+          {
+            pin: "R27CLS",
+            studentId: "stu_unv_r27",
+            studentName: "Studente Unv",
+            studentEmail: "unverified.r27@scuola.it",
+            status: "in_progress",
+          },
+          { Authorization: "Bearer unverified-student-token-r27" }
+        );
+        assert.equal(poisonedBypassAttempt.status, 403);
+
+        // Teacher extends student time via relay -> server must also PATCH active_sessions/R27CLS.maxExtendedExpiry
+        const extIso = new Date(Date.now() + 25 * 60_000).toISOString();
+        const extendActionRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/R27CLS",
+          { action: "extend", studentId: "stu_3b_r27", extendedExpiryIso: extIso },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(extendActionRes.status, 200);
+        // Give fire-and-forget PATCH a brief tick to complete against mocked fetch
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(patchedSessionMaxExtIso, extIso);
+
+        // Clear notice sets non-empty teacherNoticeAt so older caches cannot resurrect cleared notices
+        const clearNoticeRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/R27CLS",
+          { action: "clear_notice", studentId: "stu_3b_r27" },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(clearNoticeRes.status, 200);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));
