@@ -35,7 +35,7 @@ import { auth, dbFirestore, getAuthHeaders } from "../firebase";
 import type { LiveSessionSummary } from "../types";
 import { deriveStudentPseudonym } from "../utils/privacyPseudonym";
 import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping";
-import { addMinutesToExpiryIso } from "../utils/deferredSolutions";
+import { addMinutesToExpiryIso, getEffectiveAutoReleaseDeadlineMs } from "../utils/deferredSolutions";
 import { sanitizeCsvCell } from "../utils/gradebookExport";
 import { fetchWithTimeout } from "../utils/networkResilience";
 import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAlert";
@@ -81,7 +81,8 @@ interface ClassroomLiveMonitorProps {
   onRefreshSessions?: () => void;
   onTerminateSession?: (pin: string) => void;
   onTerminateAllSessions?: () => void;
-  onToggleSolutionsReleased?: (pin: string, nextReleased: boolean, targetClass?: string) => Promise<void>;
+  onToggleSolutionsReleased?: (pin: string, nextReleased: boolean, targetClass?: string) => Promise<boolean | void>;
+  onToggleAutoReleaseSolutions?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleQuestionReadAloud?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleAudioAnswers?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleRecoveryPlan?: (pin: string, nextEnabled: boolean) => Promise<void>;
@@ -91,6 +92,7 @@ interface ClassroomLiveMonitorProps {
   terminatingPin?: string | null;
   terminatingAll?: boolean;
   togglingSolutionsPin?: string | null;
+  togglingAutoReleasePin?: string | null;
   togglingReadAloudPin?: string | null;
   togglingAudioAnswersPin?: string | null;
   togglingRecoveryPlanPin?: string | null;
@@ -117,6 +119,7 @@ export default function ClassroomLiveMonitor({
   onTerminateSession,
   onTerminateAllSessions,
   onToggleSolutionsReleased,
+  onToggleAutoReleaseSolutions,
   onToggleQuestionReadAloud,
   onToggleAudioAnswers,
   onToggleRecoveryPlan,
@@ -126,6 +129,7 @@ export default function ClassroomLiveMonitor({
   terminatingPin = null,
   terminatingAll = false,
   togglingSolutionsPin = null,
+  togglingAutoReleasePin = null,
   togglingReadAloudPin = null,
   togglingAudioAnswersPin = null,
   togglingRecoveryPlanPin = null,
@@ -1571,11 +1575,22 @@ export default function ClassroomLiveMonitor({
                             : "🔒 Soluzioni Differite"}
                         </span>
                       )}
-                      {s.deferSolutions && s.autoReleaseSolutions && !s.solutionsReleased && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 font-bold">
-                          ⏰ Auto-rilascio
-                        </span>
-                      )}
+                      {s.deferSolutions && s.autoReleaseSolutions && !s.solutionsReleased && (() => {
+                        const autoMs = getEffectiveAutoReleaseDeadlineMs({
+                          expiry: s.expiry,
+                          createdAt: s.createdAt,
+                          maxExtendedExpiry: s.maxExtendedExpiry,
+                          besExtraTimePercent: s.besOptions?.extraTimePercent,
+                        });
+                        const timeLabel = autoMs
+                          ? new Date(autoMs).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })
+                          : "";
+                        return (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 font-bold">
+                            ⏰ Auto-rilascio{timeLabel ? ` ${timeLabel}` : ""}
+                          </span>
+                        );
+                      })()}
                       {!!s.besOptions?.extraTimePercent && (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/30 font-bold">
                           ♿ BES +{s.besOptions.extraTimePercent}% tempo
@@ -1891,6 +1906,47 @@ export default function ClassroomLiveMonitor({
                   )}
                   <span>{released ? "Soluzioni Pubbliche (Nascondi)" : "Pubblica Soluzioni alla Classe"}</span>
                 </button>
+                {!released && onToggleAutoReleaseSolutions && (() => {
+                  const autoOn = !!activeMonitoredSession.autoReleaseSolutions;
+                  const isAutoBusy = togglingAutoReleasePin === activeMonitoredSession.pin;
+                  const autoDeadlineMs = getEffectiveAutoReleaseDeadlineMs({
+                    expiry: activeMonitoredSession.expiry,
+                    createdAt: activeMonitoredSession.createdAt,
+                    maxExtendedExpiry: activeMonitoredSession.maxExtendedExpiry,
+                    besExtraTimePercent: activeMonitoredSession.besOptions?.extraTimePercent,
+                  });
+                  const autoTimeStr = autoDeadlineMs
+                    ? new Date(autoDeadlineMs).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })
+                    : "";
+                  return (
+                    <button
+                      type="button"
+                      disabled={isAutoBusy}
+                      onClick={() => onToggleAutoReleaseSolutions(activeMonitoredSession.pin, !autoOn)}
+                      className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                        autoOn
+                          ? "bg-indigo-500/20 border-indigo-400/50 text-indigo-200 hover:bg-indigo-500/30"
+                          : "bg-slate-950/70 border-white/10 text-slate-400 hover:text-indigo-200 hover:border-indigo-400/40"
+                      }`}
+                      title={
+                        autoOn
+                          ? "Pubblicazione automatica allo scadere del tempo ATTIVA (attende eventuali proroghe e tempo extra BES). Clicca per passare allo sblocco solo manuale."
+                          : "Attiva la pubblicazione automatica delle soluzioni alla classe allo scadere del tempo della prova."
+                      }
+                    >
+                      {isAutoBusy ? (
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <span>⏰</span>
+                      )}
+                      <span>
+                        {autoOn
+                          ? `Auto a scadenza: ON${autoTimeStr ? ` (${autoTimeStr})` : ""}`
+                          : "Auto a scadenza: OFF"}
+                      </span>
+                    </button>
+                  );
+                })()}
                 {sessionClasses.length > 1 && !released && sessionClasses.map((cls) => {
                   const clsReleased = releasedClsList.includes(cls);
                   return (

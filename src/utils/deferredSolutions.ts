@@ -40,6 +40,32 @@ export function computeEffectiveDeferredDeadlineMs(params: {
 }
 
 /**
+ * Computes the exact epoch timestamp (ms) when automatic solution release
+ * becomes effective, taking into account base expiry, BES extra time (+25%/+50%),
+ * and any teacher-granted class/individual `maxExtendedExpiry`.
+ */
+export function getEffectiveAutoReleaseDeadlineMs(params: {
+  expiry?: string | null;
+  createdAt?: string | null;
+  maxExtendedExpiry?: string | null;
+  besExtraTimePercent?: number;
+}): number | null {
+  const { expiry, createdAt, maxExtendedExpiry, besExtraTimePercent } = params;
+  if (!expiry && !maxExtendedExpiry) return null;
+  const baseDeadline = computeEffectiveDeferredDeadlineMs({
+    expiryIso: expiry,
+    createdAtIso: createdAt,
+    extraTimePercent: besExtraTimePercent,
+  });
+  const maxExtMs = maxExtendedExpiry ? Date.parse(String(maxExtendedExpiry)) : NaN;
+  const effectiveDeadline = Math.max(
+    baseDeadline !== null ? baseDeadline : 0,
+    Number.isFinite(maxExtMs) ? maxExtMs : 0
+  );
+  return effectiveDeadline > 0 ? effectiveDeadline : null;
+}
+
+/**
  * Pure deterministic helper shared between frontend (StudentView, TeacherDashboard),
  * backend (/api/session/unlock-solutions), and unit tests to decide whether deferred
  * solutions are unlocked for a given student.
@@ -74,17 +100,13 @@ export function isDeferredUnlockedForStudent(params: DeferredUnlockParams): bool
   const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
 
   if (autoReleaseSolutions && (expiry || maxExtendedExpiry)) {
-    const baseDeadline = computeEffectiveDeferredDeadlineMs({
-      expiryIso: expiry,
-      createdAtIso: createdAt,
-      extraTimePercent: besExtraTimePercent,
+    const effectiveDeadline = getEffectiveAutoReleaseDeadlineMs({
+      expiry,
+      createdAt,
+      maxExtendedExpiry,
+      besExtraTimePercent,
     });
-    const maxExtMs = maxExtendedExpiry ? Date.parse(String(maxExtendedExpiry)) : NaN;
-    const effectiveDeadline = Math.max(
-      baseDeadline !== null ? baseDeadline : 0,
-      Number.isFinite(maxExtMs) ? maxExtMs : 0
-    );
-    if (effectiveDeadline > 0 && safeNowMs >= effectiveDeadline) {
+    if (effectiveDeadline !== null && safeNowMs >= effectiveDeadline) {
       return true;
     }
   }

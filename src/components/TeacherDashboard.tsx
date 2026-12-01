@@ -612,7 +612,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // New features state
   const [randomizeQuestions, setRandomizeQuestions] = useState<boolean>(true);
   const [deferSolutions, setDeferSolutions] = useState<boolean>(true);
-  const [autoReleaseSolutions, setAutoReleaseSolutions] = useState<boolean>(false);
+  const [autoReleaseSolutions, setAutoReleaseSolutions] = useState<boolean>(true);
   const [besExtraTimePercent, setBesExtraTimePercent] = useState<0 | 25 | 50>(0);
   const [besReduceDistractors, setBesReduceDistractors] = useState<boolean>(false);
   const [besAutoOpenBar, setBesAutoOpenBar] = useState<boolean>(false);
@@ -632,6 +632,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [togglingAudioAnswersPin, setTogglingAudioAnswersPin] = useState<string | null>(null);
   const [togglingRecoveryPlanPin, setTogglingRecoveryPlanPin] = useState<string | null>(null);
   const [togglingSolutionsPin, setTogglingSolutionsPin] = useState<string | null>(null);
+  const [togglingAutoReleasePin, setTogglingAutoReleasePin] = useState<string | null>(null);
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [aiModalPrefill, setAiModalPrefill] = useState<AiModalPrefill | null>(null);
   const [showFormsModal, setShowFormsModal] = useState<boolean>(false);
@@ -1440,11 +1441,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const handleToggleSolutionsReleased = async (
     targetPin: string,
     nextReleased: boolean,
-    targetClass?: string
-  ) => {
+    targetClass?: string,
+    options?: { autoTriggered?: boolean }
+  ): Promise<boolean> => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
     const cleanClass = targetClass ? normalizeClassLabel(targetClass) : "";
-    if (!cleanPin || !dbFirestore) return;
+    if (!cleanPin || !dbFirestore) return false;
     setTogglingSolutionsPin(cleanPin);
     try {
       const nowIso = new Date().toISOString();
@@ -1597,13 +1599,58 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showNotify(
         "success",
         nextReleased
-          ? `Soluzioni sbloccate in tempo reale per ${scopeLabel}.`
+          ? options?.autoTriggered
+            ? `⏰ Tempo scaduto: soluzioni pubblicate automaticamente per ${scopeLabel}.`
+            : `Soluzioni sbloccate in tempo reale per ${scopeLabel}.`
           : `Soluzioni nuovamente nascoste per ${scopeLabel}.`
       );
+      return true;
     } catch (err: any) {
-      showNotify("error", `Impossibile aggiornare il rilascio soluzioni: ${err?.message || "errore"}`);
+      if (!options?.autoTriggered) {
+        showNotify("error", `Impossibile aggiornare il rilascio soluzioni: ${err?.message || "errore"}`);
+      } else {
+        console.warn("Auto-rilascio soluzioni non riuscito, riproverò automaticamente:", err);
+      }
+      return false;
     } finally {
       setTogglingSolutionsPin(null);
+    }
+  };
+
+  // Live toggle of automatic solutions publication at exam expiry during an active session
+  const handleToggleAutoReleaseSolutions = async (targetPin: string, nextEnabled: boolean) => {
+    const cleanPin = (targetPin || "").trim().toUpperCase();
+    if (!dbFirestore || !cleanPin || togglingAutoReleasePin === cleanPin) return;
+    setTogglingAutoReleasePin(cleanPin);
+    try {
+      const existingSession = activeSessions.find((s) => s.pin === cleanPin);
+      const sessionRun = existingSession?.sessionId || "";
+      if (nextEnabled) {
+        autoReleasedPinsRef.current.delete(`${cleanPin}_${sessionRun}`);
+      }
+      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+        autoReleaseSolutions: nextEnabled,
+      });
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.pin === cleanPin ? { ...s, autoReleaseSolutions: nextEnabled } : s))
+      );
+      if (db) {
+        try {
+          await fbSet(fbRef(db, `sessions/${cleanPin}/autoReleaseSolutions`), nextEnabled);
+        } catch (rtdbErr) {
+          console.warn("RTDB auto-release sync failed (non-blocking):", rtdbErr);
+        }
+      }
+      showNotify(
+        "success",
+        nextEnabled
+          ? `⏰ Pubblicazione automatica soluzioni allo scadere attivata per PIN ${cleanPin}.`
+          : `Pubblicazione automatica soluzioni disattivata per PIN ${cleanPin} (sblocco solo manuale).`
+      );
+    } catch (err: any) {
+      showNotify("error", `Impossibile aggiornare l'auto-rilascio soluzioni: ${err?.message || "errore"}`);
+    } finally {
+      setTogglingAutoReleasePin(null);
     }
   };
 
@@ -1860,7 +1907,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         });
         if (shouldRelease) {
           autoReleasedPinsRef.current.add(guardKey);
-          void handleToggleSolutionsReleased(s.pin, true);
+          void handleToggleSolutionsReleased(s.pin, true, undefined, { autoTriggered: true }).then((ok) => {
+            if (!ok) {
+              autoReleasedPinsRef.current.delete(guardKey);
+            }
+          });
         }
       }
     };
@@ -1869,7 +1920,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       (s) => s.deferSolutions && s.autoReleaseSolutions && !s.solutionsReleased && !!s.expiry
     );
     if (!hasPendingAuto) return;
-    const interval = setInterval(checkAutoRelease, 20000);
+    const interval = setInterval(checkAutoRelease, 5000);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessions]);
@@ -3409,7 +3460,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       const sessionTargetClass = String(sessionData.targetClass || "").trim();
       const sessionExpiry = typeof sessionData.expiry === "string" ? sessionData.expiry : null;
       const teacherEmailOwner = String(sessionData.teacherEmail || user?.email || "").trim().slice(0, 200);
-      const deferSolutionsLocked = Boolean(sessionData.deferSolutions) && !Boolean(sessionData.solutionsReleased);
+      const deferSolutionsLocked = !isDeferredUnlockedForStudent({
+        deferSolutions: Boolean(sessionData.deferSolutions),
+        solutionsReleased: Boolean(sessionData.solutionsReleased),
+        releasedClasses: Array.isArray(sessionData.releasedClasses) ? sessionData.releasedClasses : undefined,
+        autoReleaseSolutions: Boolean(sessionData.autoReleaseSolutions),
+        expiry: sessionExpiry,
+        createdAt: typeof sessionData.createdAt === "string" ? sessionData.createdAt : null,
+        maxExtendedExpiry: typeof sessionData.maxExtendedExpiry === "string" ? sessionData.maxExtendedExpiry : null,
+        besExtraTimePercent:
+          sessionData?.besOptions?.extraTimePercent === 50
+            ? 50
+            : sessionData?.besOptions?.extraTimePercent === 25
+            ? 25
+            : 0,
+      });
       const allowRecoveryPlan = Boolean(sessionData.allowRecoveryPlan);
       const randomizeQuestionsFlag = Boolean(sessionData.randomizeQuestions);
 
@@ -5526,7 +5591,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         className="w-3.5 h-3.5 accent-amber-400 rounded cursor-pointer"
                       />
                       <span>
-                        ⏰ Pubblica automaticamente allo scadere dell&apos;ora (attende eventuale tempo extra BES)
+                        ⏰ Pubblica automaticamente le soluzioni alla classe allo scadere del tempo (attende eventuale tempo extra BES e proroghe)
                       </span>
                     </label>
                   )}
@@ -6448,6 +6513,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   onTerminateSession={handleTerminateSession}
                   onTerminateAllSessions={handleTerminateAllSessions}
                   onToggleSolutionsReleased={handleToggleSolutionsReleased}
+                  onToggleAutoReleaseSolutions={handleToggleAutoReleaseSolutions}
                   onToggleQuestionReadAloud={handleToggleQuestionReadAloud}
                   onToggleAudioAnswers={handleToggleAudioAnswers}
                   onExtendSessionTime={handleExtendSessionTime}
@@ -6456,6 +6522,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   terminatingPin={terminatingPin}
                   terminatingAll={terminatingAll}
                   togglingSolutionsPin={togglingSolutionsPin}
+                  togglingAutoReleasePin={togglingAutoReleasePin}
                   togglingReadAloudPin={togglingReadAloudPin}
                   togglingAudioAnswersPin={togglingAudioAnswersPin}
                   togglingRecoveryPlanPin={togglingRecoveryPlanPin}

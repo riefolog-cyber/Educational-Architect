@@ -148,7 +148,7 @@ import {
   compareClassLabels,
   UNSPECIFIED_CLASS_LABEL,
 } from "../utils/classGrouping";
-import { isDeferredUnlockedForStudent } from "../utils/deferredSolutions";
+import { isDeferredUnlockedForStudent, getEffectiveAutoReleaseDeadlineMs } from "../utils/deferredSolutions";
 import { normalizeQuestionImage } from "../utils/googleFormsLink";
 
 function getLiveStudentDocId(email?: string | null, targetPin?: string | null): string {
@@ -2497,6 +2497,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           maxExtendedExpiry: sessionData.maxExtendedExpiry || null,
           studentClass: restoredClsForCheck,
           besExtraTimePercent: extraPct,
+          nowMs: Date.now() + serverClockOffsetMsRef.current,
         });
         setSolutionsReleased(restoredUnlocked);
         setRemoteSolutionsReady(restoredUnlocked);
@@ -2881,6 +2882,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           maxExtendedExpiry: nextMaxExt,
           studentClass: resolvedStudentClassRef.current,
           besExtraTimePercent: besExtraTimePercent,
+          nowMs: Date.now() + serverClockOffsetMsRef.current,
         });
         setRemoteSolutionsReady(readyForStudent);
         if (!readyForStudent && d?.deferSolutions === true) {
@@ -2945,7 +2947,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   }, [latestActiveSessionBroadcast, resolvedStudentClass, recordNoticeInHistory]);
 
-  // Auto-release timer: when scheduled autoReleaseSolutions is enabled, check every 15s on results screen
+  // Auto-release timer: when scheduled autoReleaseSolutions is enabled, check every 5s on results screen using server-synced clock
   useEffect(() => {
     if (
       activeScreen !== "results" ||
@@ -2972,13 +2974,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         maxExtendedExpiry: sessionMaxExtendedExpiry,
         studentClass: resolvedStudentClass,
         besExtraTimePercent: besExtraTimePercent,
+        nowMs: Date.now() + serverClockOffsetMsRef.current,
       });
       if (ready) {
         setRemoteSolutionsReady(true);
       }
     };
     checkDeadline();
-    const timer = setInterval(checkDeadline, 15000);
+    const timer = setInterval(checkDeadline, 5000);
     return () => clearInterval(timer);
   }, [
     activeScreen,
@@ -3001,6 +3004,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
     const cleanPin = sessionPin.trim().toUpperCase();
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const unlockCtrl = new AbortController();
     (async () => {
       try {
@@ -3041,6 +3045,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           );
           setUnlockSolutionsError("");
           setSolutionsReleased(true);
+        } else if (resp.status === 403 && sessionAutoRelease && !data?.vaultUnavailable) {
+          // Slight client/server clock drift or last-second teacher extension: wait calmly and retry automatically
+          setUnlockSolutionsError("");
+          retryTimer = setTimeout(() => {
+            if (!cancelled) {
+              setUnlockRetryNonce((n) => n + 1);
+            }
+          }, 10_000);
         } else {
           setUnlockSolutionsError(
             data?.vaultUnavailable
@@ -3057,10 +3069,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     })();
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
       unlockCtrl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeScreen, deferSolutionsSession, solutionsReleased, remoteSolutionsReady, sessionPin, sessionRunId, encryptedAnswerKey, examType, unlockRetryNonce]);
+  }, [activeScreen, deferSolutionsSession, solutionsReleased, remoteSolutionsReady, sessionPin, sessionRunId, encryptedAnswerKey, examType, unlockRetryNonce, sessionAutoRelease]);
 
   // History view: if a past submission had deferred solutions, verify Session_Id match and unlock via server vault
   useEffect(() => {
@@ -3107,6 +3120,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           maxExtendedExpiry: sData?.maxExtendedExpiry || null,
           studentClass: pastStudentCls === UNSPECIFIED_CLASS_LABEL ? "" : pastStudentCls,
           besExtraTimePercent: sBesExtra,
+          nowMs: Date.now() + serverClockOffsetMsRef.current,
         });
         if (isPastUnlocked) {
           try {
@@ -5324,6 +5338,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           setEncryptedAnswerKey(data.encryptedAnswerKey || "");
           mcOptionOrderRef.current = data.mcOptionOrder || {};
           setExpiryTime(data.expiryTime || null);
+          setSessionCreatedAt(data.sessionCreatedAt || null);
+          setSessionAutoRelease(!!data.autoReleaseSolutions);
+          setSessionMaxExtendedExpiry(data.sessionMaxExtendedExpiry || null);
           setDeferSolutionsSession(!!data.deferSolutions);
           setSolutionsReleased(data.deferSolutions ? !!data.solutionsReleased : true);
           assignedFilaRef.current = data.assignedFila || undefined;
@@ -5561,6 +5578,23 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       );
     }
 
+    const autoUnlockedAtSubmit = isDeferredUnlockedForStudent({
+      deferSolutions: deferSolutionsSession,
+      solutionsReleased,
+      releasedClasses: sessionReleasedClasses,
+      autoReleaseSolutions: sessionAutoRelease,
+      expiry:
+        lastBaseSessionExpiryMsRef.current > 0
+          ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
+          : expiryTime,
+      createdAt: sessionCreatedAt,
+      maxExtendedExpiry: sessionMaxExtendedExpiry,
+      studentClass: resolvedStudentClass,
+      besExtraTimePercent,
+      nowMs: Date.now() + serverClockOffsetMsRef.current,
+    });
+    const shouldDeferOnSubmit = deferSolutionsSession && !autoUnlockedAtSubmit;
+
     const payload = {
       tipo: examType === "quiz" ? "Quiz" : "Workbook",
       prompt: evaluationPrompt,
@@ -5572,7 +5606,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       studentClass: resolvedStudentClass || "",
       encryptedAnswerKey: encryptedAnswerKey || "",
       mcOptionOrder: mcOptionOrderRef.current || {},
-      deferSolutions: deferSolutionsSession && !solutionsReleased,
+      deferSolutions: shouldDeferOnSubmit,
       report: {
         domande: examPayload,
         risposte: piiScrubResult.scrubbedAnswers,
@@ -5690,8 +5724,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         mcOptionOrder: mcOptionOrderRef.current || {},
         oralAnswersCount: oralQuestionIdsRef.current.size,
         expiryTime,
+        sessionCreatedAt,
+        autoReleaseSolutions: sessionAutoRelease,
+        sessionMaxExtendedExpiry,
         deferSolutions: deferSolutionsSession,
-        solutionsReleased,
+        solutionsReleased: solutionsReleased || autoUnlockedAtSubmit,
         allowRecoveryPlan: allowRecoveryPlanSessionRef.current,
         assignedFila: assignedFilaRef.current || assignedFila,
         backendUrl,
@@ -8178,6 +8215,28 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 </div>
                 <p className="text-xs text-amber-100/90 leading-relaxed">
                   Per tutelare chi sta ancora svolgendo la verifica in classe, le risposte corrette e le spiegazioni restano nascoste fino allo sblocco da parte del docente{sessionAutoRelease ? " o alla scadenza automatica della prova" : ""}. Questa pagina si aggiornerà automaticamente appena verranno pubblicate.
+                  {sessionAutoRelease && (() => {
+                    const baseExpiryIso =
+                      lastBaseSessionExpiryMsRef.current > 0
+                        ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
+                        : expiryTime;
+                    const autoMs = getEffectiveAutoReleaseDeadlineMs({
+                      expiry: baseExpiryIso,
+                      createdAt: sessionCreatedAt,
+                      maxExtendedExpiry: sessionMaxExtendedExpiry,
+                      besExtraTimePercent,
+                    });
+                    if (!autoMs) return null;
+                    const clockStr = new Date(autoMs).toLocaleTimeString("it-IT", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    });
+                    return (
+                      <span className="block mt-1.5 text-amber-200 font-semibold">
+                        ⏰ Pubblicazione automatica prevista alle {clockStr} (al termine del tempo della classe).
+                      </span>
+                    );
+                  })()}
                 </p>
                 {unlockSolutionsError && (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-amber-500/20">
