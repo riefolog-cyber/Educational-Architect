@@ -42,6 +42,25 @@ import {
 } from "../src/utils/pdfExport";
 import { prepareTextForSpeech, pickBestItalianSpeechVoice } from "../src/utils/speechUtils";
 import {
+  computeEarlySubmitGate,
+  parseExamExpiryMs,
+  formatCountdownDuration,
+  MIN_SUBMIT_ELAPSED_RATIO,
+} from "../src/utils/examTimeGate";
+import { playExamExpirySound } from "../src/utils/examSoundAlert";
+import {
+  buildDeterministicSubmissionDocId,
+  collectExtendedSessionDeadlines,
+  countDeferredSelfEvaluatingLiveStudents,
+  getEffectiveStudentExpiryMs,
+  getLatestExtendedSessionExpiryIso,
+  mergeLiveExpirySnapshots,
+  parseLiveDraftAnswers,
+  buildSafeSubmissionClass,
+  selectUnsubmittedExpiredLiveStudents,
+  selectPendingNvSubmissionsForSession,
+} from "../src/utils/examExpiryGrading";
+import {
   computeExamItemAnalysis,
   computeExamItemAnalysisByFila,
   computeFilaEquitySummary,
@@ -65,6 +84,7 @@ import {
   computeDeterministicMcOrder,
   computeDeterministicItemOrder,
   reconstructExamMcOrder,
+  applyMcOptionOrderToExam,
   restoreExamFromReferenceExam,
   validateExamKeysForLaunch,
 } from "../src/utils/examSecurity";
@@ -5015,6 +5035,467 @@ test("clientStorage: save/load/clearScopedStudentSessionToken isola PC condiviso
   const removed = wipeSharedPcStudentStorage(sharedLocal, sharedSession);
   assert.ok(removed >= 1);
   assert.equal(loadScopedStudentSessionToken("PIN99", "anna@scuola.it", true, sharedLocal, sharedSession), "");
+});
+
+test("examTimeGate: blocca consegna prima del 70% del tempo e sblocca esattamente al 70%", () => {
+  assert.equal(MIN_SUBMIT_ELAPSED_RATIO, 0.7);
+  const startMs = Date.parse("2026-12-01T09:00:00.000Z");
+  const expiryIso = "2026-12-01T10:00:00.000Z"; // 60 minuti -> sblocco a 42 minuti (09:42)
+  const createdIso = "2026-12-01T09:00:00.000Z";
+
+  // Al 50% (30 min): bloccato, mancano 12:00
+  const at50 = computeEarlySubmitGate({
+    expiryTime: expiryIso,
+    sessionCreatedAt: createdIso,
+    nowMs: startMs + 30 * 60_000,
+  });
+  assert.equal(at50.locked, true);
+  assert.equal(at50.elapsedPercent, 50);
+  assert.equal(at50.minPercent, 70);
+  assert.equal(at50.remainingLockLabel, "12:00");
+  assert.equal(at50.isExpired, false);
+
+  // Al 69.9% (41m 59s): ancora bloccato (manca 1 secondo)
+  const atAlmost70 = computeEarlySubmitGate({
+    expiryTime: expiryIso,
+    sessionCreatedAt: createdIso,
+    nowMs: startMs + 42 * 60_000 - 1000,
+  });
+  assert.equal(atAlmost70.locked, true);
+  assert.equal(atAlmost70.remainingLockLabel, "00:01");
+
+  // Esattamente al 70% (42m 00s): sbloccato
+  const at70 = computeEarlySubmitGate({
+    expiryTime: expiryIso,
+    sessionCreatedAt: createdIso,
+    nowMs: startMs + 42 * 60_000,
+  });
+  assert.equal(at70.locked, false);
+  assert.equal(at70.elapsedPercent, 70);
+  assert.equal(at70.remainingLockMs, 0);
+
+  // Dopo la scadenza: sempre sbloccato e marcato isExpired
+  const expired = computeEarlySubmitGate({
+    expiryTime: expiryIso,
+    sessionCreatedAt: createdIso,
+    nowMs: startMs + 61 * 60_000,
+  });
+  assert.equal(expired.locked, false);
+  assert.equal(expired.isExpired, true);
+});
+
+test("examTimeGate: equità BES, fallback PIN pre-creato >6h e prove senza scadenza", () => {
+  const startMs = Date.parse("2026-12-01T09:00:00.000Z");
+  const baseExpiryMs = Date.parse("2026-12-01T10:00:00.000Z"); // 60m classe
+  const besExpiryIso = "2026-12-01T10:30:00.000Z"; // +50% BES (90m)
+
+  // Studente BES al minuto 43 (oltre il 70% della classe = 42m): NON viene penalizzato dal tempo extra
+  const besAt43 = computeEarlySubmitGate({
+    expiryTime: besExpiryIso,
+    baseSessionExpiryMs: baseExpiryMs,
+    sessionCreatedAt: "2026-12-01T09:00:00.000Z",
+    nowMs: startMs + 43 * 60_000,
+  });
+  assert.equal(besAt43.locked, false);
+
+  // PIN creato la sera prima (>6h prima della scadenza): usa studentStartedAtIso
+  const preCreated = computeEarlySubmitGate({
+    expiryTime: "2026-12-01T10:00:00.000Z",
+    sessionCreatedAt: "2026-11-30T20:00:00.000Z",
+    studentStartedAtIso: "2026-12-01T09:00:00.000Z",
+    nowMs: startMs + 20 * 60_000,
+  });
+  assert.equal(preCreated.locked, true);
+  assert.equal(preCreated.remainingLockLabel, "22:00");
+
+  // Prova senza scadenza: mai bloccata
+  const untimed = computeEarlySubmitGate({ expiryTime: null, nowMs: startMs });
+  assert.equal(untimed.locked, false);
+
+  // Formato countdown > 1 ora e parseExamExpiryMs
+  assert.equal(formatCountdownDuration(3661_000), "1:01:01");
+  assert.equal(parseExamExpiryMs("2026-12-01T10:00:00.000Z"), baseExpiryMs);
+});
+
+test("examSoundAlert: sicuro in ambiente Node/SSR senza Web Audio API", async () => {
+  const played = await playExamExpirySound();
+  assert.equal(played, false);
+  const muted = await playExamExpirySound({ muted: true });
+  assert.equal(muted, false);
+});
+
+test("examExpiryGrading: seleziona solo studenti scaduti non consegnati e protegge BES/proroghe attive", () => {
+  const nowMs = Date.parse("2026-12-01T10:05:00.000Z");
+  const sessionExpiry = "2026-12-01T10:00:00.000Z";
+  const candidates = selectUnsubmittedExpiredLiveStudents({
+    sessionPin: "12",
+    sessionId: "sess_1",
+    sessionExpiry,
+    sessionTargetClass: "3A",
+    nowMs,
+    existingSubmissions: [
+      { Email: "gia.consegnato@scuola.it", Pin: "12", Session_Id: "sess_1" },
+    ],
+    liveStudents: [
+      {
+        id: "st_1",
+        studentName: "Mario Rossi",
+        studentEmail: "mario.rossi@scuola.it",
+        studentClass: "3A",
+        status: "in_progress",
+        assignedFila: "B",
+        tabSwitches: 2,
+        pasteAttempts: 1,
+        locked: true,
+        lockReason: "Uscita >10s",
+        draftAnswersJson: JSON.stringify({ mc: { q1: 2 }, oe: { o1: "Risposta parziale" }, wbFib: {}, wbRq: {} }),
+      },
+      {
+        id: "st_2",
+        studentName: "Già Consegnato",
+        studentEmail: "GIA.CONSEGNATO@scuola.it",
+        status: "in_progress",
+      },
+      {
+        id: "st_3",
+        studentName: "Status Submitted",
+        studentEmail: "submitted@scuola.it",
+        status: "submitted",
+      },
+      {
+        id: "st_4",
+        studentName: "Studente BES attivo",
+        studentEmail: "bes@scuola.it",
+        status: "in_progress",
+        besExpiryIso: "2026-12-01T10:20:00.000Z",
+      },
+      {
+        id: "st_5",
+        studentName: "Studente Prorogato",
+        studentEmail: "ext@scuola.it",
+        status: "in_progress",
+        extendedExpiryIso: "2026-12-01T10:10:00.000Z",
+      },
+      {
+        id: "st_6",
+        studentName: "Disconnesso Senza Classe",
+        studentEmail: "offline@scuola.it",
+        studentClass: "X",
+        status: "offline",
+        draftAnswersJson: "{corrupt-json",
+      },
+    ],
+  });
+
+  assert.equal(candidates.length, 2);
+  assert.equal(candidates[0].studentEmail, "mario.rossi@scuola.it");
+  assert.equal(candidates[0].assignedFila, "B");
+  assert.equal(candidates[0].answers.mc.q1, 2);
+  assert.equal(candidates[0].answers.oe.o1, "Risposta parziale");
+  assert.equal(candidates[0].locked, true);
+  assert.equal(candidates[1].studentEmail, "offline@scuola.it");
+  assert.equal(candidates[1].studentClass, "3A");
+  assert.deepEqual(candidates[1].answers, { mc: {}, oe: {}, wbFib: {}, wbRq: {} });
+});
+
+test("examExpiryGrading: parseLiveDraftAnswers, buildSafeSubmissionClass e getEffectiveStudentExpiryMs", () => {
+  assert.deepEqual(parseLiveDraftAnswers(""), { mc: {}, oe: {}, wbFib: {}, wbRq: {} });
+  assert.deepEqual(parseLiveDraftAnswers("not json"), { mc: {}, oe: {}, wbFib: {}, wbRq: {} });
+  const wrapped = parseLiveDraftAnswers(JSON.stringify({ answers: { mc: { m1: 0 }, oe: { o1: "ok" } } }));
+  assert.equal(wrapped.mc.m1, 0);
+  assert.equal(wrapped.oe.o1, "ok");
+
+  assert.equal(buildSafeSubmissionClass("", ""), "NON SPEC.");
+  assert.equal(buildSafeSubmissionClass("A", "B"), "NON SPEC.");
+  assert.equal(buildSafeSubmissionClass("3b", ""), "3B");
+
+  const eff = getEffectiveStudentExpiryMs(
+    { besExpiryIso: "2026-12-01T10:15:00.000Z", extendedExpiryIso: "2026-12-01T10:25:00.000Z" },
+    "2026-12-01T10:00:00.000Z"
+  );
+  assert.equal(eff, Date.parse("2026-12-01T10:25:00.000Z"));
+});
+
+test("examExpiryGrading: selectPendingNvSubmissionsForSession filtra solo N.V. della sessione corretta", () => {
+  const mkSub = (id: string, pin: string, sid: string, voto: string): any => ({
+    id,
+    Pin: pin,
+    Session_Id: sid,
+    Voto_Suggerito: voto,
+    Full_Evaluation: voto === "N.V." ? JSON.stringify({ evaluationMode: "pending", suggestedGrade: "N.V." }) : JSON.stringify({ evaluationMode: "ai", suggestedGrade: voto }),
+  });
+  const list = [
+    mkSub("a", "12", "s1", "N.V."),
+    mkSub("b", "12", "s1", "7.5"),
+    mkSub("c", "12", "s2", "N.V."),
+    mkSub("d", "99", "s1", "N.V."),
+  ];
+  const res = selectPendingNvSubmissionsForSession(list, "12", "s1");
+  assert.deepEqual(res.map((r) => r.id), ["a"]);
+});
+
+test("examExpiryGrading: buildDeterministicSubmissionDocId garantisce parità ID e conformità Firestore isValidId", () => {
+  const id1 = buildDeterministicSubmissionDocId("run-2026/12", "STU-AB12CD");
+  const id2 = buildDeterministicSubmissionDocId("run-2026/12", "STU-AB12CD");
+  assert.equal(id1, id2);
+  assert.equal(id1, "sub_run-2026_12_STU-AB12CD");
+  assert.match(id1, /^[a-zA-Z0-9_-]{1,128}$/);
+
+  const longId = buildDeterministicSubmissionDocId("a".repeat(100), "b".repeat(100));
+  assert.equal(longId.length, 128);
+  assert.match(longId, /^[a-zA-Z0-9_-]{1,128}$/);
+
+  const fb = buildDeterministicSubmissionDocId("", "STU-1", "sub_local_123");
+  assert.equal(fb, "sub_local_123");
+});
+
+test("examExpiryGrading: differisce studenti attivamente in self_evaluating evitando doppie chiamate IA", () => {
+  const nowMs = Date.parse("2026-12-01T10:00:25.000Z");
+  const sessionExpiry = "2026-12-01T10:00:00.000Z";
+  const liveStudents = [
+    {
+      id: "active_eval",
+      studentName: "Online In Valutazione",
+      studentEmail: "active@scuola.it",
+      status: "self_evaluating",
+      lastHeartbeat: "2026-12-01T10:00:10.000Z", // 15s ago -> fresh
+    },
+    {
+      id: "stale_eval",
+      studentName: "Bloccato In Valutazione",
+      studentEmail: "stale@scuola.it",
+      status: "self_evaluating",
+      lastHeartbeat: "2026-12-01T09:58:00.000Z", // 145s ago -> stale
+    },
+    {
+      id: "locked_eval",
+      studentName: "Studente Bloccato",
+      studentEmail: "locked@scuola.it",
+      status: "self_evaluating",
+      locked: true,
+      lastHeartbeat: "2026-12-01T10:00:20.000Z",
+    },
+    {
+      id: "offline_stu",
+      studentName: "Disconnesso",
+      studentEmail: "off@scuola.it",
+      status: "in_progress",
+      lastHeartbeat: "2026-12-01T09:59:50.000Z",
+    },
+  ];
+
+  const firstPass = selectUnsubmittedExpiredLiveStudents({
+    liveStudents,
+    existingSubmissions: [],
+    sessionPin: "12",
+    sessionId: "s1",
+    sessionExpiry,
+    nowMs,
+    deferActiveSelfEvaluatingMs: 90_000,
+  });
+  assert.deepEqual(firstPass.map((c) => c.id), ["stale_eval", "locked_eval", "offline_stu"]);
+
+  const deferredCount = countDeferredSelfEvaluatingLiveStudents({
+    liveStudents,
+    existingSubmissions: [],
+    sessionPin: "12",
+    sessionId: "s1",
+    sessionExpiry,
+    nowMs,
+    deferActiveSelfEvaluatingMs: 90_000,
+  });
+  assert.equal(deferredCount, 1);
+
+  // Follow-up or manual pass (deferActiveSelfEvaluatingMs = 0) includes all
+  const followUp = selectUnsubmittedExpiredLiveStudents({
+    liveStudents,
+    existingSubmissions: [],
+    sessionPin: "12",
+    sessionId: "s1",
+    sessionExpiry,
+    nowMs,
+    deferActiveSelfEvaluatingMs: 0,
+  });
+  assert.equal(followUp.length, 4);
+});
+
+test("examExpiryGrading: getLatestExtendedSessionExpiryIso traccia scadenze BES e proroghe individuali", () => {
+  const nowMs = Date.parse("2026-12-01T10:00:00.000Z");
+  const base = "2026-12-01T10:00:00.000Z";
+  assert.equal(getLatestExtendedSessionExpiryIso(base, null, [], nowMs), null);
+
+  const latest = getLatestExtendedSessionExpiryIso(
+    base,
+    "2026-12-01T10:10:00.000Z",
+    [
+      { status: "in_progress", besExpiryIso: "2026-12-01T10:20:00.000Z" },
+      { status: "submitted", extendedExpiryIso: "2026-12-01T10:45:00.000Z" },
+    ],
+    nowMs
+  );
+  assert.equal(latest, "2026-12-01T10:20:00.000Z");
+});
+
+test("examSecurity: applyMcOptionOrderToExam allinea opzioni e correctIndex su Quiz e Workbook e stripExamAnswers non espone answerKey", () => {
+  const quizExam = {
+    title: "Verifica Fisica",
+    multipleChoice: [
+      {
+        id: "mc_1",
+        question: "Qual è l'unità della forza?",
+        options: ["Joule", "Newton", "Watt", "Pascal"],
+        correctIndex: 1,
+        correctOptionIndex: 1,
+      },
+    ],
+  };
+
+  const mcOrder = reconstructExamMcOrder(quizExam, "mario.rossi@scuola.it", "42", "run_r4_1");
+  assert.ok(Array.isArray(mcOrder.mc_1) && mcOrder.mc_1.length === 4);
+
+  const alignedQuiz = applyMcOptionOrderToExam(quizExam, mcOrder);
+  const alignedQ = alignedQuiz.multipleChoice[0];
+  assert.equal(alignedQ.options[alignedQ.correctIndex], "Newton");
+  assert.equal((alignedQ as any).correctOptionIndex, undefined);
+  // Original exam object must not be mutated
+  assert.equal(quizExam.multipleChoice[0].options[1], "Newton");
+
+  // Stripping answers for deferred solutions must return sanitizedExam without answerKey/correctIndex
+  const stripped = stripExamAnswers(alignedQuiz);
+  assert.equal("answerKey" in stripped.sanitizedExam, false);
+  assert.equal((stripped.sanitizedExam.multipleChoice[0] as any).correctIndex, undefined);
+  assert.deepEqual(stripped.sanitizedExam.multipleChoice[0].options, alignedQ.options);
+
+  // Restoring answers reconstructs the exact shuffled correctIndex
+  const restored = restoreExamAnswers(stripped.sanitizedExam, stripped.answerKey);
+  assert.equal(restored.multipleChoice[0].options[restored.multipleChoice[0].correctIndex], "Newton");
+
+  // Workbook sections + invalid permutation fallback
+  const workbookExam = {
+    title: "Workbook Storia",
+    sections: [
+      {
+        id: "sec1",
+        multipleChoice: [
+          {
+            id: "wb_mc_1",
+            question: "Anno della caduta dell'Impero Romano d'Occidente?",
+            options: ["476", "1492", "1789"],
+            correctIndex: 0,
+          },
+          {
+            id: "wb_mc_2",
+            question: "Test permutazione invalida",
+            options: ["A", "B", "C"],
+            correctIndex: 2,
+          },
+        ],
+      },
+    ],
+  };
+  const alignedWb = applyMcOptionOrderToExam(workbookExam, {
+    wb_mc_1: [2, 0, 1],
+    wb_mc_2: [0, 0, 1], // duplicate index -> invalid permutation, must keep original order
+  });
+  const wbQ1 = alignedWb.sections[0].multipleChoice[0];
+  assert.deepEqual(wbQ1.options, ["1789", "476", "1492"]);
+  assert.equal(wbQ1.correctIndex, 1);
+  assert.equal(wbQ1.options[wbQ1.correctIndex], "476");
+
+  const wbQ2 = alignedWb.sections[0].multipleChoice[1];
+  assert.deepEqual(wbQ2.options, ["A", "B", "C"]);
+  assert.equal(wbQ2.correctIndex, 2);
+});
+
+test("examExpiryGrading: collectExtendedSessionDeadlines traccia tutte le scadenze BES/proroga in ordine cronologico", () => {
+  const nowMs = Date.parse("2026-12-01T10:00:00.000Z");
+  const base = "2026-12-01T10:00:00.000Z";
+  const deadlines = collectExtendedSessionDeadlines(
+    base,
+    "2026-12-01T10:30:00.000Z",
+    [
+      { status: "in_progress", besExpiryIso: "2026-12-01T10:15:00.200Z" },
+      { status: "in_progress", besExpiryIso: "2026-12-01T10:15:00.800Z" }, // same second -> deduplicated
+      { status: "in_progress", extendedExpiryIso: "2026-12-01T10:25:00.000Z" },
+      { status: "submitted", extendedExpiryIso: "2026-12-01T10:45:00.000Z" }, // submitted -> ignored
+      { status: "in_progress", besExpiryIso: "2026-12-01T09:55:00.000Z" }, // <= base -> ignored
+    ],
+    nowMs
+  );
+  assert.equal(deadlines.length, 3);
+  assert.equal(deadlines[0].slice(0, 19), "2026-12-01T10:15:00");
+  assert.equal(deadlines[1].slice(0, 19), "2026-12-01T10:25:00");
+  assert.equal(deadlines[2].slice(0, 19), "2026-12-01T10:30:00");
+});
+
+test("examExpiryGrading: mergeLiveExpirySnapshots unisce Firestore e relay preservando bozze più recenti e stato submitted", () => {
+  const merged = mergeLiveExpirySnapshots(
+    [
+      {
+        id: "stu_1",
+        studentName: "Marco",
+        studentEmail: "marco@scuola.it",
+        status: "in_progress",
+        draftAnswersJson: JSON.stringify({ mc: { q1: 0 } }),
+        draftUpdatedAt: "2026-12-01T09:50:00.000Z",
+        tabSwitches: 1,
+        pasteAttempts: 0,
+        lastHeartbeatServerMs: 1_700_000_010_000,
+      },
+      {
+        id: "stu_2",
+        studentName: "Sara",
+        studentEmail: "sara@scuola.it",
+        status: "submitted",
+        lastHeartbeatServerMs: 1_700_000_010_000,
+      },
+    ],
+    [
+      {
+        id: "stu_1",
+        studentName: "Marco",
+        studentEmail: "marco@scuola.it",
+        status: "in_progress",
+        draftAnswersJson: JSON.stringify({ mc: { q1: 0, q2: 2 } }),
+        draftUpdatedAt: "2026-12-01T09:58:00.000Z",
+        tabSwitches: 3,
+        pasteAttempts: 1,
+        extendedExpiryIso: "2026-12-01T10:15:00.000Z",
+        lastHeartbeatServerMs: 1_700_000_020_000,
+      },
+      {
+        id: "stu_2",
+        studentName: "Sara",
+        studentEmail: "sara@scuola.it",
+        status: "in_progress",
+        draftAnswersJson: JSON.stringify({ mc: { q1: 1 } }),
+        lastHeartbeatServerMs: 1_700_000_025_000,
+      },
+      {
+        id: "stu_relay_only",
+        studentName: "Luca Firewall",
+        studentEmail: "luca@scuola.it",
+        status: "in_progress",
+        draftAnswersJson: JSON.stringify({ mc: { q1: 2 } }),
+        lastHeartbeatServerMs: 1_700_000_030_000,
+      },
+    ]
+  );
+
+  assert.equal(merged.length, 3);
+  const s1 = merged.find((s) => s.id === "stu_1")!;
+  assert.deepEqual(JSON.parse(s1.draftAnswersJson || "{}"), { mc: { q1: 0, q2: 2 } });
+  assert.equal(s1.tabSwitches, 3);
+  assert.equal(s1.pasteAttempts, 1);
+  assert.equal(s1.extendedExpiryIso, "2026-12-01T10:15:00.000Z");
+
+  const s2 = merged.find((s) => s.id === "stu_2")!;
+  assert.equal(s2.status, "submitted");
+  assert.equal(s2.draftAnswersJson, undefined);
+
+  const s3 = merged.find((s) => s.id === "stu_relay_only")!;
+  assert.equal(s3.studentEmail, "luca@scuola.it");
+  assert.deepEqual(JSON.parse(s3.draftAnswersJson || "{}"), { mc: { q1: 2 } });
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

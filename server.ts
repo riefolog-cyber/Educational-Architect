@@ -373,6 +373,16 @@ function createRateLimiter(options: { maxRequests: number; windowMs: number; mes
       return res.status(429).json({ error: options.message });
     }
     list.push(now);
+    if (!hits.has(ip) && hits.size >= 10_000) {
+      for (const [k, ts] of hits) {
+        if (!ts.some((t) => t > cutoff)) hits.delete(k);
+      }
+      while (hits.size >= 10_000) {
+        const oldestIp = hits.keys().next().value;
+        if (oldestIp !== undefined) hits.delete(oldestIp);
+        else break;
+      }
+    }
     hits.set(ip, list);
     return next();
   };
@@ -590,6 +600,77 @@ async function verifyTeacherFromRequest(
       status: 503,
       error: "Impossibile verificare l'identità docente con Firebase. Riprova tra poco.",
     };
+  }
+}
+
+const firebaseEmailAuthCache = new Map<string, { email: string; emailVerified: boolean; expiresAt: number }>();
+
+async function verifyFirebaseEmailFromRequest(
+  req: express.Request
+): Promise<{ ok: true; email: string; emailVerified: boolean } | { ok: false }> {
+  const authHeader = String(req.headers.authorization || "");
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const idToken = match?.[1]?.trim();
+  if (!idToken) return { ok: false };
+
+  const tokenHash = crypto.createHash("sha256").update(idToken).digest("hex");
+  const now = Date.now();
+  const cached = firebaseEmailAuthCache.get(tokenHash);
+  if (cached && cached.expiresAt > now) {
+    return { ok: true, email: cached.email, emailVerified: cached.emailVerified };
+  }
+  const teacherCached = teacherAuthCache.get(tokenHash);
+  if (teacherCached && teacherCached.expiresAt > now) {
+    return { ok: true, email: teacherCached.email, emailVerified: true };
+  }
+
+  const apiKey = (firebaseConfig as any).apiKey;
+  if (!apiKey) return { ok: false };
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let lookupData: any = null;
+    let status = 500;
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+      status = resp.status;
+      lookupData = await resp.json().catch(() => null);
+    } finally {
+      clearTimeout(timer);
+    }
+    const fbUser = Array.isArray(lookupData?.users) ? lookupData.users[0] : null;
+    if (status !== 200 || !fbUser?.email || !fbUser?.localId) {
+      return { ok: false };
+    }
+    const email = String(fbUser.email).trim().toLowerCase();
+    const emailVerified = fbUser.emailVerified === true;
+    firebaseEmailAuthCache.set(tokenHash, {
+      email,
+      emailVerified,
+      expiresAt: now + 5 * 60 * 1000,
+    });
+    if (firebaseEmailAuthCache.size > 500) {
+      for (const [k, v] of firebaseEmailAuthCache) {
+        if (v.expiresAt <= now) firebaseEmailAuthCache.delete(k);
+      }
+      while (firebaseEmailAuthCache.size > 1000) {
+        const oldestKey = firebaseEmailAuthCache.keys().next().value;
+        if (oldestKey !== undefined) firebaseEmailAuthCache.delete(oldestKey);
+        else break;
+      }
+    }
+    return { ok: true, email, emailVerified };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -2557,6 +2638,8 @@ interface LiveRelayStudent {
   teacherNoticeAt?: string;
   teacherNoticeAckAt?: string;
   classNoticeAckAt?: string;
+  draftAnswersJson?: string;
+  draftUpdatedAt?: string;
   /** Server-only anti-spoofing token hash (never persisted to Firestore or returned to clients). */
   sessionTokenHash?: string;
   sessionTokenEnforced?: boolean;
@@ -2662,6 +2745,8 @@ function parseFirestoreLiveStudentDoc(docObj: any): LiveRelayStudent | null {
     teacherNoticeAt: parseFsString(f.teacherNoticeAt) || undefined,
     teacherNoticeAckAt: parseFsString(f.teacherNoticeAckAt) || undefined,
     classNoticeAckAt: parseFsString(f.classNoticeAckAt) || undefined,
+    draftAnswersJson: parseFsString(f.draftAnswersJson) || undefined,
+    draftUpdatedAt: parseFsString(f.draftUpdatedAt) || undefined,
   };
 }
 
@@ -2685,6 +2770,30 @@ function mergeTwoLiveStudents(a: LiveRelayStudent, b: LiveRelayStudent): LiveRel
       mergedLocked = true;
     }
   }
+  const mergedStatus = a.status === "submitted" || b.status === "submitted" ? "submitted" : newer.status;
+  let mergedDraft: string | undefined;
+  let mergedDraftUpdatedAt: string | undefined;
+  if (mergedStatus !== "submitted") {
+    const aDraft = typeof a.draftAnswersJson === "string" && a.draftAnswersJson.trim() ? a.draftAnswersJson : "";
+    const bDraft = typeof b.draftAnswersJson === "string" && b.draftAnswersJson.trim() ? b.draftAnswersJson : "";
+    if (aDraft && bDraft) {
+      const aUpd = a.draftUpdatedAt ? Date.parse(a.draftUpdatedAt) : NaN;
+      const bUpd = b.draftUpdatedAt ? Date.parse(b.draftUpdatedAt) : NaN;
+      if (Number.isFinite(aUpd) && Number.isFinite(bUpd) && aUpd !== bUpd) {
+        mergedDraft = bUpd > aUpd ? bDraft : aDraft;
+        mergedDraftUpdatedAt = bUpd > aUpd ? b.draftUpdatedAt : a.draftUpdatedAt;
+      } else {
+        mergedDraft = bDraft.length >= aDraft.length ? bDraft : aDraft;
+        mergedDraftUpdatedAt = bDraft.length >= aDraft.length ? (b.draftUpdatedAt || a.draftUpdatedAt) : (a.draftUpdatedAt || b.draftUpdatedAt);
+      }
+    } else if (aDraft) {
+      mergedDraft = aDraft;
+      mergedDraftUpdatedAt = a.draftUpdatedAt;
+    } else if (bDraft) {
+      mergedDraft = bDraft;
+      mergedDraftUpdatedAt = b.draftUpdatedAt;
+    }
+  }
   return {
     ...older,
     ...newer,
@@ -2696,7 +2805,9 @@ function mergeTwoLiveStudents(a: LiveRelayStudent, b: LiveRelayStudent): LiveRel
     currentProgressPercent: Math.max(a.currentProgressPercent || 0, b.currentProgressPercent || 0),
     tabSwitches: Math.max(a.tabSwitches || 0, b.tabSwitches || 0),
     pasteAttempts: Math.max(a.pasteAttempts || 0, b.pasteAttempts || 0),
-    status: a.status === "submitted" || b.status === "submitted" ? "submitted" : newer.status,
+    status: mergedStatus,
+    draftAnswersJson: mergedDraft,
+    draftUpdatedAt: mergedDraftUpdatedAt,
     locked: mergedLocked,
     lockState: mergedLocked ? "locked" : "unlocked",
     lockReason: mergedLocked ? (newer.lockReason || older.lockReason || "") : "",
@@ -2757,6 +2868,12 @@ async function mirrorLiveHeartbeatToFirestore(
     if (rec.classNoticeAckAt) {
       fields.classNoticeAckAt = { stringValue: rec.classNoticeAckAt };
     }
+    if (typeof rec.draftAnswersJson === "string") {
+      fields.draftAnswersJson = { stringValue: rec.draftAnswersJson };
+      if (rec.draftUpdatedAt) {
+        fields.draftUpdatedAt = { stringValue: rec.draftUpdatedAt };
+      }
+    }
     if (rec.locked) {
       fields.locked = { booleanValue: true };
       fields.lockState = { stringValue: "locked" };
@@ -2783,6 +2900,14 @@ async function mirrorLiveHeartbeatToFirestore(
       body: JSON.stringify({ fields }),
     });
   };
+  const readFsErrorSnippet = async (r: Response): Promise<string> => {
+    try {
+      const txt = await r.text();
+      return txt.replace(/\s+/g, " ").trim().slice(0, 220);
+    } catch {
+      return "";
+    }
+  };
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
@@ -2796,6 +2921,7 @@ async function mirrorLiveHeartbeatToFirestore(
       console.warn(`[LiveRelay] Firestore mirror 401 (token scaduto) per PIN ${cleanPin}`);
       return { synced: null, authExpired: true, status: 401 };
     }
+    const errSnippet = await readFsErrorSnippet(resp);
     // If update was rejected due to monotonic floor or lock state (e.g. cold container sent
     // lower tabSwitches or pre-lock payload), read existing Firestore doc and retry PATCH once
     // with reconciled floors so lastHeartbeat & progress stay fresh across deployments.
@@ -2826,14 +2952,15 @@ async function mirrorLiveHeartbeatToFirestore(
             const retryDoc = await retryResp.json().catch(() => null);
             return { synced: parseFirestoreLiveStudentDoc(retryDoc) || existingFs, status: retryResp.status };
           }
-          console.warn(`[LiveRelay] Firestore mirror retry HTTP ${retryResp.status} per PIN ${cleanPin}`);
+          const retrySnippet = await readFsErrorSnippet(retryResp);
+          console.warn(`[LiveRelay] Firestore mirror retry HTTP ${retryResp.status} per PIN ${cleanPin}: ${retrySnippet}`);
           return { synced: existingFs, status: retryResp.status };
         }
       }
-      console.warn(`[LiveRelay] Firestore mirror 403 per PIN ${cleanPin} (get fallback HTTP ${getResp.status})`);
+      console.warn(`[LiveRelay] Firestore mirror 403 per PIN ${cleanPin} (get fallback HTTP ${getResp.status}): ${errSnippet}`);
       return { synced: null, status: 403 };
     }
-    console.warn(`[LiveRelay] Firestore mirror HTTP ${resp.status} per PIN ${cleanPin}`);
+    console.warn(`[LiveRelay] Firestore mirror HTTP ${resp.status} per PIN ${cleanPin}: ${errSnippet}`);
     return { synced: null, status: resp.status };
   } catch (err: any) {
     console.warn(`[LiveRelay] Firestore mirror error per PIN ${cleanPin}:`, err?.message || err);
@@ -2883,9 +3010,9 @@ async function patchFirestoreLiveDocAsTeacher(
   studentId: string,
   fields: Record<string, any>,
   authHeader: string
-): Promise<boolean> {
+): Promise<{ ok: boolean; status: number }> {
   const baseUrl = getFirestoreRestBaseUrl();
-  if (!baseUrl || !authHeader || !VALID_LIVE_DOC_ID_RE.test(studentId)) return false;
+  if (!baseUrl || !authHeader || !VALID_LIVE_DOC_ID_RE.test(studentId)) return { ok: false, status: 0 };
   const maskParams = Object.keys(fields)
     .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
     .join("&");
@@ -2899,9 +3026,9 @@ async function patchFirestoreLiveDocAsTeacher(
       signal: controller.signal,
       body: JSON.stringify({ fields }),
     });
-    return resp.ok;
+    return { ok: resp.ok, status: resp.status };
   } catch {
-    return false;
+    return { ok: false, status: 0 };
   } finally {
     clearTimeout(timer);
   }
@@ -2954,6 +3081,11 @@ async function verifyLiveSessionPin(cleanPin: string): Promise<{ valid: boolean;
     const now = Date.now();
     for (const [k, v] of livePinValidationCache) {
       if (v.expiresAt <= now) livePinValidationCache.delete(k);
+    }
+    while (livePinValidationCache.size > 1000) {
+      const oldestPin = livePinValidationCache.keys().next().value;
+      if (oldestPin !== undefined) livePinValidationCache.delete(oldestPin);
+      else break;
     }
   }
   return { valid, exists, teacherEmail };
@@ -3018,20 +3150,28 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
         body.studentSessionToken ||
         ""
     ).trim();
-    const hasBearerAuth = typeof req.headers.authorization === "string" && /^Bearer\s+.+/i.test(req.headers.authorization);
+    const targetEmailNorm = String(existing?.studentEmail || studentEmail).trim().toLowerCase();
     let validatedSessionToken = "";
     if (incomingSessionToken) {
       const check = verifyStudentSessionToken(tokenSecret, incomingSessionToken, {
         pin: cleanPin,
         studentId: docId,
-        studentEmail: existing?.studentEmail || studentEmail,
+        studentEmail: targetEmailNorm,
       });
       if (!check.ok) {
         return res.status(403).json({ error: "Token di sessione studente non valido o scaduto." });
       }
       validatedSessionToken = incomingSessionToken;
-    } else if (existing?.sessionTokenEnforced && !hasBearerAuth) {
-      return res.status(403).json({ error: "Sessione studente protetta: token di sessione richiesto." });
+    } else if (existing?.sessionTokenEnforced) {
+      // Allow token recovery ONLY when backed by a server-verified Firebase ID token matching this student (or primary teacher)
+      const fbAuth = await verifyFirebaseEmailFromRequest(req);
+      const isVerifiedOwnerOrPrimary =
+        fbAuth.ok &&
+        fbAuth.emailVerified &&
+        (fbAuth.email === targetEmailNorm || PRIMARY_TEACHER_EMAILS.has(fbAuth.email));
+      if (!isVerifiedOwnerOrPrimary) {
+        return res.status(403).json({ error: "Sessione studente protetta: token di sessione richiesto." });
+      }
     }
     const issuedSessionToken =
       validatedSessionToken ||
@@ -3050,9 +3190,14 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
     };
 
-    const status = ALLOWED_LIVE_STATUSES.has(incomingStatusRaw)
-      ? (incomingStatusRaw as LiveRelayStudent["status"])
-      : existing?.status || "in_progress";
+    const incomingRunId = String(body.sessionRunId || "").slice(0, 128);
+    const sameSessionRun = !incomingRunId || !existing?.sessionRunId || incomingRunId === existing.sessionRunId;
+    const status: LiveRelayStudent["status"] =
+      existing?.status === "submitted" && sameSessionRun
+        ? "submitted"
+        : ALLOWED_LIVE_STATUSES.has(incomingStatusRaw)
+        ? (incomingStatusRaw as LiveRelayStudent["status"])
+        : existing?.status || "in_progress";
 
     const nextTabSwitches = Math.max(
       existing?.tabSwitches || 0,
@@ -3102,6 +3247,17 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
         ? body.assignedFila
         : undefined;
 
+    const incomingDraftJson =
+      typeof body.draftAnswersJson === "string" && body.draftAnswersJson.length <= 180_000
+        ? body.draftAnswersJson
+        : status === "submitted"
+        ? ""
+        : undefined;
+    const incomingDraftUpdatedAt =
+      incomingDraftJson !== undefined
+        ? String(body.draftUpdatedAt || nowIso).slice(0, 64)
+        : undefined;
+
     let nextRecord: LiveRelayStudent = {
       id: docId,
       studentName: String(body.studentName || existing?.studentName || "Studente").trim().slice(0, 200) || "Studente",
@@ -3134,6 +3290,11 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       teacherNoticeAt: existing?.teacherNoticeAt,
       teacherNoticeAckAt: String(body.teacherNoticeAckAt || existing?.teacherNoticeAckAt || "").slice(0, 64) || undefined,
       classNoticeAckAt: String(body.classNoticeAckAt || existing?.classNoticeAckAt || "").slice(0, 64) || undefined,
+      ...(incomingDraftJson !== undefined
+        ? { draftAnswersJson: incomingDraftJson, draftUpdatedAt: incomingDraftUpdatedAt }
+        : status !== "submitted" && existing?.draftAnswersJson
+        ? { draftAnswersJson: existing.draftAnswersJson, draftUpdatedAt: existing.draftUpdatedAt }
+        : {}),
       sessionTokenHash: nextSessionTokenHash,
       sessionTokenEnforced: nextSessionTokenEnforced,
     };
@@ -3150,8 +3311,16 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       };
     }
 
+    // Drop bulky draftAnswersJson from server RAM once safely mirrored to Firestore (or submitted),
+    // while retaining unmirrored drafts in RAM so auto-finalization still recovers firewall-blocked students.
+    const ramRecord: LiveRelayStudent = { ...nextRecord };
+    if (fsMirror.synced || ramRecord.status === "submitted") {
+      delete ramRecord.draftAnswersJson;
+      delete ramRecord.draftUpdatedAt;
+    }
+
     room.updatedAt = nowMs;
-    room.students.set(docId, nextRecord);
+    room.students.set(docId, ramRecord);
 
     return res.json({
       ok: true,
@@ -3181,11 +3350,14 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
   try {
     const baseUrl = getFirestoreRestBaseUrl();
     const authHeader = String(req.headers.authorization || "");
+    const teacher = (req as any).teacherAuth as { email: string; uid: string } | undefined;
+    const teacherEmail = String(teacher?.email || "").trim().toLowerCase();
+    const isPrimary = PRIMARY_TEACHER_EMAILS.has(teacherEmail);
     if (!baseUrl || !authHeader) {
       return res.json({ ok: true, serverTimeMs: Date.now(), sessions: [] });
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
       const resp = await fetch(`${baseUrl}/active_sessions?pageSize=100`, {
         method: "GET",
@@ -3197,7 +3369,7 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
       }
       const data: any = await resp.json().catch(() => null);
       const docs = Array.isArray(data?.documents) ? data.documents : [];
-      const sessions = docs.map((d: any) => {
+      const allSessions = docs.map((d: any) => {
         const f = d?.fields || {};
         const pinId = String(d?.name || "").split("/").pop() || parseFsString(f.pin);
         const parseStrArray = (arrField: any): string[] | undefined => {
@@ -3242,6 +3414,10 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
           classNoticeAt: parseFsString(f.classNoticeAt) || undefined,
         };
       });
+      // Enforce multi-teacher isolation: secondary teachers only receive their own sessions
+      const sessions = isPrimary
+        ? allSessions
+        : allSessions.filter((s: any) => String(s.teacherEmail || "").trim().toLowerCase() === teacherEmail);
       return res.json({ ok: true, serverTimeMs: Date.now(), sessions });
     } finally {
       clearTimeout(timer);
@@ -3301,10 +3477,29 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
       targetRoom.updatedAt = Date.now();
     }
 
+    const includeDrafts = req.query?.includeDrafts === "1" || req.query?.includeDrafts === "true";
     return res.json({
       ok: true,
       serverTimeMs: Date.now(),
-      students: Array.from(mergedMap.values()).map(({ sessionTokenHash: _h, sessionTokenEnforced: _e, ...publicStudent }) => publicStudent),
+      firestoreReadOk: fsStudents !== null,
+      firestoreReadStatus: fsRes.status,
+      students: Array.from(mergedMap.values()).map((st) => {
+        const {
+          sessionTokenHash: _h,
+          sessionTokenEnforced: _e,
+          draftAnswersJson,
+          draftUpdatedAt,
+          ...publicStudent
+        } = st;
+        if (includeDrafts) {
+          return {
+            ...publicStudent,
+            ...(draftAnswersJson ? { draftAnswersJson } : {}),
+            ...(draftUpdatedAt ? { draftUpdatedAt } : {}),
+          };
+        }
+        return publicStudent;
+      }),
     });
   } catch (err: any) {
     console.warn("[LiveRelay] Read error:", err?.message || err);
@@ -3354,9 +3549,17 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
     if (action === "unlock_all") {
       const nowIso = new Date().toISOString();
       const baseId = String(body.remoteUnlockId || `u_all_${Date.now()}`).slice(0, 100);
+      const rawFilterIds = Array.isArray(body.studentIds)
+        ? body.studentIds
+            .map((id: unknown) => String(id || "").trim())
+            .filter((id: string) => VALID_LIVE_DOC_ID_RE.test(id))
+            .slice(0, 300)
+        : [];
+      const filterIdSet = rawFilterIds.length > 0 ? new Set<string>(rawFilterIds) : null;
       const lockedIds = new Set<string>();
       if (room) {
         for (const st of room.students.values()) {
+          if (filterIdSet && !filterIdSet.has(st.id)) continue;
           if (st.locked) {
             st.unlockedLockId = st.lockId || "";
             st.locked = false;
@@ -3367,14 +3570,22 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
           }
         }
       }
-      const fsStudents = (await fetchFirestoreLiveStudents(cleanPin, authHeader)).students;
-      if (fsStudents) {
-        for (const st of fsStudents) {
+      const fsRead = await fetchFirestoreLiveStudents(cleanPin, authHeader);
+      if (fsRead.status === 401) {
+        return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+      }
+      if (fsRead.students) {
+        for (const st of fsRead.students) {
+          if (filterIdSet && !filterIdSet.has(st.id)) continue;
           if (st.locked) lockedIds.add(st.id);
         }
       }
+      if (filterIdSet && lockedIds.size === 0) {
+        for (const sid of filterIdSet) lockedIds.add(sid);
+      }
+      let fsSyncedCount = 0;
       if (lockedIds.size > 0) {
-        await Promise.allSettled(
+        const results = await Promise.allSettled(
           Array.from(lockedIds).map((sid) =>
             patchFirestoreLiveDocAsTeacher(
               cleanPin,
@@ -3389,14 +3600,23 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
             )
           )
         );
+        for (const r of results) {
+          if (r.status === "fulfilled") {
+            if (r.value.status === 401) {
+              return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+            }
+            if (r.value.ok) fsSyncedCount++;
+          }
+        }
       }
-      return res.json({ ok: true });
+      return res.json({ ok: true, unlockedCount: lockedIds.size, firestoreSynced: lockedIds.size === 0 || fsSyncedCount > 0 });
     }
 
     if (!studentId || !VALID_LIVE_DOC_ID_RE.test(studentId)) {
       return res.json({ ok: true });
     }
 
+    let patchResult: { ok: boolean; status: number } = { ok: false, status: 0 };
     if (action === "unlock") {
       const unlockId = String(body.remoteUnlockId || `u_${Date.now()}`).slice(0, 128);
       const nowIso = new Date().toISOString();
@@ -3407,7 +3627,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         target.remoteUnlockId = unlockId;
         target.unlockedAt = nowIso;
       }
-      await patchFirestoreLiveDocAsTeacher(
+      patchResult = await patchFirestoreLiveDocAsTeacher(
         cleanPin,
         studentId,
         {
@@ -3425,7 +3645,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         target.teacherNotice = cleanNotice;
         target.teacherNoticeAt = noticeAt;
       }
-      await patchFirestoreLiveDocAsTeacher(
+      patchResult = await patchFirestoreLiveDocAsTeacher(
         cleanPin,
         studentId,
         {
@@ -3439,7 +3659,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         target.teacherNotice = "";
         target.teacherNoticeAt = "";
       }
-      await patchFirestoreLiveDocAsTeacher(
+      patchResult = await patchFirestoreLiveDocAsTeacher(
         cleanPin,
         studentId,
         {
@@ -3454,16 +3674,36 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         target.extendedExpiryIso = extIso;
       }
       if (extIso) {
-        await patchFirestoreLiveDocAsTeacher(
+        patchResult = await patchFirestoreLiveDocAsTeacher(
           cleanPin,
           studentId,
           { extendedExpiryIso: { stringValue: extIso } },
           authHeader
         );
       }
+    } else if (action === "mark_submitted") {
+      const nowIso = new Date().toISOString();
+      if (target) {
+        target.status = "submitted";
+        delete target.draftAnswersJson;
+        target.draftUpdatedAt = nowIso;
+      }
+      patchResult = await patchFirestoreLiveDocAsTeacher(
+        cleanPin,
+        studentId,
+        {
+          status: { stringValue: "submitted" },
+          draftAnswersJson: { stringValue: "" },
+          draftUpdatedAt: { stringValue: nowIso },
+        },
+        authHeader
+      );
+    }
+    if (patchResult.status === 401) {
+      return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
     }
     if (room) room.updatedAt = Date.now();
-    return res.json({ ok: true });
+    return res.json({ ok: true, firestoreSynced: patchResult.ok });
   } catch (err: any) {
     console.warn("[LiveRelay] Action error:", err?.message || err);
     return res.status(500).json({ error: "Errore azione monitoraggio live." });
@@ -3544,7 +3784,10 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
   };
 
   // OPTIMIZATION 1: Request De-duplication Check
-  // Never reuse failed OR pending ("N.V.") evaluations so a student retrying after a brief AI hiccup gets a fresh evaluation.
+  // Never reuse failed OR pending ("N.V.") evaluations, and when a verified teacher explicitly
+  // requests `forceReevaluation`, bypass completed cache hits so they always get a fresh AI pass
+  // (while still coalescing concurrent in-flight double-clicks).
+  const isTeacherForcedReeval = sanitizedReqBody._teacherVerified === true && sanitizedReqBody.forceReevaluation === true;
   const reqHash = getRequestHash(sanitizedReqBody);
   const existingJobId = reqToJobCache.get(reqHash);
   if (existingJobId) {
@@ -3554,7 +3797,12 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
       (existingJob.result?.evaluationMode === "pending" ||
         existingJob.result?.requiresManualReview === true ||
         String(existingJob.result?.suggestedGrade || "").trim().toUpperCase() === "N.V.");
-    if (existingJob && existingJob.status !== "failed" && !existingIsPendingGrade) {
+    const canReuseCached =
+      existingJob &&
+      existingJob.status !== "failed" &&
+      !existingIsPendingGrade &&
+      (!isTeacherForcedReeval || existingJob.status !== "completed");
+    if (canReuseCached) {
       console.log(`[Queue Deduplication] Found active existing job "${existingJobId}" for this request. Re-using instead of generating a new task.`);
       if (preferInline) {
         await waitBrieflyForJob(existingJob, INLINE_EVAL_WAIT_MS);
@@ -3724,11 +3972,15 @@ function decodeFirestoreDocToPlainObject(docObj: any): Record<string, any> | nul
 }
 
 const ALLOWED_TEACHER_SUBMISSION_UPDATE_FIELDS = new Set([
+  "Classe",
   "Voto_Suggerito",
   "Voto_Originale_IA",
   "Full_Evaluation",
   "Errori_Principali",
   "Feedback_Generale",
+  "Domande_Esame",
+  "Piano_Recupero",
+  "Piano_Recupero_Abilitato",
   "Punteggio_MC",
   "Punteggio_FIB",
   "Convalida_Docente_At",
@@ -3796,13 +4048,13 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
       return res.status(503).json({ error: "Database scolastico non configurato." });
     }
 
-    // If a student session token is supplied, verify it matches the submitted PIN and student email
+    // Whenever a student session token is supplied, always verify its signature/expiry (and PIN/email binding)
     const rawSubToken = req.headers["x-student-session-token"];
     const incomingSubToken = String(Array.isArray(rawSubToken) ? rawSubToken[0] : rawSubToken || "").trim();
     const submissionPin = String(submissionData.Pin || "").trim().toUpperCase();
-    if (incomingSubToken && submissionPin) {
+    if (incomingSubToken) {
       const tokenCheck = verifyStudentSessionToken(getSessionVaultKey().toString("hex"), incomingSubToken, {
-        pin: submissionPin,
+        ...(submissionPin ? { pin: submissionPin } : {}),
         studentEmail: email,
       });
       if (!tokenCheck.ok) {
@@ -3883,7 +4135,7 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
     }
 
     const maskParams = fieldKeys.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join("&");
-    const patchUrl = `${baseUrl}/valutazioni/${encodeURIComponent(docId)}?${maskParams}`;
+    const patchUrl = `${baseUrl}/valutazioni/${encodeURIComponent(docId)}?${maskParams}&currentDocument.exists=true`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12_000);
     let resp: Response;
@@ -3907,18 +4159,100 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
 
     const errText = await resp.text().catch(() => "");
     console.warn(`[submissions/update] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
-    const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
+    const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : resp.status === 404 ? 404 : 502;
     return res.status(outStatus).json({
       error:
         outStatus === 401
           ? "Sessione docente scaduta. Riprova."
           : outStatus === 403
           ? "Permesso negato durante l'aggiornamento della consegna."
+          : outStatus === 404
+          ? "Consegna non trovata nel registro."
           : `Aggiornamento consegna non riuscito (HTTP ${resp.status}).`,
     });
   } catch (err: any) {
     console.warn("[submissions/update] Failed:", err?.message || err);
     return res.status(500).json({ error: "Errore temporaneo durante l'aggiornamento della consegna." });
+  }
+});
+
+// Student Firestore REST fallback for persisting ONLY Piano_Recupero (validated by firestore.rules isStudentRecoveryPlanUpdate)
+app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const docId = String(req.params.docId || "").trim();
+    if (!docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
+      return res.status(400).json({ error: "Identificativo consegna non valido." });
+    }
+    const rawPlan = req.body?.pianoRecupero;
+    if (typeof rawPlan !== "string" || !rawPlan.trim()) {
+      return res.status(400).json({ error: "Piano di recupero mancante o non valido." });
+    }
+    const clampedPlan = rawPlan.slice(0, 39_500);
+
+    const rawSubToken = req.headers["x-student-session-token"];
+    const incomingSubToken = String(Array.isArray(rawSubToken) ? rawSubToken[0] : rawSubToken || "").trim();
+    const cleanPin = String(req.body?.pin || "").trim().toUpperCase();
+    const studentEmail = String(req.body?.studentEmail || "").trim().toLowerCase();
+    if (incomingSubToken) {
+      const tokenCheck = verifyStudentSessionToken(getSessionVaultKey().toString("hex"), incomingSubToken, {
+        ...(cleanPin ? { pin: cleanPin } : {}),
+        ...(studentEmail ? { studentEmail } : {}),
+      });
+      if (!tokenCheck.ok) {
+        return res.status(403).json({ error: "Token di sessione studente non valido." });
+      }
+    }
+
+    const baseUrl = getFirestoreRestBaseUrl();
+    if (!baseUrl) {
+      return res.status(503).json({ error: "Database scolastico non configurato." });
+    }
+    const authHeader =
+      typeof req.headers.authorization === "string" && /^Bearer\s+.+/i.test(req.headers.authorization)
+        ? req.headers.authorization
+        : undefined;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (authHeader) headers.Authorization = authHeader;
+
+    const patchUrl = `${baseUrl}/valutazioni/${encodeURIComponent(docId)}?updateMask.fieldPaths=Piano_Recupero&currentDocument.exists=true`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    let resp: Response;
+    try {
+      resp = await fetch(patchUrl, {
+        method: "PATCH",
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify({
+          fields: {
+            Piano_Recupero: { stringValue: clampedPlan },
+          },
+        }),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (resp.ok) {
+      return res.json({ ok: true, docId });
+    }
+    const errText = await resp.text().catch(() => "");
+    console.warn(`[submissions/recovery-plan] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
+    const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : resp.status === 404 ? 404 : 502;
+    return res.status(outStatus).json({
+      error:
+        outStatus === 401
+          ? "Sessione scaduta durante il salvataggio del piano."
+          : outStatus === 403
+          ? "Permesso negato durante il salvataggio del piano di recupero."
+          : outStatus === 404
+          ? "Consegna non trovata nel registro."
+          : `Salvataggio piano di recupero non riuscito (HTTP ${resp.status}).`,
+    });
+  } catch (err: any) {
+    console.warn("[submissions/recovery-plan] Failed:", err?.message || err);
+    return res.status(500).json({ error: "Errore temporaneo durante il salvataggio del piano di recupero." });
   }
 });
 
@@ -6951,11 +7285,6 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
     }
 
     cleanupPendingGoogleImports();
-    while (pendingGoogleImports.size >= 100) {
-      const oldestKey = pendingGoogleImports.keys().next().value;
-      if (oldestKey === undefined) break;
-      pendingGoogleImports.delete(oldestKey);
-    }
     const id = crypto.randomUUID();
     pendingGoogleImports.set(id, { createdAt: Date.now(), form });
     res.redirect(`/?${GOOGLE_IMPORT_RETURN_PARAM}=${encodeURIComponent(id)}`);

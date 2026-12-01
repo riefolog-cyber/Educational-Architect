@@ -48,7 +48,7 @@ export function signStudentSessionToken(
 export function verifyStudentSessionToken(
   secret: string,
   token: string,
-  expected: { pin: string; studentId?: string; studentEmail: string }
+  expected: { pin?: string; studentId?: string; studentEmail?: string } = {}
 ): { ok: true; claims: StudentSessionTokenClaims } | { ok: false; reason: string } {
   const cleanSecret = String(secret || "").trim();
   const cleanToken = String(token || "").trim();
@@ -88,13 +88,13 @@ export function verifyStudentSessionToken(
   if (!Number.isFinite(claims.exp) || claims.exp < Date.now()) {
     return { ok: false, reason: "expired_token" };
   }
-  if (claims.pin !== normalizePin(expected.pin)) {
+  if (expected.pin && claims.pin !== normalizePin(expected.pin)) {
     return { ok: false, reason: "pin_mismatch" };
   }
   if (expected.studentId && claims.studentId !== String(expected.studentId).trim()) {
     return { ok: false, reason: "student_id_mismatch" };
   }
-  if (claims.studentEmail !== normalizeEmail(expected.studentEmail)) {
+  if (expected.studentEmail && claims.studentEmail !== normalizeEmail(expected.studentEmail)) {
     return { ok: false, reason: "email_mismatch" };
   }
   return { ok: true, claims };

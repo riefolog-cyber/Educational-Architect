@@ -831,7 +831,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 <button
                   type="button"
                   disabled={displayGrade === "N.V." || validatingId === submission.id}
-                  onClick={() => onValidateSubmission(submission)}
+                  onClick={() => void onValidateSubmission(submission).catch(() => {})}
                   title={
                     displayGrade === "N.V."
                       ? "Completa o ritocca prima il voto (N.V.)"

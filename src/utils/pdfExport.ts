@@ -10,7 +10,6 @@ import {
   buildSubjectiveReviewEntries,
   collectExamMultipleChoice,
   collectQuizOpenEnded,
-  collectWorkbookFillInTheBlank,
   collectWorkbookReflections,
   evaluateMcSelection,
   extractFibExpected,

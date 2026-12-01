@@ -299,66 +299,6 @@ export function parseItalianGrade(val: any): number {
   return num;
 }
 
-// Helper to calculate mathematical grades for Quiz
-export function calculateQuizGrade(mcScore: number, mcCount: number, oeScores: number[]): string {
-  let finalGrade = 0;
-  
-  const validOeScores = (oeScores || [])
-    .map((s) => Number(s))
-    .filter((s) => !isNaN(s))
-    .map((s) => Math.min(10, Math.max(0, s)));
-
-  if (mcCount <= 0 && validOeScores.length === 0) {
-    return "—";
-  }
-
-  if (mcCount > 0 && validOeScores.length > 0) {
-    const mcFraction = Math.min(1, Math.max(0, mcScore / mcCount)); // 0 to 1
-    const oeFraction = Math.min(1, Math.max(0, validOeScores.reduce((a, b) => a + b, 0) / (validOeScores.length * 10))); // 0 to 1
-    
-    // Balanced weight: 50% Multiple Choice, 50% Open Ended
-    finalGrade = (mcFraction * 5.0) + (oeFraction * 5.0);
-  } else if (mcCount > 0) {
-    // Pure multiple-choice test: 100% based on multiple choice questions
-    finalGrade = Math.min(1, Math.max(0, mcScore / mcCount)) * 10;
-  } else if (validOeScores.length > 0) {
-    // Pure open-ended test: 100% based on open-ended questions
-    finalGrade = validOeScores.reduce((a, b) => a + b, 0) / validOeScores.length;
-  }
-  
-  return formatItalianScholasticGrade(Math.min(10, Math.max(0, finalGrade)));
-}
-
-// Helper to calculate mathematical grades for Workbook
-export function calculateWorkbookGrade(fibScore: number, fibCount: number, rqScores: number[]): string {
-  let finalGrade = 0;
-  
-  const validRqScores = (rqScores || [])
-    .map((s) => Number(s))
-    .filter((s) => !isNaN(s))
-    .map((s) => Math.min(10, Math.max(0, s)));
-
-  if (fibCount <= 0 && validRqScores.length === 0) {
-    return "—";
-  }
-
-  if (fibCount > 0 && validRqScores.length > 0) {
-    const fibFraction = Math.min(1, Math.max(0, fibScore / fibCount)); // 0 to 1
-    const rqFraction = Math.min(1, Math.max(0, validRqScores.reduce((a, b) => a + b, 0) / (validRqScores.length * 10))); // 0 to 1
-    
-    // Balanced weight: 50% Fill-in-Blank, 50% Reflection Questions
-    finalGrade = (fibFraction * 5.0) + (rqFraction * 5.0);
-  } else if (fibCount > 0) {
-    // Pure fill-in-the-blank test
-    finalGrade = Math.min(1, Math.max(0, fibScore / fibCount)) * 10;
-  } else if (validRqScores.length > 0) {
-    // Pure reflection test
-    finalGrade = validRqScores.reduce((a, b) => a + b, 0) / validRqScores.length;
-  }
-  
-  return formatItalianScholasticGrade(Math.min(10, Math.max(0, finalGrade)));
-}
-
 export interface GradeComponentItem {
   id?: string;
   number: number;

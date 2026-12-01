@@ -25,16 +25,22 @@ import {
   VolumeX,
   Mic,
   MicOff,
-  Sparkles
+  Sparkles,
+  Bell,
+  BellOff
 } from "lucide-react";
 import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch } from "firebase/firestore";
-import { dbFirestore, getAuthHeaders } from "../firebase";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth, dbFirestore, getAuthHeaders } from "../firebase";
 import type { LiveSessionSummary } from "../types";
 import { deriveStudentPseudonym } from "../utils/privacyPseudonym";
 import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping";
 import { addMinutesToExpiryIso } from "../utils/deferredSolutions";
 import { sanitizeCsvCell } from "../utils/gradebookExport";
 import { fetchWithTimeout } from "../utils/networkResilience";
+import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAlert";
+import { parseExamExpiryMs } from "../utils/examTimeGate";
+import { collectExtendedSessionDeadlines } from "../utils/examExpiryGrading";
 
 export interface LiveStudentData {
   id: string;
@@ -89,6 +95,12 @@ interface ClassroomLiveMonitorProps {
   togglingAudioAnswersPin?: string | null;
   togglingRecoveryPlanPin?: string | null;
   extendingSessionPin?: string | null;
+  onFinalizeExpiredSession?: (
+    pin: string,
+    options?: { autoTriggered?: boolean; isFollowUpSweep?: boolean }
+  ) => Promise<{ deferredCount?: number } | void>;
+  finalizingExpiredPin?: string | null;
+  finalizingExpiredProgress?: { current: number; total: number; label?: string } | null;
 }
 
 // A student is considered truly "in exam" while heartbeats flow within 2 minutes
@@ -117,7 +129,10 @@ export default function ClassroomLiveMonitor({
   togglingReadAloudPin = null,
   togglingAudioAnswersPin = null,
   togglingRecoveryPlanPin = null,
-  extendingSessionPin = null
+  extendingSessionPin = null,
+  onFinalizeExpiredSession,
+  finalizingExpiredPin = null,
+  finalizingExpiredProgress = null
 }: ClassroomLiveMonitorProps) {
   const cleanPin = (pin || "").trim().toUpperCase();
   const [students, setStudents] = useState<LiveStudentData[]>([]);
@@ -151,6 +166,20 @@ export default function ClassroomLiveMonitor({
   const [sendingClassNotice, setSendingClassNotice] = useState(false);
   const [classNoticeFeedback, setClassNoticeFeedback] = useState<{ type: "success" | "error"; msg: string } | null>(null);
   const [blindLimMode, setBlindLimMode] = useState(false);
+  const [expirySoundEnabled, setExpirySoundEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("ea_live_expiry_sound_enabled");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const [expiryBannerMsg, setExpiryBannerMsg] = useState<string | null>(null);
+  const expirySoundFiredKeyRef = useRef<string | null>(null);
+  const sawFutureExpiryKeyRef = useRef<Record<string, boolean>>({});
+  const autoFinalizeFiredKeyRef = useRef<string | null>(null);
+  const [authGeneration, setAuthGeneration] = useState(0);
+  const [snapshotRetryTick, setSnapshotRetryTick] = useState(0);
   const [extendingId, setExtendingId] = useState<string | null>(null);
   const [extendedOk, setExtendedOk] = useState<{ id: string; minutes: number } | null>(null);
   const progressChangedAtRef = useRef<Record<string, { answered: number; changedAt: number }>>({});
@@ -165,7 +194,7 @@ export default function ClassroomLiveMonitor({
   const CLASS_NOTICE_PRESETS = [
     "Ultimi 5 minuti prima della chiusura!",
     "Ricontrollate le risposte aperte prima di consegnare.",
-    "Consegna anticipata consentita se avete terminato.",
+    "Consegna consentita una volta sbloccato il timer (70% del tempo).",
     "Silenzio e massima concentrazione.",
   ];
   const INDIVIDUAL_NOTICE_PRESETS = [
@@ -195,8 +224,16 @@ export default function ClassroomLiveMonitor({
 
   useEffect(() => {
     mountedRef.current = true;
+    const unsubAuth = auth
+      ? onAuthStateChanged(auth, () => {
+          if (mountedRef.current) {
+            setAuthGeneration((g) => g + 1);
+          }
+        })
+      : null;
     return () => {
       mountedRef.current = false;
+      if (unsubAuth) unsubAuth();
       timersRef.current.forEach((id) => window.clearTimeout(id));
       timersRef.current.clear();
     };
@@ -481,6 +518,8 @@ export default function ClassroomLiveMonitor({
       applyMergedLiveStudents();
       if (mapped.length > 0) {
         setSnapshotError("");
+      } else if (data?.firestoreReadOk === false && firestoreStudentsRef.current.length === 0) {
+        console.warn("[LiveMonitor] Server relay could not read Firestore live_students (HTTP", data?.firestoreReadStatus, ")");
       }
       setLoading(false);
       return true;
@@ -569,6 +608,7 @@ export default function ClassroomLiveMonitor({
     }, 8_000);
 
     let unsubscribe: (() => void) | null = null;
+    let resubscribeTimer: number | null = null;
     if (dbFirestore) {
       const liveColRef = collection(dbFirestore, "active_sessions", cleanPin, "live_students");
       unsubscribe = onSnapshot(
@@ -584,11 +624,20 @@ export default function ClassroomLiveMonitor({
           if (relayStudentsRef.current.length === 0) {
             setSnapshotError(
               err?.code === "permission-denied"
-                ? "Permessi Firestore insufficienti per la lettura del canale d'aula. Verifica le regole active_sessions."
+                ? "Permessi Firestore insufficienti per la lettura del canale d'aula. Riconnessione automatica in corso..."
                 : `Impossibile sincronizzare il flusso live: ${err?.message || "errore sconosciuto"}`
             );
           }
           setLoading(false);
+          // Firestore permanently detaches errored onSnapshot listeners; self-heal after 6s
+          if (mountedRef.current && activePinRef.current === cleanPin && resubscribeTimer === null) {
+            resubscribeTimer = window.setTimeout(() => {
+              resubscribeTimer = null;
+              if (mountedRef.current && activePinRef.current === cleanPin) {
+                setSnapshotRetryTick((t) => t + 1);
+              }
+            }, 6000);
+          }
         }
       );
     }
@@ -603,10 +652,11 @@ export default function ClassroomLiveMonitor({
     return () => {
       window.clearInterval(relayPollTimer);
       window.clearTimeout(initialFallbackTimer);
+      if (resubscribeTimer !== null) window.clearTimeout(resubscribeTimer);
       if (unsubscribe) unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleanPin]);
+  }, [cleanPin, authGeneration, snapshotRetryTick]);
 
   // Safety net: while no students are visible in an active PIN, re-check via REST/getDocs every 20s
   // so a silent WebChannel disconnect on school Wi-Fi never keeps the monitor empty.
@@ -920,14 +970,22 @@ export default function ClassroomLiveMonitor({
     setUnlockingId(studentId);
     const unlockId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     try {
-      await mirrorRelayAction(opPin, { action: "unlock", studentId, remoteUnlockId: unlockId });
+      let unlockedAny = await mirrorRelayAction(opPin, { action: "unlock", studentId, remoteUnlockId: unlockId });
       if (dbFirestore) {
-        await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
-          remoteUnlockId: unlockId,
-          lockState: "unlocked",
-          locked: false,
-          unlockedAt: new Date().toISOString()
-        }).catch(() => {});
+        try {
+          await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
+            remoteUnlockId: unlockId,
+            lockState: "unlocked",
+            locked: false,
+            unlockedAt: new Date().toISOString()
+          });
+          unlockedAny = true;
+        } catch (fsErr) {
+          if (!unlockedAny) throw fsErr;
+        }
+      }
+      if (!unlockedAny) {
+        throw new Error("Impossibile sbloccare la postazione dello studente: verifica la connessione.");
       }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       void fetchRelayStudents(opPin);
@@ -961,9 +1019,14 @@ export default function ClassroomLiveMonitor({
     try {
       const nowIso = new Date().toISOString();
       const baseUnlockId = `u_all_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      await mirrorRelayAction(opPin, { action: "unlock_all", remoteUnlockId: baseUnlockId });
+      const targetIds = lockedStudents.map((s) => s.id);
+      let unlockedAny = await mirrorRelayAction(opPin, {
+        action: "unlock_all",
+        remoteUnlockId: baseUnlockId,
+        ...(classFilter !== "ALL" ? { studentIds: targetIds } : {}),
+      });
       if (dbFirestore) {
-        await Promise.allSettled(
+        const results = await Promise.allSettled(
           lockedStudents.map((s) =>
             updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", s.id), {
               remoteUnlockId: `${baseUnlockId}_${s.id}`,
@@ -973,15 +1036,21 @@ export default function ClassroomLiveMonitor({
             })
           )
         );
+        if (results.some((r) => r.status === "fulfilled")) {
+          unlockedAny = true;
+        }
+      }
+      if (!unlockedAny) {
+        throw new Error("Impossibile completare lo sblocco cumulativo: verifica la connessione.");
       }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       void fetchRelayStudents(opPin);
       setUnlockAllSuccess(true);
       scheduleTimer(() => setUnlockAllSuccess(false), 3500);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("Sblocco cumulativo aula non riuscito:", err);
       if (!mountedRef.current || activePinRef.current !== opPin) return;
-      setNoticeError("Impossibile completare lo sblocco cumulativo.");
+      setNoticeError(err?.message || "Impossibile completare lo sblocco cumulativo.");
       scheduleTimer(() => setNoticeError(null), 5000);
     } finally {
       if (mountedRef.current) setUnlockingAll(false);
@@ -995,9 +1064,17 @@ export default function ClassroomLiveMonitor({
     const opPin = cleanPin;
     setRemovingId(studentId);
     try {
-      await mirrorRelayAction(opPin, { action: "remove", studentId });
+      let removedAny = await mirrorRelayAction(opPin, { action: "remove", studentId });
       if (dbFirestore) {
-        await deleteDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId)).catch(() => {});
+        try {
+          await deleteDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId));
+          removedAny = true;
+        } catch (fsErr) {
+          if (!removedAny) throw fsErr;
+        }
+      }
+      if (!removedAny) {
+        throw new Error("Impossibile rimuovere la postazione dall'aula live: verifica la connessione.");
       }
       delete lastRelaySeenHbRef.current[studentId];
       relayStudentsRef.current = relayStudentsRef.current.filter((s) => s.id !== studentId);
@@ -1014,6 +1091,113 @@ export default function ClassroomLiveMonitor({
   };
 
   const activeMonitoredSession = sessions.find((s) => (s.pin || "").trim().toUpperCase() === cleanPin);
+
+  // Play an audible classroom chime on the teacher monitor right when the active exam expires.
+  // Only fires on live transition (>0 -> <=0) so opening an already-expired session never chimes.
+  useEffect(() => {
+    const unlockAudio = () => {
+      primeExamAlertAudio();
+    };
+    window.addEventListener("pointerdown", unlockAudio, { passive: true });
+    window.addEventListener("keydown", unlockAudio, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
+    };
+  }, []);
+
+  useEffect(() => {
+    setExpiryBannerMsg(null);
+  }, [cleanPin, activeMonitoredSession?.expiry]);
+
+  const onFinalizeExpiredSessionRef = useRef(onFinalizeExpiredSession);
+  onFinalizeExpiredSessionRef.current = onFinalizeExpiredSession;
+  const studentsForExpiryRef = useRef(students);
+  studentsForExpiryRef.current = students;
+  const extendedAutoFinalizeKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!cleanPin || !activeMonitoredSession?.active || !activeMonitoredSession?.expiry) return;
+    const expiryIso = String(activeMonitoredSession.expiry);
+    const expiryKey = `${cleanPin}|${expiryIso}`;
+
+    const triggerAutoFinalizeWithFollowUp = (opPin: string, initialDelayMs: number) => {
+      scheduleTimer(async () => {
+        if (activePinRef.current !== opPin) return;
+        const result = await onFinalizeExpiredSessionRef.current?.(opPin, { autoTriggered: true, isFollowUpSweep: false });
+        if (result && typeof result.deferredCount === "number" && result.deferredCount > 0) {
+          scheduleTimer(() => {
+            if (activePinRef.current === opPin) {
+              void onFinalizeExpiredSessionRef.current?.(opPin, { autoTriggered: true, isFollowUpSweep: true });
+            }
+          }, 50_000);
+        }
+      }, initialDelayMs);
+    };
+
+    const checkExpiry = () => {
+      const nowMs = Date.now() + serverClockOffsetMs;
+      const targetMs = parseExamExpiryMs(expiryIso, nowMs);
+      if (targetMs === null) return;
+      const diff = targetMs - nowMs;
+      if (diff > 0) {
+        sawFutureExpiryKeyRef.current[expiryKey] = true;
+      } else if (sawFutureExpiryKeyRef.current[expiryKey] && expirySoundFiredKeyRef.current !== expiryKey) {
+        expirySoundFiredKeyRef.current = expiryKey;
+        if (expirySoundEnabled) {
+          void playExamExpirySound();
+        }
+        setExpiryBannerMsg(
+          `Tempo scaduto per la verifica PIN ${cleanPin}! Calcolo automatico dei voti per tutti gli studenti in corso...`
+        );
+        if (onFinalizeExpiredSessionRef.current && autoFinalizeFiredKeyRef.current !== expiryKey) {
+          autoFinalizeFiredKeyRef.current = expiryKey;
+          // Give online students a 22s grace window to complete their own auto-submit first,
+          // then grade disconnected/locked students and schedule a follow-up sweep if any are still evaluating.
+          triggerAutoFinalizeWithFollowUp(cleanPin, 22_000);
+        }
+      }
+
+      // Track EVERY distinct BES / individually extended deadline so each cohort is auto-graded
+      // promptly when its own deadline expires (even if a later-extended student submits early).
+      const extDeadlines = collectExtendedSessionDeadlines(
+        expiryIso,
+        activeMonitoredSession.maxExtendedExpiry,
+        studentsForExpiryRef.current,
+        nowMs
+      );
+      const extPrefix = `${cleanPin}|EXT|`;
+      const candidateExtKeys = new Set<string>(extDeadlines.map((iso) => `${extPrefix}${iso}`));
+      for (const seenKey of Object.keys(sawFutureExpiryKeyRef.current)) {
+        if (seenKey.startsWith(extPrefix)) {
+          candidateExtKeys.add(seenKey);
+        }
+      }
+      let triggeredExtSweepThisTick = false;
+      for (const extKey of candidateExtKeys) {
+        const extIso = extKey.slice(extPrefix.length);
+        const extMs = parseExamExpiryMs(extIso, nowMs);
+        if (extMs === null) continue;
+        if (extMs > nowMs) {
+          sawFutureExpiryKeyRef.current[extKey] = true;
+        } else if (
+          sawFutureExpiryKeyRef.current[extKey] &&
+          onFinalizeExpiredSessionRef.current &&
+          !extendedAutoFinalizeKeysRef.current.has(extKey)
+        ) {
+          extendedAutoFinalizeKeysRef.current.add(extKey);
+          if (!triggeredExtSweepThisTick) {
+            triggeredExtSweepThisTick = true;
+            triggerAutoFinalizeWithFollowUp(cleanPin, 22_000);
+          }
+        }
+      }
+    };
+
+    checkExpiry();
+    const timer = window.setInterval(checkExpiry, 1000);
+    return () => window.clearInterval(timer);
+  }, [cleanPin, activeMonitoredSession?.active, activeMonitoredSession?.expiry, activeMonitoredSession?.maxExtendedExpiry, serverClockOffsetMs, expirySoundEnabled]);
 
   const handleExtendStudentTime = async (student: LiveStudentData, minutesToAdd: number) => {
     if (!cleanPin || extendingId) return;
@@ -1081,12 +1265,20 @@ export default function ClassroomLiveMonitor({
     setNoticeError(null);
     try {
       const nowIso = new Date().toISOString();
-      await mirrorRelayAction(opPin, { action: "notice", studentId, teacherNotice: clean, teacherNoticeAt: nowIso });
+      let sentAny = await mirrorRelayAction(opPin, { action: "notice", studentId, teacherNotice: clean, teacherNoticeAt: nowIso });
       if (dbFirestore) {
-        await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
-          teacherNotice: clean,
-          teacherNoticeAt: nowIso,
-        }).catch(() => {});
+        try {
+          await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
+            teacherNotice: clean,
+            teacherNoticeAt: nowIso,
+          });
+          sentAny = true;
+        } catch (fsErr) {
+          if (!sentAny) throw fsErr;
+        }
+      }
+      if (!sentAny) {
+        throw new Error("errore di rete o sessione scaduta");
       }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       void fetchRelayStudents(opPin);
@@ -1113,12 +1305,20 @@ export default function ClassroomLiveMonitor({
     setClearingNoticeId(studentId);
     setNoticeError(null);
     try {
-      await mirrorRelayAction(opPin, { action: "clear_notice", studentId });
+      let clearedAny = await mirrorRelayAction(opPin, { action: "clear_notice", studentId });
       if (dbFirestore) {
-        await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
-          teacherNotice: "",
-          teacherNoticeAt: "",
-        }).catch(() => {});
+        try {
+          await updateDoc(doc(dbFirestore, "active_sessions", opPin, "live_students", studentId), {
+            teacherNotice: "",
+            teacherNoticeAt: "",
+          });
+          clearedAny = true;
+        } catch (fsErr) {
+          if (!clearedAny) throw fsErr;
+        }
+      }
+      if (!clearedAny) {
+        throw new Error("errore di rete o sessione scaduta");
       }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       void fetchRelayStudents(opPin);
@@ -1548,6 +1748,49 @@ export default function ClassroomLiveMonitor({
         </div>
       )}
 
+      {expiryBannerMsg && (
+        <div className="p-3.5 rounded-2xl bg-amber-500/20 border border-amber-400/50 text-amber-100 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-between gap-3 shadow-lg animate-fadeIn">
+          <div className="flex items-center gap-2.5">
+            <Bell className="w-4 h-4 shrink-0 text-amber-300 animate-bounce" />
+            <span>{expiryBannerMsg}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {cleanPin && onFinalizeExpiredSession && (
+              <button
+                type="button"
+                disabled={finalizingExpiredPin === cleanPin}
+                onClick={() => void onFinalizeExpiredSession(cleanPin, { autoTriggered: false })}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                {finalizingExpiredPin === cleanPin ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>
+                      {finalizingExpiredProgress
+                        ? `${finalizingExpiredProgress.label || "Calcolo"} (${finalizingExpiredProgress.current}/${finalizingExpiredProgress.total})`
+                        : "Calcolo voti..."}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Calcola Voti Mancanti / N.V.</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setExpiryBannerMsg(null)}
+              className="p-1 text-amber-200 hover:text-white cursor-pointer"
+              aria-label="Chiudi avviso scadenza"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {noticeError && (
         <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-center justify-between gap-2 animate-fadeIn">
           <div className="flex items-start gap-2">
@@ -1806,6 +2049,64 @@ export default function ClassroomLiveMonitor({
             {blindLimMode ? <EyeOff className="w-3.5 h-3.5 text-amber-300" /> : <Eye className="w-3.5 h-3.5 text-slate-400" />}
             <span>{blindLimMode ? "Modalità LIM: Cieca" : "Modalità LIM (Cieca)"}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              primeExamAlertAudio();
+              const next = !expirySoundEnabled;
+              setExpirySoundEnabled(next);
+              try {
+                localStorage.setItem("ea_live_expiry_sound_enabled", String(next));
+              } catch {}
+              if (next) {
+                void playExamExpirySound({ preview: true });
+              }
+            }}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+              expirySoundEnabled
+                ? "bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25"
+                : "bg-slate-950/70 border-white/10 text-slate-400 hover:text-white hover:border-white/25"
+            }`}
+            title={
+              expirySoundEnabled
+                ? "Avviso sonoro alla scadenza del tempo attivo (clicca per silenziare)"
+                : "Avviso sonoro alla scadenza disattivato (clicca per attivare e ascoltare il suono di prova)"
+            }
+          >
+            {expirySoundEnabled ? <Bell className="w-3.5 h-3.5 text-amber-300" /> : <BellOff className="w-3.5 h-3.5 text-slate-400" />}
+            <span>{expirySoundEnabled ? "Suono Scadenza: ON" : "Suono Scadenza: OFF"}</span>
+          </button>
+          {cleanPin && onFinalizeExpiredSession && (() => {
+            const expiryMs = parseExamExpiryMs(activeMonitoredSession?.expiry, calibratedNowMs);
+            const isSessionExpiredNow = expiryMs !== null && expiryMs <= calibratedNowMs;
+            const isFinalizingThis = finalizingExpiredPin === cleanPin;
+            if (!isSessionExpiredNow && !isFinalizingThis) return null;
+            return (
+              <button
+                type="button"
+                disabled={Boolean(finalizingExpiredPin)}
+                onClick={() => void onFinalizeExpiredSession(cleanPin, { autoTriggered: false })}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                title="Calcola automaticamente il voto per eventuali studenti disconnessi/non consegnati a tempo scaduto e ricalcola eventuali N.V."
+              >
+                {isFinalizingThis ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-300" />
+                    <span>
+                      {finalizingExpiredProgress
+                        ? `${finalizingExpiredProgress.label || "Calcolo"} ${finalizingExpiredProgress.current}/${finalizingExpiredProgress.total}`
+                        : "Calcolo voti..."}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Calcola Voti Mancanti / N.V.</span>
+                  </>
+                )}
+              </button>
+            );
+          })()}
           <div
             className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-semibold text-emerald-200 flex items-center gap-1.5"
             title="Sblocco diretto: puoi sbloccare qualsiasi alunno bloccato cliccando direttamente 'Sblocca' accanto al suo nome nell'elenco sottostante"

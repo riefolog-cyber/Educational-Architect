@@ -54,7 +54,7 @@ import PrintableReportModal from "./PrintableReportModal";
 
 const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null && val !== "";
 
-import { db, dbFirestore, getAuthHeaders, handleFirestoreError, reportFirestoreError, OperationType } from "../firebase";
+import { db, dbFirestore, getAuthHeaders, reportFirestoreError, OperationType } from "../firebase";
 import { Answers, Behavior, Evaluation, Infraction, BesOptions } from "../types";
 import {
   prepareTextForSpeech,
@@ -64,10 +64,16 @@ import {
   TtsVoiceName,
   TtsSpeedRate,
 } from "../utils/speechUtils";
+import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAlert";
+import {
+  computeEarlySubmitGate,
+  parseExamExpiryMs,
+  EarlySubmitGateStatus,
+} from "../utils/examTimeGate";
+import { buildDeterministicSubmissionDocId } from "../utils/examExpiryGrading";
 import {
   formatMarkdown,
   detectGibberish,
-  fetchWithRetry,
   detectSplitScreenStatus,
   isKeyboardViewportShiftActive,
   requestAppFullScreen,
@@ -131,7 +137,8 @@ import {
   loadStudentScopedStorageItem,
   removeStudentScopedStorageItem,
   saveScopedStudentSessionToken,
-  loadScopedStudentSessionToken
+  loadScopedStudentSessionToken,
+  clearScopedStudentSessionToken
 } from "../utils/clientStorage";
 import {
   normalizeClassLabel,
@@ -494,6 +501,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [deferSolutionsSession, setDeferSolutionsSession] = useState<boolean>(false);
   const [solutionsReleased, setSolutionsReleased] = useState<boolean>(true);
   const [sessionCreatedAt, setSessionCreatedAt] = useState<string | null>(null);
+  const [examStartedAtIso, setExamStartedAtIso] = useState<string | null>(null);
+  const serverClockOffsetMsRef = useRef<number>(0);
+  const expirySoundPlayedForRef = useRef<string | null>(null);
+  const [earlySubmitGate, setEarlySubmitGate] = useState<EarlySubmitGateStatus>(() =>
+    computeEarlySubmitGate({})
+  );
   const [sessionAutoRelease, setSessionAutoRelease] = useState<boolean>(false);
   const [sessionReleasedClasses, setSessionReleasedClasses] = useState<string[]>([]);
   const [sessionMaxExtendedExpiry, setSessionMaxExtendedExpiry] = useState<string | null>(null);
@@ -501,6 +514,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [unlockRetryNonce, setUnlockRetryNonce] = useState<number>(0);
   const lastExtendedExpiryIsoRef = useRef<string | null>(null);
   const lastBaseSessionExpiryMsRef = useRef<number>(0);
+  // Preserves the originally scheduled deadline so mid-exam teacher extensions (+5m/+10m)
+  // never push back the 70% unlock threshold and re-lock students who already finished.
+  const initialBaseSessionExpiryMsRef = useRef<number>(0);
   const [besExtraTimePercent, setBesExtraTimePercent] = useState<0 | 25 | 50>(0);
   const [assignedFila, setAssignedFila] = useState<"A" | "B" | undefined>(undefined);
   const assignedFilaRef = useRef<"A" | "B" | undefined>(undefined);
@@ -704,6 +720,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     dismissedTeacherNoticeAtRef.current = null;
     dismissedClassNoticeAtRef.current = null;
     lastBaseSessionExpiryMsRef.current = 0;
+    initialBaseSessionExpiryMsRef.current = 0;
     setRemoteSolutionsReady(false);
     // Clear cached audio object URLs when switching exam PINs (shared PC hygiene)
     try {
@@ -1353,11 +1370,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     };
   }, [readingRuler]);
 
+  const onlineReconnectCounterRef = useRef(0);
+  const lastAutoRetryReconnectRef = useRef(0);
+
   // Network connection integrity listener for school Wi-Fi
   useEffect(() => {
     const handleOnline = () => {
+      onlineReconnectCounterRef.current += 1;
       setIsOnline(true);
       setInfractionToastMsg("🟢 Connessione internet scolastica ripristinata: sincronizzazione attiva.");
+      if (activeScreenRef.current === "exam-space" || activeScreenRef.current === "self-assessment") {
+        void syncLiveProgressRef.current?.(
+          activeScreenRef.current === "self-assessment" ? "self_evaluating" : "in_progress"
+        );
+      }
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -1386,6 +1412,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       const cloudJoinedAt = typeof cloudData.joinedAt === "string" ? cloudData.joinedAt.trim() : "";
       if (cloudJoinedAt) {
         joinedAtBySessionRef.current[joinedKey] = cloudJoinedAt;
+        setExamStartedAtIso((prev) => prev || cloudJoinedAt);
         try {
           sessionStorage.setItem(`exam_joined_${cleanPin}_${liveDocId}`, cloudJoinedAt);
         } catch {}
@@ -1412,6 +1439,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     [user?.email]
   );
 
+  const lastRelayedDraftByPinRef = useRef<Record<string, string>>({});
+  const autoExpiredSubmittedForRef = useRef<string | null>(null);
+
   const readStudentSessionToken = useCallback((pinVal?: string): string => {
     return loadScopedStudentSessionToken(pinVal || sessionPin, user?.email, sharedPcActive);
   }, [sessionPin, user?.email, sharedPcActive]);
@@ -1420,6 +1450,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const cleanToken = typeof token === "string" ? token.trim() : "";
     if (!cleanToken) return;
     saveScopedStudentSessionToken(cleanToken, pinVal || sessionPin, user?.email, sharedPcActive);
+  }, [sessionPin, user?.email, sharedPcActive]);
+
+  const clearStudentSessionToken = useCallback((pinVal?: string) => {
+    clearScopedStudentSessionToken(pinVal || sessionPin, user?.email, sharedPcActive);
   }, [sessionPin, user?.email, sharedPcActive]);
 
   const getStudentRelayHeaders = useCallback(async (forceRefresh = false, pinOverride?: string): Promise<Record<string, string>> => {
@@ -1596,6 +1630,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     // even if school Wi-Fi proxies or mobile browsers block/stall Firestore WebChannel writes.
     const relayPromise = (async () => {
       try {
+        const draftJsonToRelay =
+          typeof (initialPayload as any).draftAnswersJson === "string" &&
+          (initialPayload as any).draftAnswersJson !== lastRelayedDraftByPinRef.current[targetPin]
+            ? (initialPayload as any).draftAnswersJson
+            : undefined;
         const relayPayload = JSON.stringify({
           pin: targetPin,
           studentId: liveDocId,
@@ -1612,6 +1651,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           joinedAt: initialPayload.joinedAt,
           sessionRunId: initialPayload.sessionRunId,
           status: initialPayload.status,
+          ...(draftJsonToRelay !== undefined
+            ? {
+                draftAnswersJson: draftJsonToRelay,
+                draftUpdatedAt: (initialPayload as any).draftUpdatedAt || new Date().toISOString(),
+              }
+            : {}),
           ...(lockedRef.current
             ? {
                 locked: true,
@@ -1626,21 +1671,37 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         });
         const sendRelay = async (forceRefresh: boolean) => {
           const relayHeaders = await getStudentRelayHeaders(forceRefresh, targetPin);
-          return fetch("/api/live/heartbeat", {
-            method: "POST",
-            headers: relayHeaders,
-            body: relayPayload,
-          });
+          return fetchWithTimeout(
+            "/api/live/heartbeat",
+            {
+              method: "POST",
+              headers: relayHeaders,
+              body: relayPayload,
+            },
+            10_000
+          );
         };
         let resp = await sendRelay(false);
         if (resp.status === 401 && !user?.isDirectAccess) {
           resp = await sendRelay(true);
         }
+        // Self-heal if server rotated/restarted ephemeral session secret and rejected stored studentSessionToken
+        if (resp.status === 403 && readStudentSessionToken(targetPin)) {
+          clearStudentSessionToken(targetPin);
+          resp = await sendRelay(false);
+        }
         if (!resp.ok) {
           console.warn("Live heartbeat relay rifiutato:", resp.status);
           return;
         }
+        if (draftJsonToRelay !== undefined) {
+          lastRelayedDraftByPinRef.current[targetPin] = draftJsonToRelay;
+        }
         let relayData = await resp.json().catch(() => null);
+        const srvMs = Number(relayData?.serverTimeMs);
+        if (Number.isFinite(srvMs) && srvMs > 1_700_000_000_000) {
+          serverClockOffsetMsRef.current = srvMs - Date.now();
+        }
         if (relayData?.studentSessionToken) {
           saveStudentSessionToken(relayData.studentSessionToken, targetPin);
         }
@@ -1911,22 +1972,33 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const cleanEmail = String(user.email || "").trim().slice(0, 200);
     const cleanReason = locked ? String(reason || "").slice(0, 400) : "";
 
-    const relayHeaders = await getStudentRelayHeaders(false, pinToUse);
-    void fetch("/api/live/heartbeat", {
-      method: "POST",
-      headers: relayHeaders,
-      keepalive: true,
-      body: JSON.stringify({
-        pin: pinToUse,
-        studentId: liveDocId,
-        studentName: cleanName,
-        studentEmail: cleanEmail,
-        locked,
-        lockReason: cleanReason,
-        lockedAt: locked ? nowIso : "",
-        lockId: locked ? (lockId || currentLockIdRef.current || undefined) : undefined,
-      }),
-    })
+    const lockBody = JSON.stringify({
+      pin: pinToUse,
+      studentId: liveDocId,
+      studentName: cleanName,
+      studentEmail: cleanEmail,
+      locked,
+      lockReason: cleanReason,
+      lockedAt: locked ? nowIso : "",
+      lockId: locked ? (lockId || currentLockIdRef.current || undefined) : undefined,
+    });
+    const sendLockRelay = async () => {
+      const relayHeaders = await getStudentRelayHeaders(false, pinToUse);
+      return fetch("/api/live/heartbeat", {
+        method: "POST",
+        headers: relayHeaders,
+        keepalive: true,
+        body: lockBody,
+      });
+    };
+    void sendLockRelay()
+      .then(async (r) => {
+        if (r.status === 403 && readStudentSessionToken(pinToUse)) {
+          clearStudentSessionToken(pinToUse);
+          return sendLockRelay();
+        }
+        return r;
+      })
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((data) => {
         if (data?.studentSessionToken) {
@@ -2401,6 +2473,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         const rawBaseMs = sessionData.expiry ? new Date(String(sessionData.expiry)).getTime() : NaN;
         if (!isNaN(rawBaseMs)) {
           lastBaseSessionExpiryMsRef.current = rawBaseMs;
+          if (initialBaseSessionExpiryMsRef.current === 0) {
+            initialBaseSessionExpiryMsRef.current = rawBaseMs;
+          }
         }
         setExpiryTime(bestExpiry);
         setSessionCreatedAt(sessionData.createdAt || null);
@@ -2539,6 +2614,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           if (parsed?.pin) {
             setPin(String(parsed.pin).trim().toUpperCase());
           }
+          if (typeof parsed?.startedAt === "string" && parsed.startedAt.trim()) {
+            setExamStartedAtIso((prev) => prev || parsed.startedAt.trim());
+          }
         }
       } catch {}
     }
@@ -2574,6 +2652,62 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     } finally {
       setHistoryLoading(false);
     }
+  };
+
+  const persistRecoveryPlanToCloud = async (
+    subId: string,
+    rawPlanHtml: string,
+    meta?: { pin?: string; studentEmail?: string }
+  ): Promise<{ saved: boolean; clampedPlan: string }> => {
+    const clampedPlan = String(rawPlanHtml || "").slice(0, 39_500);
+    if (!subId || !clampedPlan.trim()) return { saved: false, clampedPlan };
+    let saved = false;
+    if (dbFirestore) {
+      try {
+        await withPromiseTimeout(
+          updateDoc(doc(dbFirestore, "valutazioni", subId), { Piano_Recupero: clampedPlan }),
+          10_000,
+          "Timeout salvataggio piano di recupero."
+        );
+        saved = true;
+      } catch (fsErr) {
+        console.warn("[RecoveryPlan] Salvataggio diretto Firestore fallito, provo fallback server:", fsErr);
+      }
+    }
+    if (!saved) {
+      try {
+        const cleanPin = String(meta?.pin || sessionPin || "").trim().toUpperCase();
+        const emailVal = String(meta?.studentEmail || user?.email || "").trim();
+        const sendRelay = async (forceRefresh: boolean) => {
+          const relayHeaders = await getStudentRelayHeaders(forceRefresh, cleanPin);
+          return fetchWithTimeout(
+            `/api/submissions/recovery-plan/${encodeURIComponent(subId)}`,
+            {
+              method: "PATCH",
+              headers: relayHeaders,
+              body: JSON.stringify({
+                pianoRecupero: clampedPlan,
+                pin: cleanPin,
+                studentEmail: emailVal,
+              }),
+            },
+            12_000
+          );
+        };
+        let resp = await sendRelay(false);
+        if (resp.status === 401 && !user?.isDirectAccess) {
+          resp = await sendRelay(true);
+        }
+        if (resp.status === 403 && cleanPin && readStudentSessionToken(cleanPin)) {
+          clearStudentSessionToken(cleanPin);
+          resp = await sendRelay(false);
+        }
+        if (resp.ok) saved = true;
+      } catch (relayErr) {
+        console.warn("[RecoveryPlan] Fallback server non riuscito:", relayErr);
+      }
+    }
+    return { saved, clampedPlan };
   };
 
   const handleGenerateRecoveryPlan = async (subId: string, submission: any) => {
@@ -2619,22 +2753,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       if (controller.signal.aborted) return;
 
-      // Save back to Firestore permanently
-      if (dbFirestore) {
-        const docRef = doc(dbFirestore, "valutazioni", subId);
-        await updateDoc(docRef, {
-          Piano_Recupero: planHtml
-        });
-      }
-
-      if (controller.signal.aborted) return;
-
-      // Update local state objects
-      const updatedSub = { ...submission, Piano_Recupero: planHtml };
+      const clampedPlan = String(planHtml || "").slice(0, 39_500);
+      // Display generated recovery plan immediately before persisting to Cloud
+      const updatedSub = { ...submission, Piano_Recupero: clampedPlan };
       setSelectedPastSub(updatedSub);
-
-      // Update selection in list
       setHistoryList(prev => prev.map(item => item.id === subId ? updatedSub : item));
+
+      const persistRes = await persistRecoveryPlanToCloud(subId, clampedPlan, {
+        pin: submission?.Pin,
+        studentEmail: user?.email || submission?.Email,
+      });
+      if (!persistRes.saved && !controller.signal.aborted) {
+        setInfractionToastMsg("⚠️ Piano generato e visibile qui, ma il salvataggio sul cloud non è riuscito per rete instabile.");
+      }
     } catch (err: any) {
       if (err?.name === "AbortError" || controller.signal.aborted) return;
       console.error("Generazione piano fallita:", err);
@@ -2759,17 +2890,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             if (!prevExam || typeof prevExam !== "object") return prevExam;
             return stripExamAnswers(prevExam).sanitizedExam;
           });
-          setEvaluation((prevEval) =>
-            prevEval
-              ? {
-                  ...prevEval,
-                  deferredSolutionsLocked: true,
-                  ...(prevEval.mainErrors && !String(prevEval.mainErrors).toLowerCase().includes("nascost")
-                    ? { mainErrors: "Soluzioni e dettagli degli errori nascosti fino al rilascio da parte del docente." }
-                    : {}),
-                }
-              : prevEval
-          );
+          setEvaluation((prevEval) => {
+            if (!prevEval) return prevEval;
+            const { gradeBreakdown: _omitGb, ...restEval } = prevEval as any;
+            return {
+              ...restEval,
+              deferredSolutionsLocked: true,
+              ...(prevEval.mainErrors && !String(prevEval.mainErrors).toLowerCase().includes("nascost")
+                ? { mainErrors: "Soluzioni e dettagli degli errori nascosti fino al rilascio da parte del docente." }
+                : {}),
+            };
+          });
         }
       },
       (err) => console.warn("Ascolto sessione live:", err)
@@ -2827,12 +2958,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       return;
     }
     const checkDeadline = () => {
+      const baseExpiryIso =
+        lastBaseSessionExpiryMsRef.current > 0
+          ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
+          : expiryTime;
       const ready = isDeferredUnlockedForStudent({
         deferSolutions: deferSolutionsSession,
         solutionsReleased: false,
         releasedClasses: sessionReleasedClasses,
         autoReleaseSolutions: sessionAutoRelease,
-        expiry: expiryTime,
+        expiry: baseExpiryIso,
         createdAt: sessionCreatedAt,
         maxExtendedExpiry: sessionMaxExtendedExpiry,
         studentClass: resolvedStudentClass,
@@ -3198,6 +3333,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           besExpiryIsoRef.current = anchoredBesIso;
           const initBaseMs = sessionData.expiry ? new Date(String(sessionData.expiry)).getTime() : NaN;
           lastBaseSessionExpiryMsRef.current = !isNaN(initBaseMs) ? initBaseMs : 0;
+          initialBaseSessionExpiryMsRef.current = !isNaN(initBaseMs) ? initBaseMs : 0;
           if (besOpts.autoOpenAccessibilityBar) {
             setShowAccessibilityBar(true);
           }
@@ -3338,6 +3474,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               );
               if (probeResp.ok) {
                 relayProbe = await probeResp.json().catch(() => null);
+                const probeSrvMs = Number(relayProbe?.serverTimeMs);
+                if (Number.isFinite(probeSrvMs) && probeSrvMs > 1_700_000_000_000) {
+                  serverClockOffsetMsRef.current = probeSrvMs - Date.now();
+                }
                 if (relayProbe?.studentSessionToken) {
                   saveStudentSessionToken(relayProbe.studentSessionToken, formattedPin);
                 }
@@ -4067,24 +4207,32 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     warn5MinShownRef.current = false;
     warn1MinShownRef.current = false;
     startTimeRef.current = Date.now();
-    
-    timerIntervalRef.current = setInterval(() => {
+
+    const unlockAudioOnGesture = () => {
+      primeExamAlertAudio();
+    };
+    window.addEventListener("pointerdown", unlockAudioOnGesture, { passive: true });
+    window.addEventListener("keydown", unlockAudioOnGesture, { passive: true });
+
+    const computeCurrentGate = (nowMs: number) => {
+      const joinedKey = `${(latestPinRef.current || sessionPin || "").trim().toUpperCase()}|${user?.email || ""}`;
+      return computeEarlySubmitGate({
+        expiryTime,
+        baseSessionExpiryMs: initialBaseSessionExpiryMsRef.current || lastBaseSessionExpiryMsRef.current || null,
+        sessionCreatedAt,
+        studentStartedAtIso: examStartedAtIso || joinedAtBySessionRef.current[joinedKey] || null,
+        nowMs,
+      });
+    };
+
+    const tickCountdown = () => {
+      const now = Date.now() + serverClockOffsetMsRef.current;
+      setEarlySubmitGate(computeCurrentGate(now));
+
       if (expiryTime) {
-        const now = Date.now();
-        let target = new Date(expiryTime).getTime();
+        const target = parseExamExpiryMs(expiryTime, now);
 
-        // Safe fallback: if expiryTime was formatted as "HH:mm" instead of a full ISO string
-        if (isNaN(target) && typeof expiryTime === "string" && expiryTime.includes(":")) {
-          const parts = expiryTime.split(":");
-          const d = new Date();
-          d.setHours(parseInt(parts[0], 10) || 0, parseInt(parts[1], 10) || 0, 0, 0);
-          if (d.getTime() < now - 1000 * 60 * 60 * 12) {
-            d.setDate(d.getDate() + 1);
-          }
-          target = d.getTime();
-        }
-
-        if (isNaN(target)) {
+        if (target === null) {
           // Fallback to elapsed counter if invalid date
           elapsedRef.current = Math.floor((Date.now() - startTimeRef.current) / 1000);
           const min = String(Math.floor(elapsedRef.current / 60)).padStart(2, "0");
@@ -4101,21 +4249,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           setTimerUrgent(true);
           setIsExamActive(false);
 
-          // Persist local & cloud draft immediately before alerting student
+          const expirySoundKey = `${(latestPinRef.current || sessionPin || "").trim().toUpperCase()}|${expiryTime}`;
+          if (expirySoundPlayedForRef.current !== expirySoundKey) {
+            expirySoundPlayedForRef.current = expirySoundKey;
+            void playExamExpirySound();
+          }
+
+          // Persist local & cloud draft immediately before automatic submission
           saveDraft(latestPinRef.current, latestAnswersRef.current);
           void syncLiveProgressRef.current("self_evaluating", {
             pin: latestPinRef.current,
             answers: latestAnswersRef.current,
           });
-          
-          // Force redirection to self-assessment when timer expires!
-          setAppAlert({
-            msg: "⏱️ Il tempo a disposizione impostato dal docente per questa sessione d'esame è scaduto!\n\nTutti i tuoi testi e le risposte fornite finora sono stati salvati come bozza. Verrai ora reindirizzato al pannello di autovalutazione metacognitiva per completare l'invio ufficiale.",
-            onOk: () => {
-              setActiveScreen("self-assessment");
-              void syncLiveProgressRef.current("self_evaluating");
-            }
-          });
+
+          // Automatically submit and calculate grade on expiry so no student remains ungraded / N.V.
+          if (autoExpiredSubmittedForRef.current !== expirySoundKey) {
+            autoExpiredSubmittedForRef.current = expirySoundKey;
+            void handleFinalSubmitRef.current?.({ autoExpired: true });
+          }
           return;
         }
 
@@ -4144,25 +4295,35 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         const sec = String(elapsedRef.current % 60).padStart(2, "0");
         setRemainingTimeText(`⏱️ In corso: ${min}:${sec}`);
       }
-    }, 1000);
+    };
+
+    tickCountdown();
+    timerIntervalRef.current = setInterval(tickCountdown, 1000);
 
     return () => {
+      window.removeEventListener("pointerdown", unlockAudioOnGesture);
+      window.removeEventListener("keydown", unlockAudioOnGesture);
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
     };
-  }, [isExamActive, expiryTime]);
+  }, [isExamActive, expiryTime, sessionCreatedAt, examStartedAtIso, sessionPin, user?.email]);
+
+  const getCurrentEarlySubmitGate = () => {
+    const joinedKey = `${(latestPinRef.current || sessionPin || "").trim().toUpperCase()}|${user?.email || ""}`;
+    return computeEarlySubmitGate({
+      expiryTime,
+      baseSessionExpiryMs: initialBaseSessionExpiryMsRef.current || lastBaseSessionExpiryMsRef.current || null,
+      sessionCreatedAt,
+      studentStartedAtIso: examStartedAtIso || joinedAtBySessionRef.current[joinedKey] || null,
+      nowMs: Date.now() + serverClockOffsetMsRef.current,
+    });
+  };
 
   // Helper to check if exam is expired
   const isTimeCurrentlyExpired = () => {
-    if (!expiryTime) return false;
-    let target = new Date(expiryTime).getTime();
-    if (isNaN(target) && typeof expiryTime === "string" && expiryTime.includes(":")) {
-      const parts = expiryTime.split(":");
-      const d = new Date();
-      d.setHours(parseInt(parts[0], 10) || 0, parseInt(parts[1], 10) || 0, 0, 0);
-      target = d.getTime();
-    }
-    if (isNaN(target)) return false;
-    return Date.now() > target;
+    const now = Date.now() + serverClockOffsetMsRef.current;
+    const target = parseExamExpiryMs(expiryTime, now);
+    if (target === null) return false;
+    return now > target;
   };
 
   const handleStartExam = async () => {
@@ -4217,8 +4378,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       setIsFullscreenBlocked(false);
     }
 
-    // 3. Acquire screen wake lock directly inside the user click gesture (helps iOS/Android keep display awake)
+    // 3. Acquire screen wake lock & prime Web Audio expiry chime inside the user click gesture
     requestScreenWakeLock();
+    primeExamAlertAudio();
+
+    const startedAtIso = new Date(Date.now() + serverClockOffsetMsRef.current).toISOString();
+    setExamStartedAtIso((prev) => prev || startedAtIso);
+    expirySoundPlayedForRef.current = null;
 
     setIsExamActive(true);
     setActiveScreen("exam-space");
@@ -4228,7 +4394,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       JSON.stringify({
         pin: sessionPin,
         sessionRunId,
-        startedAt: new Date().toISOString()
+        startedAt: startedAtIso
       }),
       sharedPcActive
     );
@@ -4483,6 +4649,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       });
       return;
     }
+    const gate = getCurrentEarlySubmitGate();
+    setEarlySubmitGate(gate);
+    if (gate.locked) {
+      setAppAlert({
+        msg: `🔒 Consegna anticipata non ancora consentita.\n\nPer consegnare la verifica deve essere trascorso almeno il ${gate.minPercent}% del tempo previsto (attualmente ${gate.elapsedPercent}%).\n\nLa consegna si sbloccherà tra ${gate.remainingLockLabel}${gate.unlockAtTimeLabel ? ` (alle ore ${gate.unlockAtTimeLabel})` : ""}. Approfitta di questo tempo per rileggere con attenzione tutte le risposte: la bozza è già salvata automaticamente.`,
+      });
+      return;
+    }
     // Flag dialog interaction so anti-cheat listeners never lock the exam during validation
     isInteractingWithInAppDialogRef.current = true;
     const missing = getMissingQuestions();
@@ -4651,12 +4825,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         submissionData.Feedback_Generale = cleanStr(finalEval.overallFeedback, 95_000);
       }
 
-      const cleanRunId = String(upgradedRescue.sessionRunId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
-      const pseudoKey = resolvedPseudoId.replace(/[^a-zA-Z0-9_-]/g, "_");
-      const rawDocId = cleanRunId
-        ? `sub_${cleanRunId}_${pseudoKey}`
-        : String(upgradedRescue.fallbackDocId).replace(/[^a-zA-Z0-9_-]/g, "_");
-      const targetDocId = rawDocId.slice(0, 128);
+      const targetDocId = buildDeterministicSubmissionDocId(
+        upgradedRescue.sessionRunId,
+        resolvedPseudoId,
+        upgradedRescue.fallbackDocId
+      );
 
       let savedDocId = "";
       let lastSaveErr: any = null;
@@ -4710,8 +4883,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       if (!savedDocId) {
         try {
           setSavingStatus("Salvataggio alternativo nel registro tramite canale sicuro HTTPS...");
+          const savePin = sessionPin || String(submissionData.Pin || "");
           const sendViaRelay = async (forceRefresh: boolean) => {
-            const relayHeaders = await getStudentRelayHeaders(forceRefresh, sessionPin || String(submissionData.Pin || ""));
+            const relayHeaders = await getStudentRelayHeaders(forceRefresh, savePin);
             return fetchWithTimeout(
               "/api/submissions/save",
               {
@@ -4726,6 +4900,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           // If the student's Firebase ID token expired during a long exam, refresh once and retry
           if (restResp.status === 401 && !user?.isDirectAccess) {
             restResp = await sendViaRelay(true);
+          }
+          // Self-heal if server restarted / rotated session secret and rejected stored studentSessionToken
+          if (restResp.status === 403 && readStudentSessionToken(savePin)) {
+            clearStudentSessionToken(savePin);
+            restResp = await sendViaRelay(false);
           }
           if (restResp.ok) {
             const restData = await restResp.json().catch(() => ({}));
@@ -4773,6 +4952,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       setRetryingCloudSave(false);
     }
   };
+
+  // Automatically flush any pending Cloud submission save the moment school Wi-Fi reconnects
+  useEffect(() => {
+    if (!isOnline || !pendingCloudSave || retryingCloudSave) return;
+    const reconnectCycle = onlineReconnectCounterRef.current;
+    if (reconnectCycle === 0 || reconnectCycle === lastAutoRetryReconnectRef.current) return;
+    lastAutoRetryReconnectRef.current = reconnectCycle;
+    void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline, pendingCloudSave, retryingCloudSave]);
 
   // OPTIMIZATION 3: Poll evaluation queue (or consume inline fast-path result) and save permanently
   const pollJobStatusAndSave = async (
@@ -4846,189 +5035,244 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       let currentJobToken = String(rescue?.jobToken || "");
       let reenqueues = 0;
       const MAX_REENQUEUES = 6; // Survive Cloud Run multi-instance hops or restarts transparently
+      let nvRetries = 0;
+      const MAX_NV_RETRIES = 2; // Automatic fresh AI pass if a transient burst returned N.V.
 
-      while (!finalEval) {
-        if (pollSignal.aborted || !mountedRef.current) return;
-        pollAttempts++;
-        if (Date.now() - pollingStartedAt > MAX_WAIT_MS) {
-          throw new Error("Il tempo di attesa per la correzione è scaduto (15 minuti). Le tue risposte sono salvate nella bozza locale: premi di nuovo Consegna per riprovare.");
+      const runAuditAndNormalize = (candidateEval: Evaluation): Evaluation => {
+        if (rescue.examType === "quiz") {
+          candidateEval.fibScore = undefined;
+        } else {
+          candidateEval.fibScore = rescue.calculatedFIBScore;
+          candidateEval.fibTotal = rescue.totalFIB;
         }
 
-        if (!isFirstPoll) {
-          // Attesa crescente con jitter (e backoff leggermente più largo se la rete sta singhiozzando)
-          const baseDelay =
-            consecutiveNetErrors > 0
-              ? Math.min(2000 * consecutiveNetErrors, 5000)
-              : Math.min(700 + pollAttempts * 120, 2600);
-          const delay = baseDelay + Math.random() * 350;
-          await sleepAbortable(delay);
+        const openQuestions = rescue.examType === "quiz"
+          ? collectQuizOpenEnded(rescue.examData)
+          : collectWorkbookReflections(rescue.examData);
+        if (openQuestions.length > 0) {
+          const audit = auditSubjectiveEvaluation({
+            questions: openQuestions,
+            details: rescue.examType === "quiz"
+              ? (candidateEval.openEndedDetails || [])
+              : (candidateEval.reflectionDetails || []),
+            getAnswer: (id) => String(
+              rescue.examType === "quiz"
+                ? (rescue.answers?.oe?.[id] ?? rescue.answers?.openEnded?.[id] ?? rescue.answers?.wbRq?.[id] ?? "")
+                : (rescue.answers?.wbRq?.[id] ?? rescue.answers?.oe?.[id] ?? "")
+            ),
+            getDetailId: (d) =>
+              rescue.examType === "quiz" ? (d?.questionId ?? d?.id) : (d?.id ?? d?.questionId),
+          });
+          if (!audit.complete) {
+            candidateEval.evaluationMode = "pending";
+            candidateEval.requiresManualReview = true;
+            candidateEval.suggestedGrade = "N.V.";
+            candidateEval.manualReviewReason =
+              `Valutazione sospesa: ${audit.missing.length} domanda/e aperta/e con una risposta scritta ` +
+              `non ha/hanno ricevuto una valutazione. Per non assegnarti un voto errato, la prova resta "N.V." ` +
+              `e verrà corretta dal docente.`;
+          } else if (rescue.examType === "quiz") {
+            candidateEval.openEndedDetails = audit.details;
+          } else {
+            candidateEval.reflectionDetails = audit.details;
+          }
+        }
+        return candidateEval;
+      };
+
+      while (true) {
+        while (!finalEval) {
           if (pollSignal.aborted || !mountedRef.current) return;
-        }
-        isFirstPoll = false;
+          pollAttempts++;
+          if (Date.now() - pollingStartedAt > MAX_WAIT_MS) {
+            throw new Error("Il tempo di attesa per la correzione è scaduto (15 minuti). Le tue risposte sono salvate nella bozza locale: premi di nuovo Consegna per riprovare.");
+          }
 
-        const statusUrl = currentJobToken
-          ? `/api/evaluate/status/${encodeURIComponent(currentJobId)}?token=${encodeURIComponent(currentJobToken)}`
-          : `/api/evaluate/status/${encodeURIComponent(currentJobId)}`;
+          if (!isFirstPoll) {
+            // Attesa crescente con jitter (e backoff leggermente più largo se la rete sta singhiozzando)
+            const baseDelay =
+              consecutiveNetErrors > 0
+                ? Math.min(2000 * consecutiveNetErrors, 5000)
+                : Math.min(700 + pollAttempts * 120, 2600);
+            const delay = baseDelay + Math.random() * 350;
+            await sleepAbortable(delay);
+            if (pollSignal.aborted || !mountedRef.current) return;
+          }
+          isFirstPoll = false;
 
-        let statusResp: Response | null = null;
-        try {
-          statusResp = await fetchWithTimeout(
-            statusUrl,
-            currentJobToken ? { headers: { "x-job-token": currentJobToken } } : {},
-            POLL_FETCH_TIMEOUT_MS,
-            pollSignal
-          );
-        } catch (netErr: any) {
+          const statusUrl = currentJobToken
+            ? `/api/evaluate/status/${encodeURIComponent(currentJobId)}?token=${encodeURIComponent(currentJobToken)}`
+            : `/api/evaluate/status/${encodeURIComponent(currentJobId)}`;
+
+          let statusResp: Response | null = null;
+          try {
+            statusResp = await fetchWithTimeout(
+              statusUrl,
+              currentJobToken ? { headers: { "x-job-token": currentJobToken } } : {},
+              POLL_FETCH_TIMEOUT_MS,
+              pollSignal
+            );
+          } catch (netErr: any) {
+            if (pollSignal.aborted || !mountedRef.current) return;
+            consecutiveNetErrors++;
+            setSavingStatus(
+              `Connessione momentaneamente instabile: riconnessione automatica in corso (tentativo ${consecutiveNetErrors})... Non chiudere la pagina.`
+            );
+            continue;
+          }
           if (pollSignal.aborted || !mountedRef.current) return;
-          consecutiveNetErrors++;
-          setSavingStatus(
-            `Connessione momentaneamente instabile: riconnessione automatica in corso (tentativo ${consecutiveNetErrors})... Non chiudere la pagina.`
-          );
-          continue;
-        }
-        if (pollSignal.aborted || !mountedRef.current) return;
 
-        // Transient proxy/gateway/rate-limit blips: keep waiting within MAX_WAIT_MS instead of kicking the student out
-        if (isTransientProxyStatus(statusResp.status)) {
-          consecutiveNetErrors++;
-          setSavingStatus(
-            `Server momentaneamente occupato (HTTP ${statusResp.status}): riconnessione automatica in corso... Non chiudere la pagina.`
-          );
-          continue;
-        }
+          // Transient proxy/gateway/rate-limit blips: keep waiting within MAX_WAIT_MS instead of kicking the student out
+          if (isTransientProxyStatus(statusResp.status)) {
+            consecutiveNetErrors++;
+            setSavingStatus(
+              `Server momentaneamente occupato (HTTP ${statusResp.status}): riconnessione automatica in corso... Non chiudere la pagina.`
+            );
+            continue;
+          }
 
-        consecutiveNetErrors = 0;
+          consecutiveNetErrors = 0;
 
-        if (!statusResp.ok) {
-          if (statusResp.status === 404 && rescue.payload && reenqueues < MAX_REENQUEUES) {
-            // Job lost (server restarted or Cloud Run routed to another instance): re-enqueue with inline fast-path
-            reenqueues++;
-            setSavingStatus(`Riconnessione alla coda di correzione in corso (tentativo ${reenqueues} di ${MAX_REENQUEUES})...`);
-            try {
-              const reEnqueueResp = await fetchWithTimeout(
-                "/api/evaluate/enqueue",
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ ...rescue.payload, preferInline: true }),
-                },
-                REENQUEUE_TIMEOUT_MS,
-                pollSignal
-              );
-              if (pollSignal.aborted || !mountedRef.current) return;
-              if (reEnqueueResp.ok) {
-                const reEnqueueData = await reEnqueueResp.json();
-                if (reEnqueueData.status === "completed" && reEnqueueData.evaluation) {
-                  finalEval = unwrapServerEvaluation(reEnqueueData.evaluation);
-                  break;
-                }
-                if (reEnqueueData.status === "failed") {
-                  throw new Error(reEnqueueData.error || "La valutazione ha riportato un fallimento interno al server.");
-                }
-                if (reEnqueueData.jobId) {
-                  currentJobId = reEnqueueData.jobId;
-                  currentJobToken = String(reEnqueueData.jobToken || "");
-                  rescue.jobId = currentJobId;
-                  rescue.jobToken = currentJobToken;
-                  saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(rescue), sharedPcActive);
-                  pollAttempts = 0;
-                  pollingStartedAt = Date.now();
-                  isFirstPoll = true;
+          if (!statusResp.ok) {
+            if (statusResp.status === 404 && rescue.payload && reenqueues < MAX_REENQUEUES) {
+              // Job lost (server restarted or Cloud Run routed to another instance): re-enqueue with inline fast-path
+              reenqueues++;
+              setSavingStatus(`Riconnessione alla coda di correzione in corso (tentativo ${reenqueues} di ${MAX_REENQUEUES})...`);
+              try {
+                const reEnqueueResp = await fetchWithTimeout(
+                  "/api/evaluate/enqueue",
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ...rescue.payload, preferInline: true }),
+                  },
+                  REENQUEUE_TIMEOUT_MS,
+                  pollSignal
+                );
+                if (pollSignal.aborted || !mountedRef.current) return;
+                if (reEnqueueResp.ok) {
+                  const reEnqueueData = await reEnqueueResp.json();
+                  if (reEnqueueData.status === "completed" && reEnqueueData.evaluation) {
+                    finalEval = unwrapServerEvaluation(reEnqueueData.evaluation);
+                    break;
+                  }
+                  if (reEnqueueData.status === "failed") {
+                    throw new Error(reEnqueueData.error || "La valutazione ha riportato un fallimento interno al server.");
+                  }
+                  if (reEnqueueData.jobId) {
+                    currentJobId = reEnqueueData.jobId;
+                    currentJobToken = String(reEnqueueData.jobToken || "");
+                    rescue.jobId = currentJobId;
+                    rescue.jobToken = currentJobToken;
+                    saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(rescue), sharedPcActive);
+                    pollAttempts = 0;
+                    pollingStartedAt = Date.now();
+                    isFirstPoll = true;
+                    continue;
+                  }
+                } else if (isTransientProxyStatus(reEnqueueResp.status)) {
+                  await sleepAbortable(2500);
                   continue;
                 }
-              } else if (isTransientProxyStatus(reEnqueueResp.status)) {
-                await sleepAbortable(2500);
-                continue;
-              }
-            } catch (reErr: any) {
-              if (pollSignal.aborted || !mountedRef.current) return;
-              console.warn("Riaccodamento automatico fallito:", reErr);
-              if (reenqueues < MAX_REENQUEUES) {
-                await sleepAbortable(2500);
-                continue;
+              } catch (reErr: any) {
+                if (pollSignal.aborted || !mountedRef.current) return;
+                console.warn("Riaccodamento automatico fallito:", reErr);
+                if (reenqueues < MAX_REENQUEUES) {
+                  await sleepAbortable(2500);
+                  continue;
+                }
               }
             }
-          }
-          if (statusResp.status === 404) {
-            // Legacy rescue without payload (saved by an older app version):
-            // the job is gone for good — drop the stale token so refreshes
-            // stop re-polling it. Answers remain safe in the per-PIN draft.
-            if (!rescue.payload && rescue.jobId === currentJobId) {
-              removeStudentScopedStorageItem("active_eval_rescue", sharedPcActive);
+            if (statusResp.status === 404) {
+              if (!rescue.payload && rescue.jobId === currentJobId) {
+                removeStudentScopedStorageItem("active_eval_rescue", sharedPcActive);
+              }
+              throw new Error("La sessione di correzione sul server è scaduta o il server è stato riavviato. Riprova a consegnare.");
             }
-            throw new Error("La sessione di correzione sul server è scaduta o il server è stato riavviato. Riprova a consegnare.");
+            throw new Error(`Errore di rete durante la verifica dello stato (HTTP ${statusResp.status}).`);
           }
-          throw new Error(`Errore di rete durante la verifica dello stato (HTTP ${statusResp.status}).`);
+
+          const statusRaw = await statusResp.text();
+          let statusData;
+          try {
+            statusData = JSON.parse(statusRaw);
+          } catch {
+            // A captive portal or proxy HTML page during a Wi-Fi blip should retry rather than abort
+            consecutiveNetErrors++;
+            setSavingStatus("Risposta di rete non completa: nuovo controllo automatico in corso...");
+            continue;
+          }
+
+          if (statusData.status === "pending") {
+            const posLabel = typeof statusData.position === "number" && statusData.position > 0
+              ? ` (posizione ${statusData.position})`
+              : "";
+            setSavingStatus(
+              `Correzione in coda${posLabel}: attesa di qualche istante, non chiudere la pagina.`
+            );
+          } else if (statusData.status === "processing") {
+            setSavingStatus("L'Intelligenza Artificiale sta completando la correzione della tua prova ora...");
+          } else if (statusData.status === "completed") {
+            finalEval = unwrapServerEvaluation(statusData.evaluation);
+            break;
+          } else if (statusData.status === "failed") {
+            throw new Error(statusData.error || "La valutazione ha riportato un fallimento interno al server.");
+          }
         }
 
-        const statusRaw = await statusResp.text();
-        let statusData;
-        try {
-          statusData = JSON.parse(statusRaw);
-        } catch {
-          // A captive portal or proxy HTML page during a Wi-Fi blip should retry rather than abort
-          consecutiveNetErrors++;
-          setSavingStatus("Risposta di rete non completa: nuovo controllo automatico in corso...");
-          continue;
-        }
+        finalEval = runAuditAndNormalize(finalEval);
 
-        if (statusData.status === "pending") {
-          const posLabel = typeof statusData.position === "number" && statusData.position > 0
-            ? ` (posizione ${statusData.position})`
-            : "";
+        // If a transient class-expiry burst returned N.V., automatically re-enqueue up to 2 times
+        // so the student receives a real numeric grade without staying N.V.
+        if (
+          isEvaluationPending(finalEval) &&
+          !(finalEval as any)?.objectiveKeysMissing &&
+          rescue.payload &&
+          nvRetries < MAX_NV_RETRIES
+        ) {
+          nvRetries++;
+          const waitMs = 3500 * nvRetries + Math.floor(Math.random() * 1200);
           setSavingStatus(
-            `Correzione in coda${posLabel}: attesa di qualche istante, non chiudere la pagina.`
+            `Completamento automatico del voto in corso (passaggio IA ${nvRetries}/${MAX_NV_RETRIES})... Non chiudere la pagina.`
           );
-        } else if (statusData.status === "processing") {
-          setSavingStatus("L'Intelligenza Artificiale sta completando la correzione della tua prova ora...");
-        } else if (statusData.status === "completed") {
-          finalEval = unwrapServerEvaluation(statusData.evaluation);
-          break;
-        } else if (statusData.status === "failed") {
-          throw new Error(statusData.error || "La valutazione ha riportato un fallimento interno al server.");
+          await sleepAbortable(waitMs);
+          if (pollSignal.aborted || !mountedRef.current) return;
+          try {
+            const retryResp = await fetchWithTimeout(
+              "/api/evaluate/enqueue",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ ...rescue.payload, preferInline: true }),
+              },
+              REENQUEUE_TIMEOUT_MS,
+              pollSignal
+            );
+            if (pollSignal.aborted || !mountedRef.current) return;
+            if (retryResp.ok) {
+              const retryData = await retryResp.json().catch(() => null);
+              if (retryData?.status === "completed" && retryData.evaluation) {
+                finalEval = unwrapServerEvaluation(retryData.evaluation);
+                continue;
+              }
+              if (retryData?.jobId) {
+                currentJobId = retryData.jobId;
+                currentJobToken = String(retryData.jobToken || "");
+                rescue.jobId = currentJobId;
+                rescue.jobToken = currentJobToken;
+                saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(rescue), sharedPcActive);
+                finalEval = null;
+                pollAttempts = 0;
+                pollingStartedAt = Date.now();
+                isFirstPoll = true;
+                continue;
+              }
+            }
+          } catch (nvRetryErr) {
+            console.warn("[EvalRetry] Tentativo automatico anti-N.V. fallito:", nvRetryErr);
+          }
         }
-      }
-
-      // Appending authoritative scores
-      if (rescue.examType === "quiz") {
-        finalEval.fibScore = undefined;
-      } else {
-        finalEval.fibScore = rescue.calculatedFIBScore;
-        finalEval.fibTotal = rescue.totalFIB;
-      }
-
-      // Defense in depth: even if an older server returned a partial evaluation,
-      // never publish a grade when a written open answer has no numeric score.
-      const openQuestions = rescue.examType === "quiz"
-        ? collectQuizOpenEnded(rescue.examData)
-        : collectWorkbookReflections(rescue.examData);
-      if (openQuestions.length > 0) {
-        const audit = auditSubjectiveEvaluation({
-          questions: openQuestions,
-          details: rescue.examType === "quiz"
-            ? (finalEval.openEndedDetails || [])
-            : (finalEval.reflectionDetails || []),
-          getAnswer: (id) => String(
-            rescue.examType === "quiz"
-              ? (rescue.answers?.oe?.[id] ?? rescue.answers?.openEnded?.[id] ?? rescue.answers?.wbRq?.[id] ?? "")
-              : (rescue.answers?.wbRq?.[id] ?? rescue.answers?.oe?.[id] ?? "")
-          ),
-          getDetailId: (d) =>
-            rescue.examType === "quiz" ? (d?.questionId ?? d?.id) : (d?.id ?? d?.questionId),
-        });
-        if (!audit.complete) {
-          finalEval.evaluationMode = "pending";
-          finalEval.requiresManualReview = true;
-          finalEval.suggestedGrade = "N.V.";
-          finalEval.manualReviewReason =
-            `Valutazione sospesa: ${audit.missing.length} domanda/e aperta/e con una risposta scritta ` +
-            `non ha/hanno ricevuto una valutazione. Per non assegnarti un voto errato, la prova resta "N.V." ` +
-            `e verrà corretta dal docente.`;
-        } else if (rescue.examType === "quiz") {
-          finalEval.openEndedDetails = audit.details;
-        } else {
-          finalEval.reflectionDetails = audit.details;
-        }
+        break;
       }
 
       setEvaluation(finalEval);
@@ -5114,18 +5358,65 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   }, []);
 
   // Real submission routine to Backend APIs
-  const handleFinalSubmit = async () => {
+  const handleFinalSubmit = async (options?: { autoExpired?: boolean }) => {
+    const isAutoExpired = Boolean(options?.autoExpired);
     if (submittingEvalRef.current) return;
-    if (!studentSelfGrade) {
+    const gate = getCurrentEarlySubmitGate();
+    setEarlySubmitGate(gate);
+    if (!isAutoExpired && gate.locked && !gate.isExpired) {
+      setAppAlert({
+        msg: `🔒 Consegna anticipata non ancora consentita: deve essere trascorso almeno il ${gate.minPercent}% del tempo della verifica (sblocco tra ${gate.remainingLockLabel}${gate.unlockAtTimeLabel ? `, ore ${gate.unlockAtTimeLabel}` : ""}).`,
+      });
+      return;
+    }
+    const effectiveSelfGrade =
+      studentSelfGrade ||
+      (isAutoExpired || gate.isExpired ? "Non espressa (consegna automatica a fine tempo)" : "");
+    if (!effectiveSelfGrade) {
       setAppAlert({ msg: "⚠️ Scegli un voto di autovalutazione prima di procedere." });
       return;
     }
+    if (!studentSelfGrade && (isAutoExpired || gate.isExpired)) {
+      setStudentSelfGrade(effectiveSelfGrade);
+    }
+
+    const effectiveAnswers = isAutoExpired ? latestAnswersRef.current : answers;
 
     submittingEvalRef.current = true;
     stopSpeech();
+    if (audioTimerRef.current) {
+      clearInterval(audioTimerRef.current);
+      audioTimerRef.current = null;
+    }
+    try {
+      audioAbortRef.current?.abort();
+      audioAbortRef.current = null;
+    } catch {}
+    try {
+      if (mediaRecorderRef.current) {
+        mediaRecorderRef.current.onstop = null;
+        if (mediaRecorderRef.current.state !== "inactive") {
+          mediaRecorderRef.current.stop();
+        }
+        mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
+        mediaRecorderRef.current = null;
+      }
+    } catch {}
+    setRecordingAudioForId(null);
+    setTranscribingAudioForId(null);
+    setAudioRecordSeconds(0);
+    if (isAutoExpired) {
+      setShowMissingQuestionsModal(false);
+      setAppAlert(null);
+      setIsFullscreenBlocked(false);
+    }
     setIsExamActive(false); // Disable timers & monitoring
     setActiveScreen("evaluating");
-    setSavingStatus("Generazione della valutazione tramite IA e registrazione sessione...");
+    setSavingStatus(
+      isAutoExpired
+        ? "🔔 Tempo scaduto! Consegna automatica e calcolo del voto in corso..."
+        : "Generazione della valutazione tramite IA e registrazione sessione..."
+    );
 
     if (fullscreenLockTimerRef.current) {
       clearTimeout(fullscreenLockTimerRef.current);
@@ -5176,7 +5467,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     let mcWeightedCorrect = 0;
     let mcWeightedTotal = 0;
     if (allExamMC.length > 0) {
-      const mc = mcWeightedScore(allExamMC, answers.mc);
+      const mc = mcWeightedScore(allExamMC, effectiveAnswers.mc);
       calculatedMCScore = mc.correct;
       mcWeightedCorrect = mc.weightedCorrect;
       mcWeightedTotal = mc.weightedTotal;
@@ -5189,7 +5480,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     let fibWeightedTotal = 0;
     if (examType === "workbook" && examData) {
       const allFib = collectWorkbookFillInTheBlank(examData);
-      const fib = fibWeightedScore(allFib, answers.wbFib, isFibAnswerCorrect);
+      const fib = fibWeightedScore(allFib, effectiveAnswers.wbFib, isFibAnswerCorrect);
       calculatedFIBScore = fib.correct;
       totalFIB = fib.total;
       fibWeightedCorrect = fib.weightedCorrect;
@@ -5198,20 +5489,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     // Creating sanitized payload filtering out gibberish or empty values
     const sanitizedAnswers = {
-      ...answers,
-      mc: { ...answers.mc },
-      oe: { ...answers.oe },
-      wbFib: { ...answers.wbFib },
-      wbRq: { ...answers.wbRq },
+      ...effectiveAnswers,
+      mc: { ...effectiveAnswers.mc },
+      oe: { ...effectiveAnswers.oe },
+      wbFib: { ...effectiveAnswers.wbFib },
+      wbRq: { ...effectiveAnswers.wbRq },
     };
     if (examType === "quiz") {
       collectQuizOpenEnded(examData).forEach((q: any) => {
-        const text = answers.oe[q.id] || "";
+        const text = effectiveAnswers.oe[q.id] || "";
         if (detectGibberish(text)) sanitizedAnswers.oe[q.id] = "[VUOTO]";
       });
     } else if (examType === "workbook" && examData) {
       collectWorkbookReflections(examData).forEach((rq: any) => {
-        const text = answers.wbRq[rq.id] || "";
+        const text = effectiveAnswers.wbRq[rq.id] || "";
         if (detectGibberish(text)) sanitizedAnswers.wbRq[rq.id] = "[VUOTO]";
       });
     }
@@ -5288,7 +5579,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         punteggioMC: calculatedMCScore,
         punteggioFIB: calculatedFIBScore,
         totaleFIB: totalFIB,
-        autovalutazione: studentSelfGrade,
+        autovalutazione: effectiveSelfGrade,
         // Didactic weights (only meaningful when the exam uses them;
         // the server falls back to plain counts otherwise)
         punteggioMCPesato: mcWeightedCorrect,
@@ -5299,7 +5590,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     };
 
     try {
-      setSavingStatus("Inizializzazione della sessione sicura...");
+      if (isAutoExpired) {
+        // Stagger simultaneous class-wide expiry submissions slightly so Gemini & Cloud Run avoid a burst spike
+        const staggerMs = 300 + Math.floor(Math.random() * 2500);
+        setSavingStatus("🔔 Tempo scaduto! Preparazione della consegna automatica e calcolo del voto...");
+        await new Promise((r) => setTimeout(r, staggerMs));
+      } else {
+        setSavingStatus("Inizializzazione della sessione sicura...");
+      }
 
       // 0. Client Cookie Warmup (strict 4s timeout so a stalled connection never blocks submit)
       try {
@@ -5398,9 +5696,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         assignedFila: assignedFilaRef.current || assignedFila,
         backendUrl,
         teacherEmail,
-        answers,
+        answers: effectiveAnswers,
         behavior: finalBehavior,
-        studentSelfGrade,
+        studentSelfGrade: effectiveSelfGrade,
         calculatedMCScore,
         calculatedFIBScore,
         totalFIB,
@@ -5429,6 +5727,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       submittingEvalRef.current = false;
     }
   };
+
+  const handleFinalSubmitRef = useRef(handleFinalSubmit);
+  handleFinalSubmitRef.current = handleFinalSubmit;
 
   const handleRestart = () => {
     recoveryAbortRef.current?.abort();
@@ -5478,6 +5779,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setLatestActiveSessionBroadcast(null);
     setRemoteSolutionsReady(false);
     setSessionCreatedAt(null);
+    setExamStartedAtIso(null);
+    expirySoundPlayedForRef.current = null;
+    autoExpiredSubmittedForRef.current = null;
+    setEarlySubmitGate(computeEarlySubmitGate({}));
     setSessionAutoRelease(false);
     setSessionMaxExtendedExpiry(null);
     setSessionReleasedClasses([]);
@@ -5498,6 +5803,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setUnlockSolutionsError("");
     setPastUnlockStatusMsg("");
     lastBaseSessionExpiryMsRef.current = 0;
+    initialBaseSessionExpiryMsRef.current = 0;
     setActiveScreen("enter-pin");
     setPin("");
     setSessionPin("");
@@ -7560,15 +7866,43 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             )}
 
             <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
-              <span className="text-xs text-slate-500 flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 bg-teal-400 rounded-full animate-pulse" />
-                Auto-salvataggio bozze attivo nel dispositivo
-              </span>
+              <div className="flex flex-col gap-1 text-center sm:text-left">
+                <span className="text-xs text-slate-500 flex items-center justify-center sm:justify-start gap-1.5">
+                  <span className="w-2.5 h-2.5 bg-teal-400 rounded-full animate-pulse" />
+                  Auto-salvataggio bozze attivo nel dispositivo
+                </span>
+                {earlySubmitGate.locked && (
+                  <span className="text-[11px] text-amber-300/90 flex items-center justify-center sm:justify-start gap-1.5 font-medium">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Consegna sbloccata al {earlySubmitGate.minPercent}% del tempo ({earlySubmitGate.elapsedPercent}% trascorso
+                      {earlySubmitGate.unlockAtTimeLabel ? ` · ore ${earlySubmitGate.unlockAtTimeLabel}` : ""})
+                    </span>
+                  </span>
+                )}
+              </div>
               <button
+                type="button"
                 onClick={handleSubmitQuizPrompt}
-                className="w-full sm:w-auto px-8 py-4 bg-emerald-500 text-emerald-900 font-bold hover:bg-emerald-400 rounded-2xl cursor-pointer shadow-lg active:scale-[0.98] transition-all"
+                className={
+                  earlySubmitGate.locked
+                    ? "w-full sm:w-auto px-6 py-4 bg-slate-800/90 border border-amber-500/40 text-amber-200 hover:bg-slate-800 font-semibold rounded-2xl cursor-not-allowed flex items-center justify-center gap-2 shadow-lg transition-all"
+                    : "w-full sm:w-auto px-8 py-4 bg-emerald-500 text-emerald-900 font-bold hover:bg-emerald-400 rounded-2xl cursor-pointer shadow-lg active:scale-[0.98] transition-all"
+                }
+                title={
+                  earlySubmitGate.locked
+                    ? `Potrai consegnare tra ${earlySubmitGate.remainingLockLabel} (al raggiungimento del ${earlySubmitGate.minPercent}% del tempo previsto)`
+                    : "Invia la verifica per la valutazione"
+                }
               >
-                Invia e Valuta →
+                {earlySubmitGate.locked ? (
+                  <>
+                    <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>Sblocco consegna tra {earlySubmitGate.remainingLockLabel}</span>
+                  </>
+                ) : (
+                  <span>Invia e Valuta →</span>
+                )}
               </button>
             </div>
           </div>
@@ -7621,10 +7955,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 </div>
               )}
               <button
-                onClick={handleFinalSubmit}
-                className="w-full sm:w-auto px-6 py-3 bg-emerald-500 text-emerald-950 hover:bg-emerald-400 font-bold rounded-xl transition-all shadow-lg shadow-emerald-500/10"
+                onClick={() => void handleFinalSubmit()}
+                className={
+                  earlySubmitGate.locked && !earlySubmitGate.isExpired
+                    ? "w-full sm:w-auto px-6 py-3 bg-slate-800 border border-amber-500/40 text-amber-200 font-semibold rounded-xl transition-all flex items-center justify-center gap-2 cursor-not-allowed"
+                    : "w-full sm:w-auto px-6 py-3 bg-emerald-500 text-emerald-950 hover:bg-emerald-400 font-bold rounded-xl transition-all shadow-lg shadow-emerald-500/10 cursor-pointer"
+                }
               >
-                Consegna Definitivamente
+                {earlySubmitGate.locked && !earlySubmitGate.isExpired ? (
+                  <>
+                    <Lock className="w-4 h-4 text-amber-400" />
+                    <span>Sblocco tra {earlySubmitGate.remainingLockLabel}</span>
+                  </>
+                ) : (
+                  <span>Consegna Definitivamente</span>
+                )}
               </button>
             </div>
           </div>
@@ -7902,14 +8247,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                         if (controller.signal.aborted) return;
 
-                        setActivePlanHtml(planHtml);
+                        const clampedPlan = String(planHtml || "").slice(0, 39_500);
+                        setActivePlanHtml(clampedPlan);
 
-                        // Write back to Firestore document permanently
-                        if (dbFirestore && activeSubmissionId) {
-                          const docRef = doc(dbFirestore, "valutazioni", activeSubmissionId);
-                          await updateDoc(docRef, {
-                            Piano_Recupero: planHtml
+                        // Write back to Cloud document permanently (with server REST fallback)
+                        if (activeSubmissionId) {
+                          const persistRes = await persistRecoveryPlanToCloud(activeSubmissionId, clampedPlan, {
+                            pin: sessionPin,
+                            studentEmail: user?.email || "",
                           });
+                          if (!persistRes.saved && !controller.signal.aborted) {
+                            setInfractionToastMsg("⚠️ Piano generato e visibile qui, ma il salvataggio sul cloud non è riuscito per rete instabile.");
+                          }
                         }
 
                         // Reload student history cache
@@ -8414,7 +8763,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       )}
 
       {/* Hard exam lock: leaving the page freezes the exam until the teacher unlocks it directly from the live monitor */}
-      {examLocked && (
+      {examLocked && activeScreen !== "evaluating" && activeScreen !== "results" && (
         <div className="fixed inset-0 bg-slate-950/95 z-[100000] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-xl animate-fadeIn">
           <div className="p-4 bg-red-500/15 border-2 border-red-500/40 text-red-400 rounded-3xl mb-5 animate-pulse">
             <Lock className="w-12 h-12" />

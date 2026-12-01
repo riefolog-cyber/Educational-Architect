@@ -2505,6 +2505,585 @@ async function main() {
       );
       assert.equal(secAction.status, 403);
     });
+
+    await runTest("Round 22 Fix: unlock_all rispetta filtro studentIds di classe e forceReevaluation docente bypassa la cache", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_r22_1" },
+        deferSolutions: { booleanValue: false },
+      };
+
+      // 1. Register two locked students in different classes on PIN SCOPED1
+      const hbA = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "SCOPED1",
+        studentId: "stu_3a",
+        studentName: "Alice 3A",
+        studentEmail: "alice@scuola.it",
+        studentClass: "3A",
+        locked: true,
+        lockReason: "Tab switch",
+        status: "in_progress",
+      });
+      assert.equal(hbA.status, 200);
+      assert.equal(hbA.data.locked, true);
+
+      const hbB = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "SCOPED1",
+        studentId: "stu_3b",
+        studentName: "Bruno 3B",
+        studentEmail: "bruno@scuola.it",
+        studentClass: "3B",
+        locked: true,
+        lockReason: "Tab switch",
+        status: "in_progress",
+      });
+      assert.equal(hbB.status, 200);
+      assert.equal(hbB.data.locked, true);
+
+      // 2. Teacher unlocks ONLY class 3A (studentIds: ["stu_3a"])
+      const unlock3A = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/SCOPED1",
+        { action: "unlock_all", remoteUnlockId: "u_3a_only", studentIds: ["stu_3a"] },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(unlock3A.status, 200);
+      assert.equal(unlock3A.data.unlockedCount, 1);
+
+      const listAfter = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/SCOPED1",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(listAfter.status, 200);
+      const stuA = listAfter.data.students.find((s: any) => s.id === "stu_3a");
+      const stuB = listAfter.data.students.find((s: any) => s.id === "stu_3b");
+      assert.equal(stuA?.locked, false, "Lo studente di 3A deve essere sbloccato");
+      assert.equal(stuB?.locked, true, "Lo studente di 3B deve restare bloccato");
+
+      // 3. Monotonic submitted status: once submitted, late in_progress heartbeat must not revert status
+      const subHb = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/heartbeat",
+        {
+          pin: "SCOPED1",
+          studentId: "stu_3a",
+          studentName: "Alice 3A",
+          studentEmail: "alice@scuola.it",
+          sessionRunId: "run_r22_1",
+          status: "submitted",
+        },
+        { "x-student-session-token": hbA.data.studentSessionToken }
+      );
+      assert.equal(subHb.status, 200);
+
+      const lateInProg = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/heartbeat",
+        {
+          pin: "SCOPED1",
+          studentId: "stu_3a",
+          studentName: "Alice 3A",
+          studentEmail: "alice@scuola.it",
+          sessionRunId: "run_r22_1",
+          status: "in_progress",
+        },
+        { "x-student-session-token": hbA.data.studentSessionToken }
+      );
+      assert.equal(lateInProg.status, 200);
+      const listSubmitted = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/SCOPED1",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      const stuAAfterLate = listSubmitted.data.students.find((s: any) => s.id === "stu_3a");
+      assert.equal(stuAAfterLate?.status, "submitted");
+
+      // 4. Verified teacher forceReevaluation bypasses completed reqToJobCache hit
+      const reevalPayload = {
+        tipo: "Quiz",
+        forceReevaluation: true,
+        preferInline: true,
+        studentPseudoId: "STU-REEVAL-R22",
+        sessionPin: "SCOPED1",
+        sessionId: "run_r22_1",
+        encryptedAnswerKey: encryptedKey,
+        deferSolutions: false,
+        report: {
+          domande: sanitizedExam,
+          risposte: { mc: { mc1: 1 }, oe: {}, wbFib: {}, wbRq: {} },
+          autovalutazione: "8",
+        },
+      };
+      const firstForce = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/evaluate/enqueue",
+        reevalPayload,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(firstForce.status, 200);
+      assert.equal(firstForce.data.status, "completed");
+
+      const secondForce = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/evaluate/enqueue",
+        reevalPayload,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(secondForce.status, 200);
+      assert.equal(secondForce.data.status, "completed");
+      assert.notEqual(secondForce.data.jobId, firstForce.data.jobId, "forceReevaluation docente deve eseguire un nuovo job invece della cache");
+      assert.ok(!secondForce.data.cached);
+
+      // 5. Fallback PATCH /api/submissions/update/:docId accepts Domande_Esame & Piano_Recupero_Abilitato
+      const patchSub = await httpJsonRequest(
+        port,
+        "PATCH",
+        "/api/submissions/update/sub_r22_patch_1",
+        {
+          updatePayload: {
+            Domande_Esame: JSON.stringify({ title: "Esame Sbloccato" }),
+            Piano_Recupero_Abilitato: true,
+          },
+        },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      // Should pass validation (not 400 "Nessun campo aggiornabile valido specificato")
+      assert.notEqual(patchSub.status, 400);
+    });
+
+    await runTest("Round 23 Fix: mark_submitted aggiorna lo stato live e PATCH submissions accetta il campo Classe", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_r23_1" },
+        deferSolutions: { booleanValue: false },
+      };
+
+      const hb = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "R23PIN",
+        studentId: "stu_r23_1",
+        studentName: "Giulia R23",
+        studentEmail: "giulia.r23@scuola.it",
+        studentClass: "4A",
+        status: "in_progress",
+        draftAnswersJson: JSON.stringify({ mc: { mc1: 1 } }),
+      });
+      assert.equal(hb.status, 200);
+
+      // Missing studentId must be a safe no-op (does not mutate stu_r23_1)
+      const noopMark = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/R23PIN",
+        { action: "mark_submitted" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(noopMark.status, 200);
+      const listBefore = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/R23PIN",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(listBefore.data.students.find((s: any) => s.id === "stu_r23_1")?.status, "in_progress");
+
+      // Valid teacher mark_submitted transitions student to submitted and clears draftAnswersJson
+      const okMark = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/R23PIN",
+        { action: "mark_submitted", studentId: "stu_r23_1" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(okMark.status, 200);
+      assert.equal(okMark.data.ok, true);
+
+      const listAfter = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/R23PIN",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(listAfter.status, 200);
+      const stu = listAfter.data.students.find((s: any) => s.id === "stu_r23_1");
+      assert.equal(stu?.status, "submitted");
+      assert.equal(stu?.draftAnswersJson, undefined);
+
+      // Fallback PATCH /api/submissions/update/:docId accepts Classe
+      const patchClass = await httpJsonRequest(
+        port,
+        "PATCH",
+        "/api/submissions/update/sub_r23_class_1",
+        {
+          updatePayload: {
+            Classe: "4B",
+          },
+        },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.notEqual(patchClass.status, 400);
+    });
+
+    await runTest("Round 24 Fix: /api/live/students/:pin omette bozze di default e le espone solo con ?includeDrafts=1 al docente autorizzato", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_r24_1" },
+        deferSolutions: { booleanValue: false },
+      };
+
+      const draftJson = JSON.stringify({ mc: { mc1: 1 }, oe: { oe1: "Risposta bozza firewall" } });
+      const hb = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin: "R24PIN",
+        studentId: "stu_r24_1",
+        studentName: "Elena R24",
+        studentEmail: "elena.r24@scuola.it",
+        studentClass: "5A",
+        status: "in_progress",
+        draftAnswersJson: draftJson,
+      });
+      assert.equal(hb.status, 200);
+
+      // Default polling omits draftAnswersJson for lightweight payloads
+      const pollResp = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/R24PIN",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(pollResp.status, 200);
+      const pollStu = pollResp.data.students.find((s: any) => s.id === "stu_r24_1");
+      assert.ok(pollStu);
+      assert.equal(pollStu.draftAnswersJson, undefined);
+      assert.equal(pollStu.sessionTokenHash, undefined);
+
+      // Finalization request with ?includeDrafts=1 returns draftAnswersJson while keeping secrets stripped
+      const draftResp = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/R24PIN?includeDrafts=1",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(draftResp.status, 200);
+      const draftStu = draftResp.data.students.find((s: any) => s.id === "stu_r24_1");
+      assert.ok(draftStu);
+      assert.equal(draftStu.draftAnswersJson, draftJson);
+      assert.equal(draftStu.sessionTokenHash, undefined);
+      assert.equal(draftStu.sessionTokenEnforced, undefined);
+
+      // Secondary teacher who does not own the PIN is blocked with 403 even with ?includeDrafts=1
+      const unauthDraftResp = await httpJsonRequest(
+        port,
+        "GET",
+        "/api/live/students/R24PIN?includeDrafts=1",
+        undefined,
+        { Authorization: "Bearer test-secondary-teacher-token" }
+      );
+      assert.equal(unauthDraftResp.status, 403);
+    });
+
+    await runTest("Round 25 Fix: /api/live/sessions isola i docenti secondari e PATCH /api/submissions/recovery-plan/:docId valida e salva Piano_Recupero", async () => {
+      const prevFetch = globalThis.fetch;
+      let capturedPatchBody: any = null;
+      let capturedPatchUrl = "";
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("firestore.googleapis.com") && url.includes("/documents/active_sessions?pageSize=")) {
+          return new Response(
+            JSON.stringify({
+              documents: [
+                {
+                  name: "projects/test/databases/(default)/documents/active_sessions/PIN_PRIMARY",
+                  fields: {
+                    pin: { stringValue: "PIN_PRIMARY" },
+                    title: { stringValue: "Verifica Primaria" },
+                    teacherEmail: { stringValue: "riefolog@gmail.com" },
+                    active: { booleanValue: true },
+                  },
+                },
+                {
+                  name: "projects/test/databases/(default)/documents/active_sessions/PIN_COLLEGA",
+                  fields: {
+                    pin: { stringValue: "PIN_COLLEGA" },
+                    title: { stringValue: "Verifica Collega" },
+                    teacherEmail: { stringValue: "collega@scuola.it" },
+                    active: { booleanValue: true },
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (
+          url.includes("firestore.googleapis.com") &&
+          url.includes("/documents/valutazioni/sub_rec_r25") &&
+          init?.method === "PATCH"
+        ) {
+          capturedPatchUrl = url;
+          capturedPatchBody = JSON.parse(String(init.body || "{}"));
+          return new Response(JSON.stringify({ name: "projects/test/databases/(default)/documents/valutazioni/sub_rec_r25" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        // 1. Primary teacher sees all sessions
+        const primSessions = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/sessions",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(primSessions.status, 200);
+        assert.equal(primSessions.data.sessions.length, 2);
+
+        // 2. Secondary teacher sees ONLY their own session (multi-teacher isolation)
+        const secSessions = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/sessions",
+          undefined,
+          { Authorization: "Bearer test-secondary-teacher-token" }
+        );
+        assert.equal(secSessions.status, 200);
+        assert.deepEqual(
+          secSessions.data.sessions.map((s: any) => s.pin),
+          ["PIN_COLLEGA"]
+        );
+
+        // 3. Recovery plan relay rejects bad docId and empty plan (400)
+        const badId = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/bad$id!",
+          { pianoRecupero: "Piano di studio" }
+        );
+        assert.equal(badId.status, 400);
+
+        const emptyPlan = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/sub_rec_r25",
+          { pianoRecupero: "   " }
+        );
+        assert.equal(emptyPlan.status, 400);
+
+        // 4. Forged student session token is rejected (403)
+        const forgedTok = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/sub_rec_r25",
+          { pianoRecupero: "Piano", pin: "R25PIN", studentEmail: "alunno@scuola.it" },
+          { "x-student-session-token": "forged.token.value" }
+        );
+        assert.equal(forgedTok.status, 403);
+
+        // 5. Valid recovery plan clamps >39500 chars and patches ONLY Piano_Recupero field
+        const hugePlan = "A".repeat(45_000);
+        const okPlan = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/sub_rec_r25",
+          { pianoRecupero: hugePlan }
+        );
+        assert.equal(okPlan.status, 200);
+        assert.equal(okPlan.data.ok, true);
+        assert.ok(capturedPatchUrl.includes("updateMask.fieldPaths=Piano_Recupero"));
+        assert.deepEqual(Object.keys(capturedPatchBody?.fields || {}), ["Piano_Recupero"]);
+        assert.equal(capturedPatchBody.fields.Piano_Recupero.stringValue.length, 39_500);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Round 26 Fix: heartbeat verifica davvero il Bearer token (blocca bypass 403), token studente verificato anche senza PIN e PATCH usa currentDocument.exists=true (404)", async () => {
+      const prevFetch = globalThis.fetch;
+      let capturedUpdateUrl = "";
+      let capturedRecoveryUrl = "";
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("identitytoolkit.googleapis.com/v1/accounts:lookup")) {
+          const parsedBody = JSON.parse(String(init?.body || "{}"));
+          if (parsedBody.idToken === "student-mario-firebase-token") {
+            return new Response(
+              JSON.stringify({
+                users: [{ localId: "uid-mario", email: "mario.r26@scuola.it", emailVerified: true }],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          if (parsedBody.idToken === "student-altro-firebase-token") {
+            return new Response(
+              JSON.stringify({
+                users: [{ localId: "uid-altro", email: "altro.r26@scuola.it", emailVerified: true }],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          if (parsedBody.idToken === "fake-bypass-token") {
+            return new Response(JSON.stringify({ error: { message: "INVALID_ID_TOKEN" } }), {
+              status: 400,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+        }
+        if (url.includes("firestore.googleapis.com") && url.includes("/documents/valutazioni/missing_doc_r26") && init?.method === "PATCH") {
+          if (url.includes("updateMask.fieldPaths=Piano_Recupero")) {
+            capturedRecoveryUrl = url;
+          } else {
+            capturedUpdateUrl = url;
+          }
+          return new Response(JSON.stringify({ error: { code: 404, message: "NOT_FOUND" } }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        mockSessionDocFields = {
+          active: { booleanValue: true },
+          teacherEmail: { stringValue: "riefolog@gmail.com" },
+          sessionId: { stringValue: "run_r26_1" },
+        };
+
+        // 1. Mario joins with enforceSessionToken=true
+        const joinRes = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "R26SEC",
+          studentId: "stu_mario_r26",
+          studentName: "Mario R26",
+          studentEmail: "mario.r26@scuola.it",
+          status: "in_progress",
+          enforceSessionToken: true,
+        });
+        assert.equal(joinRes.status, 200);
+        assert.ok(typeof joinRes.data?.studentSessionToken === "string" && joinRes.data.studentSessionToken.startsWith("v1."));
+
+        // 2. Spoofed request with fake Bearer header (no student token) MUST be rejected (403)
+        const fakeBearerRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/heartbeat",
+          {
+            pin: "R26SEC",
+            studentId: "stu_mario_r26",
+            studentName: "Mario R26",
+            studentEmail: "mario.r26@scuola.it",
+            locked: true,
+            status: "in_progress",
+          },
+          { Authorization: "Bearer fake-bypass-token" }
+        );
+        assert.equal(fakeBearerRes.status, 403);
+        assert.equal(fakeBearerRes.data?.studentSessionToken, undefined);
+
+        // 3. Another student's verified Firebase token MUST also be rejected (403)
+        const wrongStudentRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/heartbeat",
+          {
+            pin: "R26SEC",
+            studentId: "stu_mario_r26",
+            studentName: "Mario R26",
+            studentEmail: "mario.r26@scuola.it",
+            locked: true,
+            status: "in_progress",
+          },
+          { Authorization: "Bearer student-altro-firebase-token" }
+        );
+        assert.equal(wrongStudentRes.status, 403);
+
+        // 4. Legitimate student's verified Firebase token recovers cleanly (200 + token)
+        const ownerRecoveryRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/heartbeat",
+          {
+            pin: "R26SEC",
+            studentId: "stu_mario_r26",
+            studentName: "Mario R26",
+            studentEmail: "mario.r26@scuola.it",
+            status: "in_progress",
+          },
+          { Authorization: "Bearer student-mario-firebase-token" }
+        );
+        assert.equal(ownerRecoveryRes.status, 200);
+        assert.equal(ownerRecoveryRes.data?.locked, false);
+        assert.ok(typeof ownerRecoveryRes.data?.studentSessionToken === "string" && ownerRecoveryRes.data.studentSessionToken.startsWith("v1."));
+
+        // 5. Forged x-student-session-token rejected even when Pin / studentEmail are omitted
+        const forgedSaveNoPin = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/submissions/save",
+          {
+            docId: "sub_r26_nopin",
+            submissionData: {
+              Timestamp: new Date().toISOString(),
+              Tipo: "Quiz",
+              Email: "mario.r26@scuola.it",
+              Classe: "3A",
+              Voto_Suggerito: "7",
+            },
+          },
+          { "x-student-session-token": "v1.forged.nopin" }
+        );
+        assert.equal(forgedSaveNoPin.status, 403);
+
+        const forgedRecoveryNoMeta = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/missing_doc_r26",
+          { pianoRecupero: "Piano di studio" },
+          { "x-student-session-token": "v1.forged.nometa" }
+        );
+        assert.equal(forgedRecoveryNoMeta.status, 403);
+
+        // 6. Both Firestore REST PATCH routes enforce currentDocument.exists=true and map 404 cleanly
+        const missingRecoveryRes = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/missing_doc_r26",
+          { pianoRecupero: "Piano valido" }
+        );
+        assert.equal(missingRecoveryRes.status, 404);
+        assert.ok(capturedRecoveryUrl.includes("currentDocument.exists=true"));
+
+        const missingUpdateRes = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/update/missing_doc_r26",
+          { updatePayload: { Classe: "4B" } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(missingUpdateRes.status, 404);
+        assert.ok(capturedUpdateUrl.includes("currentDocument.exists=true"));
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -6,6 +6,7 @@ import {
   getDocs, 
   doc, 
   setDoc, 
+  addDoc,
   getDoc,
   query, 
   where,
@@ -109,10 +110,24 @@ const ExamItemAnalysisPanel = lazy(() => import("./ExamItemAnalysisPanel"));
 const SubmissionDetailModal = lazy(() => import("./SubmissionDetailModal"));
 const ExamPreviewModal = lazy(() => import("./ExamPreviewModal"));
 import { isDeferredUnlockedForStudent, addMinutesToExpiryIso } from "../utils/deferredSolutions";
-import { stripExamAnswers, restoreExamFromTeacherSources, validateExamKeysForLaunch } from "../utils/examSecurity";
+import {
+  stripExamAnswers,
+  restoreExamFromTeacherSources,
+  validateExamKeysForLaunch,
+  reconstructExamMcOrder,
+  applyMcOptionOrderToExam,
+} from "../utils/examSecurity";
 import { extractReusableExamFromSubmissions } from "../utils/examPreview";
 import { sanitizeCsvCell, formatPlainRegisterNote } from "../utils/gradebookExport";
 import { fetchWithTimeout, isTransientProxyStatus, withPromiseTimeout } from "../utils/networkResilience";
+import {
+  buildDeterministicSubmissionDocId,
+  countDeferredSelfEvaluatingLiveStudents,
+  mergeLiveExpirySnapshots,
+  selectPendingNvSubmissionsForSession,
+  selectUnsubmittedExpiredLiveStudents,
+  type LiveStudentExpirySnapshot,
+} from "../utils/examExpiryGrading";
 
 interface TeacherDashboardProps {
   user: any;
@@ -637,6 +652,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [extendingSessionPin, setExtendingSessionPin] = useState<string | null>(null);
   const [bulkUnlockingDeferred, setBulkUnlockingDeferred] = useState(false);
   const [bulkRecalculatingProgress, setBulkRecalculatingProgress] = useState<{ current: number; total: number } | null>(null);
+  const [finalizingExpiredPin, setFinalizingExpiredPin] = useState<string | null>(null);
+  const [finalizingExpiredProgress, setFinalizingExpiredProgress] = useState<{ current: number; total: number; label?: string } | null>(null);
 
   // Helper toggle for exam cards
   const toggleExamExpanded = (key: string) => {
@@ -916,7 +933,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       try {
         const callApi = async (forceRefresh: boolean) => {
           const authHeaders = await getAuthHeaders(forceRefresh);
-          return fetch("/api/live/sessions", { method: "GET", headers: authHeaders });
+          return fetchWithTimeout("/api/live/sessions", { method: "GET", headers: authHeaders }, 12_000);
         };
         let resp = await callApi(false);
         if (resp.status === 401) {
@@ -968,6 +985,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     handleLoadActiveSessions();
   }, [user?.email]);
 
+  // Keep active_sessions list fresh across Render & AI Studio while monitoring live aula
+  useEffect(() => {
+    if (dashboardTab !== "live_monitor" || !user?.email) return;
+    const interval = window.setInterval(() => {
+      void handleLoadActiveSessions();
+    }, 25_000);
+    return () => window.clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dashboardTab, user?.email]);
+
   const isSessionLive = (s: LiveSessionSummary) => {
     if (!s.active) return false;
     const expiryMs = s.expiry ? Date.parse(s.expiry) : NaN;
@@ -1009,11 +1036,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     try {
       const sendClear = async (forceRefresh: boolean) => {
         const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetch(`/api/live/action/${encodeURIComponent(cleanPin)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify({ action: "clear_room" }),
-        });
+        return fetchWithTimeout(
+          `/api/live/action/${encodeURIComponent(cleanPin)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify({ action: "clear_room" }),
+          },
+          12_000
+        );
       };
       const resp = await sendClear(false);
       if (resp.status === 401) {
@@ -1049,9 +1080,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     setTerminatingPin(cleanPin);
     try {
-      await purgeLiveStudents(cleanPin);
-
       const existingSession = activeSessions.find((s) => s.pin === cleanPin);
+      const existingExpiryMs = existingSession?.expiry ? Date.parse(String(existingSession.expiry)) : NaN;
+      if (Number.isFinite(existingExpiryMs) && existingExpiryMs <= Date.now() && !finalizingExpiredPin) {
+        await handleFinalizeExpiredSessionGrades(cleanPin, {
+          autoTriggered: true,
+          isFollowUpSweep: true,
+        }).catch((finErr) => {
+          console.warn("[TerminateSession] Finalizzazione voti pre-chiusura non bloccante:", finErr);
+        });
+      }
+      await purgeLiveStudents(cleanPin);
       if (existingSession?.deferSolutions) {
         const isMaturedAuto =
           !existingSession.solutionsReleased &&
@@ -1168,6 +1207,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     try {
       for (const s of live) {
         const cleanPin = s.pin.trim().toUpperCase();
+        const expiryMs = s.expiry ? Date.parse(String(s.expiry)) : NaN;
+        if (Number.isFinite(expiryMs) && expiryMs <= Date.now()) {
+          await handleFinalizeExpiredSessionGrades(cleanPin, {
+            autoTriggered: true,
+            isFollowUpSweep: true,
+          }).catch((finErr) => {
+            console.warn("[TerminateAll] Finalizzazione voti pre-chiusura non bloccante per PIN", cleanPin, finErr);
+          });
+        }
         await purgeLiveStudents(cleanPin);
         try {
           if (s.deferSolutions) {
@@ -1216,6 +1264,55 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
+  // Shared resilient submission patch helper: tries Firestore SDK first, then falls back
+  // to teacher-authenticated REST relay (/api/submissions/update/:docId) behind school firewalls.
+  const persistSubmissionPatch = async (
+    subId: string,
+    updatePayload: Record<string, any>,
+    timeoutMessage = "Timeout durante il salvataggio della consegna."
+  ): Promise<void> => {
+    let updatedViaCloud = false;
+    let lastUpdateErr: any = null;
+    if (dbFirestore) {
+      try {
+        await withPromiseTimeout(
+          updateDoc(doc(dbFirestore, "valutazioni", subId), updatePayload),
+          12_000,
+          timeoutMessage
+        );
+        updatedViaCloud = true;
+      } catch (uErr: any) {
+        lastUpdateErr = uErr;
+      }
+    }
+    if (!updatedViaCloud) {
+      const patchViaServer = async (forceRefresh: boolean) => {
+        const authHeaders = await getAuthHeaders(forceRefresh);
+        return fetchWithTimeout(
+          `/api/submissions/update/${encodeURIComponent(subId)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify({ updatePayload }),
+          },
+          15_000
+        );
+      };
+      let patchResp = await patchViaServer(false);
+      if (patchResp.status === 401) {
+        patchResp = await patchViaServer(true);
+      }
+      if (!patchResp.ok) {
+        const errData = await patchResp.json().catch(() => ({}));
+        throw new Error(
+          errData?.error ||
+            lastUpdateErr?.message ||
+            `Impossibile salvare la modifica nel registro (HTTP ${patchResp.status}).`
+        );
+      }
+    }
+  };
+
   // Helper that unlocks a single deferred submission doc via /api/session/unlock-solutions
   // (or force-unlocks Soluzioni_Differite when forced by teacher bulk action)
   const syncUnlockedSubmissionDoc = async (
@@ -1225,7 +1322,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     fallbackRun = "",
     forceUnlock = false
   ): Promise<Partial<SavedSubmission> | null> => {
-    if (!dbFirestore) return null;
     const cleanPin = (sub.Pin || fallbackPin || "").trim().toUpperCase();
     const parsedExam = safeParseJson(sub.Domande_Esame) || {};
     const parsedAns = safeParseJson(sub.Risposte_Studente) || {};
@@ -1236,24 +1332,44 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     if (cleanPin && parsedExam && typeof parsedExam === "object") {
       try {
-        const resp = await fetch("/api/session/unlock-solutions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...authHeaders,
-          },
-          body: JSON.stringify({
-            pin: cleanPin,
-            sessionId: sub.Session_Id || fallbackRun || "",
-            studentEmail: sub.Email || "",
-            studentClass: resolveSubmissionClass(sub),
-            assignedFila: sub.Assigned_Fila || "",
-            mcOptionOrder: parsedMcOrder,
-            examData: parsedExam,
-            answers: parsedAns,
-            tipo: sub.Tipo || "Quiz",
-          }),
+        const unlockBody = JSON.stringify({
+          pin: cleanPin,
+          sessionId: sub.Session_Id || fallbackRun || "",
+          studentEmail: sub.Email || "",
+          studentClass: resolveSubmissionClass(sub),
+          assignedFila: sub.Assigned_Fila || "",
+          mcOptionOrder: parsedMcOrder,
+          examData: parsedExam,
+          answers: parsedAns,
+          tipo: sub.Tipo || "Quiz",
         });
+        let resp = await fetchWithTimeout(
+          "/api/session/unlock-solutions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...authHeaders,
+            },
+            body: unlockBody,
+          },
+          15_000
+        );
+        if (resp.status === 401) {
+          const freshHeaders = await getAuthHeaders(true);
+          resp = await fetchWithTimeout(
+            "/api/session/unlock-solutions",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...freshHeaders,
+              },
+              body: unlockBody,
+            },
+            15_000
+          );
+        }
         const data = await resp.json().catch(() => null);
         if (resp.ok && data?.unlocked && data?.keyRestored !== false) {
           serverUnlocked = true;
@@ -1296,12 +1412,26 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       return null;
     }
 
+    let updatedFullEvalJson: string | undefined;
+    const parsedEval = safeParseJson(sub.Full_Evaluation);
+    if (parsedEval && typeof parsedEval === "object" && parsedEval.deferredSolutionsLocked) {
+      const nextEval = { ...parsedEval, deferredSolutionsLocked: false };
+      if (mainErrorsVal && !nextEval.mainErrors) {
+        nextEval.mainErrors = mainErrorsVal;
+      }
+      const serializedEval = JSON.stringify(nextEval);
+      if (serializedEval.length <= 290_000) {
+        updatedFullEvalJson = serializedEval;
+      }
+    }
+
     const patch: Record<string, any> = {
       Soluzioni_Differite: false,
       ...(resolvedDomandeJson ? { Domande_Esame: resolvedDomandeJson } : {}),
       ...(mainErrorsVal ? { Errori_Principali: mainErrorsVal } : {}),
+      ...(updatedFullEvalJson ? { Full_Evaluation: updatedFullEvalJson } : {}),
     };
-    await updateDoc(doc(dbFirestore, "valutazioni", sub.id), patch);
+    await persistSubmissionPatch(sub.id, patch, "Timeout sblocco soluzioni consegna.");
     return patch;
   };
 
@@ -1321,7 +1451,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       const existingSession = activeSessions.find((s) => s.pin === cleanPin);
       const sessionRun = existingSession?.sessionId || "";
 
-      let nextGlobalReleased = existingSession ? !!existingSession.solutionsReleased : nextReleased;
       let nextReleasedClasses: string[] = Array.isArray(existingSession?.releasedClasses)
         ? existingSession.releasedClasses.map((c) => normalizeClassLabel(c)).filter(Boolean)
         : [];
@@ -1331,7 +1460,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           nextReleasedClasses = Array.from(new Set([...nextReleasedClasses, cleanClass]));
         } else {
           nextReleasedClasses = nextReleasedClasses.filter((c) => c !== cleanClass);
-          nextGlobalReleased = false;
         }
         await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
           releasedClasses: nextReleasedClasses,
@@ -1359,7 +1487,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         }
       } else {
-        nextGlobalReleased = nextReleased;
         const resetClasses = !nextReleased ? [] : nextReleasedClasses;
         if (!nextReleased) {
           autoReleasedPinsRef.current.delete(`${cleanPin}_${sessionRun}`);
@@ -1428,12 +1555,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         strippedJson = serialized;
                       }
                     }
+                    let lockedEvalJson: string | undefined;
+                    const parsedEval = safeParseJson(sub.Full_Evaluation);
+                    if (parsedEval && typeof parsedEval === "object") {
+                      const nextEval = { ...parsedEval, deferredSolutionsLocked: true };
+                      delete nextEval.gradeBreakdown;
+                      delete nextEval.mainErrors;
+                      const serializedEval = JSON.stringify(nextEval);
+                      if (serializedEval.length <= 290_000) {
+                        lockedEvalJson = serializedEval;
+                      }
+                    }
                     const patch: Record<string, any> = {
                       Soluzioni_Differite: true,
                       Errori_Principali: "",
                       ...(strippedJson ? { Domande_Esame: strippedJson } : {}),
+                      ...(lockedEvalJson ? { Full_Evaluation: lockedEvalJson } : {}),
                     };
-                    await updateDoc(doc(dbFirestore!, "valutazioni", sub.id), patch);
+                    await persistSubmissionPatch(sub.id, patch, "Timeout blocco soluzioni consegna.");
                     reconciledDeferredIdsRef.current.delete(sub.id);
                     updatedMap.set(sub.id, patch);
                   }
@@ -3165,46 +3304,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       if (updatePayload[k] === undefined) delete updatePayload[k];
     });
 
-    let updatedViaCloud = false;
-    let lastUpdateErr: any = null;
-    if (dbFirestore) {
-      try {
-        await withPromiseTimeout(
-          updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload),
-          12_000,
-          "Timeout durante il salvataggio del voto ricalcolato."
-        );
-        updatedViaCloud = true;
-      } catch (uErr: any) {
-        lastUpdateErr = uErr;
-      }
-    }
-    if (!updatedViaCloud) {
-      const patchViaServer = async (forceRefresh: boolean) => {
-        const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetchWithTimeout(
-          `/api/submissions/update/${encodeURIComponent(sub.id)}`,
-          {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json", ...authHeaders },
-            body: JSON.stringify({ updatePayload }),
-          },
-          15_000
-        );
-      };
-      let patchResp = await patchViaServer(false);
-      if (patchResp.status === 401) {
-        patchResp = await patchViaServer(true);
-      }
-      if (!patchResp.ok) {
-        const errData = await patchResp.json().catch(() => ({}));
-        throw new Error(
-          errData?.error ||
-            lastUpdateErr?.message ||
-            `Impossibile salvare il voto ricalcolato (HTTP ${patchResp.status}).`
-        );
-      }
-    }
+    await persistSubmissionPatch(
+      sub.id,
+      updatePayload,
+      "Timeout durante il salvataggio del voto ricalcolato."
+    );
 
     const updatedSub = { ...sub, ...updatePayload };
     setSubmissions(prev => prev.map(item => item.id === sub.id ? updatedSub : item));
@@ -3278,6 +3382,529 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
+  // Automatically resolves pending N.V. submissions and grades expired unsubmitted live_students
+  // (e.g. disconnected, locked-out, or closed-tab students) without touching BES/extended active students.
+  const handleFinalizeExpiredSessionGrades = async (
+    targetPin: string,
+    options?: { autoTriggered?: boolean; isFollowUpSweep?: boolean }
+  ): Promise<{ deferredCount: number; autoGradedCount: number; resolvedNvCount: number; failedCount: number } | void> => {
+    const cleanPin = String(targetPin || "").trim().toUpperCase();
+    if (!cleanPin || !dbFirestore) return;
+    if (finalizingExpiredPin || bulkRecalculatingProgress) return;
+
+    setFinalizingExpiredPin(cleanPin);
+    setFinalizingExpiredProgress({ current: 0, total: 1, label: "Verifica aula" });
+
+    try {
+      const sessionSnap = await getDoc(doc(dbFirestore, "active_sessions", cleanPin));
+      if (!sessionSnap.exists()) {
+        if (!options?.autoTriggered) {
+          showNotify("error", `Sessione PIN ${cleanPin} non trovata nel database.`, 4500);
+        }
+        return;
+      }
+      const sessionData: any = sessionSnap.data() || {};
+      const sessionId = String(sessionData.sessionId || "").trim();
+      const sessionTitle = String(sessionData.title || "Verifica").trim().slice(0, 300);
+      const sessionTargetClass = String(sessionData.targetClass || "").trim();
+      const sessionExpiry = typeof sessionData.expiry === "string" ? sessionData.expiry : null;
+      const teacherEmailOwner = String(sessionData.teacherEmail || user?.email || "").trim().slice(0, 200);
+      const deferSolutionsLocked = Boolean(sessionData.deferSolutions) && !Boolean(sessionData.solutionsReleased);
+      const allowRecoveryPlan = Boolean(sessionData.allowRecoveryPlan);
+      const randomizeQuestionsFlag = Boolean(sessionData.randomizeQuestions);
+
+      const loadFreshPinSubmissions = async (): Promise<SavedSubmission[]> => {
+        const byId = new Map<string, SavedSubmission>();
+        for (const s of submissions) {
+          if (String(s.Pin || "").trim().toUpperCase() === cleanPin) {
+            byId.set(s.id, s);
+          }
+        }
+        let queriedFirestore = false;
+        try {
+          const qPin = query(collection(dbFirestore, "valutazioni"), where("Pin", "==", cleanPin));
+          const pinSnap = await withPromiseTimeout(getDocs(qPin), 12_000, "Timeout lettura consegne PIN.");
+          pinSnap.forEach((d) => {
+            byId.set(d.id, { id: d.id, ...(d.data() as any) } as SavedSubmission);
+          });
+          queriedFirestore = true;
+        } catch (qErr) {
+          console.warn("[FinalizeExpired] Impossibile interrogare valutazioni per PIN via SDK:", qErr);
+        }
+        if (!queriedFirestore) {
+          try {
+            const fetchList = async (forceRefresh: boolean) => {
+              const authHeaders = await getAuthHeaders(forceRefresh);
+              return fetchWithTimeout("/api/submissions/list", { method: "GET", headers: authHeaders }, 12_000);
+            };
+            let listResp = await fetchList(false);
+            if (listResp.status === 401) listResp = await fetchList(true);
+            if (listResp.ok) {
+              const listData = await listResp.json().catch(() => null);
+              if (Array.isArray(listData?.submissions)) {
+                for (const s of listData.submissions as SavedSubmission[]) {
+                  if (s?.id && String(s.Pin || "").trim().toUpperCase() === cleanPin) {
+                    byId.set(s.id, s);
+                  }
+                }
+              }
+            }
+          } catch (relayListErr) {
+            console.warn("[FinalizeExpired] Fallback /api/submissions/list non riuscito:", relayListErr);
+          }
+        }
+        return Array.from(byId.values());
+      };
+
+      const loadFirestoreLiveStudents = async (): Promise<LiveStudentExpirySnapshot[]> => {
+        try {
+          const liveSnap = await withPromiseTimeout(
+            getDocs(collection(dbFirestore, "active_sessions", cleanPin, "live_students")),
+            12_000,
+            "Timeout lettura aula live Firestore."
+          );
+          const list: LiveStudentExpirySnapshot[] = [];
+          liveSnap.forEach((d) => {
+            const data = d.data() as any;
+            const rawServerTs = data.lastHeartbeatServer;
+            const lastHeartbeatServerMs =
+              rawServerTs && typeof rawServerTs.toMillis === "function"
+                ? rawServerTs.toMillis()
+                : rawServerTs && typeof rawServerTs.seconds === "number"
+                ? rawServerTs.seconds * 1000
+                : undefined;
+            list.push({
+              id: d.id,
+              studentName: data.studentName,
+              studentEmail: data.studentEmail,
+              studentClass: data.studentClass,
+              status: data.status,
+              assignedFila: data.assignedFila,
+              besExpiryIso: data.besExpiryIso,
+              extendedExpiryIso: data.extendedExpiryIso,
+              draftAnswersJson: data.draftAnswersJson,
+              draftUpdatedAt: typeof data.draftUpdatedAt === "string" ? data.draftUpdatedAt : undefined,
+              tabSwitches: data.tabSwitches,
+              pasteAttempts: data.pasteAttempts,
+              locked: data.locked,
+              lockReason: data.lockReason,
+              lastHeartbeat: typeof data.lastHeartbeat === "string" ? data.lastHeartbeat : undefined,
+              lastHeartbeatServerMs,
+            });
+          });
+          return list;
+        } catch (fsLiveErr) {
+          console.warn("[FinalizeExpired] Lettura live_students Firestore non riuscita, uso relay server:", fsLiveErr);
+          return [];
+        }
+      };
+
+      const loadRelayLiveStudentsWithDrafts = async (): Promise<LiveStudentExpirySnapshot[]> => {
+        try {
+          const fetchRelay = async (forceRefresh: boolean) => {
+            const authHeaders = await getAuthHeaders(forceRefresh);
+            return fetchWithTimeout(
+              `/api/live/students/${encodeURIComponent(cleanPin)}?includeDrafts=1`,
+              { method: "GET", headers: authHeaders },
+              10_000
+            );
+          };
+          let resp = await fetchRelay(false);
+          if (resp.status === 401) resp = await fetchRelay(true);
+          if (!resp.ok) return [];
+          const data = await resp.json().catch(() => null);
+          const rawList = Array.isArray(data?.students) ? data.students : [];
+          return rawList.map((row: any) => ({
+            id: String(row.id || ""),
+            studentName: row.studentName,
+            studentEmail: row.studentEmail,
+            studentClass: row.studentClass,
+            status: row.status,
+            assignedFila: row.assignedFila,
+            besExpiryIso: row.besExpiryIso,
+            extendedExpiryIso: row.extendedExpiryIso,
+            draftAnswersJson: typeof row.draftAnswersJson === "string" ? row.draftAnswersJson : undefined,
+            draftUpdatedAt: typeof row.draftUpdatedAt === "string" ? row.draftUpdatedAt : undefined,
+            tabSwitches: row.tabSwitches,
+            pasteAttempts: row.pasteAttempts,
+            locked: row.locked,
+            lockReason: row.lockReason,
+            lastHeartbeat: typeof row.lastHeartbeat === "string" ? row.lastHeartbeat : undefined,
+            lastHeartbeatServerMs:
+              typeof row.lastHeartbeatServerMs === "number" && Number.isFinite(row.lastHeartbeatServerMs)
+                ? row.lastHeartbeatServerMs
+                : undefined,
+          }));
+        } catch (relayErr) {
+          console.warn("[FinalizeExpired] Lettura relay live_students non riuscita:", relayErr);
+          return [];
+        }
+      };
+
+      const [fsLiveStudents, relayLiveStudents, initialPinSubs] = await Promise.all([
+        loadFirestoreLiveStudents(),
+        loadRelayLiveStudentsWithDrafts(),
+        loadFreshPinSubmissions(),
+      ]);
+
+      const liveStudents = mergeLiveExpirySnapshots(fsLiveStudents, relayLiveStudents);
+
+      const nowMs = Date.now();
+      // On the initial automatic sweep right after expiry, give students who are actively in
+      // self_evaluating a 90s grace window so the teacher doesn't fire duplicate Gemini calls.
+      const deferActiveMs = options?.autoTriggered && !options?.isFollowUpSweep ? 90_000 : 0;
+
+      const pendingNvSubs = selectPendingNvSubmissionsForSession(initialPinSubs, cleanPin, sessionId);
+      const unsubmittedCandidates = selectUnsubmittedExpiredLiveStudents({
+        liveStudents,
+        existingSubmissions: initialPinSubs,
+        sessionPin: cleanPin,
+        sessionId,
+        sessionExpiry,
+        sessionTargetClass,
+        nowMs,
+        deferActiveSelfEvaluatingMs: deferActiveMs,
+      });
+      const deferredCount = deferActiveMs > 0
+        ? countDeferredSelfEvaluatingLiveStudents({
+            liveStudents,
+            existingSubmissions: initialPinSubs,
+            sessionPin: cleanPin,
+            sessionId,
+            sessionExpiry,
+            nowMs,
+            deferActiveSelfEvaluatingMs: deferActiveMs,
+          })
+        : 0;
+
+      const totalWork = pendingNvSubs.length + unsubmittedCandidates.length;
+      if (totalWork === 0) {
+        if (!options?.autoTriggered) {
+          showNotify("success", `✅ Tutti gli studenti del PIN ${cleanPin} hanno già un voto calcolato (nessun N.V. o consegna mancante).`, 4500);
+        }
+        return { deferredCount, autoGradedCount: 0, resolvedNvCount: 0, failedCount: 0 };
+      }
+
+      let processed = 0;
+      let resolvedNvCount = 0;
+      let autoGradedCount = 0;
+      let skippedDuplicateCount = 0;
+      let failedCount = 0;
+
+      // Pass 1: Resolve any pending N.V. submissions belonging to this session (with 1 automatic retry)
+      for (const sub of pendingNvSubs) {
+        processed++;
+        setFinalizingExpiredProgress({ current: processed, total: totalWork, label: "Ricalcolo N.V." });
+        let ok = false;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            const res = await recalculateSingleSubmission(sub, { silent: true });
+            if (res.grade && res.grade.toUpperCase() !== "N.V.") {
+              ok = true;
+              break;
+            }
+          } catch (err) {
+            if (attempt === 1) {
+              await new Promise((r) => setTimeout(r, 3500));
+            } else {
+              console.warn("[FinalizeExpired] Ricalcolo N.V. fallito per", sub.id, err);
+            }
+          }
+        }
+        if (ok) resolvedNvCount++;
+        else failedCount++;
+      }
+
+      // Pass 2: Auto-grade expired, unsubmitted live_students using their saved draftAnswersJson
+      const parseSessionExamObj = (rawVal: any): any => {
+        if (!rawVal) return null;
+        if (typeof rawVal === "object") return rawVal;
+        return safeParseJson(String(rawVal));
+      };
+      const baseExamObj = parseSessionExamObj(sessionData.data);
+      const filaBExamObj = parseSessionExamObj(sessionData.filaBData);
+      const baseEncKey = typeof sessionData.encryptedAnswerKey === "string" ? sessionData.encryptedAnswerKey : "";
+      const filaBEncKey = typeof sessionData.encryptedFilaBAnswerKey === "string" ? sessionData.encryptedFilaBAnswerKey : "";
+
+      const clampStr = (val: unknown, maxLen: number) => {
+        const s = val === undefined || val === null ? "" : String(val);
+        return s.length > maxLen ? s.slice(0, maxLen) : s;
+      };
+      const clampInt = (val: unknown, maxVal: number) =>
+        Math.min(maxVal, Math.max(0, Math.round(Number(val) || 0)));
+
+      for (const cand of unsubmittedCandidates) {
+        processed++;
+        setFinalizingExpiredProgress({ current: processed, total: totalWork, label: "Calcolo voti" });
+
+        const studentPseudoId = deriveStudentPseudonym(cand.studentEmail, sessionId || cleanPin);
+        const deterministicDocId = buildDeterministicSubmissionDocId(sessionId, studentPseudoId);
+        const deterministicRef = doc(dbFirestore, "valutazioni", deterministicDocId);
+
+        // O(1) point-read on the shared deterministic doc ID before invoking AI
+        const preEvalDocSnap = await getDoc(deterministicRef).catch(() => null);
+        if (preEvalDocSnap?.exists()) {
+          skippedDuplicateCount++;
+          continue;
+        }
+
+        const useFilaB = cand.assignedFila === "B" && Boolean(filaBExamObj);
+        const rawExamObjForStudent = useFilaB ? filaBExamObj : baseExamObj;
+        const encKeyForStudent = useFilaB && filaBEncKey ? filaBEncKey : baseEncKey;
+        if (!rawExamObjForStudent || typeof rawExamObjForStudent !== "object") {
+          failedCount++;
+          continue;
+        }
+
+        // Align MC options array to the exact deterministic per-student shuffle order
+        // so both scoring and saved Domande_Esame / MC_Order match what the student saw.
+        const studentMcOrder = randomizeQuestionsFlag
+          ? reconstructExamMcOrder(rawExamObjForStudent, cand.studentEmail, cleanPin, sessionId)
+          : undefined;
+        const examObjForStudent =
+          studentMcOrder && Object.keys(studentMcOrder).length > 0
+            ? applyMcOptionOrderToExam(rawExamObjForStudent, studentMcOrder)
+            : rawExamObjForStudent;
+
+        const isWb = isWorkbookExamData(examObjForStudent);
+        const tipoLabel: "Quiz" | "Workbook" = isWb ? "Workbook" : "Quiz";
+
+        const sanitizedAnswers = {
+          mc: { ...(cand.answers.mc || {}) },
+          oe: { ...(cand.answers.oe || {}) },
+          wbFib: { ...(cand.answers.wbFib || {}) },
+          wbRq: { ...(cand.answers.wbRq || {}) },
+        };
+        if (tipoLabel === "Quiz") {
+          collectQuizOpenEnded(examObjForStudent).forEach((q: any) => {
+            const text = String(sanitizedAnswers.oe[q.id] || "");
+            if (detectGibberish(text)) sanitizedAnswers.oe[q.id] = "[VUOTO]";
+          });
+        } else {
+          collectWorkbookReflections(examObjForStudent).forEach((rq: any) => {
+            const text = String(sanitizedAnswers.wbRq[rq.id] || "");
+            if (detectGibberish(text)) sanitizedAnswers.wbRq[rq.id] = "[VUOTO]";
+          });
+        }
+
+        const piiScrub = scrubAnswersForAi(sanitizedAnswers, {
+          fullName: cand.studentName,
+          email: cand.studentEmail,
+        });
+
+        const evalReqBody = {
+          tipo: tipoLabel,
+          forceReevaluation: true,
+          deferSolutions: deferSolutionsLocked,
+          randomizeQuestions: randomizeQuestionsFlag,
+          ...(studentMcOrder && Object.keys(studentMcOrder).length > 0
+            ? { mcOptionOrder: studentMcOrder }
+            : {}),
+          studentPseudoId,
+          studentEmail: cand.studentEmail,
+          studentName: cand.studentName,
+          assignedFila: cand.assignedFila || "",
+          sessionPin: cleanPin,
+          sessionId,
+          studentClass: cand.studentClass,
+          encryptedAnswerKey: encKeyForStudent,
+          prompt:
+            "Chiusura automatica a scadenza tempo: valuta oggettivamente le risposte presenti nella bozza con la rubrica docimologica. Le domande rimaste senza risposta valgono 0.",
+          report: {
+            domande: examObjForStudent,
+            risposte: piiScrub.scrubbedAnswers,
+            autovalutazione: "Non espressa (chiusura automatica a fine tempo)",
+          },
+        };
+
+        let rawEval: any = null;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            const candidateEval = await requestAiReevaluation(evalReqBody, undefined, reevalAbortRef.current?.signal);
+            rawEval = candidateEval;
+            if (!isEvaluationPending(candidateEval)) break;
+            if (attempt === 1) await new Promise((r) => setTimeout(r, 3500));
+          } catch (evalErr) {
+            if (attempt === 1) {
+              await new Promise((r) => setTimeout(r, 3500));
+            } else {
+              console.warn("[FinalizeExpired] Valutazione automatica fallita per", cand.studentEmail, evalErr);
+            }
+          }
+        }
+
+        if (!rawEval) {
+          failedCount++;
+          continue;
+        }
+
+        const resolvedDomande = rawEval.resolvedDomande || examObjForStudent;
+        const calcMc = typeof rawEval.calculatedMCScore === "number" ? rawEval.calculatedMCScore : 0;
+        const calcFib = typeof rawEval.calculatedFIBScore === "number" ? rawEval.calculatedFIBScore : 0;
+        const {
+          resolvedDomande: _omitDom,
+          calculatedMCScore: _omitMc,
+          calculatedFIBScore: _omitFib,
+          totalFIB: _omitTotalFib,
+          ...cleanEvalObj
+        } = rawEval;
+
+        // Re-check deterministic doc right before writing to guarantee zero duplicates
+        const preSaveDocSnap = await getDoc(deterministicRef).catch(() => null);
+        if (preSaveDocSnap?.exists()) {
+          skippedDuplicateCount++;
+          continue;
+        }
+
+        const savedDomandeObj = deferSolutionsLocked
+          ? stripExamAnswers(resolvedDomande).sanitizedExam
+          : resolvedDomande;
+
+        const submissionDoc: Record<string, any> = {
+          Timestamp: new Date().toISOString(),
+          Docente_Email: teacherEmailOwner,
+          Tipo: tipoLabel,
+          Pin: cleanPin,
+          Session_Id: clampStr(sessionId, 128),
+          Session_Titolo: sessionTitle,
+          Nome: clampStr(cand.studentName, 200),
+          Email: clampStr(cand.studentEmail, 200),
+          Classe: clampStr(cand.studentClass.length >= 2 ? cand.studentClass : "NON SPEC.", 40),
+          Pseudo_Id: clampStr(studentPseudoId, 64),
+          PII_Oscurate_Count: clampInt(piiScrub.redactionsCount, 10000),
+          Voto_Suggerito: clampStr(String(cleanEvalObj.suggestedGrade || "N.V."), 40),
+          Autovalutazione: "Non espressa (chiusura automatica a fine tempo)",
+          AntiCopia_TabSwitch: clampInt(cand.tabSwitches, 10000),
+          AntiCopia_IncollaBloccato: clampInt(cand.pasteAttempts, 10000),
+          AntiCopia_SchermoDiviso: 0,
+          AntiCopia_InfractionsLog: clampStr(
+            cand.locked && cand.lockReason
+              ? JSON.stringify([{ type: "blocco_attivo_a_scadenza", timestamp: new Date().toISOString(), details: cand.lockReason }])
+              : "[]",
+            100_000
+          ),
+          Feedback_Generale: clampStr(
+            cleanEvalObj.openEndedEvaluation || cleanEvalObj.overallFeedback || "",
+            100_000
+          ),
+          Full_Evaluation: clampStr(JSON.stringify(cleanEvalObj), 295_000),
+          Risposte_Studente: clampStr(JSON.stringify(cand.answers), 245_000),
+          Domande_Esame: clampStr(JSON.stringify(savedDomandeObj), 590_000),
+          Soluzioni_Differite: deferSolutionsLocked,
+          Piano_Recupero_Abilitato: allowRecoveryPlan,
+          Oral_Answers_Count: 0,
+        };
+        if (studentMcOrder && Object.keys(studentMcOrder).length > 0) {
+          submissionDoc.MC_Order = clampStr(JSON.stringify(studentMcOrder), 40_000);
+        }
+        if (tipoLabel === "Quiz") {
+          submissionDoc.Punteggio_MC = clampInt(calcMc, 1000);
+          submissionDoc.Errori_Principali = clampStr(cleanEvalObj.mainErrors || "", 100_000);
+        } else {
+          submissionDoc.Punteggio_FIB = clampInt(calcFib, 1000);
+          if (collectExamMultipleChoice(examObjForStudent).length > 0) {
+            submissionDoc.Punteggio_MC = clampInt(calcMc, 1000);
+          }
+        }
+        if (cand.assignedFila === "A" || cand.assignedFila === "B") {
+          submissionDoc.Assigned_Fila = cand.assignedFila;
+        }
+
+        try {
+          let savedOk = false;
+          try {
+            if (sessionId) {
+              await withPromiseTimeout(
+                setDoc(deterministicRef, submissionDoc),
+                12_000,
+                "Timeout salvataggio consegna scaduta."
+              );
+            } else {
+              await withPromiseTimeout(
+                addDoc(collection(dbFirestore, "valutazioni"), submissionDoc),
+                12_000,
+                "Timeout salvataggio consegna scaduta."
+              );
+            }
+            savedOk = true;
+          } catch (directSaveErr) {
+            // Fallback to server-side Firestore REST relay on blocked school networks
+            const saveViaRelay = async (forceRefresh: boolean) => {
+              const authHeaders = await getAuthHeaders(forceRefresh);
+              return fetchWithTimeout(
+                "/api/submissions/save",
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", ...authHeaders },
+                  body: JSON.stringify({ docId: deterministicDocId, submissionData: submissionDoc }),
+                },
+                15_000
+              );
+            };
+            let relayResp = await saveViaRelay(false);
+            if (relayResp.status === 401) {
+              relayResp = await saveViaRelay(true);
+            }
+            if (!relayResp.ok) {
+              throw directSaveErr;
+            }
+            savedOk = true;
+          }
+
+          if (savedOk) {
+            autoGradedCount++;
+            if (cand.id) {
+              await updateDoc(doc(dbFirestore, "active_sessions", cleanPin, "live_students", cand.id), {
+                status: "submitted",
+                draftAnswersJson: "",
+                draftUpdatedAt: new Date().toISOString(),
+              }).catch(() => {});
+              // Keep live server relay immediately consistent with submitted status
+              const relayAuth = await getAuthHeaders().catch(() => ({}));
+              void fetchWithTimeout(
+                `/api/live/action/${encodeURIComponent(cleanPin)}`,
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", ...relayAuth },
+                  body: JSON.stringify({ action: "mark_submitted", studentId: cand.id }),
+                },
+                6_000
+              ).catch(() => {});
+            }
+          }
+        } catch (saveErr) {
+          console.warn("[FinalizeExpired] Salvataggio valutazione automatica fallito per", cand.studentEmail, saveErr);
+          failedCount++;
+        }
+      }
+
+      await handleLoadSubmissions();
+
+      const parts: string[] = [];
+      if (autoGradedCount > 0) parts.push(`${autoGradedCount} consegne scadute calcolate`);
+      if (resolvedNvCount > 0) parts.push(`${resolvedNvCount} N.V. ricalcolati`);
+      if (skippedDuplicateCount > 0) parts.push(`${skippedDuplicateCount} già consegnati in autonomia`);
+      if (failedCount > 0) parts.push(`${failedCount} non riusciti`);
+
+      if (parts.length > 0) {
+        showNotify(
+          failedCount > 0 && autoGradedCount === 0 && resolvedNvCount === 0 ? "error" : "success",
+          `${failedCount > 0 ? "⚠️" : "✅"} Chiusura voti PIN ${cleanPin}: ${parts.join(", ")}.`,
+          6500
+        );
+      }
+      return { deferredCount, autoGradedCount, resolvedNvCount, failedCount };
+    } catch (err: any) {
+      console.error("[FinalizeExpired] Errore chiusura automatica voti:", err);
+      if (!options?.autoTriggered) {
+        showNotify("error", `Errore durante il calcolo voti mancanti: ${err?.message || "errore di rete"}`, 5500);
+      }
+    } finally {
+      setFinalizingExpiredPin(null);
+      setFinalizingExpiredProgress(null);
+    }
+  };
+
   // Manual teacher retouch of the suggested grade (borderline cases).
   // The first retouch preserves the original AI grade for audit trail.
   const handleManualGrade = async (sub: SavedSubmission, newGradeValue: string) => {
@@ -3302,9 +3929,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       if (!sub.Voto_Originale_IA && sub.Voto_Suggerito) {
         payload.Voto_Originale_IA = sub.Voto_Suggerito;
       }
-      await withPromiseTimeout(
-        updateDoc(doc(dbFirestore, "valutazioni", sub.id), payload),
-        15_000,
+      await persistSubmissionPatch(
+        sub.id,
+        payload,
         "Timeout durante il salvataggio del voto manuale. Controlla la connessione e riprova."
       );
       const updated = { ...sub, ...payload };
@@ -3317,6 +3944,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
     } catch (err: any) {
       setAppAlert({ msg: `Errore salvataggio voto: ${err.message}` });
+      throw err;
     } finally {
       gradeMutationInFlightRef.current.delete(sub.id);
     }
@@ -3327,13 +3955,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     if (gradeMutationInFlightRef.current.has(sub.id)) return;
     if (!dbFirestore) {
       setAppAlert({ msg: "⚠️ Database scolastico non disponibile." });
-      return;
+      throw new Error("Database scolastico non disponibile.");
     }
     if (isSubmissionPendingGrade(sub)) {
       setAppAlert({
         msg: "⚠️ Questa consegna è ancora in stato N.V. (in attesa): inserisci prima un voto manuale o valuta le risposte aperte.",
       });
-      return;
+      throw new Error("Consegna ancora in stato N.V.");
     }
     gradeMutationInFlightRef.current.add(sub.id);
     setValidatingId(sub.id);
@@ -3342,9 +3970,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         Convalida_Docente_At: new Date().toISOString(),
         Convalida_Docente_Email: String(user?.email || ""),
       };
-      await withPromiseTimeout(
-        updateDoc(doc(dbFirestore, "valutazioni", sub.id), payload),
-        15_000,
+      await persistSubmissionPatch(
+        sub.id,
+        payload,
         "Timeout durante la convalida della valutazione. Controlla la connessione e riprova."
       );
       const updated = { ...sub, ...payload };
@@ -3357,6 +3985,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
     } catch (err: any) {
       setAppAlert({ msg: `Errore convalida valutazione: ${err.message}` });
+      throw err;
     } finally {
       gradeMutationInFlightRef.current.delete(sub.id);
       setValidatingId(null);
@@ -3368,14 +3997,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const normalized = normalizeClassLabel(newClassRaw);
     if (!normalized) {
       setAppAlert({ msg: "⚠️ Inserisci una classe valida (es. 3A, 4B INF)." });
-      return;
+      throw new Error("Classe non valida.");
     }
     if (!dbFirestore) {
       setAppAlert({ msg: "⚠️ Database scolastico non disponibile." });
-      return;
+      throw new Error("Database scolastico non disponibile.");
     }
     try {
-      await updateDoc(doc(dbFirestore, "valutazioni", sub.id), { Classe: normalized });
+      await persistSubmissionPatch(
+        sub.id,
+        { Classe: normalized },
+        "Timeout durante l'aggiornamento della classe. Controlla la connessione e riprova."
+      );
       const updated = { ...sub, Classe: normalized };
       setSubmissions((prev) => prev.map((item) => (item.id === sub.id ? updated : item)));
       if (selectedSub?.id === sub.id) {
@@ -3384,6 +4017,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showNotify("success", `✅ Classe aggiornata a ${normalized}.`, 3500);
     } catch (err: any) {
       setAppAlert({ msg: `Errore aggiornamento classe: ${err?.message || "errore"}` });
+      throw err;
     }
   };
 
@@ -3509,7 +4143,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       });
 
       evalObj.suggestedGrade = breakdown.finalGradeFormatted;
-      evalObj.gradeBreakdown = breakdown;
+      if (sub.Soluzioni_Differite) {
+        evalObj.deferredSolutionsLocked = true;
+        delete evalObj.gradeBreakdown;
+      } else {
+        evalObj.gradeBreakdown = breakdown;
+      }
 
       const updatePayload: any = {
         Voto_Suggerito: breakdown.finalGradeFormatted,
@@ -3521,9 +4160,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         updatePayload.Voto_Originale_IA = sub.Voto_Suggerito;
       }
 
-      await withPromiseTimeout(
-        updateDoc(doc(dbFirestore, "valutazioni", sub.id), updatePayload),
-        15_000,
+      await persistSubmissionPatch(
+        sub.id,
+        updatePayload,
         "Timeout durante il salvataggio del punteggio del quesito. Controlla la connessione e riprova."
       );
       const updated = { ...sub, ...updatePayload };
@@ -3538,6 +4177,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
     } catch (err: any) {
       setAppAlert({ msg: `Errore salvataggio punteggio quesito: ${err.message}` });
+      throw err;
     } finally {
       gradeMutationInFlightRef.current.delete(sub.id);
     }
@@ -5821,6 +6461,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   togglingRecoveryPlanPin={togglingRecoveryPlanPin}
                   onToggleRecoveryPlan={handleToggleRecoveryPlan}
                   extendingSessionPin={extendingSessionPin}
+                  onFinalizeExpiredSession={handleFinalizeExpiredSessionGrades}
+                  finalizingExpiredPin={finalizingExpiredPin}
+                  finalizingExpiredProgress={finalizingExpiredProgress}
                 />
               </Suspense>
             ) : (

@@ -209,6 +209,59 @@ export function reconstructExamMcOrder(
 }
 
 /**
+ * Reorders each multiple-choice question's `options` array according to `mcOptionOrder`
+ * (`mcOptionOrder[qId][shuffledIdx] === originalIdx`) and remaps any present `correctIndex`
+ * so `Domande_Esame` matches the exact option order displayed to the student.
+ */
+export function applyMcOptionOrderToExam(
+  examData: any,
+  mcOptionOrder?: Record<string, number[]>
+): any {
+  if (!examData || typeof examData !== "object") return examData;
+  if (!mcOptionOrder || typeof mcOptionOrder !== "object" || Object.keys(mcOptionOrder).length === 0) {
+    return examData;
+  }
+  const cloned = deepCloneJson(examData);
+
+  const reorderList = (list: any[]) => {
+    for (const q of list) {
+      if (!q || typeof q !== "object" || !Array.isArray(q.options) || q.options.length < 2) continue;
+      const qId = String(q.id || "").trim();
+      const order = qId ? mcOptionOrder[qId] : undefined;
+      if (!Array.isArray(order) || order.length !== q.options.length) continue;
+      const validPerm =
+        order.every((idx) => Number.isInteger(idx) && idx >= 0 && idx < q.options.length) &&
+        new Set(order).size === q.options.length;
+      if (!validPerm) continue;
+
+      const origCorrect = resolveMcKeyIndex(q);
+      q.options = order.map((origIdx) => q.options[origIdx]);
+      if (origCorrect !== null) {
+        const mappedIdx = order.findIndex((origIdx) => Number(origIdx) === origCorrect);
+        if (mappedIdx >= 0) {
+          q.correctIndex = mappedIdx;
+          delete q.correctAnswer;
+          delete q.answer;
+          delete q.solution;
+          delete q.correctOption;
+          delete q.correctOptionIndex;
+          delete q.correct_index;
+        }
+      }
+    }
+  };
+
+  if (Array.isArray(cloned.multipleChoice)) reorderList(cloned.multipleChoice);
+  if (Array.isArray(cloned.sections)) {
+    for (const sec of cloned.sections) {
+      if (sec && Array.isArray(sec.multipleChoice)) reorderList(sec.multipleChoice);
+    }
+  }
+  return cloned;
+}
+
+
+/**
  * Produces a student-safe copy of examData with all solution fields removed
  * (`correctIndex`, `answer`, `explanation`, and inline `[word]` FIB hints)
  * plus a compact key map suitable for encrypted server-side scoring.
@@ -305,6 +358,8 @@ export function stripExamAnswers(
       delete q.answer;
       delete q.solution;
       delete q.correctOption;
+      delete q.correctOptionIndex;
+      delete q.correct_index;
       delete q.explanation;
     }
   };
