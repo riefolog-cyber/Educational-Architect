@@ -24,24 +24,17 @@ function stripInlineBase64ImagesDeep(val: any): any {
 }
 
 /**
- * Serializes an exam payload safely for Firestore `Domande_Esame` (<= 600 KB),
- * progressively stripping embedded images only when needed and guaranteeing valid JSON.
+ * Serializes an exam payload safely for Firestore `Domande_Esame` (<= 600 KB).
+ * Always strips embedded base64 images (`images` map and inline `data:image/...` blobs)
+ * so student submission documents stay compact and avoid multiplying Firestore Read Units
+ * across every student in a class.
  */
 export function serializeExamForSubmission(examData: any): string {
   try {
-    const full = JSON.stringify(examData ?? {});
-    if (full.length <= MAX_STORED_EXAM_CHARS) return full;
-
-    const { images, ...withoutImages } = examData || {};
-    let compact = JSON.stringify(withoutImages);
-    if (compact.length > MAX_STORED_EXAM_CHARS) {
-      compact = JSON.stringify(stripInlineBase64ImagesDeep(withoutImages));
-    }
-    if (typeof console !== "undefined" && typeof console.warn === "function") {
-      console.warn(
-        `[Firestore] Esame di ${Math.round(full.length / 1024)} KB: archivio la copia senza immagini (${images ? Object.keys(images).length : 0}) per stare nel limite del documento.`
-      );
-    }
+    const { images: _images, ...withoutImages } = examData || {};
+    const stripped = stripInlineBase64ImagesDeep(withoutImages);
+    const compact = JSON.stringify(stripped ?? {});
+    if (compact.length <= MAX_STORED_EXAM_CHARS) return compact;
     if (compact.length <= HARD_MAX_STORED_EXAM_CHARS) return compact;
 
     // Last-resort safety cap so firestore.rules (<= 600KB) never rejects the submission

@@ -1883,12 +1883,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             return nextMs > prevMs ? rExtIso : prevExpiry;
           });
         }
+        return Boolean(relayData.firestoreSynced);
       } catch {
         // Non-blocking fallback
+        return false;
       }
     })();
 
-    if (docRef) {
+    const relayMirroredToFirestore = await relayPromise;
+    if (docRef && !relayMirroredToFirestore) {
       try {
         await setDoc(docRef, initialPayload, { merge: true });
       } catch (err: any) {
@@ -1915,7 +1918,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 }),
                 { merge: true }
               );
-              await relayPromise;
               return;
             }
           } catch (retryErr) {
@@ -1925,7 +1927,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         console.warn("Live progress sync skipped:", err);
       }
     }
-    await relayPromise;
   }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry, getStudentRelayHeaders]);
 
   // Keeps the latest progress data available to the periodic heartbeat without
@@ -1943,17 +1944,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     void syncLiveProgressRef.current("waiting");
     const waitingInterval = setInterval(() => {
       void syncLiveProgressRef.current("waiting");
-    }, 20_000);
+    }, 45_000);
     return () => clearInterval(waitingInterval);
   }, [sessionPin, examData, isExamActive, user?.email, activeScreen]);
 
-  // Heartbeat syncing during active exam (faster 4s polling while locked so teacher unlock arrives immediately over relay too)
+  // Heartbeat syncing during active exam (8s while locked so teacher unlock arrives quickly over relay too;
+  // 30s normally — well inside the 90s offline threshold while minimizing Firestore read/write quota usage)
   useEffect(() => {
     if (!isExamActive || !sessionPin || !user?.email) return;
     void syncLiveProgressRef.current("in_progress");
     const interval = setInterval(() => {
       void syncLiveProgressRef.current("in_progress");
-    }, examLocked ? 4_000 : 15_000);
+    }, examLocked ? 8_000 : 30_000);
     return () => clearInterval(interval);
   }, [isExamActive, sessionPin, user?.email, examLocked]);
 
@@ -1970,7 +1972,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const syncStatus = activeScreen === "self-assessment" ? "self_evaluating" : "in_progress";
     const timer = setTimeout(() => {
       syncLiveProgressRef.current(syncStatus);
-    }, 3000);
+    }, 8_000);
     return () => clearTimeout(timer);
   }, [answers, isExamActive, sessionPin, user?.email, activeScreen]);
 
@@ -2549,7 +2551,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       const sessionDocRef = doc(dbFirestore, "active_sessions", savedPin);
       const sessionSnap = await getDoc(sessionDocRef);
       if (sessionSnap.exists()) {
-        const sessionData = sessionSnap.data();
+        let sessionData: any = sessionSnap.data();
+        if (sessionData && (sessionData.hasExternalPayload === true || (!sessionData.data && !sessionData.examData && !sessionData.filaBData))) {
+          try {
+            const payloadSnap = await getDoc(doc(dbFirestore, "active_sessions", savedPin, "payload", "exam"));
+            if (payloadSnap.exists()) {
+              const p = payloadSnap.data();
+              sessionData = {
+                ...sessionData,
+                ...(p?.data !== undefined ? { data: p.data } : {}),
+                ...(p?.filaBData !== undefined ? { filaBData: p.filaBData } : {}),
+                ...(p?.encryptedAnswerKey ? { encryptedAnswerKey: p.encryptedAnswerKey } : {}),
+                ...(p?.encryptedFilaBAnswerKey ? { encryptedFilaBAnswerKey: p.encryptedFilaBAnswerKey } : {}),
+              };
+            }
+          } catch (payloadErr) {
+            console.warn("Ripristino payload esterno sessione non riuscito:", payloadErr);
+          }
+        }
         const restoredRunId = sessionData.sessionId || sessionData.sessionRunId || "";
         let cloudStudentData: any = null;
         if (user?.email) {
@@ -3335,12 +3354,29 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       try {
         let sessionData: any = null;
 
-        // 1. Primary Check: Firestore (extremely reliable, always enabled in AI Studio config)
+        // 1. Primary Check: Firestore (lightweight metadata first, then 1x external payload doc if split)
         try {
           const docRef = doc(dbFirestore, "active_sessions", formattedPin);
           const docSnap = await getDoc(docRef);
           if (docSnap.exists()) {
             sessionData = docSnap.data();
+            if (
+              sessionData &&
+              sessionData.active &&
+              (sessionData.hasExternalPayload === true || (!sessionData.data && !sessionData.examData && !sessionData.filaBData))
+            ) {
+              const payloadSnap = await getDoc(doc(dbFirestore, "active_sessions", formattedPin, "payload", "exam"));
+              if (payloadSnap.exists()) {
+                const p = payloadSnap.data();
+                sessionData = {
+                  ...sessionData,
+                  ...(p?.data !== undefined ? { data: p.data } : {}),
+                  ...(p?.filaBData !== undefined ? { filaBData: p.filaBData } : {}),
+                  ...(p?.encryptedAnswerKey ? { encryptedAnswerKey: p.encryptedAnswerKey } : {}),
+                  ...(p?.encryptedFilaBAnswerKey ? { encryptedFilaBAnswerKey: p.encryptedFilaBAnswerKey } : {}),
+                };
+              }
+            }
           }
         } catch (fsErr) {
           console.warn("Firestore pin check failed, trying Realtime Database fallback:", fsErr);

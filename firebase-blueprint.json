@@ -83,10 +83,27 @@
         "archivedAt": { "type": "string" },
         "createdAt": { "type": "string" },
         "unlockCode": { "type": "string" },
+        "hasExternalPayload": { "type": "boolean" },
         "data": { "type": "string" },
         "filaBData": { "type": "string" }
       },
       "required": ["pin", "expiry"]
+    },
+    "active_session_payload": {
+      "title": "Contenuto Esame Sessione",
+      "description": "Payload pesante della prova (domande sanitizzate, eventuale Fila B e chiavi cifrate) letto una sola volta all'accesso studente.",
+      "type": "object",
+      "properties": {
+        "pin": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "teacherEmail": { "type": "string" },
+        "data": { "type": "string" },
+        "encryptedAnswerKey": { "type": "string" },
+        "filaBData": { "type": "string" },
+        "encryptedFilaBAnswerKey": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["pin", "teacherEmail", "data"]
     },
     "live_student": {
       "title": "Stato Live Studente",
@@ -137,6 +154,7 @@
         "title": { "type": "string" },
         "examType": { "type": "string" },
         "examJson": { "type": "string" },
+        "hasExternalBody": { "type": "boolean" },
         "source": { "type": "string" },
         "questionCount": { "type": "integer" },
         "sharedCode": { "type": "string", "maxLength": 16 },
@@ -144,6 +162,18 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "title", "examJson"]
+    },
+    "exam_library_body": {
+      "title": "Contenuto JSON Verifica in Libreria",
+      "description": "Corpo JSON completo della verifica salvata in libreria, caricato su richiesta.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "teacherEmail": { "type": "string" },
+        "examJson": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "examJson"]
     }
   },
   "firestore": {
@@ -157,7 +187,11 @@
     },
     "active_sessions/{sessionId}": {
       "schema": "active_session",
-      "description": "Collezione delle sessioni attive d'esame."
+      "description": "Collezione delle sessioni attive d'esame (metadati leggeri)."
+    },
+    "active_sessions/{sessionId}/payload/{payloadId}": {
+      "schema": "active_session_payload",
+      "description": "Documento separato con il contenuto pesante della prova letto una sola volta all'ingresso."
     },
     "active_sessions/{sessionId}/live_students/{studentId}": {
       "schema": "live_student",
@@ -165,7 +199,11 @@
     },
     "exam_library/{docId}": {
       "schema": "exam_library_item",
-      "description": "Collezione delle prove salvate in libreria riutilizzabili."
+      "description": "Indice leggero delle prove salvate in libreria riutilizzabili."
+    },
+    "exam_library/{docId}/body/{bodyId}": {
+      "schema": "exam_library_body",
+      "description": "Corpo JSON completo di ciascuna verifica in libreria, caricato on-demand."
     }
   }
 }

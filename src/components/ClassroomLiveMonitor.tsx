@@ -497,12 +497,15 @@ export default function ClassroomLiveMonitor({
     setStudents(mergeLiveSources(firestoreStudentsRef.current, relayStudentsRef.current));
   };
 
-  const fetchRelayStudents = async (opPin: string) => {
+  const firestoreLiveHealthyRef = useRef<boolean>(false);
+
+  const fetchRelayStudents = async (opPin: string, options?: { ramOnly?: boolean }) => {
     try {
+      const qs = options?.ramOnly ? "?ramOnly=1" : "";
       const callRelay = async (forceRefresh: boolean) => {
         const authHeaders = await getAuthHeaders(forceRefresh);
         return fetchWithTimeout(
-          `/api/live/students/${encodeURIComponent(opPin)}`,
+          `/api/live/students/${encodeURIComponent(opPin)}${qs}`,
           { method: "GET", headers: authHeaders },
           6_000
         );
@@ -657,6 +660,7 @@ export default function ClassroomLiveMonitor({
     lastLiveTouchLocalRef.current = {};
     lastRelaySeenHbRef.current = {};
     hasInitialSnapshotRef.current = false;
+    firestoreLiveHealthyRef.current = false;
     firestoreStudentsRef.current = [];
     relayStudentsRef.current = [];
     if (!cleanPin) {
@@ -667,12 +671,14 @@ export default function ClassroomLiveMonitor({
 
     setLoading(true);
     setSnapshotError("");
-    void fetchRelayStudents(cleanPin);
+    // On mount, query server RAM relay only (0 Firestore reads) since onSnapshot subscribes directly below;
+    // if WebChannel fails to connect within 4.5s, fallback kicks in with full Firestore REST reads.
+    void fetchRelayStudents(cleanPin, { ramOnly: Boolean(dbFirestore) });
     const relayPollTimer = window.setInterval(() => {
-      if (mountedRef.current && activePinRef.current === cleanPin) {
-        void fetchRelayStudents(cleanPin);
-      }
-    }, 8_000);
+      if (!mountedRef.current || activePinRef.current !== cleanPin) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      void fetchRelayStudents(cleanPin, { ramOnly: firestoreLiveHealthyRef.current });
+    }, 12_000);
 
     let unsubscribe: (() => void) | null = null;
     let resubscribeTimer: number | null = null;
@@ -681,12 +687,14 @@ export default function ClassroomLiveMonitor({
       unsubscribe = onSnapshot(
         liveColRef,
         (snapshot) => {
+          firestoreLiveHealthyRef.current = true;
           firestoreStudentsRef.current = mapLiveSnapshotDocs(snapshot, true);
           applyMergedLiveStudents();
           setSnapshotError("");
           setLoading(false);
         },
         (err) => {
+          firestoreLiveHealthyRef.current = false;
           console.warn("Classroom live monitor snapshot error:", err);
           if (relayStudentsRef.current.length === 0) {
             setSnapshotError(
@@ -696,25 +704,25 @@ export default function ClassroomLiveMonitor({
             );
           }
           setLoading(false);
-          // Firestore permanently detaches errored onSnapshot listeners; self-heal after 6s
+          // Firestore permanently detaches errored onSnapshot listeners; self-heal after 10s
           if (mountedRef.current && activePinRef.current === cleanPin && resubscribeTimer === null) {
             resubscribeTimer = window.setTimeout(() => {
               resubscribeTimer = null;
               if (mountedRef.current && activePinRef.current === cleanPin) {
                 setSnapshotRetryTick((t) => t + 1);
               }
-            }, 6000);
+            }, 10_000);
           }
         }
       );
     }
 
-    // Fallback direct fetch in case WebChannel streaming stalls behind a school proxy/firewall
+    // Fallback direct fetch ONLY if WebChannel streaming has not delivered within 4.5s
     const initialFallbackTimer = window.setTimeout(() => {
-      if (mountedRef.current && activePinRef.current === cleanPin) {
+      if (mountedRef.current && activePinRef.current === cleanPin && !firestoreLiveHealthyRef.current) {
         void refreshLiveStudentsNow(true);
       }
-    }, 3500);
+    }, 4_500);
 
     return () => {
       window.clearInterval(relayPollTimer);
@@ -725,15 +733,19 @@ export default function ClassroomLiveMonitor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanPin, authGeneration, snapshotRetryTick]);
 
-  // Safety net: while no students are visible in an active PIN, re-check via REST/getDocs every 20s
-  // so a silent WebChannel disconnect on school Wi-Fi never keeps the monitor empty.
+  // Safety net: while no students are visible in an active PIN, re-check every 60s
+  // (using 0-read RAM relay when Firestore onSnapshot is already connected).
   useEffect(() => {
     if (!cleanPin || students.length > 0) return;
     const poll = window.setInterval(() => {
-      if (mountedRef.current && activePinRef.current === cleanPin) {
+      if (!mountedRef.current || activePinRef.current !== cleanPin) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (firestoreLiveHealthyRef.current) {
+        void fetchRelayStudents(cleanPin, { ramOnly: true });
+      } else {
         void refreshLiveStudentsNow(true);
       }
-    }, 20_000);
+    }, 60_000);
     return () => window.clearInterval(poll);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanPin, students.length]);

@@ -4,12 +4,15 @@ import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { 
   collection, 
   getDocs, 
+  getDocsFromCache,
   doc, 
   setDoc, 
   addDoc,
   getDoc,
   query, 
   where,
+  orderBy,
+  limit,
   deleteDoc,
   updateDoc,
   writeBatch
@@ -59,7 +62,16 @@ import {
   Unlock
 } from "lucide-react";
 
-import { db, dbFirestore, handleFirestoreError, OperationType, getAuthHeaders } from "../firebase";
+import {
+  db,
+  dbFirestore,
+  handleFirestoreError,
+  reportFirestoreError,
+  isFirestoreQuotaExceededError,
+  FIRESTORE_QUOTA_UPGRADE_URL,
+  OperationType,
+  getAuthHeaders,
+} from "../firebase";
 import { SavedSubmission, LiveSessionSummary, ExamSummary, StudentSummary, ClassSummary, AiModalPrefill, BesOptions } from "../types";
 import { TTS_VOICE_OPTIONS, TtsVoiceName, pickBestItalianSpeechVoice } from "../utils/speechUtils";
 import { serializeExamForSubmission, serializeBoundedJson } from "../utils/submissionSerialization";
@@ -88,7 +100,9 @@ import {
 } from "../utils/examStructureRepair";
 import {
   listLibraryExams,
-  subscribeLibraryExams,
+  readLocalLibraryExams,
+  loadLibraryExamBody,
+  hasPendingLocalLibrarySync,
   saveLibraryExam,
   deleteLibraryExam,
   renameLibraryExam,
@@ -798,8 +812,27 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
 
 
-  // Load submissions database from Cloud Firestore (with HTTPS server fallback for blocked school Wi-Fi)
-  const handleLoadSubmissions = async () => {
+  const lastSubmissionsLoadedAtRef = useRef<number>(0);
+  const lastSessionsLoadedAtRef = useRef<number>(0);
+  const [showAllHistoricalSubmissions, setShowAllHistoricalSubmissions] = useState(false);
+  const [firestoreQuotaBanner, setFirestoreQuotaBanner] = useState<string | null>(null);
+  const DEFAULT_RECENT_SUBMISSIONS_LIMIT = 120;
+  const DEFAULT_RECENT_SESSIONS_LIMIT = 25;
+
+  // Load submissions database from Cloud Firestore (bounded to recent 120 by default to save Read Units,
+  // with on-demand full history load and HTTPS server fallback for blocked school Wi-Fi)
+  const handleLoadSubmissions = async (
+    forceOrEvent?: boolean | unknown,
+    options?: { loadAll?: boolean }
+  ) => {
+    const loadAll = Boolean(options?.loadAll || showAllHistoricalSubmissions);
+    const force = forceOrEvent !== false || Boolean(options?.loadAll);
+    if (!force && lastSubmissionsLoadedAtRef.current > 0 && Date.now() - lastSubmissionsLoadedAtRef.current < 45_000) {
+      return;
+    }
+    if (options?.loadAll) {
+      setShowAllHistoricalSubmissions(true);
+    }
     setLoadingSubmissions(true);
     const loadViaServerFallback = async (): Promise<SavedSubmission[] | null> => {
       try {
@@ -824,19 +857,33 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
     };
 
-    try {
-      if (dbFirestore) {
-        const isSuperAdmin = belongsToTeacherEmail(user?.email, "riefolog@gmail.com");
-        const qPromise = isSuperAdmin
-          ? getDocs(collection(dbFirestore, "valutazioni"))
-          : getDocs(
-              query(
-                collection(dbFirestore, "valutazioni"),
-                where("Docente_Email", "==", user?.email || "")
-              )
+    const buildSubmissionsQuery = () => {
+      if (!dbFirestore) return null;
+      const isSuperAdmin = belongsToTeacherEmail(user?.email, "riefolog@gmail.com");
+      if (isSuperAdmin) {
+        return loadAll
+          ? collection(dbFirestore, "valutazioni")
+          : query(
+              collection(dbFirestore, "valutazioni"),
+              orderBy("Timestamp", "desc"),
+              limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
             );
+      }
+      return loadAll
+        ? query(collection(dbFirestore, "valutazioni"), where("Docente_Email", "==", user?.email || ""))
+        : query(
+            collection(dbFirestore, "valutazioni"),
+            where("Docente_Email", "==", user?.email || ""),
+            limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
+          );
+    };
+
+    const targetQuery = buildSubmissionsQuery();
+
+    try {
+      if (dbFirestore && targetQuery) {
         const qSnap = await withPromiseTimeout(
-          qPromise,
+          getDocs(targetQuery),
           12_000,
           "Timeout lettura consegne Firestore."
         );
@@ -851,18 +898,49 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         // Sort recently created submissions first (NaN-safe)
         list.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
         setSubmissions(list);
+        setFirestoreQuotaBanner(null);
+        lastSubmissionsLoadedAtRef.current = Date.now();
       } else {
         const fallbackList = await loadViaServerFallback();
-        if (fallbackList !== null) setSubmissions(fallbackList);
+        if (fallbackList !== null) {
+          setSubmissions(fallbackList);
+          setFirestoreQuotaBanner(null);
+          lastSubmissionsLoadedAtRef.current = Date.now();
+        }
       }
     } catch (e: any) {
-      console.warn("Errore lettura consegne via Firestore SDK, provo canale server:", e);
-      const fallbackList = await loadViaServerFallback();
-      if (fallbackList !== null) {
-        setSubmissions(fallbackList);
+      if (isFirestoreQuotaExceededError(e)) {
+        reportFirestoreError(e, OperationType.LIST, "valutazioni");
+        let cachedCount = 0;
+        if (targetQuery) {
+          try {
+            const cacheSnap = await getDocsFromCache(targetQuery);
+            const cachedList: SavedSubmission[] = [];
+            cacheSnap.forEach((docSnap) => {
+              cachedList.push({ id: docSnap.id, ...docSnap.data() } as SavedSubmission);
+            });
+            cachedList.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+            if (cachedList.length > 0) {
+              setSubmissions(cachedList);
+              cachedCount = cachedList.length;
+            }
+          } catch {}
+        }
+        setFirestoreQuotaBanner(
+          cachedCount > 0
+            ? `Quota giornaliera gratuita Firestore esaurita: stai visualizzando ${cachedCount} consegne dalla cache locale. La quota si azzererà automaticamente domani oppure puoi effettuare l'upgrade del database.`
+            : "Quota giornaliera gratuita Firestore esaurita: le letture Cloud sono sospese fino al reset automatico di domani (puoi comunque usare editor, generatore IA e libreria locale, oppure effettuare l'upgrade del database)."
+        );
       } else {
-        console.error("Error reading submissions:", e);
-        handleFirestoreError(e, OperationType.LIST, "valutazioni");
+        console.warn("Errore lettura consegne via Firestore SDK, provo canale server:", e);
+        const fallbackList = await loadViaServerFallback();
+        if (fallbackList !== null) {
+          setSubmissions(fallbackList);
+          lastSubmissionsLoadedAtRef.current = Date.now();
+        } else {
+          reportFirestoreError(e, OperationType.LIST, "valutazioni");
+          showNotify("error", `Impossibile caricare il registro consegne: ${e?.message || "errore di connessione"}.`, 5000);
+        }
       }
     } finally {
       setLoadingSubmissions(false);
@@ -870,12 +948,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   useEffect(() => {
-    handleLoadSubmissions();
+    handleLoadSubmissions(true);
   }, []);
 
-  // Load the live sessions owned by this teacher (across aliases) so the monitor can target the right PIN
-  const handleLoadActiveSessions = async () => {
+  // Load the recent live sessions owned by this teacher (bounded to 25 newest to minimize Read Units)
+  const handleLoadActiveSessions = async (forceOrEvent?: boolean | unknown) => {
     if (!user?.email) return;
+    const force = forceOrEvent !== false;
+    if (!force && lastSessionsLoadedAtRef.current > 0 && Date.now() - lastSessionsLoadedAtRef.current < 45_000) {
+      return;
+    }
     setLoadingSessions(true);
     const mapSessionRow = (pinId: string, d: any): LiveSessionSummary | null => {
       if (!belongsToTeacherEmail(d?.teacherEmail, user.email)) return null;
@@ -913,9 +995,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     const loadViaServerFallback = async (): Promise<LiveSessionSummary[] | null> => {
       try {
+        const endpoint = force ? "/api/live/sessions?force=1" : "/api/live/sessions";
         const callApi = async (forceRefresh: boolean) => {
           const authHeaders = await getAuthHeaders(forceRefresh);
-          return fetchWithTimeout("/api/live/sessions", { method: "GET", headers: authHeaders }, 12_000);
+          return fetchWithTimeout(endpoint, { method: "GET", headers: authHeaders }, 12_000);
         };
         let resp = await callApi(false);
         if (resp.status === 401) {
@@ -936,9 +1019,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
     };
 
+    const sessionsQuery = dbFirestore
+      ? query(
+          collection(dbFirestore, "active_sessions"),
+          orderBy("createdAt", "desc"),
+          limit(DEFAULT_RECENT_SESSIONS_LIMIT)
+        )
+      : null;
+
     try {
-      if (dbFirestore) {
-        const qSnap = await getDocs(collection(dbFirestore, "active_sessions"));
+      if (dbFirestore && sessionsQuery) {
+        const qSnap = await getDocs(sessionsQuery);
         const list: LiveSessionSummary[] = [];
         qSnap.forEach((docSnap) => {
           const item = mapSessionRow(docSnap.id, docSnap.data());
@@ -946,17 +1037,41 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         });
         list.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
         setActiveSessions(list);
+        lastSessionsLoadedAtRef.current = Date.now();
       } else {
         const fallbackList = await loadViaServerFallback();
         setActiveSessions(fallbackList || []);
+        if (fallbackList !== null) lastSessionsLoadedAtRef.current = Date.now();
       }
     } catch (e) {
-      console.warn("Impossibile leggere le sessioni attive via Firestore SDK, provo canale server:", e);
-      const fallbackList = await loadViaServerFallback();
-      if (fallbackList !== null) {
-        setActiveSessions(fallbackList);
+      if (isFirestoreQuotaExceededError(e)) {
+        reportFirestoreError(e, OperationType.LIST, "active_sessions");
+        if (sessionsQuery) {
+          try {
+            const cacheSnap = await getDocsFromCache(sessionsQuery);
+            const cachedList: LiveSessionSummary[] = [];
+            cacheSnap.forEach((docSnap) => {
+              const item = mapSessionRow(docSnap.id, docSnap.data());
+              if (item) cachedList.push(item);
+            });
+            cachedList.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
+            if (cachedList.length > 0) setActiveSessions(cachedList);
+          } catch {}
+        }
+        setFirestoreQuotaBanner(
+          (prev) =>
+            prev ||
+            "Quota giornaliera gratuita Firestore esaurita: le letture Cloud sono sospese fino al reset automatico di domani (puoi comunque usare editor, generatore IA e libreria locale, oppure effettuare l'upgrade del database)."
+        );
       } else {
-        setActiveSessions([]);
+        console.warn("Impossibile leggere le sessioni attive via Firestore SDK, provo canale server:", e);
+        const fallbackList = await loadViaServerFallback();
+        if (fallbackList !== null) {
+          setActiveSessions(fallbackList);
+          lastSessionsLoadedAtRef.current = Date.now();
+        } else {
+          setActiveSessions([]);
+        }
       }
     } finally {
       setLoadingSessions(false);
@@ -964,15 +1079,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   useEffect(() => {
-    handleLoadActiveSessions();
+    handleLoadActiveSessions(true);
   }, [user?.email]);
 
-  // Keep active_sessions list fresh across Render & AI Studio while monitoring live aula
+  // Keep active_sessions list fresh across devices while monitoring live aula (low-frequency + hidden-tab pause)
   useEffect(() => {
     if (dashboardTab !== "live_monitor" || !user?.email) return;
     const interval = window.setInterval(() => {
-      void handleLoadActiveSessions();
-    }, 25_000);
+      if (typeof document !== "undefined" && document.hidden) return;
+      void handleLoadActiveSessions(false);
+    }, 120_000);
     return () => window.clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dashboardTab, user?.email]);
@@ -1102,6 +1218,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           )
         );
       } else {
+        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
         await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
         setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
       }
@@ -1170,6 +1287,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
 
       await purgeLiveStudents(cleanPin);
+      await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
       await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
       setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
     } catch (err: any) {
@@ -1222,6 +1340,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               archivedAt: new Date().toISOString(),
             });
           } else {
+            await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
             await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
           }
         } catch (delErr) {
@@ -2067,13 +2186,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // ---- Exam library (Cloud Firestore + local cache): save / load / sync across all devices ----
+  // ---- Exam library (Cloud Firestore + local cache): cache-first + on-demand body loading ----
   const loadLibrary = async () => {
     const emailToUse = user?.email || "docente_sandbox@scuola.it";
     setLibraryLoading(true);
     try {
       const items = await listLibraryExams(emailToUse);
       setLibrary(items);
+      try {
+        sessionStorage.setItem(`ea_lib_synced_${emailToUse.toLowerCase()}`, String(Date.now()));
+      } catch {}
     } catch (e: any) {
       console.warn("Libreria verifiche non caricata:", e);
       setLibraryMsg(`⚠️ Sincronizzazione Cloud parziale: ${e?.message || "riprova tra poco"}.`);
@@ -2084,13 +2206,23 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   useEffect(() => {
     const emailToUse = user?.email || "docente_sandbox@scuola.it";
-    loadLibrary();
-    const unsubscribe = subscribeLibraryExams(
-      emailToUse,
-      (items) => setLibrary(items),
-      (err: any) => console.warn("Aggiornamento live libreria:", err)
-    );
-    return () => unsubscribe();
+    // Hydrate immediately from localStorage (0 Firestore reads)
+    const cachedItems = readLocalLibraryExams(emailToUse);
+    if (cachedItems.length > 0) {
+      setLibrary(cachedItems);
+    }
+    let lastSyncedMs = 0;
+    try {
+      lastSyncedMs = Number(sessionStorage.getItem(`ea_lib_synced_${emailToUse.toLowerCase()}`) || 0);
+    } catch {}
+    const needsCloudSync =
+      !dbFirestore ||
+      cachedItems.length === 0 ||
+      hasPendingLocalLibrarySync(emailToUse) ||
+      Date.now() - lastSyncedMs > 10 * 60_000;
+    if (needsCloudSync) {
+      void loadLibrary();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.email]);
 
@@ -2151,7 +2283,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
 
       setLoadedLibraryItemId(saveResult.id);
-      await loadLibrary();
+      setLibrary(readLocalLibraryExams(effectiveEmail));
       if (saveResult.syncedToCloud) {
         setLibraryMsg(`✓ "${title}" salvata nel Cloud (${count} quesiti): la ritrovi su tutti i tuoi dispositivi.`);
       } else {
@@ -2166,9 +2298,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  const handleLoadLibraryItem = (item: ExamLibraryItem) => {
+  const handleLoadLibraryItem = async (item: ExamLibraryItem) => {
+    const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
     setLoadedLibraryItemId(item.id);
-    const sanitizedJson = sanitizeWorkbookExamJson(item.examJson);
+    const fullJson = await loadLibraryExamBody(effectiveEmail, item);
+    const sanitizedJson = sanitizeWorkbookExamJson(fullJson);
+    setLibrary((prev) => prev.map((it) => (it.id === item.id ? { ...it, examJson: sanitizedJson } : it)));
     setJsonText(sanitizedJson);
     if (item.title) {
       const cleanTitle = item.title.replace(/\s*\(PIN\s*[^)]+\)$/i, "").trim();
@@ -2186,7 +2321,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setLibrary(prev => prev.filter(it => it.id !== item.id));
     try {
       const delRes = await deleteLibraryExam(teacherEmail, item.id);
-      await loadLibrary();
+      setLibrary(readLocalLibraryExams(teacherEmail));
       if (delRes.deletedFromCloud) {
         setLibraryMsg(`"${item.title}" eliminata definitivamente da tutti i dispositivi.`);
       } else {
@@ -2245,7 +2380,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         } catch {}
       }
 
-      await loadLibrary();
+      setLibrary(readLocalLibraryExams(teacherEmail));
       setLibraryMsg(`✏️ Verifica rinominata in "${trimmedTitle}" nel Cloud.`);
       setRenamingLibraryId(null);
     } catch (e: any) {
@@ -2257,23 +2392,32 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   // ---- Exam library export to disk (single exam / full backup) + import ----
-  const handleExportLibraryItem = (item: ExamLibraryItem) => {
+  const handleExportLibraryItem = async (item: ExamLibraryItem) => {
+    const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
     try {
-      downloadTextFile(libraryFilename(item.title), item.examJson);
+      const fullJson = await loadLibraryExamBody(effectiveEmail, item);
+      downloadTextFile(libraryFilename(item.title), fullJson);
       setLibraryMsg(`💾 "${item.title}" esportata su file: la ritrovi nei Download, pronta da archiviare o ricaricare con Sfoglia.`);
     } catch (e: any) {
       setLibraryMsg(`❌ Export non riuscito: ${e.message || "errore browser"}.`);
     }
   };
 
-  const handleExportLibraryBackup = () => {
+  const handleExportLibraryBackup = async () => {
     if (library.length === 0) {
       setLibraryMsg("ℹ️ Libreria vuota: niente da esportare.");
       return;
     }
+    const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
     try {
-      downloadTextFile("libreria-verifiche-backup.json", buildLibraryBackup(library));
-      setLibraryMsg(`💾 Backup di ${library.length} verifiche esportato: importalo con "Ripristina" su un altro PC.`);
+      const hydrated = await Promise.all(
+        library.map(async (it) => ({
+          ...it,
+          examJson: await loadLibraryExamBody(effectiveEmail, it),
+        }))
+      );
+      downloadTextFile("libreria-verifiche-backup.json", buildLibraryBackup(hydrated));
+      setLibraryMsg(`💾 Backup di ${hydrated.length} verifiche esportato: importalo con "Ripristina" su un altro PC.`);
     } catch (e: any) {
       setLibraryMsg(`❌ Export non riuscito: ${e.message || "errore browser"}.`);
     }
@@ -2298,7 +2442,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           const res = await saveLibraryExam(entry);
           if (res.syncedToCloud) syncedCount++;
         }
-        await loadLibrary();
+        setLibrary(readLocalLibraryExams(effectiveEmail));
         setLibraryMsg(
           `📥 Importate ${incoming.length} verifiche dal backup "${file.name}" (${syncedCount}/${incoming.length} sincronizzate nel Cloud).`
         );
@@ -2314,12 +2458,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     if (generatingVariantId) return;
     setGeneratingVariantId(item.id);
     setLibraryMsg(null);
+    const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
     try {
+      const fullJson = await loadLibraryExamBody(effectiveEmail, item);
       const authHeaders = await getAuthHeaders();
       const resp = await fetch("/api/generate-variant", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({ examJson: item.examJson, title: item.title }),
+        body: JSON.stringify({ examJson: fullJson, title: item.title }),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || data?.error || !data?.formattedJson) {
@@ -2599,15 +2745,32 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         // classes sharing a PIN code can never be mixed inside the live monitor.
         await purgeLiveStudents(targetPin);
 
-        // Active Session with sanitized student payload + encrypted key vault saved to Firestore
-        const firestorePayload = {
+        // Store heavy exam body + encrypted keys in a dedicated sub-document read ONCE on student entry,
+        // keeping active_sessions/{pin} tiny (~1 KB = 1 Read Unit) for live listeners and session lists.
+        const payloadDocRef = doc(dbFirestore, "active_sessions", targetPin, "payload", "exam");
+        const externalPayloadDoc = {
+          pin: targetPin,
+          sessionId: newSessionId,
+          teacherEmail: user?.email || "docente_sandbox@scuola.it",
+          data: sanitizedExam,
+          encryptedAnswerKey,
+          ...(mixFilaAB && prepData?.sanitizedFilaBExam
+            ? {
+                filaBData: prepData.sanitizedFilaBExam,
+                encryptedFilaBAnswerKey: prepData.encryptedFilaBAnswerKey,
+              }
+            : {}),
+          updatedAt: createdAtIso,
+        };
+        await setDoc(payloadDocRef, externalPayloadDoc);
+
+        const firestoreMetadataPayload = {
           pin: targetPin,
           title: examObj.title || "Esame attivato",
           expiry: expiryDate.toISOString(),
           teacherEmail: user?.email || "docente_sandbox@scuola.it",
           teacherId: user?.uid || "mock_teacher",
-          data: sanitizedExam,
-          encryptedAnswerKey,
+          hasExternalPayload: true,
           randomizeQuestions,
           deferSolutions,
           solutionsReleased: !deferSolutions,
@@ -2619,7 +2782,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
           ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
           ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
-          ...filaBExtra,
+          mixFilaAB: !!(mixFilaAB && prepData?.sanitizedFilaBExam),
+          ...(mixFilaAB && prepData?.sanitizedFilaBExam
+            ? { filaBTitle: filaBExamObj.title || filaBTitle || `${examObj.title || "Esame"} (Fila B)` }
+            : {}),
           severityPreset: "normale",
           active: true,
           maxExtendedExpiry: "",
@@ -2628,7 +2794,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           backendUrl: "AI_STUDIO_GENAI_INTEGRATA"
         };
 
-        await setDoc(docRef, firestorePayload);
+        await setDoc(docRef, firestoreMetadataPayload);
 
         // RTDB Fallback/Backup (Only if available, do not block on it)
         if (db) {
@@ -3663,15 +3829,36 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
 
       // Pass 2: Auto-grade expired, unsubmitted live_students using their saved draftAnswersJson
+      let effectiveSessionPayload: any = sessionData;
+      if (
+        unsubmittedCandidates.length > 0 &&
+        (sessionData.hasExternalPayload === true || (!sessionData.data && !sessionData.filaBData))
+      ) {
+        try {
+          const payloadSnap = await getDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam"));
+          if (payloadSnap.exists()) {
+            const p = payloadSnap.data();
+            effectiveSessionPayload = {
+              ...sessionData,
+              ...(p?.data !== undefined ? { data: p.data } : {}),
+              ...(p?.filaBData !== undefined ? { filaBData: p.filaBData } : {}),
+              ...(p?.encryptedAnswerKey ? { encryptedAnswerKey: p.encryptedAnswerKey } : {}),
+              ...(p?.encryptedFilaBAnswerKey ? { encryptedFilaBAnswerKey: p.encryptedFilaBAnswerKey } : {}),
+            };
+          }
+        } catch (payloadErr) {
+          console.warn("[FinalizeExpired] Lettura payload esterno sessione non riuscita:", payloadErr);
+        }
+      }
       const parseSessionExamObj = (rawVal: any): any => {
         if (!rawVal) return null;
         if (typeof rawVal === "object") return rawVal;
         return safeParseJson(String(rawVal));
       };
-      const baseExamObj = parseSessionExamObj(sessionData.data);
-      const filaBExamObj = parseSessionExamObj(sessionData.filaBData);
-      const baseEncKey = typeof sessionData.encryptedAnswerKey === "string" ? sessionData.encryptedAnswerKey : "";
-      const filaBEncKey = typeof sessionData.encryptedFilaBAnswerKey === "string" ? sessionData.encryptedFilaBAnswerKey : "";
+      const baseExamObj = parseSessionExamObj(effectiveSessionPayload.data);
+      const filaBExamObj = parseSessionExamObj(effectiveSessionPayload.filaBData);
+      const baseEncKey = typeof effectiveSessionPayload.encryptedAnswerKey === "string" ? effectiveSessionPayload.encryptedAnswerKey : "";
+      const filaBEncKey = typeof effectiveSessionPayload.encryptedFilaBAnswerKey === "string" ? effectiveSessionPayload.encryptedFilaBAnswerKey : "";
 
       const clampStr = (val: unknown, maxLen: number) => {
         const s = val === undefined || val === null ? "" : String(val);
@@ -5230,6 +5417,36 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         </button>
       </div>
 
+      {firestoreQuotaBanner && (
+        <div className="bg-amber-950/50 border border-amber-500/40 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-100">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold text-amber-200">Quota gratuita giornaliera del database temporaneamente esaurita</p>
+              <p className="text-amber-100/85 leading-relaxed">{firestoreQuotaBanner}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={FIRESTORE_QUOTA_UPGRADE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-semibold transition-colors"
+            >
+              Gestisci database
+            </a>
+            <button
+              type="button"
+              onClick={() => setFirestoreQuotaBanner(null)}
+              className="p-1.5 rounded-xl bg-slate-900/60 hover:bg-slate-800 text-amber-200/80 hover:text-white transition-colors cursor-pointer"
+              aria-label="Chiudi avviso quota"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-col gap-6">
         
         {/* Full-width block: Controls & Setup */}
@@ -5809,10 +6026,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         {library.length > 0 && (
                           <select
                             value=""
-                            onChange={(e) => {
+                            onChange={async (e) => {
                               const picked = library.find((it) => it.id === e.target.value);
                               if (picked) {
-                                setFilaBExamJson(picked.examJson);
+                                const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
+                                const fullJson = await loadLibraryExamBody(effectiveEmail, picked);
+                                setFilaBExamJson(fullJson);
                                 setFilaBTitle(picked.title);
                               }
                             }}
@@ -6408,7 +6627,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   if (submissionViewMode === "by_exam" || submissionViewMode === "by_class") {
                     setSubmissionViewMode("chronological");
                   }
-                  if (wasLive) void handleLoadSubmissions();
+                  if (wasLive) void handleLoadSubmissions(false);
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "submissions"
@@ -6426,7 +6645,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   const wasLive = dashboardTab === "live_monitor";
                   setDashboardTab("grouped_exams");
                   setSubmissionViewMode("by_exam");
-                  if (wasLive) void handleLoadSubmissions();
+                  if (wasLive) void handleLoadSubmissions(false);
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "grouped_exams"
@@ -6444,7 +6663,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   const wasLive = dashboardTab === "live_monitor";
                   setDashboardTab("grouped_classes");
                   setSubmissionViewMode("by_class");
-                  if (wasLive) void handleLoadSubmissions();
+                  if (wasLive) void handleLoadSubmissions(false);
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "grouped_classes"
@@ -6460,7 +6679,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 type="button"
                 onClick={() => {
                   setDashboardTab("live_monitor");
-                  void handleLoadActiveSessions();
+                  void handleLoadActiveSessions(false);
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
                   dashboardTab === "live_monitor"
@@ -6702,6 +6921,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           : "Scarica ZIP PDF"}
                       </span>
                     </button>
+                    {!showAllHistoricalSubmissions && submissions.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT && (
+                      <button
+                        type="button"
+                        onClick={() => void handleLoadSubmissions(true, { loadAll: true })}
+                        disabled={loadingSubmissions}
+                        className="flex items-center gap-1 py-1.5 px-3 bg-slate-800/90 hover:bg-slate-700 text-amber-200 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+                        title="Di default vengono caricate le ultime 120 consegne per ridurre le letture Firestore. Clicca per caricare tutto lo storico."
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Carica tutto lo storico</span>
+                      </button>
+                    )}
                     <button
                       onClick={handleLoadSubmissions}
                       disabled={loadingSubmissions}

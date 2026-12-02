@@ -1215,21 +1215,124 @@ export function decryptAnswerKey(token: unknown): any | null {
   }
 }
 
-async function fetchActiveSessionDoc(cleanPin: string): Promise<{ ok: boolean; status: number; fields: any }> {
+const activeSessionDocCache = new Map<string, { ok: boolean; status: number; fields: any; expiresAt: number }>();
+
+async function fetchActiveSessionDoc(
+  cleanPin: string,
+  options?: { bypassCache?: boolean }
+): Promise<{ ok: boolean; status: number; fields: any }> {
   const projectId = (firebaseConfig as any).projectId;
   const dbId = (firebaseConfig as any).firestoreDatabaseId || "(default)";
   if (!projectId || !cleanPin) return { ok: false, status: 500, fields: null };
+  const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !options?.bypassCache;
+  if (useCache) {
+    const cached = activeSessionDocCache.get(cleanPin);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { ok: cached.ok, status: cached.status, fields: cached.fields };
+    }
+  }
   const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/active_sessions/${encodeURIComponent(cleanPin)}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const fsResp = await fetch(docUrl, { signal: controller.signal });
-    if (!fsResp.ok) return { ok: false, status: fsResp.status, fields: null };
+    if (!fsResp.ok) {
+      if (useCache && fsResp.status === 404) {
+        activeSessionDocCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 3_000 });
+      }
+      return { ok: false, status: fsResp.status, fields: null };
+    }
     const fsDoc: any = await fsResp.json().catch(() => null);
-    return { ok: true, status: 200, fields: fsDoc?.fields || {} };
+    const result = { ok: true, status: 200, fields: fsDoc?.fields || {} };
+    if (useCache) {
+      activeSessionDocCache.set(cleanPin, { ...result, expiresAt: Date.now() + 15_000 });
+      if (activeSessionDocCache.size > 200) {
+        const now = Date.now();
+        for (const [k, v] of activeSessionDocCache) {
+          if (v.expiresAt <= now) activeSessionDocCache.delete(k);
+        }
+      }
+    }
+    return result;
   } finally {
     clearTimeout(timer);
   }
+}
+
+const activeSessionPayloadCache = new Map<string, { ok: boolean; status: number; fields: any; expiresAt: number }>();
+
+async function fetchActiveSessionPayloadDoc(
+  cleanPin: string,
+  options?: { bypassCache?: boolean }
+): Promise<{ ok: boolean; status: number; fields: any }> {
+  const projectId = (firebaseConfig as any).projectId;
+  const dbId = (firebaseConfig as any).firestoreDatabaseId || "(default)";
+  if (!projectId || !cleanPin) return { ok: false, status: 500, fields: null };
+  const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !options?.bypassCache;
+  if (useCache) {
+    const cached = activeSessionPayloadCache.get(cleanPin);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { ok: cached.ok, status: cached.status, fields: cached.fields };
+    }
+  }
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/active_sessions/${encodeURIComponent(cleanPin)}/payload/exam`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const fsResp = await fetch(docUrl, { signal: controller.signal });
+    if (!fsResp.ok) {
+      if (useCache && fsResp.status === 404) {
+        activeSessionPayloadCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 10_000 });
+      }
+      return { ok: false, status: fsResp.status, fields: null };
+    }
+    const fsDoc: any = await fsResp.json().catch(() => null);
+    const result = { ok: true, status: 200, fields: fsDoc?.fields || {} };
+    if (useCache) {
+      activeSessionPayloadCache.set(cleanPin, { ...result, expiresAt: Date.now() + 5 * 60_000 });
+      if (activeSessionPayloadCache.size > 200) {
+        const now = Date.now();
+        for (const [k, v] of activeSessionPayloadCache) {
+          if (v.expiresAt <= now) activeSessionPayloadCache.delete(k);
+        }
+      }
+    }
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Resolves encryptedAnswerKey / encryptedFilaBAnswerKey for a session, supporting both
+ * legacy inline active_sessions/{pin} documents and slim external payload documents
+ * stored at active_sessions/{pin}/payload/exam.
+ */
+async function resolveSessionVaultKeys(
+  cleanPin: string,
+  sessionFields: any
+): Promise<{ sessionKeyA: string; sessionKeyB: string }> {
+  const inlineKeyA = String(sessionFields?.encryptedAnswerKey?.stringValue || "").trim();
+  const inlineKeyB = String(sessionFields?.encryptedFilaBAnswerKey?.stringValue || "").trim();
+  if (inlineKeyA || inlineKeyB) {
+    return { sessionKeyA: inlineKeyA, sessionKeyB: inlineKeyB };
+  }
+  if (!cleanPin || sessionFields?.hasExternalPayload?.booleanValue !== true) {
+    return { sessionKeyA: "", sessionKeyB: "" };
+  }
+  const payloadSnap = await fetchActiveSessionPayloadDoc(cleanPin).catch(() => ({ ok: false, status: 500, fields: null }));
+  if (!payloadSnap.ok || !payloadSnap.fields) {
+    return { sessionKeyA: "", sessionKeyB: "" };
+  }
+  const expectedRunId = String(sessionFields?.sessionId?.stringValue || "").trim();
+  const payloadRunId = String(payloadSnap.fields?.sessionId?.stringValue || "").trim();
+  if (expectedRunId && payloadRunId && expectedRunId !== payloadRunId) {
+    return { sessionKeyA: "", sessionKeyB: "" };
+  }
+  return {
+    sessionKeyA: String(payloadSnap.fields?.encryptedAnswerKey?.stringValue || "").trim(),
+    sessionKeyB: String(payloadSnap.fields?.encryptedFilaBAnswerKey?.stringValue || "").trim(),
+  };
 }
 
 function parseSessionDeferredFields(fields: any) {
@@ -1569,8 +1672,7 @@ async function runEvaluationCore(reqBody: any) {
       // Keys that carry verified _vaultMeta (bound to pin + sessionId via AES-256-GCM)
       // remain valid even if the teacher later re-activates the same PIN for another class.
       if (answerKey && rawReqEncryptedKey && !bodyVaultMeta) {
-        const sessionKeyA = String(fsResult.fields?.encryptedAnswerKey?.stringValue || "").trim();
-        const sessionKeyB = String(fsResult.fields?.encryptedFilaBAnswerKey?.stringValue || "").trim();
+        const { sessionKeyA, sessionKeyB } = await resolveSessionVaultKeys(cleanSessionPin, fsResult.fields);
         const sessionHasVaultKeys = Boolean(sessionKeyA || sessionKeyB);
         if (sessionHasVaultKeys && rawReqEncryptedKey !== sessionKeyA && rawReqEncryptedKey !== sessionKeyB) {
           answerKey = null;
@@ -1582,7 +1684,7 @@ async function runEvaluationCore(reqBody: any) {
   }
 
   // Fallback: if encryptedAnswerKey was missing or undecryptable (and not blocked as a foreign key),
-  // fetch the session's vault key from active_sessions
+  // fetch the session's vault key from active_sessions (or active_sessions/{pin}/payload/exam)
   const initialMcList = collectExamMultipleChoice(report.domande);
   const initialFibList = normalizedTipo === "workbook" ? collectWorkbookFillInTheBlank(report.domande) : [];
   const needsVaultKeys =
@@ -1597,10 +1699,8 @@ async function runEvaluationCore(reqBody: any) {
       if (!resolvedSessionId && fsSessionId) resolvedSessionId = fsSessionId;
       if (sameRun) {
         const assignedFila = String(reqBody?.assignedFila || "").trim().toUpperCase();
-        const fsKeySource =
-          assignedFila === "B" && fsResult.fields?.encryptedFilaBAnswerKey?.stringValue
-            ? String(fsResult.fields.encryptedFilaBAnswerKey.stringValue)
-            : String(fsResult.fields?.encryptedAnswerKey?.stringValue || "");
+        const { sessionKeyA, sessionKeyB } = await resolveSessionVaultKeys(cleanSessionPin, fsResult.fields);
+        const fsKeySource = assignedFila === "B" && sessionKeyB ? sessionKeyB : sessionKeyA;
         if (fsKeySource && fsKeySource !== rawReqEncryptedKey) {
           answerKey = decryptAnswerKey(fsKeySource);
         }
@@ -3086,6 +3186,9 @@ async function patchFirestoreSessionMaxExtendedExpiry(
         signal: controller.signal,
         body: JSON.stringify({ fields: { maxExtendedExpiry: { stringValue: extIso } } }),
       });
+      if (resp.ok) {
+        activeSessionDocCache.delete(cleanPin);
+      }
       return resp.ok;
     } finally {
       clearTimeout(timer);
@@ -3162,7 +3265,7 @@ async function verifyLiveSessionPin(cleanPin: string): Promise<{ valid: boolean;
     valid,
     exists,
     teacherEmail,
-    expiresAt: Date.now() + (valid ? 30_000 : 3_000),
+    expiresAt: Date.now() + (valid ? 120_000 : 3_000),
   });
   if (livePinValidationCache.size > 500) {
     const now = Date.now();
@@ -3383,19 +3486,50 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       sessionTokenEnforced: nextSessionTokenEnforced,
     };
 
-    // Mirror to Firestore REST API (enforcing firestore.rules) so presence, locks, and teacher
-    // remote unlocks stay 100% consistent across Cloud Run instances and school firewalls.
-    const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
-    const fsMirror = await mirrorLiveHeartbeatToFirestore(cleanPin, docId, nextRecord, authHeader);
-    if (fsMirror.synced) {
-      nextRecord = {
-        ...mergeTwoLiveStudents(nextRecord, fsMirror.synced),
-        sessionTokenEnforced: nextSessionTokenEnforced,
-      };
+    // Throttle routine Firestore live_students mirrors (RAM is always updated immediately).
+    // Mirror immediately on first join, lock/status/infraction/Fila/BES/notice-ack changes,
+    // or every 180s for cloud draft backup; skip redundant routine writes to prevent Firestore
+    // onSnapshot push amplification across 20+ students and the teacher dashboard.
+    const mirrorKey = `${cleanPin}::${docId}`;
+    const lastMirrorMs = lastLiveFirestoreMirrorMs.get(mirrorKey) || 0;
+    const isCriticalTransition =
+      process.env.DISABLE_AUTO_LISTEN === "1" ||
+      !existing ||
+      existing.locked !== nextRecord.locked ||
+      isNewLockEvent ||
+      existing.status !== nextRecord.status ||
+      existing.assignedFila !== nextRecord.assignedFila ||
+      existing.besExpiryIso !== nextRecord.besExpiryIso ||
+      nextRecord.tabSwitches > (existing.tabSwitches || 0) ||
+      nextRecord.pasteAttempts > (existing.pasteAttempts || 0) ||
+      nextRecord.teacherNoticeAckAt !== existing.teacherNoticeAckAt ||
+      nextRecord.classNoticeAckAt !== existing.classNoticeAckAt ||
+      nowMs - lastMirrorMs >= 180_000;
+
+    let fsMirror: { synced: LiveRelayStudent | null; authExpired?: boolean } = { synced: null };
+    let throttledFirestoreMirror = false;
+    if (isCriticalTransition) {
+      const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+      fsMirror = await mirrorLiveHeartbeatToFirestore(cleanPin, docId, nextRecord, authHeader);
+      if (fsMirror.synced) {
+        lastLiveFirestoreMirrorMs.set(mirrorKey, nowMs);
+        if (lastLiveFirestoreMirrorMs.size > 4000) {
+          const cutoff = nowMs - 2 * 60 * 60_000;
+          for (const [k, ts] of lastLiveFirestoreMirrorMs) {
+            if (ts < cutoff) lastLiveFirestoreMirrorMs.delete(k);
+          }
+        }
+        nextRecord = {
+          ...mergeTwoLiveStudents(nextRecord, fsMirror.synced),
+          sessionTokenEnforced: nextSessionTokenEnforced,
+        };
+      }
+    } else {
+      throttledFirestoreMirror = true;
     }
 
     // Drop bulky draftAnswersJson from server RAM once safely mirrored to Firestore (or submitted),
-    // while retaining unmirrored drafts in RAM so auto-finalization still recovers firewall-blocked students.
+    // while retaining unmirrored/throttled drafts in RAM so forced finalization always recovers latest answers.
     const ramRecord: LiveRelayStudent = { ...nextRecord };
     if (fsMirror.synced || ramRecord.status === "submitted") {
       delete ramRecord.draftAnswersJson;
@@ -3408,7 +3542,8 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
     return res.json({
       ok: true,
       serverTimeMs: nowMs,
-      firestoreSynced: Boolean(fsMirror.synced),
+      firestoreSynced: Boolean(fsMirror.synced) || throttledFirestoreMirror,
+      ...(throttledFirestoreMirror ? { throttledFirestoreMirror: true } : {}),
       ...(fsMirror.authExpired ? { firestoreAuthExpired: true } : {}),
       ...(issuedSessionToken ? { studentSessionToken: issuedSessionToken } : {}),
       locked: nextRecord.locked,
@@ -3429,6 +3564,10 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
   }
 });
 
+const lastLiveFirestoreMirrorMs = new Map<string, number>();
+const liveSessionsListCache = new Map<string, { sessions: any[]; expiresAt: number }>();
+const firestoreLiveStudentsCache = new Map<string, { students: LiveRelayStudent[]; status: number; expiresAt: number }>();
+
 app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   try {
     const baseUrl = getFirestoreRestBaseUrl();
@@ -3438,6 +3577,15 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
     const isPrimary = PRIMARY_TEACHER_EMAILS.has(teacherEmail);
     if (!baseUrl || !authHeader) {
       return res.json({ ok: true, serverTimeMs: Date.now(), sessions: [] });
+    }
+    const forceRefresh = req.query?.force === "1" || req.query?.force === "true";
+    const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !forceRefresh;
+    const cacheKey = isPrimary ? "__primary__" : teacherEmail;
+    if (useCache) {
+      const cached = liveSessionsListCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions });
+      }
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
@@ -3501,6 +3649,15 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
       const sessions = isPrimary
         ? allSessions
         : allSessions.filter((s: any) => String(s.teacherEmail || "").trim().toLowerCase() === teacherEmail);
+      if (useCache) {
+        liveSessionsListCache.set(cacheKey, { sessions, expiresAt: Date.now() + 15_000 });
+        if (liveSessionsListCache.size > 100) {
+          const now = Date.now();
+          for (const [k, v] of liveSessionsListCache) {
+            if (v.expiresAt <= now) liveSessionsListCache.delete(k);
+          }
+        }
+      }
       return res.json({ ok: true, serverTimeMs: Date.now(), sessions });
     } finally {
       clearTimeout(timer);
@@ -3526,9 +3683,35 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
     }
 
     const authHeader = String(req.headers.authorization || "");
-    const fsRes = await fetchFirestoreLiveStudents(cleanPin, authHeader);
-    if (fsRes.status === 401) {
-      return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+    const includeDrafts = req.query?.includeDrafts === "1" || req.query?.includeDrafts === "true";
+    const forceFs = req.query?.forceFs === "1" || req.query?.forceFs === "true";
+    const ramOnly = (req.query?.ramOnly === "1" || req.query?.ramOnly === "true") && !includeDrafts && !forceFs;
+    const useFsCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !includeDrafts && !forceFs;
+
+    let fsRes: { students: LiveRelayStudent[] | null; status: number } = { students: null, status: 0 };
+    if (!ramOnly) {
+      const cachedFs = useFsCache ? firestoreLiveStudentsCache.get(cleanPin) : undefined;
+      if (cachedFs && cachedFs.expiresAt > Date.now()) {
+        fsRes = { students: cachedFs.students, status: cachedFs.status };
+      } else {
+        fsRes = await fetchFirestoreLiveStudents(cleanPin, authHeader);
+        if (fsRes.status === 401) {
+          return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+        }
+        if (useFsCache && fsRes.students !== null) {
+          firestoreLiveStudentsCache.set(cleanPin, {
+            students: fsRes.students,
+            status: fsRes.status,
+            expiresAt: Date.now() + 20_000,
+          });
+          if (firestoreLiveStudentsCache.size > 100) {
+            const now = Date.now();
+            for (const [k, v] of firestoreLiveStudentsCache) {
+              if (v.expiresAt <= now) firestoreLiveStudentsCache.delete(k);
+            }
+          }
+        }
+      }
     }
     const fsStudents = fsRes.students;
     const room = liveRoomStore.get(cleanPin);
@@ -3569,11 +3752,10 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
       targetRoom.updatedAt = Date.now();
     }
 
-    const includeDrafts = req.query?.includeDrafts === "1" || req.query?.includeDrafts === "true";
     return res.json({
       ok: true,
       serverTimeMs: Date.now(),
-      firestoreReadOk: fsStudents !== null,
+      firestoreReadOk: ramOnly ? true : fsStudents !== null,
       firestoreReadStatus: fsRes.status,
       students: Array.from(mergedMap.values()).map((st) => {
         const {
@@ -3615,10 +3797,17 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const action = String(body.action || "");
     const room = liveRoomStore.get(cleanPin);
+    firestoreLiveStudentsCache.delete(cleanPin);
 
     if (action === "clear_room") {
       if (room) room.students.clear();
       livePinValidationCache.delete(cleanPin);
+      activeSessionDocCache.delete(cleanPin);
+      activeSessionPayloadCache.delete(cleanPin);
+      const mirrorPrefix = `${cleanPin}::`;
+      for (const k of lastLiveFirestoreMirrorMs.keys()) {
+        if (k.startsWith(mirrorPrefix)) lastLiveFirestoreMirrorMs.delete(k);
+      }
       const fsStudents = (await fetchFirestoreLiveStudents(cleanPin, authHeader)).students;
       if (fsStudents && fsStudents.length > 0) {
         await Promise.allSettled(
@@ -3633,6 +3822,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
 
     if (action === "remove" && studentId) {
       room?.students.delete(studentId);
+      lastLiveFirestoreMirrorMs.delete(`${cleanPin}::${studentId}`);
       await deleteFirestoreLiveDocAsTeacher(cleanPin, studentId, authHeader);
       return res.json({ ok: true });
     }
@@ -5878,8 +6068,7 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
 
     if (!teacherCheck.ok) {
       // Non-teacher callers may NEVER use an unlocked PIN to decrypt an answer key from a different session
-      const sessionKeyA = String(cachedFields?.encryptedAnswerKey?.stringValue || "").trim();
-      const sessionKeyB = String(cachedFields?.encryptedFilaBAnswerKey?.stringValue || "").trim();
+      const { sessionKeyA, sessionKeyB } = await resolveSessionVaultKeys(cleanPin, cachedFields);
       const sessionHasVaultKeys = Boolean(sessionKeyA || sessionKeyB);
 
       if (encryptedAnswerKey) {
@@ -5945,9 +6134,8 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
       }
 
       if (!answerKey && cachedFields) {
-        const fsKeySource = assignedFila === "B" && cachedFields?.encryptedFilaBAnswerKey?.stringValue
-          ? String(cachedFields.encryptedFilaBAnswerKey.stringValue)
-          : String(cachedFields?.encryptedAnswerKey?.stringValue || "");
+        const { sessionKeyA, sessionKeyB } = await resolveSessionVaultKeys(cleanPin, cachedFields);
+        const fsKeySource = assignedFila === "B" && sessionKeyB ? sessionKeyB : sessionKeyA;
         if (fsKeySource) {
           answerKey = decryptAnswerKey(fsKeySource);
         }

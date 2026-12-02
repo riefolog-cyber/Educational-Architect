@@ -18,8 +18,10 @@ export interface ExamLibraryItem {
   teacherEmail: string;
   title: string;
   examType: LibraryExamType;
-  /** Full exam JSON (same schema as the teacher editor). */
+  /** Full exam JSON (same schema as the teacher editor), or "{}" when stored in external body doc and not yet fetched. */
   examJson: string;
+  /** True when the full examJson is stored in exam_library/{id}/body/content to keep index reads tiny. */
+  hasExternalBody?: boolean;
   /** Origin label: "Generatore IA", "Editor", "Editor + IA", "Google Moduli", "Backup importato". */
   source: string;
   questionCount: number;
@@ -293,13 +295,22 @@ function writeLocalAll(teacherEmail: string, items: ExamLibraryItem[]): void {
   }
 }
 
+function hasRealExamJsonBody(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  return trimmed.length > 2 && trimmed !== "{}";
+}
+
 function firestoreDocToItem(id: string, data: any, fallbackEmail: string): ExamLibraryItem | null {
-  if (!data || typeof data.examJson !== "string" || !data.examJson.trim()) return null;
+  if (!data || typeof data !== "object") return null;
+  const isExternal = data.hasExternalBody === true;
+  const rawJson = typeof data.examJson === "string" ? data.examJson : "";
+  if (!isExternal && !rawJson.trim()) return null;
 
   let questionCount = Number(data.questionCount) || 0;
-  if (!questionCount) {
+  if (!questionCount && hasRealExamJsonBody(rawJson)) {
     try {
-      const parsed = JSON.parse(data.examJson);
+      const parsed = JSON.parse(rawJson);
       questionCount = countLibraryQuestions(parsed).count;
     } catch {}
   }
@@ -309,7 +320,8 @@ function firestoreDocToItem(id: string, data: any, fallbackEmail: string): ExamL
     teacherEmail: normalizeEmail(data.teacherEmail) || normalizeEmail(fallbackEmail) || "anon",
     title: String(data.title || "Verifica salvata"),
     examType: data.examType === "Workbook" ? "Workbook" : "Quiz",
-    examJson: sanitizeWorkbookExamJson(data.examJson),
+    examJson: hasRealExamJsonBody(rawJson) ? sanitizeWorkbookExamJson(rawJson) : "{}",
+    ...(isExternal ? { hasExternalBody: true } : {}),
     source: normalizeLibrarySource(data.source),
     questionCount,
     createdAt: data.createdAt || data.updatedAt || new Date().toISOString(),
@@ -355,20 +367,97 @@ function clampNonNegativeInt(value: unknown, fallback = 0): number {
   return Number.isFinite(fb) && fb >= 0 ? Math.round(fb) : 0;
 }
 
-function buildFirestorePayload(item: ExamLibraryItem) {
+function buildFirestorePayload(item: ExamLibraryItem, options?: { externalBody?: boolean }) {
   const safeTitle = String(item.title || "Verifica salvata").trim().slice(0, 300) || "Verifica salvata";
   const safeSource = normalizeLibrarySource(item.source).slice(0, 120) || "Editor";
+  const useExternal = Boolean(options?.externalBody);
   return {
     id: String(item.id),
     teacherEmail: normalizeEmail(item.teacherEmail) || "anon",
     title: safeTitle,
     examType: item.examType === "Workbook" ? "Workbook" : "Quiz",
-    examJson: String(item.examJson || ""),
+    examJson: useExternal ? "{}" : String(item.examJson || "{}"),
+    hasExternalBody: useExternal,
     source: safeSource,
     questionCount: clampNonNegativeInt(item.questionCount, 0),
     createdAt: String(item.createdAt || new Date().toISOString()),
     updatedAt: String(item.updatedAt || new Date().toISOString()),
   };
+}
+
+function buildFirestoreBodyPayload(item: ExamLibraryItem) {
+  return {
+    id: String(item.id),
+    teacherEmail: normalizeEmail(item.teacherEmail) || "anon",
+    examJson: String(item.examJson || "{}"),
+    updatedAt: String(item.updatedAt || new Date().toISOString()),
+  };
+}
+
+/**
+ * Reads cached library items from localStorage immediately (0 Firestore reads).
+ */
+export function readLocalLibraryExams(teacherEmail: string): ExamLibraryItem[] {
+  const normEmail = normalizeEmail(teacherEmail) || "anon";
+  return deduplicateAndSort(readLocalAll(normEmail));
+}
+
+/**
+ * Ensures the full examJson body for a library item is available, fetching
+ * exam_library/{id}/body/content on demand only when not already cached locally.
+ */
+export async function loadLibraryExamBody(
+  teacherEmail: string,
+  item: ExamLibraryItem
+): Promise<string> {
+  if (hasRealExamJsonBody(item.examJson)) {
+    return sanitizeWorkbookExamJson(item.examJson);
+  }
+  const normEmail = normalizeEmail(teacherEmail) || "anon";
+  const localItems = readLocalAll(normEmail);
+  const cached = localItems.find((it) => it.id === item.id);
+  if (cached && hasRealExamJsonBody(cached.examJson) && (!item.updatedAt || cached.updatedAt === item.updatedAt)) {
+    return sanitizeWorkbookExamJson(cached.examJson);
+  }
+  if (!dbFirestore) {
+    return cached?.examJson || item.examJson || "{}";
+  }
+  try {
+    const bodySnap = await getDoc(doc(dbFirestore, "exam_library", item.id, "body", "content"));
+    if (bodySnap.exists()) {
+      const bodyData = bodySnap.data() as any;
+      if (hasRealExamJsonBody(bodyData?.examJson)) {
+        const sanitized = sanitizeWorkbookExamJson(bodyData.examJson);
+        const updatedLocal = localItems.map((it) =>
+          it.id === item.id ? { ...it, examJson: sanitized } : it
+        );
+        if (!localItems.some((it) => it.id === item.id)) {
+          updatedLocal.unshift({ ...item, examJson: sanitized });
+        }
+        writeLocalAll(normEmail, updatedLocal);
+        return sanitized;
+      }
+    }
+    // Fallback for legacy inline docs whose metadata was cached without body
+    const metaSnap = await getDoc(doc(dbFirestore, "exam_library", item.id));
+    if (metaSnap.exists()) {
+      const metaData = metaSnap.data() as any;
+      if (hasRealExamJsonBody(metaData?.examJson)) {
+        const sanitized = sanitizeWorkbookExamJson(metaData.examJson);
+        const updatedLocal = localItems.map((it) =>
+          it.id === item.id ? { ...it, examJson: sanitized } : it
+        );
+        writeLocalAll(normEmail, updatedLocal);
+        return sanitized;
+      }
+    }
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.GET, `exam_library/${item.id}/body/content`);
+    }
+    console.warn("[examLibrary] Impossibile caricare il corpo della verifica dal Cloud:", err);
+  }
+  return cached?.examJson || item.examJson || "{}";
 }
 
 /**
@@ -394,6 +483,16 @@ export function shouldPushLocalLibraryItem(
   const alreadyInCloudById = cloudIds.has(localIt.id);
   const alreadyInCloudByTitle = Boolean(localCleanTitle && cloudCleanTitles.has(localCleanTitle));
   return localIt.syncedToCloud === false || (!alreadyInCloudById && !alreadyInCloudByTitle);
+}
+
+/**
+ * Returns true if local storage has unsynced items or pending offline deletions
+ * that require running listLibraryExams() to flush to Cloud Firestore.
+ */
+export function hasPendingLocalLibrarySync(teacherEmail: string): boolean {
+  const normEmail = normalizeEmail(teacherEmail) || "anon";
+  if (readDeletedIds(normEmail).size > 0) return true;
+  return readLocalAll(normEmail).some((it) => it.syncedToCloud === false && Boolean(it.examJson));
 }
 
 /**
@@ -451,8 +550,12 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
           itemsMap.set(id, cloudItem);
         } else {
           const cmp = String(cloudItem.updatedAt).localeCompare(String(existing.updatedAt));
+          const preservedBody =
+            cloudItem.hasExternalBody && !hasRealExamJsonBody(cloudItem.examJson) && cmp === 0 && hasRealExamJsonBody(existing.examJson)
+              ? existing.examJson
+              : cloudItem.examJson;
           if (cmp > 0 || (cmp === 0 && (!existing.syncedToCloud || cloudItem.questionCount >= existing.questionCount))) {
-            itemsMap.set(id, cloudItem);
+            itemsMap.set(id, { ...cloudItem, examJson: preservedBody });
           } else if (existing.syncedToCloud === false && cmp < 0) {
             // Keep newer unsynced local copy so the push loop below updates Cloud
           } else {
@@ -473,15 +576,17 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
           cloudCleanTitles
         );
 
-        if (needsPush && localIt.examJson) {
+        if (needsPush && hasRealExamJsonBody(localIt.examJson)) {
           const localCleanTitle = cleanExamTitle(localIt.title);
           try {
             const toUpload: ExamLibraryItem = {
               ...localIt,
               teacherEmail: normalizeEmail(localIt.teacherEmail) || normEmail,
+              hasExternalBody: true,
               syncedToCloud: true,
             };
-            await setDoc(doc(dbFirestore, "exam_library", localIt.id), buildFirestorePayload(toUpload), { merge: true });
+            await setDoc(doc(dbFirestore, "exam_library", localIt.id, "body", "content"), buildFirestoreBodyPayload(toUpload));
+            await setDoc(doc(dbFirestore, "exam_library", localIt.id), buildFirestorePayload(toUpload, { externalBody: true }), { merge: true });
             itemsMap.set(localIt.id, toUpload);
             cloudIds.add(localIt.id);
             if (localCleanTitle) cloudCleanTitles.add(localCleanTitle);
@@ -608,11 +713,16 @@ export async function saveLibraryExam(
   if (dbFirestore) {
     try {
       await setDoc(
+        doc(dbFirestore, "exam_library", finalId, "body", "content"),
+        buildFirestoreBodyPayload(fullItem)
+      );
+      await setDoc(
         doc(dbFirestore, "exam_library", finalId),
-        buildFirestorePayload(fullItem),
+        buildFirestorePayload(fullItem, { externalBody: true }),
         { merge: true }
       );
       syncedToCloud = true;
+      fullItem.hasExternalBody = true;
       fullItem.syncedToCloud = true;
     } catch (cloudErr: any) {
       if (isPermissionDeniedError(cloudErr)) {
@@ -681,6 +791,7 @@ export async function deleteLibraryExam(
 
   if (dbFirestore) {
     try {
+      await deleteDoc(doc(dbFirestore, "exam_library", id, "body", "content")).catch(() => {});
       await deleteDoc(doc(dbFirestore, "exam_library", id));
       removeDeletedId(normEmail, id);
       return { deletedFromCloud: true };
@@ -749,29 +860,70 @@ export async function renameLibraryExam(
 
       if (snap.exists()) {
         const d = snap.data();
-        if (!newExamJson && d.examJson) {
-          try {
-            const parsed = JSON.parse(d.examJson);
-            if (parsed && typeof parsed === "object") {
-              parsed.title = cleanTitle;
-              newExamJson = JSON.stringify(parsed, null, 2);
+        const isExternal = d?.hasExternalBody === true;
+        if (!hasRealExamJsonBody(newExamJson)) {
+          if (isExternal) {
+            const bodySnap = await getDoc(doc(dbFirestore, "exam_library", id, "body", "content")).catch(() => null);
+            const rawBody = bodySnap?.exists() ? (bodySnap.data() as any)?.examJson : "";
+            if (hasRealExamJsonBody(rawBody)) {
+              try {
+                const parsed = JSON.parse(rawBody);
+                if (parsed && typeof parsed === "object") {
+                  parsed.title = cleanTitle;
+                  newExamJson = JSON.stringify(parsed, null, 2);
+                }
+              } catch {}
             }
-          } catch {}
+          } else if (hasRealExamJsonBody(d?.examJson)) {
+            try {
+              const parsed = JSON.parse(d.examJson);
+              if (parsed && typeof parsed === "object") {
+                parsed.title = cleanTitle;
+                newExamJson = JSON.stringify(parsed, null, 2);
+              }
+            } catch {}
+          }
         }
-        await setDoc(
-          docRef,
-          {
-            title: cleanTitle,
-            updatedAt: now,
-            ...(newExamJson ? { examJson: newExamJson } : {}),
-          },
-          { merge: true }
-        );
+        if (hasRealExamJsonBody(newExamJson)) {
+          await setDoc(
+            doc(dbFirestore, "exam_library", id, "body", "content"),
+            {
+              id,
+              teacherEmail: normalizeEmail(d?.teacherEmail || normEmail) || normEmail,
+              examJson: newExamJson,
+              updatedAt: now,
+            }
+          );
+          await setDoc(
+            docRef,
+            {
+              title: cleanTitle,
+              updatedAt: now,
+              hasExternalBody: true,
+              examJson: "{}",
+            },
+            { merge: true }
+          );
+        } else {
+          await setDoc(
+            docRef,
+            {
+              title: cleanTitle,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
         if (updatedItem) {
+          updatedItem.hasExternalBody = true;
           updatedItem.syncedToCloud = true;
         }
       } else if (updatedItem) {
-        await setDoc(docRef, buildFirestorePayload(updatedItem), { merge: true });
+        if (hasRealExamJsonBody(updatedItem.examJson)) {
+          await setDoc(doc(dbFirestore, "exam_library", id, "body", "content"), buildFirestoreBodyPayload(updatedItem));
+        }
+        await setDoc(docRef, buildFirestorePayload(updatedItem, { externalBody: true }), { merge: true });
+        updatedItem.hasExternalBody = true;
         updatedItem.syncedToCloud = true;
       }
 

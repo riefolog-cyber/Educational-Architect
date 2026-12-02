@@ -41,8 +41,8 @@ service cloud.firestore {
     function isTeacher() {
       return isPrimaryTeacher() || (
         isSignedIn() && (
-          exists(/databases/$(database)/documents/docenti/$(request.auth.token.email)) ||
           exists(/databases/$(database)/documents/docenti/$(request.auth.token.email.lower())) ||
+          (request.auth.token.email != request.auth.token.email.lower() && exists(/databases/$(database)/documents/docenti/$(request.auth.token.email))) ||
           exists(/databases/$(database)/documents/docenti/$(request.auth.uid))
         )
       );
@@ -61,16 +61,27 @@ service cloud.firestore {
     function isValidExamLibraryItem(data) {
       return data is map &&
         data.keys().hasAll(['id', 'title', 'examJson']) &&
-        data.keys().hasOnly(['id', 'teacherEmail', 'title', 'examType', 'examJson', 'source', 'questionCount', 'sharedCode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'teacherEmail', 'title', 'examType', 'examJson', 'hasExternalBody', 'source', 'questionCount', 'sharedCode', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
         data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
-        data.examJson is string && data.examJson.size() > 2 && data.examJson.size() <= 900000 &&
+        data.examJson is string && data.examJson.size() >= 2 && data.examJson.size() <= 900000 &&
+        (!('hasExternalBody' in data) || data.hasExternalBody is bool) &&
         (!('teacherEmail' in data) || (data.teacherEmail is string && data.teacherEmail.size() <= 200)) &&
         (!('examType' in data) || data.examType in ['Quiz', 'Workbook']) &&
         (!('source' in data) || (data.source is string && data.source.size() <= 120)) &&
         (!('questionCount' in data) || data.questionCount is int) &&
         (!('sharedCode' in data) || (data.sharedCode is string && data.sharedCode.size() <= 16)) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidExamLibraryBody(data) {
+      return data is map &&
+        data.keys().hasAll(['id', 'examJson']) &&
+        data.keys().hasOnly(['id', 'teacherEmail', 'examJson', 'updatedAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
+        data.examJson is string && data.examJson.size() >= 2 && data.examJson.size() <= 900000 &&
+        (!('teacherEmail' in data) || (data.teacherEmail is string && data.teacherEmail.size() <= 200)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
@@ -118,7 +129,7 @@ service cloud.firestore {
         data.keys().hasAll(['pin', 'expiry', 'teacherEmail', 'active']) &&
         data.keys().hasOnly([
           'pin', 'title', 'targetClass', 'allowedClasses', 'restrictToAllowedClasses',
-          'expiry', 'maxExtendedExpiry', 'teacherEmail', 'teacherId', 'data',
+          'expiry', 'maxExtendedExpiry', 'teacherEmail', 'teacherId', 'hasExternalPayload', 'data',
           'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions',
           'solutionsReleased', 'releasedClasses', 'autoReleaseSolutions', 'solutionsReleasedAt', 'besOptions',
           'mixFilaAB', 'filaBData', 'encryptedFilaBAnswerKey', 'filaBTitle',
@@ -132,6 +143,7 @@ service cloud.firestore {
         (!('maxExtendedExpiry' in data) || (data.maxExtendedExpiry is string && data.maxExtendedExpiry.size() <= 64)) &&
         data.teacherEmail is string && data.teacherEmail.size() > 0 && data.teacherEmail.size() <= 200 &&
         data.active is bool &&
+        (!('hasExternalPayload' in data) || data.hasExternalPayload is bool) &&
         (!('archived' in data) || data.archived is bool) &&
         (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 64)) &&
         (!('title' in data) || (data.title is string && data.title.size() <= 300)) &&
@@ -163,6 +175,23 @@ service cloud.firestore {
         (!('data' in data) || data.data is map || (data.data is string && data.data.size() <= 650000)) &&
         (!('filaBData' in data) || data.filaBData is map || (data.filaBData is string && data.filaBData.size() <= 650000)) &&
         (!('solutionsReleasedAt' in data) || (data.solutionsReleasedAt is string && data.solutionsReleasedAt.size() <= 64));
+    }
+
+    function isValidActiveSessionPayload(data) {
+      return data is map &&
+        data.keys().hasAll(['pin', 'teacherEmail', 'data']) &&
+        data.keys().hasOnly([
+          'pin', 'sessionId', 'teacherEmail', 'data',
+          'encryptedAnswerKey', 'filaBData', 'encryptedFilaBAnswerKey', 'updatedAt'
+        ]) &&
+        data.pin is string && data.pin.size() > 0 && data.pin.size() <= 40 &&
+        data.teacherEmail is string && data.teacherEmail.size() > 0 && data.teacherEmail.size() <= 200 &&
+        (data.data is map || (data.data is string && data.data.size() <= 650000)) &&
+        (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
+        (!('encryptedAnswerKey' in data) || (data.encryptedAnswerKey is string && data.encryptedAnswerKey.size() <= 300000)) &&
+        (!('encryptedFilaBAnswerKey' in data) || (data.encryptedFilaBAnswerKey is string && data.encryptedFilaBAnswerKey.size() <= 300000)) &&
+        (!('filaBData' in data) || data.filaBData is map || (data.filaBData is string && data.filaBData.size() <= 650000)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
     function isValidSubmissionPayload(data) {
@@ -277,7 +306,7 @@ service cloud.firestore {
     function isStudentLiveCreate(data, sessionId) {
       return isValidLiveStudentWrite(data) &&
         'studentEmail' in data && data.studentEmail is string && data.studentEmail.size() > 0 &&
-        (!isSignedIn() || isTeacher() || data.studentEmail.lower() == request.auth.token.email.lower()) &&
+        (!isSignedIn() || data.studentEmail.lower() == request.auth.token.email.lower() || isTeacher()) &&
         exists(/databases/$(database)/documents/active_sessions/$(sessionId)) &&
         !('remoteUnlockId' in data) &&
         !('unlockedAt' in data) &&
@@ -290,7 +319,7 @@ service cloud.firestore {
     function isStudentLiveUpdate(sessionId) {
       return isValidLiveStudentWrite(incoming()) &&
         exists(/databases/$(database)/documents/active_sessions/$(sessionId)) &&
-        (!isSignedIn() || isTeacher() || !('studentEmail' in existing()) || !(existing().studentEmail is string) || existing().studentEmail.lower() == request.auth.token.email.lower()) &&
+        (!isSignedIn() || !('studentEmail' in existing()) || !(existing().studentEmail is string) || existing().studentEmail.lower() == request.auth.token.email.lower() || isTeacher()) &&
         (!('studentEmail' in existing()) || !(existing().studentEmail is string) || incoming().get('studentEmail', '').lower() == existing().studentEmail.lower()) &&
         !incoming().diff(existing()).affectedKeys().hasAny([
           'remoteUnlockId', 'unlockedAt', 'unlockedBy', 'teacherNotice', 'teacherNoticeAt', 'extendedExpiryIso'
@@ -362,24 +391,35 @@ service cloud.firestore {
         incoming().get('teacherEmail', '') == existing().get('teacherEmail', '')
       );
       allow delete: if isTeacher() && isValidId(docId) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', ''));
+
+      match /body/{bodyId} {
+        allow get: if isTeacher() && isValidId(docId) && bodyId == 'content';
+        allow list: if false;
+        allow create: if isTeacher() && isValidId(docId) && bodyId == 'content' && isValidExamLibraryBody(incoming()) && isIncomingOwnerOrPrimaryTeacher(incoming().get('teacherEmail', ''));
+        allow update: if isTeacher() && isValidId(docId) && bodyId == 'content' && isValidExamLibraryBody(incoming()) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', '')) && (
+          isIncomingOwnerOrPrimaryTeacher(incoming().get('teacherEmail', '')) ||
+          incoming().get('teacherEmail', '') == existing().get('teacherEmail', '')
+        );
+        allow delete: if isTeacher() && isValidId(docId) && bodyId == 'content' && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', ''));
+      }
     }
 
     // Collection for exam submissions and evaluations
     match /valutazioni/{valId} {
       allow get: if isValidId(valId) && (
-        isTeacher() ||
         !isSignedIn() ||
-        (resource.data.Email is string && resource.data.Email.lower() == request.auth.token.email.lower())
+        (resource.data.Email is string && resource.data.Email.lower() == request.auth.token.email.lower()) ||
+        isTeacher()
       );
       allow list: if isTeacher() ||
         (isSignedIn() && resource.data.Email == request.auth.token.email) ||
         (!isSignedIn() && request.query.limit != null && request.query.limit <= 100 && resource.data.Email is string && resource.data.Email.size() > 0);
       allow create: if isValidId(valId) &&
         isValidSubmissionCreate(incoming()) &&
-        (!isSignedIn() || isTeacher() || incoming().Email.lower() == request.auth.token.email.lower());
+        (!isSignedIn() || incoming().Email.lower() == request.auth.token.email.lower() || isTeacher());
       allow update: if isValidId(valId) && (
-        (isTeacher() && isValidSubmissionPayload(incoming()) && isOwnerOrPrimaryTeacher(existing().get('Docente_Email', ''))) ||
-        (isValidSubmissionPayload(incoming()) && isStudentRecoveryPlanUpdate())
+        (isValidSubmissionPayload(incoming()) && isStudentRecoveryPlanUpdate()) ||
+        (isTeacher() && isValidSubmissionPayload(incoming()) && isOwnerOrPrimaryTeacher(existing().get('Docente_Email', '')))
       );
       allow delete: if isTeacher() && isValidId(valId) && isOwnerOrPrimaryTeacher(existing().get('Docente_Email', ''));
     }
@@ -395,22 +435,33 @@ service cloud.firestore {
       );
       allow delete: if isTeacher() && isValidId(sessionId) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', ''));
 
+      match /payload/{payloadId} {
+        allow get: if isValidId(sessionId) && payloadId == 'exam';
+        allow list: if false;
+        allow create: if isTeacher() && isValidId(sessionId) && payloadId == 'exam' && isValidActiveSessionPayload(incoming()) && isIncomingOwnerOrPrimaryTeacher(incoming().get('teacherEmail', ''));
+        allow update: if isTeacher() && isValidId(sessionId) && payloadId == 'exam' && isValidActiveSessionPayload(incoming()) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', '')) && (
+          isIncomingOwnerOrPrimaryTeacher(incoming().get('teacherEmail', '')) ||
+          incoming().get('teacherEmail', '') == existing().get('teacherEmail', '')
+        );
+        allow delete: if isTeacher() && isValidId(sessionId) && payloadId == 'exam' && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', ''));
+      }
+
       match /live_students/{studentId} {
         allow get: if isValidId(sessionId) && isValidDocId(studentId) && (
-          isTeacher() ||
           !isSignedIn() ||
           resource == null ||
           !('studentEmail' in resource.data) ||
-          (resource.data.studentEmail is string && resource.data.studentEmail.lower() == request.auth.token.email.lower())
+          (resource.data.studentEmail is string && resource.data.studentEmail.lower() == request.auth.token.email.lower()) ||
+          isTeacher()
         );
         allow list: if isTeacher();
         allow create: if isValidId(sessionId) && isValidDocId(studentId) && (
-          (isValidLiveStudentWrite(incoming()) && isSessionOwnerOrPrimaryTeacher(sessionId)) ||
-          isStudentLiveCreate(incoming(), sessionId)
+          isStudentLiveCreate(incoming(), sessionId) ||
+          (isValidLiveStudentWrite(incoming()) && isSessionOwnerOrPrimaryTeacher(sessionId))
         );
         allow update: if isValidId(sessionId) && isValidDocId(studentId) && (
-          (isValidLiveStudentWrite(incoming()) && isSessionOwnerOrPrimaryTeacher(sessionId)) ||
-          isStudentLiveUpdate(sessionId)
+          isStudentLiveUpdate(sessionId) ||
+          (isValidLiveStudentWrite(incoming()) && isSessionOwnerOrPrimaryTeacher(sessionId))
         );
         allow delete: if isValidId(sessionId) && isValidDocId(studentId) && isSessionOwnerOrPrimaryTeacher(sessionId);
       }

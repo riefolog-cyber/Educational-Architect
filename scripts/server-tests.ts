@@ -3436,6 +3436,116 @@ async function main() {
       const unauthOauthRes = await httpJsonRequest(port, "GET", "/api/google/oauth/result?id=any-id");
       assert.equal(unauthOauthRes.status, 401);
     });
+
+    await runTest("GET /api/live/students/:pin?ramOnly=1 skips Firestore live_students REST reads", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        sessionId: { stringValue: "run_ramonly_1" },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+      };
+      let liveStudentsRestReads = 0;
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("firestore.googleapis.com") && url.includes("/live_students") && (!init?.method || init.method === "GET")) {
+          liveStudentsRestReads++;
+          return new Response(JSON.stringify({ documents: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const hbRes = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "RAMONLY1",
+          studentId: "stu_ram_1",
+          studentName: "Giulia Ram",
+          studentEmail: "giulia.ram@scuola.it",
+          studentClass: "3B",
+          status: "in_progress",
+          answeredCount: 2,
+          totalQuestions: 5,
+        });
+        assert.equal(hbRes.status, 200);
+
+        const ramRes = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/students/RAMONLY1?ramOnly=1",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(ramRes.status, 200);
+        assert.equal(liveStudentsRestReads, 0, "ramOnly=1 must not read live_students from Firestore REST");
+        assert.equal(ramRes.data?.firestoreReadOk, true);
+        assert.ok(
+          Array.isArray(ramRes.data?.students) &&
+            ramRes.data.students.some((s: any) => s.studentEmail === "giulia.ram@scuola.it"),
+          "ramOnly=1 must still return RAM-tracked live students"
+        );
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Split session payload (/payload/exam) resolves vault keys on unlock-solutions and strips base64 from submissions", async () => {
+      const { serializeExamForSubmission } = await import("../src/utils/submissionSerialization");
+      const heavyExamWithImage = {
+        ...sampleRawExam,
+        images: { img1: "data:image/png;base64," + "A".repeat(4000) },
+      };
+      const serializedSubExam = serializeExamForSubmission(heavyExamWithImage);
+      assert.ok(!serializedSubExam.includes("data:image/png;base64,"), "serializeExamForSubmission must strip base64 images");
+      assert.ok(serializedSubExam.includes("muro di Berlino"), "serializeExamForSubmission must preserve question text");
+
+      const splitBoundKey = encryptAnswerKey({
+        ...answerKey,
+        _vaultMeta: { pin: "SPLIT01", sessionId: "run_split_1", deferSolutions: true },
+      });
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        sessionId: { stringValue: "run_split_1" },
+        hasExternalPayload: { booleanValue: true },
+        deferSolutions: { booleanValue: true },
+        solutionsReleased: { booleanValue: true },
+      };
+      const prevFetch = globalThis.fetch;
+      let payloadDocFetched = false;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("firestore.googleapis.com") && url.includes("/documents/active_sessions/SPLIT01/payload/exam")) {
+          payloadDocFetched = true;
+          return new Response(
+            JSON.stringify({
+              fields: {
+                sessionId: { stringValue: "run_split_1" },
+                encryptedAnswerKey: { stringValue: splitBoundKey },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const unlockRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", {
+          pin: "SPLIT01",
+          sessionId: "run_split_1",
+          examData: sanitizedExam,
+          answers: { mc: { mc1: 1 } },
+          tipo: "Quiz",
+        });
+        assert.equal(unlockRes.status, 200);
+        assert.equal(payloadDocFetched, true, "unlock-solutions must resolve vault key from /payload/exam when hasExternalPayload=true");
+        assert.equal(unlockRes.data?.unlocked, true);
+        assert.equal(unlockRes.data?.resolvedDomande?.multipleChoice?.[0]?.correctIndex, 1);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

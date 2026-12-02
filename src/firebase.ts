@@ -1,7 +1,15 @@
 import { initializeApp, getApp, getApps, FirebaseApp } from "firebase/app";
 import { getAuth, Auth, GoogleAuthProvider } from "firebase/auth";
 import { getDatabase, Database } from "firebase/database";
-import { getFirestore, initializeFirestore, Firestore, doc, getDocFromServer } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  Firestore,
+  doc,
+  getDocFromServer,
+} from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
 
 let app: FirebaseApp | null = null;
@@ -21,18 +29,30 @@ try {
   if ((firebaseConfig as any).databaseURL) {
     db = getDatabase(app);
   }
+  const initFirestoreWithSettings = (settings: Record<string, any>) =>
+    firebaseConfig.firestoreDatabaseId
+      ? initializeFirestore(app!, settings, firebaseConfig.firestoreDatabaseId)
+      : initializeFirestore(app!, settings);
+
   try {
-    dbFirestore = firebaseConfig.firestoreDatabaseId
-      ? initializeFirestore(
-          app,
-          { experimentalAutoDetectLongPolling: true },
-          firebaseConfig.firestoreDatabaseId
-        )
-      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+    if (typeof window !== "undefined" && typeof indexedDB !== "undefined") {
+      dbFirestore = initFirestoreWithSettings({
+        experimentalAutoDetectLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+    } else {
+      dbFirestore = initFirestoreWithSettings({ experimentalAutoDetectLongPolling: true });
+    }
   } catch {
-    dbFirestore = firebaseConfig.firestoreDatabaseId
-      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-      : getFirestore(app);
+    try {
+      dbFirestore = initFirestoreWithSettings({ experimentalAutoDetectLongPolling: true });
+    } catch {
+      dbFirestore = firebaseConfig.firestoreDatabaseId
+        ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+        : getFirestore(app);
+    }
   }
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({
@@ -97,6 +117,24 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   const errInfo = reportFirestoreError(error, operationType, path);
   throw new Error(JSON.stringify(errInfo));
 }
+
+export function isFirestoreQuotaExceededError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as any)?.code || "").toLowerCase();
+  if (code === "resource-exhausted") return true;
+  const msg = String((error as any)?.message || error || "").toLowerCase();
+  return (
+    msg.includes("quota limit exceeded") ||
+    msg.includes("quota exceeded") ||
+    msg.includes("resource-exhausted") ||
+    msg.includes("free daily read units")
+  );
+}
+
+export const FIRESTORE_QUOTA_UPGRADE_URL =
+  firebaseConfig.projectId && firebaseConfig.firestoreDatabaseId
+    ? `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`
+    : "https://firebase.google.com/pricing#cloud-firestore";
 
 async function testConnection(): Promise<boolean> {
   if (!dbFirestore) return false;
