@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { 
   ref as fbRef, 
   get as fbGet 
@@ -380,6 +380,203 @@ async function requestRecoveryPlan(
   throw new Error("L'attesa del piano è troppo lunga: riprova tra un minuto.");
 }
 
+interface ExamTimerUiSnapshot {
+  remainingTimeText: string;
+  timerUrgent: boolean;
+  earlySubmitGate: EarlySubmitGateStatus;
+}
+
+interface ExamTimerUiStore {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => ExamTimerUiSnapshot;
+  update: (patch: Partial<ExamTimerUiSnapshot>) => void;
+}
+
+function createExamTimerUiStore(): ExamTimerUiStore {
+  let snapshot: ExamTimerUiSnapshot = {
+    remainingTimeText: "⏱️ Calcolo...",
+    timerUrgent: false,
+    earlySubmitGate: computeEarlySubmitGate({}),
+  };
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot() {
+      return snapshot;
+    },
+    update(patch: Partial<ExamTimerUiSnapshot>) {
+      const nextText = patch.remainingTimeText !== undefined ? patch.remainingTimeText : snapshot.remainingTimeText;
+      const nextUrgent = patch.timerUrgent !== undefined ? patch.timerUrgent : snapshot.timerUrgent;
+      let nextGate = snapshot.earlySubmitGate;
+      if (patch.earlySubmitGate !== undefined) {
+        const prevG = snapshot.earlySubmitGate;
+        const candG = patch.earlySubmitGate;
+        if (
+          prevG.locked !== candG.locked ||
+          prevG.isExpired !== candG.isExpired ||
+          prevG.remainingLockLabel !== candG.remainingLockLabel ||
+          prevG.elapsedPercent !== candG.elapsedPercent ||
+          prevG.unlockAtTimeLabel !== candG.unlockAtTimeLabel
+        ) {
+          nextGate = candG;
+        }
+      }
+      if (
+        nextText === snapshot.remainingTimeText &&
+        nextUrgent === snapshot.timerUrgent &&
+        nextGate === snapshot.earlySubmitGate
+      ) {
+        return;
+      }
+      snapshot = {
+        remainingTimeText: nextText,
+        timerUrgent: nextUrgent,
+        earlySubmitGate: nextGate,
+      };
+      listeners.forEach((fn) => fn());
+    },
+  };
+}
+
+const ExamTimerBanner: React.FC<{
+  store: ExamTimerUiStore;
+  besExtraTimePercent: number;
+  isOnline: boolean;
+  noticeCount: number;
+  onOpenNotices: () => void;
+}> = React.memo(({ store, besExtraTimePercent, isOnline, noticeCount, onOpenNotices }) => {
+  const { remainingTimeText, timerUrgent } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return (
+    <div
+      className={`fixed top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-2xl border shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs sm:text-sm tracking-wide z-50 transition-all ${
+        timerUrgent
+          ? "bg-red-950/90 border-red-500/40 text-red-100 animate-pulse"
+          : "bg-slate-900/90 border-white/10 text-white"
+      }`}
+    >
+      <div className="flex items-center gap-1.5 font-bold font-mono">
+        <Timer className={`w-4 h-4 ${timerUrgent ? "text-red-400" : "text-emerald-400"}`} />
+        <span>{remainingTimeText}</span>
+        {besExtraTimePercent > 0 && (
+          <span className="ml-1 px-1.5 py-0.5 rounded bg-teal-500/20 border border-teal-500/35 text-[10px] font-bold text-teal-200">
+            ♿ +{besExtraTimePercent}%
+          </span>
+        )}
+      </div>
+      <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+      <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+        <span>Bozza salvata</span>
+        <span>✓</span>
+      </span>
+      <span className="text-slate-600" aria-hidden="true">·</span>
+      <div
+        className="flex items-center gap-1.5 text-[11px] font-mono"
+        title={isOnline ? "Connesso al server d'istituto" : "Connessione scolastica momentaneamente assente: risposte salvate in locale"}
+      >
+        <span className={`w-2 h-2 rounded-full ${isOnline ? "bg-emerald-400" : "bg-amber-400 animate-ping"}`} />
+        <span className={isOnline ? "text-slate-300" : "text-amber-300 font-semibold"}>
+          {isOnline ? "Online" : "Offline (salvato locale)"}
+        </span>
+      </div>
+      {noticeCount > 0 && (
+        <>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={onOpenNotices}
+            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold cursor-pointer transition-colors"
+            title="Rileggi gli avvisi ricevuti dal docente durante la prova"
+          >
+            <Bell className="w-3 h-3" />
+            <span>Avvisi ({noticeCount})</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+});
+
+const ExamSubmitGateFooter: React.FC<{
+  store: ExamTimerUiStore;
+  onSubmitPrompt: () => void;
+}> = React.memo(({ store, onSubmitPrompt }) => {
+  const { earlySubmitGate } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return (
+    <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
+      <div className="flex flex-col gap-1 text-center sm:text-left">
+        <span className="text-xs text-slate-500 flex items-center justify-center sm:justify-start gap-1.5">
+          <span className="w-2.5 h-2.5 bg-teal-400 rounded-full animate-pulse" />
+          Auto-salvataggio bozze attivo nel dispositivo
+        </span>
+        {earlySubmitGate.locked && (
+          <span className="text-[11px] text-amber-300/90 flex items-center justify-center sm:justify-start gap-1.5 font-medium">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Consegna sbloccata al {earlySubmitGate.minPercent}% del tempo ({earlySubmitGate.elapsedPercent}% trascorso
+              {earlySubmitGate.unlockAtTimeLabel ? ` · ore ${earlySubmitGate.unlockAtTimeLabel}` : ""})
+            </span>
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onSubmitPrompt}
+        className={
+          earlySubmitGate.locked
+            ? "w-full sm:w-auto px-6 py-4 bg-slate-800/90 border border-amber-500/40 text-amber-200 hover:bg-slate-800 font-semibold rounded-2xl cursor-not-allowed flex items-center justify-center gap-2 shadow-lg transition-all"
+            : "w-full sm:w-auto px-8 py-4 bg-emerald-500 text-emerald-900 font-bold hover:bg-emerald-400 rounded-2xl cursor-pointer shadow-lg active:scale-[0.98] transition-all"
+        }
+        title={
+          earlySubmitGate.locked
+            ? `Potrai consegnare tra ${earlySubmitGate.remainingLockLabel} (al raggiungimento del ${earlySubmitGate.minPercent}% del tempo previsto)`
+            : "Invia la verifica per la valutazione"
+        }
+      >
+        {earlySubmitGate.locked ? (
+          <>
+            <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>Sblocco consegna tra {earlySubmitGate.remainingLockLabel}</span>
+          </>
+        ) : (
+          <span>Invia e Valuta →</span>
+        )}
+      </button>
+    </div>
+  );
+});
+
+const SelfAssessmentSubmitButton: React.FC<{
+  store: ExamTimerUiStore;
+  onFinalSubmit: () => void;
+}> = React.memo(({ store, onFinalSubmit }) => {
+  const { earlySubmitGate } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const blocked = earlySubmitGate.locked && !earlySubmitGate.isExpired;
+  return (
+    <button
+      onClick={onFinalSubmit}
+      className={
+        blocked
+          ? "w-full sm:w-auto px-6 py-3 bg-slate-800 border border-amber-500/40 text-amber-200 font-semibold rounded-xl transition-all flex items-center justify-center gap-2 cursor-not-allowed"
+          : "w-full sm:w-auto px-6 py-3 bg-emerald-500 text-emerald-950 hover:bg-emerald-400 font-bold rounded-xl transition-all shadow-lg shadow-emerald-500/10 cursor-pointer"
+      }
+    >
+      {blocked ? (
+        <>
+          <Lock className="w-4 h-4 text-amber-400" />
+          <span>Sblocco tra {earlySubmitGate.remainingLockLabel}</span>
+        </>
+      ) : (
+        <span>Consegna Definitivamente</span>
+      )}
+    </button>
+  );
+});
+
 export default function StudentView({ user, onLogout, onBack, initialStudentClass, isSharedPc }: StudentViewProps) {
   const sharedPcActive = Boolean(isSharedPc || user?.isSharedPc || isSharedPcSessionActive());
   // State
@@ -436,9 +633,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [examStartedAtIso, setExamStartedAtIso] = useState<string | null>(null);
   const serverClockOffsetMsRef = useRef<number>(0);
   const expirySoundPlayedForRef = useRef<string | null>(null);
-  const [earlySubmitGate, setEarlySubmitGate] = useState<EarlySubmitGateStatus>(() =>
-    computeEarlySubmitGate({})
-  );
+  // Isolated 1Hz timer/gate external store: avoids re-rendering the entire StudentView tree every second
+  const timerUiStoreRef = useRef<ExamTimerUiStore | null>(null);
+  if (!timerUiStoreRef.current) {
+    timerUiStoreRef.current = createExamTimerUiStore();
+  }
+  const timerUiStore = timerUiStoreRef.current;
   const [sessionAutoRelease, setSessionAutoRelease] = useState<boolean>(false);
   const [sessionReleasedClasses, setSessionReleasedClasses] = useState<string[]>([]);
   const [sessionMaxExtendedExpiry, setSessionMaxExtendedExpiry] = useState<string | null>(null);
@@ -532,16 +732,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [pendingCloudSave, setPendingCloudSave] = useState<{
     rescue: any;
     finalEval: Evaluation;
-    errorMsg: string;
   } | null>(null);
   const [retryingCloudSave, setRetryingCloudSave] = useState(false);
   const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(null);
   const [activePlanHtml, setActivePlanHtml] = useState<string | null>(null);
   const [checkedChecklist, setCheckedChecklist] = useState<Record<string, boolean>>({});
-
-  // Countdown clock state
-  const [remainingTimeText, setRemainingTimeText] = useState("⏱️ Calcolo...");
-  const [timerUrgent, setTimerUrgent] = useState(false);
 
   // Accessibility (BES / DSA) state
   const [showAccessibilityBar, setShowAccessibilityBar] = useState(false);
@@ -4173,14 +4368,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const tickCountdown = () => {
       const now = Date.now() + serverClockOffsetMsRef.current;
       const nextGate = computeCurrentGate(now);
-      setEarlySubmitGate((prev) =>
-        prev.locked === nextGate.locked &&
-        prev.remainingLockLabel === nextGate.remainingLockLabel &&
-        prev.elapsedPercent === nextGate.elapsedPercent &&
-        prev.unlockAtTimeLabel === nextGate.unlockAtTimeLabel
-          ? prev
-          : nextGate
-      );
 
       if (expiryTime) {
         const target = parseExamExpiryMs(expiryTime, now);
@@ -4190,7 +4377,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           elapsedRef.current = Math.floor((Date.now() - startTimeRef.current) / 1000);
           const min = String(Math.floor(elapsedRef.current / 60)).padStart(2, "0");
           const sec = String(elapsedRef.current % 60).padStart(2, "0");
-          setRemainingTimeText(`⏱️ In corso: ${min}:${sec}`);
+          timerUiStore.update({
+            earlySubmitGate: nextGate,
+            remainingTimeText: `⏱️ In corso: ${min}:${sec}`,
+            timerUrgent: false,
+          });
           return;
         }
 
@@ -4198,8 +4389,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
         if (diff <= 0) {
           if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-          setRemainingTimeText("⏱️ Tempo Scaduto!");
-          setTimerUrgent(true);
+          timerUiStore.update({
+            earlySubmitGate: nextGate,
+            remainingTimeText: "⏱️ Tempo Scaduto!",
+            timerUrgent: true,
+          });
           setIsExamActive(false);
 
           const expirySoundKey = `${(latestPinRef.current || sessionPin || "").trim().toUpperCase()}|${expiryTime}`;
@@ -4240,13 +4434,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         if (hours > 0) timeStr += `${hours}:`;
         timeStr += `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
 
-        setRemainingTimeText(`⏳ Fine tra: ${timeStr}`);
-        setTimerUrgent(min < 5 && hours === 0);
+        timerUiStore.update({
+          earlySubmitGate: nextGate,
+          remainingTimeText: `⏳ Fine tra: ${timeStr}`,
+          timerUrgent: min < 5 && hours === 0,
+        });
       } else {
         elapsedRef.current = Math.floor((Date.now() - startTimeRef.current) / 1000);
         const min = String(Math.floor(elapsedRef.current / 60)).padStart(2, "0");
         const sec = String(elapsedRef.current % 60).padStart(2, "0");
-        setRemainingTimeText(`⏱️ In corso: ${min}:${sec}`);
+        timerUiStore.update({
+          earlySubmitGate: nextGate,
+          remainingTimeText: `⏱️ In corso: ${min}:${sec}`,
+          timerUrgent: false,
+        });
       }
     };
 
@@ -4603,7 +4804,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       return;
     }
     const gate = getCurrentEarlySubmitGate();
-    setEarlySubmitGate(gate);
+    timerUiStore.update({ earlySubmitGate: gate });
     if (gate.locked) {
       setAppAlert({
         msg: `🔒 Consegna anticipata non ancora consentita.\n\nPer consegnare la verifica deve essere trascorso almeno il ${gate.minPercent}% del tempo previsto (attualmente ${gate.elapsedPercent}%).\n\nLa consegna si sbloccherà tra ${gate.remainingLockLabel}${gate.unlockAtTimeLabel ? ` (alle ore ${gate.unlockAtTimeLabel})` : ""}. Approfitta di questo tempo per rileggere con attenzione tutte le risposte: la bozza è già salvata automaticamente.`,
@@ -4887,7 +5088,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       setPendingCloudSave({
         rescue: upgradedRescue,
         finalEval,
-        errorMsg: dbInfo.error,
       });
       setSavingStatus(
         `⚠️ Registrazione su Cloud non riuscita (${dbInfo.error}). Il voto e le risposte sono al sicuro su questo dispositivo: premi "Riprova salvataggio" appena torna la rete.`
@@ -5309,7 +5509,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const isAutoExpired = Boolean(options?.autoExpired);
     if (submittingEvalRef.current) return;
     const gate = getCurrentEarlySubmitGate();
-    setEarlySubmitGate(gate);
+    timerUiStore.update({ earlySubmitGate: gate });
     if (!isAutoExpired && gate.locked && !gate.isExpired) {
       setAppAlert({
         msg: `🔒 Consegna anticipata non ancora consentita: deve essere trascorso almeno il ${gate.minPercent}% del tempo della verifica (sblocco tra ${gate.remainingLockLabel}${gate.unlockAtTimeLabel ? `, ore ${gate.unlockAtTimeLabel}` : ""}).`,
@@ -5748,7 +5948,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setExamStartedAtIso(null);
     expirySoundPlayedForRef.current = null;
     autoExpiredSubmittedForRef.current = null;
-    setEarlySubmitGate(computeEarlySubmitGate({}));
+    timerUiStore.update({
+      earlySubmitGate: computeEarlySubmitGate({}),
+      remainingTimeText: "⏱️ Calcolo...",
+      timerUrgent: false,
+    });
     setSessionAutoRelease(false);
     setSessionMaxExtendedExpiry(null);
     setSessionReleasedClasses([]);
@@ -5793,50 +5997,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     <div className="w-full max-w-3xl mx-auto">
       {/* Timer persistent floating banner during exam taking */}
       {isExamActive && (
-        <div className={`fixed top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-2xl border shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs sm:text-sm tracking-wide z-50 transition-all ${
-          timerUrgent 
-            ? "bg-red-950/90 border-red-500/40 text-red-100 animate-pulse" 
-            : "bg-slate-900/90 border-white/10 text-white"
-        }`}>
-          <div className="flex items-center gap-1.5 font-bold font-mono">
-            <Timer className={`w-4 h-4 ${timerUrgent ? "text-red-400" : "text-emerald-400"}`} />
-            <span>{remainingTimeText}</span>
-            {besExtraTimePercent > 0 && (
-              <span className="ml-1 px-1.5 py-0.5 rounded bg-teal-500/20 border border-teal-500/35 text-[10px] font-bold text-teal-200">
-                ♿ +{besExtraTimePercent}%
-              </span>
-            )}
-          </div>
-          <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-          <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
-            <span>Bozza salvata</span>
-            <span>✓</span>
-          </span>
-          <span className="text-slate-600" aria-hidden="true">·</span>
-          <div 
-            className="flex items-center gap-1.5 text-[11px] font-mono" 
-            title={isOnline ? "Connesso al server d'istituto" : "Connessione scolastica momentaneamente assente: risposte salvate in locale"}
-          >
-            <span className={`w-2 h-2 rounded-full ${isOnline ? "bg-emerald-400" : "bg-amber-400 animate-ping"}`} />
-            <span className={isOnline ? "text-slate-300" : "text-amber-300 font-semibold"}>
-              {isOnline ? "Online" : "Offline (salvato locale)"}
-            </span>
-          </div>
-          {noticeHistory.length > 0 && (
-            <>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => setShowNoticeHistory(true)}
-                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold cursor-pointer transition-colors"
-                title="Rileggi gli avvisi ricevuti dal docente durante la prova"
-              >
-                <Bell className="w-3 h-3" />
-                <span>Avvisi ({noticeHistory.length})</span>
-              </button>
-            </>
-          )}
-        </div>
+        <ExamTimerBanner
+          store={timerUiStore}
+          besExtraTimePercent={besExtraTimePercent}
+          isOnline={isOnline}
+          noticeCount={noticeHistory.length}
+          onOpenNotices={() => setShowNoticeHistory(true)}
+        />
       )}
 
       {/* Offline Alert Banner */}
@@ -7831,46 +7998,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               </div>
             )}
 
-            <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
-              <div className="flex flex-col gap-1 text-center sm:text-left">
-                <span className="text-xs text-slate-500 flex items-center justify-center sm:justify-start gap-1.5">
-                  <span className="w-2.5 h-2.5 bg-teal-400 rounded-full animate-pulse" />
-                  Auto-salvataggio bozze attivo nel dispositivo
-                </span>
-                {earlySubmitGate.locked && (
-                  <span className="text-[11px] text-amber-300/90 flex items-center justify-center sm:justify-start gap-1.5 font-medium">
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Consegna sbloccata al {earlySubmitGate.minPercent}% del tempo ({earlySubmitGate.elapsedPercent}% trascorso
-                      {earlySubmitGate.unlockAtTimeLabel ? ` · ore ${earlySubmitGate.unlockAtTimeLabel}` : ""})
-                    </span>
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={handleSubmitQuizPrompt}
-                className={
-                  earlySubmitGate.locked
-                    ? "w-full sm:w-auto px-6 py-4 bg-slate-800/90 border border-amber-500/40 text-amber-200 hover:bg-slate-800 font-semibold rounded-2xl cursor-not-allowed flex items-center justify-center gap-2 shadow-lg transition-all"
-                    : "w-full sm:w-auto px-8 py-4 bg-emerald-500 text-emerald-900 font-bold hover:bg-emerald-400 rounded-2xl cursor-pointer shadow-lg active:scale-[0.98] transition-all"
-                }
-                title={
-                  earlySubmitGate.locked
-                    ? `Potrai consegnare tra ${earlySubmitGate.remainingLockLabel} (al raggiungimento del ${earlySubmitGate.minPercent}% del tempo previsto)`
-                    : "Invia la verifica per la valutazione"
-                }
-              >
-                {earlySubmitGate.locked ? (
-                  <>
-                    <Lock className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>Sblocco consegna tra {earlySubmitGate.remainingLockLabel}</span>
-                  </>
-                ) : (
-                  <span>Invia e Valuta →</span>
-                )}
-              </button>
-            </div>
+            <ExamSubmitGateFooter
+              store={timerUiStore}
+              onSubmitPrompt={handleSubmitQuizPrompt}
+            />
           </div>
         </div>
       )}
@@ -7920,23 +8051,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   ⏱️ Tempo scaduto: modifiche disabilitate.
                 </div>
               )}
-              <button
-                onClick={() => void handleFinalSubmit()}
-                className={
-                  earlySubmitGate.locked && !earlySubmitGate.isExpired
-                    ? "w-full sm:w-auto px-6 py-3 bg-slate-800 border border-amber-500/40 text-amber-200 font-semibold rounded-xl transition-all flex items-center justify-center gap-2 cursor-not-allowed"
-                    : "w-full sm:w-auto px-6 py-3 bg-emerald-500 text-emerald-950 hover:bg-emerald-400 font-bold rounded-xl transition-all shadow-lg shadow-emerald-500/10 cursor-pointer"
-                }
-              >
-                {earlySubmitGate.locked && !earlySubmitGate.isExpired ? (
-                  <>
-                    <Lock className="w-4 h-4 text-amber-400" />
-                    <span>Sblocco tra {earlySubmitGate.remainingLockLabel}</span>
-                  </>
-                ) : (
-                  <span>Consegna Definitivamente</span>
-                )}
-              </button>
+              <SelfAssessmentSubmitButton
+                store={timerUiStore}
+                onFinalSubmit={() => void handleFinalSubmit()}
+              />
             </div>
           </div>
         </div>

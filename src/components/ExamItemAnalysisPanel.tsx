@@ -101,6 +101,8 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
     setFilaFilter("all");
     setSynthesizingErrors(false);
     setGeneratingSheet(false);
+    setResolvedExamBySubId({});
+    attemptedVaultIdsRef.current.clear();
   }, [cohortSignature]);
 
   useEffect(() => {
@@ -316,15 +318,21 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
     return hydratedSubmissions;
   }, [hydratedSubmissions, effectiveFila]);
 
-  const equitySummary = useMemo(() => computeFilaEquitySummary(hydratedSubmissions), [hydratedSubmissions]);
-  const metacognitionSummary = useMemo(() => computeMetacognitionSummary(activeSubmissions), [activeSubmissions]);
-  const gradeDistribution: GradeDistributionSummary = useMemo(
-    () => computeGradeDistribution(activeSubmissions),
-    [activeSubmissions]
+  const equitySummary = useMemo(
+    () => (isOpen ? computeFilaEquitySummary(hydratedSubmissions) : null),
+    [isOpen, hydratedSubmissions]
   );
-  const outcomeMatrix: ExamOutcomeMatrix = useMemo(
-    () => buildExamOutcomeMatrix(activeSubmissions),
-    [activeSubmissions]
+  const metacognitionSummary = useMemo(
+    () => (isOpen ? computeMetacognitionSummary(activeSubmissions) : null),
+    [isOpen, activeSubmissions]
+  );
+  const gradeDistribution: GradeDistributionSummary | null = useMemo(
+    () => (isOpen ? computeGradeDistribution(activeSubmissions) : null),
+    [isOpen, activeSubmissions]
+  );
+  const outcomeMatrix: ExamOutcomeMatrix | null = useMemo(
+    () => (isOpen ? buildExamOutcomeMatrix(activeSubmissions) : null),
+    [isOpen, activeSubmissions]
   );
 
   const totalItems =
@@ -655,6 +663,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
   };
 
   const handleExportAnalysisCsv = () => {
+    if (!outcomeMatrix || !gradeDistribution) return;
     const resolvedTitle =
       examTitle ||
       activeSubmissions[0]?.Session_Titolo ||
@@ -684,7 +693,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
     }
   };
 
-  const displayedMatrixRows = outcomeMatrix.rows.filter((r) => {
+  const displayedMatrixRows = (outcomeMatrix?.rows || []).filter((r) => {
     if (onlyIssuesInMatrix && !r.hasIssues) return false;
     if (gradeBandFilter && !matchesNumericGradeBand(r.numericGrade, gradeBandFilter)) return false;
     return true;
@@ -729,7 +738,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
         </div>
       </button>
 
-      {isOpen && (
+      {isOpen && equitySummary && metacognitionSummary && gradeDistribution && outcomeMatrix && (
         <div className="p-3.5 border-t border-white/10 space-y-4">
           {filaBundle?.hasMixedFila && (
             <div className="space-y-2.5 pb-2 border-b border-white/5">

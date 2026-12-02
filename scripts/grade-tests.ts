@@ -41,7 +41,7 @@ import {
   resolveJsPdfImageFormat,
   stripPdfListMarker,
 } from "../src/utils/pdfExport";
-import { prepareTextForSpeech, pickBestItalianSpeechVoice } from "../src/utils/speechUtils";
+import { prepareTextForSpeech, pickBestItalianSpeechVoice, TTS_VOICE_OPTIONS } from "../src/utils/speechUtils";
 import {
   computeEarlySubmitGate,
   parseExamExpiryMs,
@@ -5547,6 +5547,11 @@ test("Round 27 Fix: serializeExamForSubmission e serializeBoundedJson producono 
 
   const bounded = serializeBoundedJson({ huge: "x".repeat(500) }, 120, { fallback: true });
   assert.deepEqual(JSON.parse(bounded), { fallback: true });
+});
+
+test("Round 28 Fix: TTS_VOICE_OPTIONS espone Kore come voce di default valida", () => {
+  assert.ok(TTS_VOICE_OPTIONS.some((v) => v.id === "Kore"));
+  assert.ok(!TTS_VOICE_OPTIONS.some((v) => (v.id as string) === "Aoede"));
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

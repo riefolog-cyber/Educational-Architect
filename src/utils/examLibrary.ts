@@ -660,8 +660,7 @@ export async function saveLibraryExam(
  */
 export async function deleteLibraryExam(
   teacherEmail: string,
-  id: string,
-  _title?: string
+  id: string
 ): Promise<DeleteLibraryResult> {
   const normEmail = normalizeEmail(teacherEmail) || "anon";
   addDeletedId(normEmail, id);

@@ -119,7 +119,7 @@ import {
 } from "../utils/examSecurity";
 import { extractReusableExamFromSubmissions } from "../utils/examPreview";
 import { sanitizeCsvCell, formatPlainRegisterNote } from "../utils/gradebookExport";
-import { fetchWithTimeout, isTransientProxyStatus, withPromiseTimeout } from "../utils/networkResilience";
+import { fetchWithTimeout, isTransientProxyStatus, withPromiseTimeout, sleepAbortable } from "../utils/networkResilience";
 import {
   buildDeterministicSubmissionDocId,
   countDeferredSelfEvaluatingLiveStudents,
@@ -248,26 +248,7 @@ async function requestAiReevaluation(
       throw err;
     }
   };
-  const sleepWithSignal = (ms: number) =>
-    new Promise<void>((resolve, reject) => {
-      if (signal?.aborted) {
-        const err = new Error("Ricalcolo interrotto.");
-        err.name = "AbortError";
-        reject(err);
-        return;
-      }
-      const onAbort = () => {
-        clearTimeout(timer);
-        const err = new Error("Ricalcolo interrotto.");
-        err.name = "AbortError";
-        reject(err);
-      };
-      const timer = setTimeout(() => {
-        signal?.removeEventListener("abort", onAbort);
-        resolve();
-      }, ms);
-      signal?.addEventListener("abort", onAbort, { once: true });
-    });
+  const sleepWithSignal = (ms: number) => sleepAbortable(ms, signal);
 
   throwIfAborted();
 
@@ -2204,7 +2185,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
     setLibrary(prev => prev.filter(it => it.id !== item.id));
     try {
-      const delRes = await deleteLibraryExam(teacherEmail, item.id, item.title);
+      const delRes = await deleteLibraryExam(teacherEmail, item.id);
       await loadLibrary();
       if (delRes.deletedFromCloud) {
         setLibraryMsg(`"${item.title}" eliminata definitivamente da tutti i dispositivi.`);
@@ -3341,7 +3322,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     };
     const updatePayload: any = {
       Voto_Suggerito: clampStr(String(newGrade ?? sub.Voto_Suggerito ?? "N.V."), 40),
-      Full_Evaluation: clampStr(JSON.stringify(evalObj), 295_000),
+      Full_Evaluation: serializeBoundedJson(evalObj, 295_000, {
+        suggestedGrade: clampStr(String(newGrade ?? sub.Voto_Suggerito ?? "N.V."), 40),
+      }),
       Errori_Principali: clampStr(typeof newErrors === "string" ? newErrors : "", 95_000),
       Feedback_Generale: clampStr(typeof newFeedback === "string" ? newFeedback : "", 95_000)
     };
@@ -3351,9 +3334,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     if (updatedPunteggioFIB !== undefined) {
       updatePayload.Punteggio_FIB = updatedPunteggioFIB;
     }
-    Object.keys(updatePayload).forEach((k) => {
-      if (updatePayload[k] === undefined) delete updatePayload[k];
-    });
 
     await persistSubmissionPatch(
       sub.id,
@@ -3813,9 +3793,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           resolvedDomande: _omitDom,
           calculatedMCScore: _omitMc,
           calculatedFIBScore: _omitFib,
-          totalFIB: _omitTotalFib,
+          totalFIB: rawTotalFib,
           ...cleanEvalObj
         } = rawEval;
+        if (tipoLabel === "Workbook" && typeof rawTotalFib === "number" && cleanEvalObj.fibTotal === undefined) {
+          cleanEvalObj.fibTotal = rawTotalFib;
+        }
 
         // Re-check deterministic doc right before writing to guarantee zero duplicates
         const preSaveDocSnap = await getDoc(deterministicRef).catch(() => null);

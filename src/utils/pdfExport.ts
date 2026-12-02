@@ -137,7 +137,6 @@ export function createSubmissionPdfDoc(
   const checkPageBreak = (neededHeight: number) => {
     if (currentY + neededHeight > pageHeight) {
       doc.addPage();
-      currentY = 20;
       doc.setFont("Helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(150, 150, 150);

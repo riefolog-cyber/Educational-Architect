@@ -298,7 +298,13 @@ export default function PrintableReportModal({
                     <span className="text-3xl font-black text-indigo-700 font-serif">
                       {pendingEvaluation ? "N.V." : submission.Voto_Suggerito || "N.D."}
                     </span>
-                    {!pendingEvaluation && <span className="text-xs text-indigo-900 font-semibold">/ 10</span>}
+                    {!pendingEvaluation &&
+                      submission.Voto_Suggerito &&
+                      !String(submission.Voto_Suggerito).includes("(") &&
+                      !String(submission.Voto_Suggerito).includes("/10") &&
+                      !String(submission.Voto_Suggerito).includes("/ 10") && (
+                        <span className="text-xs text-indigo-900 font-semibold">/ 10</span>
+                      )}
                   </div>
                   <p className="text-[10px] text-indigo-800 mt-1">
                     {pendingEvaluation

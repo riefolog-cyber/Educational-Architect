@@ -60,7 +60,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
   const [showTeacherKey, setShowTeacherKey] = useState(false);
   const [simulateBes, setSimulateBes] = useState(false);
   const [testReadAloud, setTestReadAloud] = useState(defaultReadAloudEnabled);
-  const [previewVoice, setPreviewVoice] = useState<TtsVoiceName>("Aoede");
+  const [previewVoice, setPreviewVoice] = useState<TtsVoiceName>("Kore");
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [loadingTtsId, setLoadingTtsId] = useState<string | null>(null);
 

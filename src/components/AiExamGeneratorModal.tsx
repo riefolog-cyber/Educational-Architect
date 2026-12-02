@@ -48,8 +48,6 @@ export default function AiExamGeneratorModal({
   const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
   const [youtubeUrlInput, setYoutubeUrlInput] = useState("");
   const [youtubeMeta, setYoutubeMeta] = useState<{
-    videoId: string;
-    canonicalUrl: string;
     thumbnailUrl: string;
     title: string;
     authorName: string;
@@ -73,7 +71,6 @@ export default function AiExamGeneratorModal({
     formattedJson: string;
     recommendedDurationMinutes: number;
     summaryDescription: string;
-    modelUsed?: string;
     examObj: any;
     parallelVariant?: ParallelVariantOutput | null;
     variantWarning?: string | null;
@@ -163,8 +160,6 @@ export default function AiExamGeneratorModal({
           const data = await resp.json().catch(() => null);
           if (active && data) {
             setYoutubeMeta({
-              videoId,
-              canonicalUrl,
               thumbnailUrl: data.thumbnailUrl || thumbnailUrl,
               title: String(data.title || ""),
               authorName: String(data.authorName || ""),
@@ -176,8 +171,6 @@ export default function AiExamGeneratorModal({
         }
         if (active) {
           setYoutubeMeta({
-            videoId,
-            canonicalUrl,
             thumbnailUrl,
             title: "",
             authorName: "",
@@ -187,8 +180,6 @@ export default function AiExamGeneratorModal({
       } catch {
         if (active && !controller.signal.aborted) {
           setYoutubeMeta({
-            videoId,
-            canonicalUrl,
             thumbnailUrl,
             title: "",
             authorName: "",
@@ -499,6 +490,7 @@ export default function AiExamGeneratorModal({
       if (generateParallelVariant && data.formattedJson) {
         setLoadingStatus("Generazione variante parallela (Fila B) per prevenzione copie...");
         try {
+          const freshAuthHeaders = await getAuthHeaders();
           const varResp = await fetchWithTimeout(
             "/api/generate-variant",
             {
@@ -506,7 +498,7 @@ export default function AiExamGeneratorModal({
               headers: {
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                ...authHeaders
+                ...freshAuthHeaders
               },
               body: JSON.stringify({
                 examJson: data.formattedJson,
@@ -544,7 +536,6 @@ export default function AiExamGeneratorModal({
         formattedJson: data.formattedJson,
         recommendedDurationMinutes: data.recommendedDurationMinutes || 45,
         summaryDescription: data.summaryDescription || "",
-        modelUsed: data.modelUsed || "",
         examObj: data.examObj,
         parallelVariant,
         variantWarning,
@@ -1046,7 +1037,7 @@ export default function AiExamGeneratorModal({
                   </label>
                 )}
 
-                {(sourceTab === "pdf" || sourceTab === "transcript" || Boolean(pdfBase64)) && (
+                {(sourceTab === "pdf" || sourceTab === "transcript") && (
                   <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-amber-950/20 border border-amber-500/25 cursor-pointer hover:bg-amber-950/35 transition-colors">
                     <input
                       type="checkbox"

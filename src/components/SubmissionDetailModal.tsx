@@ -123,6 +123,10 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     savingGradeEdit || savingClass || Boolean(savingItemKey) || validatingId === submission?.id;
 
   useEffect(() => {
+    if (!submission) {
+      setUnlockedDomandeMap({});
+      attemptedVaultIdsRef.current.clear();
+    }
     setGradeEditOpen(false);
     setGradeEditValue("");
     setGradeEditError(null);
@@ -1031,26 +1035,25 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
             );
           })()}
 
-          {evalObj && (
-            <div className="space-y-4">
-              {evalObj.overallFeedback && (
+          <div className="space-y-4">
+              {evalObj?.overallFeedback && (
                 <div className="p-4 bg-indigo-500/5 border border-indigo-500/10 rounded-xl">
                   <p className="font-bold uppercase text-[10px] text-indigo-400 mb-1.5">Giudizio Globale</p>
-                  <p dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.overallFeedback) }} />
+                  <div dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.overallFeedback) }} />
                 </div>
               )}
 
-              {evalObj.openEndedEvaluation && (
+              {evalObj?.openEndedEvaluation && (
                 <div className="p-4 bg-indigo-500/5 border border-indigo-500/10 rounded-xl">
                   <p className="font-bold uppercase text-[10px] text-indigo-400 mb-1.5">Giudizio Globale Aperte</p>
-                  <p dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.openEndedEvaluation) }} />
+                  <div dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.openEndedEvaluation) }} />
                 </div>
               )}
 
-              {evalObj.mainErrors && (
+              {evalObj?.mainErrors && (
                 <div className="p-4 bg-rose-500/5 border border-rose-500/10 rounded-xl">
                   <p className="font-bold uppercase text-[10px] text-rose-400 mb-1.5">Errori Principali Evidenziati</p>
-                  <p dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.mainErrors) }} />
+                  <div dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.mainErrors) }} />
                 </div>
               )}
 
@@ -1079,7 +1082,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   if (submission.Tipo === "Quiz") {
                     const mcqList = collectExamMultipleChoice(domandeObj);
                     const oeList = collectQuizOpenEnded(domandeObj);
-                    const details = evalObj.openEndedDetails || [];
+                    const details = evalObj?.openEndedDetails || [];
                     const oeEntries = buildSubjectiveReviewEntries(
                       oeList,
                       details,
@@ -1244,7 +1247,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                       <p className="font-bold text-[9px] text-teal-400 uppercase">
                                         {entry.detail?.teacherEdited ? `Valutazione Docente: (${score}/10)` : `Valutazione IA: (${score}/10)`}
                                       </p>
-                                      <p className="mt-1" dangerouslySetInnerHTML={{ __html: formatMarkdown(entry.detail.feedback) }} />
+                                      <div className="mt-1" dangerouslySetInnerHTML={{ __html: formatMarkdown(entry.detail.feedback) }} />
                                     </div>
                                   ) : (
                                     <div className="p-3 bg-amber-500/10 border border-amber-500/25 rounded-lg text-amber-200 text-[11px]">
@@ -1272,7 +1275,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
 
                   const sections = domandeObj?.sections || [];
                   const wbMcqList = collectExamMultipleChoice(domandeObj);
-                  const details = evalObj.reflectionDetails || [];
+                  const details = evalObj?.reflectionDetails || [];
                   const rqList = collectWorkbookReflections(domandeObj);
                   const rootFibList = Array.isArray(domandeObj?.fillInTheBlank) ? domandeObj.fillInTheBlank : [];
                   const rqEntries = buildSubjectiveReviewEntries(
@@ -1512,7 +1515,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                     <p className="font-bold text-[9px] text-teal-400 uppercase">
                                       {entry.detail?.teacherEdited ? `Valutazione Docente: (${score}/10)` : `Valutazione IA: (${score}/10)`}
                                     </p>
-                                    <p className="mt-1" dangerouslySetInnerHTML={{ __html: formatMarkdown(entry.detail.feedback) }} />
+                                    <div className="mt-1" dangerouslySetInnerHTML={{ __html: formatMarkdown(entry.detail.feedback) }} />
                                   </div>
                                 ) : (
                                   <div className="p-3 bg-amber-500/10 border border-amber-500/25 rounded-lg text-amber-200 text-[11px]">
@@ -1532,7 +1535,6 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 })()}
               </div>
             </div>
-          )}
         </div>
 
         {/* Modal Footer */}

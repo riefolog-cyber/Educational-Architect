@@ -18,7 +18,6 @@ import { parseYoutubeUrl } from "./src/utils/youtubeLink";
 import {
   signStudentSessionToken,
   verifyStudentSessionToken,
-  hashStudentSessionToken,
   parsePrimaryTeacherEmails,
 } from "./server/studentSessionToken";
 
@@ -73,20 +72,8 @@ const RELIABLE_FALLBACK_MODELS = [
 
 // Per-attempt timeout so a hung upstream request can never trap a queue
 // worker forever (would leak 1 of 5 slots until restart).
-const withAttemptTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    p,
-    new Promise<T>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`Timeout IA (${ms / 1000}s): risposta non arrivata in tempo dal modello.`)),
-        ms
-      );
-    }),
-  ]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer);
-  });
-};
+const withAttemptTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+  withJobWatchdog(p, ms, `Timeout IA (${ms / 1000}s): risposta non arrivata in tempo dal modello.`);
 
 // Automatic per-task model selection: ordered preference per task type.
 // The wrapper tries the first model and automatically falls through the
@@ -878,6 +865,9 @@ function purgeOldJobs(now = Date.now()) {
     }
   }
 
+  // Sweep expired pending Google OAuth imports from memory
+  cleanupPendingGoogleImports();
+
   // Sweep orphaned persisted job files past TTL
   fs.promises.readdir(JOB_DISK_DIR).then((files) => {
     for (const f of files) {
@@ -1170,7 +1160,7 @@ export function buildEvaluationIntegrityClaim(input: {
   };
 }
 
-export function signEvaluationIntegrity(claim: EvaluationIntegrityClaim): string {
+function signEvaluationIntegrity(claim: EvaluationIntegrityClaim): string {
   const key = getSessionVaultKey();
   const payload = JSON.stringify(claim);
   return crypto.createHmac("sha256", key).update(payload, "utf8").digest("base64url");
@@ -1483,7 +1473,7 @@ async function runEvaluationCore(reqBody: any) {
   let restoredFromVault = false;
   let answerKey: any = null;
   let resolvedSessionId = reqSessionId;
-  let fsFieldsForSession: any = cachedFsResult?.fields || null;
+  let fsFieldsForSession: any = null;
   const rawReqEncryptedKey = String(reqBody?.encryptedAnswerKey || "").trim();
   const candidateBodyKey = rawReqEncryptedKey ? decryptAnswerKey(rawReqEncryptedKey) : null;
   const bodyVaultMeta =
@@ -1578,16 +1568,14 @@ async function runEvaluationCore(reqBody: any) {
       // belongs to this session's Firestore vault keys when on the same run.
       // Keys that carry verified _vaultMeta (bound to pin + sessionId via AES-256-GCM)
       // remain valid even if the teacher later re-activates the same PIN for another class.
-      if (answerKey && rawReqEncryptedKey && (!bodyVaultMeta || sameRun)) {
+      if (answerKey && rawReqEncryptedKey && !bodyVaultMeta) {
         const sessionKeyA = String(fsResult.fields?.encryptedAnswerKey?.stringValue || "").trim();
         const sessionKeyB = String(fsResult.fields?.encryptedFilaBAnswerKey?.stringValue || "").trim();
         const sessionHasVaultKeys = Boolean(sessionKeyA || sessionKeyB);
         if (sessionHasVaultKeys && rawReqEncryptedKey !== sessionKeyA && rawReqEncryptedKey !== sessionKeyB) {
-          if (!bodyVaultMeta) {
-            answerKey = null;
-            foreignKeyBlocked = true;
-            deferSolutions = true;
-          }
+          answerKey = null;
+          foreignKeyBlocked = true;
+          deferSolutions = true;
         }
       }
     }
@@ -1706,14 +1694,16 @@ async function runEvaluationCore(reqBody: any) {
         resObj.mainErrors = deferredNotice;
       }
     }
-    if (mcKeysValid && (mcListAll.length > 0 || report.punteggioMC !== undefined)) {
+    if (mcKeysValid && (normalizedTipo === "quiz" || mcListAll.length > 0)) {
       resObj.calculatedMCScore = Number(report.punteggioMC || 0);
     }
-    if (fibKeysValid && report.punteggioFIB !== undefined) {
-      resObj.calculatedFIBScore = Number(report.punteggioFIB || 0);
-    }
-    if (report.totaleFIB !== undefined) {
-      resObj.totalFIB = Number(report.totaleFIB || 0);
+    if (normalizedTipo === "workbook") {
+      if (fibKeysValid && (fibListAll.length > 0 || report.punteggioFIB !== undefined)) {
+        resObj.calculatedFIBScore = Number(report.punteggioFIB || 0);
+      }
+      if (fibListAll.length > 0 || report.totaleFIB !== undefined) {
+        resObj.totalFIB = fibListAll.length > 0 ? fibListAll.length : Number(report.totaleFIB || 0);
+      }
     }
     const integrityClaim = buildEvaluationIntegrityClaim({
       tipo: normalizedTipo,
@@ -2165,17 +2155,8 @@ Nel tuo giudizio generale complessivo ("openEndedEvaluation"), devi essere estre
     const fibList = fibListAll;
     const rqList = collectWorkbookReflections(report.domande);
 
-    // Calculate or re-verify FIB score authoritatively on the server
-    const hasFibAns = Boolean(report.risposte?.wbFib || report.risposte?.fib);
-    let fibScore = Number(report.punteggioFIB || 0);
-    if (fibList.length > 0 && fibKeysValid && hasFibAns) {
-      const fibAnswersMerged = {
-        ...(report.risposte?.fib && typeof report.risposte.fib === "object" ? report.risposte.fib : {}),
-        ...(report.risposte?.wbFib && typeof report.risposte.wbFib === "object" ? report.risposte.wbFib : {}),
-      };
-      const fibCalc = fibWeightedScore(fibList, fibAnswersMerged, isFibAnswerCorrect);
-      fibScore = fibCalc.correct;
-    }
+    // FIB score was already verified authoritatively above (report.punteggioFIB)
+    const fibScore = Number(report.punteggioFIB || 0);
     const fibCount = fibList.length > 0 ? fibList.length : (report.totaleFIB || 0);
     const rqCount = rqList.length;
 
@@ -2653,8 +2634,6 @@ interface LiveRelayStudent {
   classNoticeAckAt?: string;
   draftAnswersJson?: string;
   draftUpdatedAt?: string;
-  /** Server-only anti-spoofing token hash (never persisted to Firestore or returned to clients). */
-  sessionTokenHash?: string;
   sessionTokenEnforced?: boolean;
 }
 
@@ -3288,8 +3267,6 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
         studentId: docId,
         studentEmail: existing?.studentEmail || studentEmail,
       });
-    const nextSessionTokenHash =
-      existing?.sessionTokenHash || (issuedSessionToken ? hashStudentSessionToken(issuedSessionToken) : undefined);
     const nextSessionTokenEnforced = Boolean(
       existing?.sessionTokenEnforced || validatedSessionToken || body.enforceSessionToken === true
     );
@@ -3403,7 +3380,6 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
         : status !== "submitted" && existing?.draftAnswersJson
         ? { draftAnswersJson: existing.draftAnswersJson, draftUpdatedAt: existing.draftUpdatedAt }
         : {}),
-      sessionTokenHash: nextSessionTokenHash,
       sessionTokenEnforced: nextSessionTokenEnforced,
     };
 
@@ -3414,7 +3390,6 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
     if (fsMirror.synced) {
       nextRecord = {
         ...mergeTwoLiveStudents(nextRecord, fsMirror.synced),
-        sessionTokenHash: nextSessionTokenHash,
         sessionTokenEnforced: nextSessionTokenEnforced,
       };
     }
@@ -3602,7 +3577,6 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
       firestoreReadStatus: fsRes.status,
       students: Array.from(mergedMap.values()).map((st) => {
         const {
-          sessionTokenHash: _h,
           sessionTokenEnforced: _e,
           draftAnswersJson,
           draftUpdatedAt,
@@ -4054,25 +4028,131 @@ const INT_SUBMISSION_FIELDS = new Set([
 const NUMBER_SUBMISSION_FIELDS = new Set(["Punteggio_MC", "Punteggio_FIB"]);
 const BOOL_SUBMISSION_FIELDS = new Set(["Soluzioni_Differite", "Piano_Recupero_Abilitato"]);
 
-function encodeSubmissionToFirestoreFields(raw: Record<string, any>): Record<string, any> {
-  const fields: Record<string, any> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (!ALLOWED_SUBMISSION_CREATE_FIELDS.has(k) || v === undefined || v === null) continue;
-    if (BOOL_SUBMISSION_FIELDS.has(k)) {
-      fields[k] = { booleanValue: Boolean(v) };
-    } else if (INT_SUBMISSION_FIELDS.has(k)) {
-      const n = Math.max(0, Math.round(Number(v) || 0));
-      fields[k] = { integerValue: String(n) };
-    } else if (NUMBER_SUBMISSION_FIELDS.has(k)) {
-      const n = Number(v);
-      if (Number.isFinite(n) && n >= 0 && n <= 1000) {
-        fields[k] = Number.isInteger(n) ? { integerValue: String(n) } : { doubleValue: n };
-      }
-    } else {
-      fields[k] = { stringValue: String(v) };
+function isStudentSessionTokenEnforced(cleanPin: string, studentEmail: string): boolean {
+  if (!cleanPin || !studentEmail) return false;
+  const room = liveRoomStore.get(cleanPin);
+  if (!room) return false;
+  const normEmail = studentEmail.trim().toLowerCase();
+  for (const st of room.students.values()) {
+    if (st.sessionTokenEnforced && String(st.studentEmail || "").trim().toLowerCase() === normEmail) {
+      return true;
     }
   }
-  return fields;
+  return false;
+}
+
+async function isVerifiedOwnerOrTeacherRequest(req: express.Request, studentEmail: string): Promise<boolean> {
+  const teacherAuth = await verifyTeacherFromRequest(req);
+  if (teacherAuth.ok) return true;
+  const fbAuth = await verifyFirebaseEmailFromRequest(req);
+  const normEmail = String(studentEmail || "").trim().toLowerCase();
+  return Boolean(
+    fbAuth.ok &&
+    fbAuth.emailVerified &&
+    (fbAuth.email === normEmail || PRIMARY_TEACHER_EMAILS.has(fbAuth.email))
+  );
+}
+
+function parseSubmissionEvalObject(sub: any): any {
+  if (!sub || typeof sub !== "object") return null;
+  if (sub.Full_Evaluation && typeof sub.Full_Evaluation === "object") {
+    return sub.Full_Evaluation;
+  }
+  if (typeof sub.Full_Evaluation === "string" && sub.Full_Evaluation.trim()) {
+    try {
+      return JSON.parse(sub.Full_Evaluation);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function evaluateSubmissionIntegrity(sub: any): {
+  status: "verified" | "teacher_adjusted" | "tampered" | "legacy_unsigned";
+  issuedAt?: string;
+  evalObj: any;
+} {
+  const evalObj = parseSubmissionEvalObject(sub);
+  const sig = evalObj?.serverIntegrity?.sig;
+  const issuedAt = typeof evalObj?.serverIntegrity?.issuedAt === "string" ? evalObj.serverIntegrity.issuedAt : undefined;
+  if (typeof sig !== "string" || !sig.trim()) {
+    return { status: "legacy_unsigned", evalObj };
+  }
+
+  const pin = String(sub.Pin || "").trim().toUpperCase();
+  const sessionId = String(sub.Session_Id || "").trim();
+  const tipo = String(sub.Tipo || "Quiz").toLowerCase();
+  const pseudoCandidates = Array.from(
+    new Set([
+      String(sub.Pseudo_Id || "").trim(),
+      deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", sessionId || pin),
+      deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", pin || ""),
+      "",
+    ])
+  );
+  const sessionIdCandidates = Array.from(new Set([sessionId, ""]));
+
+  const mcScore =
+    typeof evalObj?.calculatedMCScore === "number"
+      ? evalObj.calculatedMCScore
+      : typeof sub.Punteggio_MC === "number"
+        ? sub.Punteggio_MC
+        : null;
+  const fibScore =
+    typeof evalObj?.calculatedFIBScore === "number"
+      ? evalObj.calculatedFIBScore
+      : typeof sub.Punteggio_FIB === "number"
+        ? sub.Punteggio_FIB
+        : null;
+  const totalFib =
+    typeof evalObj?.totalFIB === "number"
+      ? evalObj.totalFIB
+      : typeof evalObj?.fibTotal === "number"
+        ? evalObj.fibTotal
+        : null;
+
+  // Backwards-compatibility tuples for historical submissions signed before non-applicable 0 fields were omitted
+  const scoreTuples: Array<{ mc: number | null; fib: number | null; totFib: number | null }> = [
+    { mc: mcScore, fib: fibScore, totFib: totalFib },
+  ];
+  if (tipo === "quiz" && (fibScore === null || totalFib === null)) {
+    scoreTuples.push({ mc: mcScore, fib: fibScore ?? 0, totFib: totalFib ?? 0 });
+  }
+  if (tipo === "workbook" && mcScore === null) {
+    scoreTuples.push({ mc: 0, fib: fibScore, totFib: totalFib });
+  }
+
+  const matchesGrade = (gradeCandidate: unknown): boolean => {
+    const g = String(gradeCandidate ?? "").trim();
+    if (!g) return false;
+    for (const tuple of scoreTuples) {
+      for (const pseudo of pseudoCandidates) {
+        for (const sid of sessionIdCandidates) {
+          const claim = buildEvaluationIntegrityClaim({
+            tipo,
+            suggestedGrade: g,
+            calculatedMCScore: tuple.mc,
+            calculatedFIBScore: tuple.fib,
+            totalFIB: tuple.totFib,
+            sessionPin: pin,
+            sessionId: sid,
+            studentPseudoId: pseudo,
+          });
+          if (verifyEvaluationIntegrity(claim, sig)) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  if (matchesGrade(sub.Voto_Suggerito)) {
+    return { status: "verified", issuedAt, evalObj };
+  }
+  if (sub.Voto_Originale_IA && matchesGrade(sub.Voto_Originale_IA)) {
+    return { status: "teacher_adjusted", issuedAt, evalObj };
+  }
+  return { status: "tampered", issuedAt, evalObj };
 }
 
 function decodeFirestoreDocToPlainObject(docObj: any): Record<string, any> | null {
@@ -4169,7 +4249,7 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
       return res.status(503).json({ error: "Database scolastico non configurato." });
     }
 
-    // Whenever a student session token is supplied, always verify its signature/expiry (and PIN/email binding)
+    // Verify student session token whenever supplied, OR enforce it when active in liveRoomStore
     const rawSubToken = req.headers["x-student-session-token"];
     const incomingSubToken = String(Array.isArray(rawSubToken) ? rawSubToken[0] : rawSubToken || "").trim();
     const submissionPin = String(submissionData.Pin || "").trim().toUpperCase();
@@ -4181,9 +4261,29 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
       if (!tokenCheck.ok) {
         return res.status(403).json({ error: "Token di sessione studente non valido per questa consegna." });
       }
+    } else if (isStudentSessionTokenEnforced(submissionPin, email)) {
+      const verifiedCaller = await isVerifiedOwnerOrTeacherRequest(req, email);
+      if (!verifiedCaller) {
+        return res.status(403).json({ error: "Sessione studente protetta: token di sessione richiesto per salvare la consegna." });
+      }
     }
 
-    const fields = encodeSubmissionToFirestoreFields(submissionData);
+    // Reject submissions whose HMAC serverIntegrity seal has been tampered with
+    // (allowing only defensive client-side downgrade to N.V. pending manual review)
+    const integrityCheck = evaluateSubmissionIntegrity(submissionData);
+    if (integrityCheck.status === "tampered") {
+      const isDefensivePendingDowngrade =
+        votoSuggerito.trim() === "N.V." &&
+        integrityCheck.evalObj?.evaluationMode === "pending" &&
+        integrityCheck.evalObj?.requiresManualReview === true;
+      if (!isDefensivePendingDowngrade) {
+        return res.status(403).json({
+          error: "Sigillo di integrità della valutazione non valido: salvataggio bloccato.",
+        });
+      }
+    }
+
+    const fields = encodeSubmissionFieldsWithAllowlist(submissionData, ALLOWED_SUBMISSION_CREATE_FIELDS);
     const authHeader = typeof req.headers.authorization === "string" && /^Bearer\s+.+/i.test(req.headers.authorization)
       ? req.headers.authorization
       : undefined;
@@ -4322,6 +4422,11 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
       });
       if (!tokenCheck.ok) {
         return res.status(403).json({ error: "Token di sessione studente non valido." });
+      }
+    } else if (isStudentSessionTokenEnforced(cleanPin, studentEmail)) {
+      const verifiedCaller = await isVerifiedOwnerOrTeacherRequest(req, studentEmail);
+      if (!verifiedCaller) {
+        return res.status(403).json({ error: "Sessione studente protetta: token di sessione richiesto." });
       }
     }
 
@@ -4778,9 +4883,6 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
 
 // API: Health probe & Docimological Analysis & Criteria Optimization
 app.all("/api/analyze-exam", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
-  if (req.method === "OPTIONS") {
-    return res.status(204).end();
-  }
   if (req.method === "GET") {
     return res.json({ status: "ok", endpoint: "/api/analyze-exam", message: "API attiva." });
   }
@@ -4931,9 +5033,6 @@ Fornisci la risposta esclusivamente strutturata in formato JSON con il seguente 
 
 // API: Extend an existing loaded exam JSON with new questions/sections/criteria not present in the original
 app.all("/api/extend-exam-json", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
-  if (req.method === "OPTIONS") {
-    return res.status(204).end();
-  }
   if (req.method === "GET") {
     return res.json({ status: "ok", endpoint: "/api/extend-exam-json", message: "API attiva." });
   }
@@ -5347,10 +5446,6 @@ app.get("/api/youtube-metadata", teacherAiRateLimiter, requireTeacherAuthStrict,
 });
 
 app.all("/api/generate-exam", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
-  if (req.method === "OPTIONS") {
-    return res.status(204).end();
-  }
-
   const isGet = req.method === "GET";
   const params = isGet ? req.query : (req.body || {});
   const topic = String(params.topic || "");
@@ -5703,85 +5798,8 @@ app.post("/api/submissions/verify-integrity", teacherAiRateLimiter, requireTeach
     if (!sub || typeof sub !== "object") {
       return res.status(400).json({ error: "Dati consegna mancanti." });
     }
-    let evalObj: any = null;
-    if (sub.Full_Evaluation && typeof sub.Full_Evaluation === "object") {
-      evalObj = sub.Full_Evaluation;
-    } else if (typeof sub.Full_Evaluation === "string" && sub.Full_Evaluation.trim()) {
-      try {
-        evalObj = JSON.parse(sub.Full_Evaluation);
-      } catch {
-        evalObj = null;
-      }
-    }
-
-    const sig = evalObj?.serverIntegrity?.sig;
-    const issuedAt = typeof evalObj?.serverIntegrity?.issuedAt === "string" ? evalObj.serverIntegrity.issuedAt : undefined;
-    if (typeof sig !== "string" || !sig.trim()) {
-      return res.json({ status: "legacy_unsigned" });
-    }
-
-    const pin = String(sub.Pin || "").trim().toUpperCase();
-    const sessionId = String(sub.Session_Id || "").trim();
-    const tipo = String(sub.Tipo || "Quiz").toLowerCase();
-    const pseudoCandidates = Array.from(
-      new Set(
-        [
-          String(sub.Pseudo_Id || "").trim(),
-          deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", sessionId || pin),
-          deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", pin || ""),
-          "",
-        ].filter((v, idx, arr) => arr.indexOf(v) === idx)
-      )
-    );
-    const sessionIdCandidates = Array.from(new Set([sessionId, ""]));
-
-    const mcScore =
-      typeof evalObj?.calculatedMCScore === "number"
-        ? evalObj.calculatedMCScore
-        : typeof sub.Punteggio_MC === "number"
-          ? sub.Punteggio_MC
-          : null;
-    const fibScore =
-      typeof evalObj?.calculatedFIBScore === "number"
-        ? evalObj.calculatedFIBScore
-        : typeof sub.Punteggio_FIB === "number"
-          ? sub.Punteggio_FIB
-          : null;
-    const totalFib =
-      typeof evalObj?.totalFIB === "number"
-        ? evalObj.totalFIB
-        : typeof evalObj?.fibTotal === "number"
-          ? evalObj.fibTotal
-          : null;
-
-    const matchesGrade = (gradeCandidate: unknown): boolean => {
-      const g = String(gradeCandidate ?? "").trim();
-      if (!g) return false;
-      for (const pseudo of pseudoCandidates) {
-        for (const sid of sessionIdCandidates) {
-          const claim = buildEvaluationIntegrityClaim({
-            tipo,
-            suggestedGrade: g,
-            calculatedMCScore: mcScore,
-            calculatedFIBScore: fibScore,
-            totalFIB: totalFib,
-            sessionPin: pin,
-            sessionId: sid,
-            studentPseudoId: pseudo,
-          });
-          if (verifyEvaluationIntegrity(claim, sig)) return true;
-        }
-      }
-      return false;
-    };
-
-    if (matchesGrade(sub.Voto_Suggerito)) {
-      return res.json({ status: "verified", issuedAt });
-    }
-    if (sub.Voto_Originale_IA && matchesGrade(sub.Voto_Originale_IA)) {
-      return res.json({ status: "teacher_adjusted", issuedAt });
-    }
-    return res.json({ status: "tampered", issuedAt });
+    const { status, issuedAt } = evaluateSubmissionIntegrity(sub);
+    return res.json(issuedAt ? { status, issuedAt } : { status });
   } catch (err: any) {
     console.error("[submissions/verify-integrity] Failed:", err);
     return res.status(500).json({ error: "Verifica integrità non riuscita." });
@@ -5877,7 +5895,14 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
             }
           }
         } else {
-          answerKey = decryptAnswerKey(encryptedAnswerKey);
+          // Without Firestore vault keys on the session, never act as an unrestricted decryption oracle:
+          // accept a client-supplied key ONLY if it carries cryptographic _vaultMeta bound to this PIN.
+          const candidateKey = decryptAnswerKey(encryptedAnswerKey);
+          const candidatePin = String(candidateKey?._vaultMeta?.pin || "").trim().toUpperCase();
+          if (candidateKey !== null && (!candidatePin || candidatePin !== cleanPin)) {
+            return res.status(403).json({ error: "La chiave cifrata non è vincolata a questa sessione." });
+          }
+          answerKey = candidateKey;
         }
       }
 
@@ -6773,8 +6798,8 @@ async function fetchFormPage(startUrl: string): Promise<{ html: string; finalUrl
     if (Number.isFinite(declaredLen) && declaredLen > MAX_FORM_HTML_BYTES) {
       throw new FormImportError("La pagina del modulo supera il limite massimo consentito (5 MB).", 413);
     }
-    const buf = await response.arrayBuffer();
-    if (buf.byteLength > MAX_FORM_HTML_BYTES) {
+    const buf = await readResponseBytesWithLimit(response, MAX_FORM_HTML_BYTES);
+    if (!buf) {
       throw new FormImportError("La pagina del modulo supera il limite massimo consentito (5 MB).", 413);
     }
     const html = new TextDecoder("utf-8").decode(buf);
@@ -7121,11 +7146,58 @@ const GOOGLE_IMPORT_RETURN_PARAM = "gforms_return";
 const GOOGLE_IMPORT_ERROR_PARAM = "gforms_error";
 const OAUTH_STATE_MAX_AGE_MS = 15 * 60 * 1000;
 const PENDING_IMPORT_MAX_AGE_MS = 20 * 60 * 1000;
-const MAX_PENDING_GOOGLE_IMPORTS = 100;
+const MAX_PENDING_GOOGLE_IMPORTS = 25;
 const MAX_FORM_IMAGES = 40;
 const MAX_FORM_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_TOTAL_FORM_IMAGES_BYTES = 20 * 1024 * 1024;
 const ALLOWED_FORM_IMAGE_MIME_RE = /^image\/(png|jpeg|jpg|webp|gif)$/i;
 const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+
+/** Reads a Fetch Response body with an enforced streaming byte cap (prevents unbounded RAM allocation). */
+async function readResponseBytesWithLimit(response: Response, maxBytes: number): Promise<Buffer | null> {
+  const body = response.body;
+  if (!body || typeof body.getReader !== "function") {
+    const ab = await response.arrayBuffer();
+    if (ab.byteLength > maxBytes) return null;
+    return Buffer.from(ab);
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)), total);
+  } catch {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
+}
+
+function isAllowedGoogleImageHost(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    return (
+      h === "forms.googleapis.com" ||
+      h === "docs.google.com" ||
+      h === "drive.google.com" ||
+      h.endsWith(".googleusercontent.com")
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function isAllowedFormImageContentType(contentType: string): boolean {
   const clean = String(contentType || "").split(";")[0].trim().toLowerCase();
@@ -7235,24 +7307,42 @@ function collectFormImageUris(value: unknown, out: Set<string>) {
   Object.values(obj).forEach((entry) => collectFormImageUris(entry, out));
 }
 
-/** Scarica una figura del modulo in data URL, con il token dell'utente. */
-async function downloadFormImage(uri: string, accessToken: string): Promise<string | null> {
+/** Scarica una figura del modulo in data URL, con cap streaming e redirect allowlisted. */
+async function downloadFormImage(uri: string, accessToken: string): Promise<{ dataUrl: string; byteLength: number } | null> {
+  if (!isAllowedGoogleImageHost(uri)) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const response = await fetch(uri, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
+    let current = uri;
+    let response: Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      const headers: Record<string, string> = {};
+      if (current.startsWith("https://forms.googleapis.com/")) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
+      response = await fetch(current, {
+        headers,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) return null;
+        const nextUrl = new URL(location, current).toString();
+        if (!isAllowedGoogleImageHost(nextUrl)) return null;
+        current = nextUrl;
+        continue;
+      }
+      break;
+    }
+    if (!response || !response.ok) return null;
     const contentType = (response.headers.get("content-type") || "image/png").split(";")[0].trim().toLowerCase();
     if (!isAllowedFormImageContentType(contentType)) return null;
     const declaredLen = Number(response.headers.get("content-length") || "0");
     if (Number.isFinite(declaredLen) && declaredLen > MAX_FORM_IMAGE_BYTES) return null;
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > MAX_FORM_IMAGE_BYTES) return null;
-    return `data:${contentType};base64,${bytes.toString("base64")}`;
+    const bytes = await readResponseBytesWithLimit(response, MAX_FORM_IMAGE_BYTES);
+    if (!bytes || bytes.length === 0) return null;
+    return { dataUrl: `data:${contentType};base64,${bytes.toString("base64")}`, byteLength: bytes.length };
   } catch {
     return null;
   } finally {
@@ -7395,10 +7485,14 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
     const images = new Map<string, string>();
     const toDownload = [...uris].slice(0, MAX_FORM_IMAGES);
     const downloaded = await Promise.all(
-      toDownload.map(async (uri) => ({ uri, dataUrl: await downloadFormImage(uri, tokenData.access_token as string) }))
+      toDownload.map(async (uri) => ({ uri, result: await downloadFormImage(uri, tokenData.access_token as string) }))
     );
-    downloaded.forEach(({ uri, dataUrl }) => {
-      if (dataUrl) images.set(uri, dataUrl);
+    let totalImageBytes = 0;
+    downloaded.forEach(({ uri, result }) => {
+      if (result && totalImageBytes + result.byteLength <= MAX_TOTAL_FORM_IMAGES_BYTES) {
+        totalImageBytes += result.byteLength;
+        images.set(uri, result.dataUrl);
+      }
     });
 
     const form = buildLinkedFormFromApi(formData, {
@@ -7427,7 +7521,7 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
   }
 });
 
-app.get("/api/google/oauth/result", teacherAiRateLimiter, (req, res) => {
+app.get("/api/google/oauth/result", teacherAiRateLimiter, requireTeacherAuthStrict, (req, res) => {
   cleanupPendingGoogleImports();
   const id = String(req.query.id || "").trim();
   res.setHeader("Cache-Control", "no-store");

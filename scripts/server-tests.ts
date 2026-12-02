@@ -205,6 +205,7 @@ async function main() {
         solutionsReleased: { booleanValue: false },
         releasedClasses: { arrayValue: { values: [{ stringValue: "3A" }] } },
         autoReleaseSolutions: { booleanValue: false },
+        encryptedAnswerKey: { stringValue: encryptedKey },
       };
 
       const blockedRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", {
@@ -249,6 +250,7 @@ async function main() {
         createdAt: { stringValue: createdAt },
         expiry: { stringValue: pastExpiry },
         maxExtendedExpiry: { stringValue: activeExtension },
+        encryptedAnswerKey: { stringValue: encryptedKey },
       };
 
       const heldRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", {
@@ -660,12 +662,6 @@ async function main() {
     });
 
     await runTest("unlock-solutions e evaluate/enqueue: Workbook FIB root-level, punteggio autorevole server e fibTotal valorizzato", async () => {
-      mockSessionDocFields = {
-        sessionId: { stringValue: "run_wbfib_1" },
-        deferSolutions: { booleanValue: false },
-        solutionsReleased: { booleanValue: true },
-      };
-
       const wbRootFibRaw = {
         title: "Workbook FIB Root e Sezioni",
         fillInTheBlank: [
@@ -692,6 +688,13 @@ async function main() {
 
       const stripped = stripExamAnswers(wbRootFibRaw);
       const wbEncKey = encryptAnswerKey(stripped.answerKey);
+
+      mockSessionDocFields = {
+        sessionId: { stringValue: "run_wbfib_1" },
+        deferSolutions: { booleanValue: false },
+        solutionsReleased: { booleanValue: true },
+        encryptedAnswerKey: { stringValue: wbEncKey },
+      };
 
       // 1. Forged client punteggioFIB (99) + legacy `fib` + `wbFib`: server must recompute 1/2
       const enq = await httpJsonRequest(port, "POST", "/api/evaluate/enqueue", {
@@ -1353,7 +1356,9 @@ async function main() {
       const missingOauthRes = await httpJsonRequest(
         port,
         "GET",
-        "/api/google/oauth/result?id=non-existent-import-id"
+        "/api/google/oauth/result?id=non-existent-import-id",
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
       );
       assert.equal(missingOauthRes.status, 404);
     });
@@ -1669,7 +1674,10 @@ async function main() {
     });
 
     await runTest("Round 20 Fix: rate limiter attivo anche su GET API (/api/google/oauth/result) preservando i probe GET su /api/analyze-exam", async () => {
-      const testIpHeader = { "X-Forwarded-For": "198.51.100.77" };
+      const testIpHeader = {
+        "X-Forwarded-For": "198.51.100.77",
+        Authorization: "Bearer test-primary-teacher-token",
+      };
       // First 30 requests hit the route (404 for unknown ID), 31st must be blocked with 429
       for (let i = 0; i < 30; i++) {
         const res = await httpJsonRequest(
@@ -3244,6 +3252,189 @@ async function main() {
       } finally {
         globalThis.fetch = prevFetch;
       }
+    });
+
+    await runTest("Round 28 Fix: HMAC Quiz end-to-end senza falsi positivi, blocco tampering su /submissions/save, enforcement token su omissione, blocco oracolo unlock-solutions e auth OAuth result", async () => {
+      // 1. Realistic Quiz flow (StudentView sends punteggioFIB: 0, totaleFIB: 0, then strips calculated* before saving)
+      const quizR28 = {
+        title: "Verifica Fisica R28",
+        multipleChoice: [
+          { id: "m1", question: "Unità della forza?", options: ["Newton", "Joule"], correctIndex: 0 },
+          { id: "m2", question: "Unità dell'energia?", options: ["Watt", "Joule"], correctIndex: 1 },
+        ],
+      };
+      const strippedR28 = stripExamAnswers(quizR28);
+      const encKeyR28 = encryptAnswerKey(strippedR28.answerKey);
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_r28_1" },
+        deferSolutions: { booleanValue: false },
+        solutionsReleased: { booleanValue: true },
+        encryptedAnswerKey: { stringValue: encKeyR28 },
+      };
+
+      const enqR28 = await httpJsonRequest(port, "POST", "/api/evaluate/enqueue", {
+        tipo: "Quiz",
+        studentPseudoId: "PSEUDO-R28-QUIZ",
+        sessionPin: "R28HMAC",
+        sessionId: "run_r28_1",
+        encryptedAnswerKey: encKeyR28,
+        deferSolutions: false,
+        preferInline: true,
+        report: {
+          domande: strippedR28.sanitizedExam,
+          risposte: { mc: { m1: 0, m2: 0 }, oe: {}, wbFib: {}, wbRq: {} },
+          punteggioMC: 1,
+          punteggioFIB: 0,
+          totaleFIB: 0,
+          autovalutazione: "6",
+        },
+      });
+      assert.equal(enqR28.status, 200);
+      assert.equal(enqR28.data?.status, "completed");
+      const rawEv = enqR28.data.evaluation;
+      assert.equal(rawEv.calculatedFIBScore, undefined);
+      assert.equal(rawEv.totalFIB, undefined);
+
+      // Strip transient fields exactly like StudentView.tsx before saving to Firestore
+      const {
+        resolvedDomande: _d,
+        calculatedMCScore,
+        calculatedFIBScore: _f,
+        totalFIB: _tf,
+        ...storedEvalObj
+      } = rawEv;
+
+      const realisticSavedSub = {
+        Timestamp: new Date().toISOString(),
+        Tipo: "Quiz",
+        Pin: "R28HMAC",
+        Session_Id: "run_r28_1",
+        Email: "marco.r28@scuola.it",
+        Classe: "4A",
+        Pseudo_Id: "PSEUDO-R28-QUIZ",
+        Voto_Suggerito: rawEv.suggestedGrade,
+        Punteggio_MC: calculatedMCScore,
+        Full_Evaluation: JSON.stringify(storedEvalObj),
+      };
+
+      // Verify-integrity MUST report "verified" (not false-positive "tampered")
+      const verifyRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/submissions/verify-integrity",
+        { submission: realisticSavedSub },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(verifyRes.status, 200);
+      assert.equal(verifyRes.data?.status, "verified");
+
+      // 2. POST /api/submissions/save rejects tampered Voto_Suggerito (403) while allowing valid & defensive N.V. downgrade
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : input?.url || "";
+        if (url.includes("firestore.googleapis.com") && url.includes("/valutazioni")) {
+          return { ok: true, status: 200, json: async () => ({ name: "projects/test/databases/(default)/documents/valutazioni/sub_r28" }) } as any;
+        }
+        return prevFetch(input, init);
+      }) as any;
+
+      try {
+        const tamperedSave = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+          docId: "sub_r28_tampered",
+          submissionData: { ...realisticSavedSub, Voto_Suggerito: "10" },
+        });
+        assert.equal(tamperedSave.status, 403);
+
+        const validSave = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+          docId: "sub_r28_valid",
+          submissionData: realisticSavedSub,
+        });
+        assert.equal(validSave.status, 200);
+
+        const defensivePendingSave = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+          docId: "sub_r28_pending",
+          submissionData: {
+            ...realisticSavedSub,
+            Voto_Suggerito: "N.V.",
+            Full_Evaluation: JSON.stringify({
+              ...storedEvalObj,
+              suggestedGrade: "N.V.",
+              evaluationMode: "pending",
+              requiresManualReview: true,
+            }),
+          },
+        });
+        assert.equal(defensivePendingSave.status, 200);
+
+        // 3. Enforced student session token cannot be bypassed by simply omitting x-student-session-token
+        const hbEnforced = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "R28HMAC",
+          studentId: "stu_marco_r28",
+          studentName: "Marco R28",
+          studentEmail: "marco.r28@scuola.it",
+          studentClass: "4A",
+          status: "in_progress",
+          enforceSessionToken: true,
+        });
+        assert.equal(hbEnforced.status, 200);
+        const validToken = hbEnforced.data?.studentSessionToken;
+        assert.ok(typeof validToken === "string" && validToken.startsWith("v1."));
+
+        const omittedTokenSave = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+          docId: "sub_r28_omit_tok",
+          submissionData: realisticSavedSub,
+        });
+        assert.equal(omittedTokenSave.status, 403);
+
+        const omittedTokenRecovery = await httpJsonRequest(port, "PATCH", "/api/submissions/recovery-plan/sub_r28_valid", {
+          pin: "R28HMAC",
+          studentEmail: "marco.r28@scuola.it",
+          pianoRecupero: "Piano di studio test",
+        });
+        assert.equal(omittedTokenRecovery.status, 403);
+
+        const validTokenSave = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/submissions/save",
+          { docId: "sub_r28_with_tok", submissionData: realisticSavedSub },
+          { "x-student-session-token": validToken }
+        );
+        assert.equal(validTokenSave.status, 200);
+
+        const validTokenRecovery = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/sub_r28_valid",
+          { pin: "R28HMAC", studentEmail: "marco.r28@scuola.it", pianoRecupero: "Piano di studio valido" },
+          { "x-student-session-token": validToken }
+        );
+        assert.equal(validTokenRecovery.status, 200);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+
+      // 4. /api/session/unlock-solutions blocks decryption oracle when session has no Firestore vault keys
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        sessionId: { stringValue: "run_r28_novault" },
+        deferSolutions: { booleanValue: false },
+        solutionsReleased: { booleanValue: true },
+      };
+      const unboundKey = encryptAnswerKey(strippedR28.answerKey); // no _vaultMeta.pin
+      const oracleRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", {
+        pin: "R28NOVLT",
+        sessionId: "run_r28_novault",
+        encryptedAnswerKey: unboundKey,
+        examData: strippedR28.sanitizedExam,
+      });
+      assert.equal(oracleRes.status, 403);
+
+      // 5. GET /api/google/oauth/result requires teacher authentication (401 without token)
+      const unauthOauthRes = await httpJsonRequest(port, "GET", "/api/google/oauth/result?id=any-id");
+      assert.equal(unauthOauthRes.status, 401);
     });
   } finally {
     globalThis.fetch = originalFetch;

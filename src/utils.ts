@@ -1541,13 +1541,9 @@ export function fibWeightedScore(
 }
 
 /**
- * Weighted average of per-question 0-10 scores, matched by question id.
- * Falls back to the plain mean when no weights are present.
- */
-/**
  * Helper to parse a score that might be a number or a string like "8", "8.5", "8/10", "7,5"
  */
-export function parseScoreNum(s: any): number {
+function parseScoreNum(s: any): number {
   if (typeof s === "number") {
     return isNaN(s) ? 0 : Math.min(10, Math.max(0, s));
   }

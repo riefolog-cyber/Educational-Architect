@@ -100,10 +100,6 @@ export function verifyStudentSessionToken(
   return { ok: true, claims };
 }
 
-export function hashStudentSessionToken(token: string): string {
-  return crypto.createHash("sha256").update(String(token || "")).digest("hex");
-}
-
 export function parsePrimaryTeacherEmails(
   envValue: string | undefined,
   defaults: readonly string[]
