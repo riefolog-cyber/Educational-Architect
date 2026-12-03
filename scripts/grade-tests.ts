@@ -50,7 +50,13 @@ import {
   snapHalfPointScore,
   extractFibExpected,
   fetchWithRetry,
+  safeCodePoint,
+  formatObjectiveScoreLabel,
 } from "../src/utils";
+import {
+  isChunkOrModuleFetchError,
+  isStaleReactInstanceError,
+} from "../src/utils/lazyWithRetry";
 import {
   CLASS_LEDGER_TABLE_LAYOUT,
   resolveJsPdfImageFormat,
@@ -5768,6 +5774,37 @@ test("archiveCleanup: seleziona consegne/sessioni per età, protegge sessioni at
   assert.ok(csv.includes("Storia 2025/26"));
 
   assert.equal(chunkArray(Array.from({ length: 800 }, (_, i) => i), 350).length, 3);
+});
+
+test("Cleanup & Polish: safeCodePoint, formatObjectiveScoreLabel e rilevamento errori stale-React/chunk", () => {
+  // safeCodePoint: valid code points, control chars, surrogates, out-of-range
+  assert.equal(safeCodePoint(0x41), "A");
+  assert.equal(safeCodePoint(0x1f600), "😀");
+  assert.equal(safeCodePoint(0x00), " ");
+  assert.equal(safeCodePoint(0x1f), " ");
+  assert.equal(safeCodePoint(0xd800), " ");
+  assert.equal(safeCodePoint(0xdfff), " ");
+  assert.equal(safeCodePoint(0x110000), " ");
+  assert.equal(safeCodePoint(NaN), " ");
+
+  // formatObjectiveScoreLabel: integers, half-points, floating-point drift, invalid totals
+  assert.equal(formatObjectiveScoreLabel(29, 30), "29 su 30");
+  assert.equal(formatObjectiveScoreLabel(0, 15), "0 su 15");
+  assert.equal(formatObjectiveScoreLabel(28.5, 30), "28,5 su 30");
+  assert.equal(formatObjectiveScoreLabel(28.333333333333336, 30), "28,33 su 30");
+  assert.equal(formatObjectiveScoreLabel(14.99999999, 15), "15 su 15");
+  assert.equal(formatObjectiveScoreLabel(5, 0), "");
+  assert.equal(formatObjectiveScoreLabel(-2, 10), "0 su 10");
+  assert.equal(formatObjectiveScoreLabel(NaN, 10), "");
+
+  // Stale React / dynamic chunk error detectors
+  assert.equal(isStaleReactInstanceError(new Error("Invalid hook call. Hooks can only be called inside...")), true);
+  assert.equal(isStaleReactInstanceError(new TypeError("Cannot read properties of null (reading 'useState')")), true);
+  assert.equal(isStaleReactInstanceError(new Error("Network error")), false);
+
+  assert.equal(isChunkOrModuleFetchError(new Error("Failed to fetch dynamically imported module: /src/x.tsx")), true);
+  assert.equal(isChunkOrModuleFetchError(new Error("504 Outdated Optimize Dep")), true);
+  assert.equal(isChunkOrModuleFetchError(new Error("Permission denied")), false);
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

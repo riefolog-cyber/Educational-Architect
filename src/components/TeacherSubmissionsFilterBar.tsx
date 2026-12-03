@@ -9,6 +9,7 @@ import {
   ListOrdered,
   Search,
   Users,
+  X,
 } from "lucide-react";
 
 export type DashboardTabMode = "submissions" | "grouped_exams" | "grouped_classes" | "live_monitor";
@@ -39,6 +40,7 @@ export interface TeacherSubmissionsFilterBarProps {
   setClassRosterSort: React.Dispatch<React.SetStateAction<RosterSortMode>>;
   searchQuery: string;
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
   filterType: "All" | "Quiz" | "Workbook";
   setFilterType: React.Dispatch<React.SetStateAction<"All" | "Quiz" | "Workbook">>;
   filterClass: string;
@@ -82,6 +84,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
   setClassRosterSort,
   searchQuery,
   setSearchQuery,
+  searchInputRef,
   filterType,
   setFilterType,
   filterClass,
@@ -262,8 +265,9 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
       {/* Filter bar */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="flex-1 relative">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
           <input
+            ref={searchInputRef}
             type="text"
             placeholder={
               blindGradingMode
@@ -282,8 +286,39 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
             }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500 text-xs"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (searchQuery) {
+                  e.stopPropagation();
+                  setSearchQuery("");
+                } else {
+                  e.currentTarget.blur();
+                }
+              }
+            }}
+            className="w-full pl-9 pr-14 py-2 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500 text-xs"
           />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                searchInputRef?.current?.focus();
+              }}
+              className="absolute right-2 top-1.5 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              title="Pulisci ricerca (Esc)"
+              aria-label="Pulisci ricerca"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <kbd
+              className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-slate-500 bg-slate-900/90 border border-white/10 rounded-md absolute right-2.5 top-2 pointer-events-none select-none"
+              title="Premi Ctrl+K (o ⌘K) per cercare rapidamente nel registro"
+            >
+              Ctrl+K
+            </kbd>
+          )}
         </div>
 
         <div className="flex gap-2 shrink-0 flex-wrap items-center">

@@ -1,3 +1,5 @@
+import { safeCodePoint } from "../utils";
+
 /**
  * Import of questions from the public link of a Google Form.
  *
@@ -228,15 +230,6 @@ const NAMED_ENTITIES: Record<string, string> = {
   apos: "'",
   nbsp: " ",
 };
-
-function safeCodePoint(code: number): string {
-  if (!Number.isInteger(code) || code < 32 || code > 0x10ffff) return " ";
-  try {
-    return String.fromCodePoint(code);
-  } catch {
-    return " ";
-  }
-}
 
 export function cleanFormText(value: unknown): string {
   if (typeof value !== "string" || !value) return "";

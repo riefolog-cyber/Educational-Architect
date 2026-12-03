@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import { RootErrorBoundary } from './components/RootErrorBoundary.tsx';
 import './index.css';
 
 // Silenzia e ignora gli errori WebSocket di Vite HMR dovuti all'iframe sandboxed
@@ -36,6 +37,8 @@ if (typeof window !== "undefined") {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
   </StrictMode>,
 );

@@ -22,10 +22,6 @@ import {
   writeBatch
 } from "firebase/firestore";
 import { 
-  ref as fbRef, 
-  set as fbSet
-} from "firebase/database";
-import { 
   Sparkles, 
   FileCode, 
   AlertCircle, 
@@ -40,7 +36,6 @@ import {
   ShieldCheck,
   RefreshCw,
   Eye,
-  EyeOff,
   Wand2,
   Printer,
   Shuffle,
@@ -51,7 +46,6 @@ import {
   BarChart2,
   HelpCircle,
   Layers,
-  ListOrdered,
   Copy,
   Check,
   PlusCircle,
@@ -62,12 +56,10 @@ import {
   Volume2,
   Square,
   GraduationCap,
-  Lock,
   Unlock
 } from "lucide-react";
 
 import {
-  db,
   dbFirestore,
   reportFirestoreError,
   isFirestoreQuotaExceededError,
@@ -91,7 +83,7 @@ import {
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
 import { exportSubmissionPdf, exportSubmissionsZip, exportBlankExamPaperPdf, exportExamLedgerPdf } from "../utils/pdfExport";
-import { formatItalianScholasticGrade, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection } from "../utils";
+import { formatItalianScholasticGrade, formatObjectiveScoreLabel, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection } from "../utils";
 import {
   deriveStudentPseudonym,
   getSubmissionBlindCode,
@@ -666,6 +658,58 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
   const [showArchiveModal, setShowArchiveModal] = useState<boolean>(false);
   const submissionsSectionRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Productivity shortcuts: Ctrl+K / Cmd+K focuses Registro search; Escape closes topmost open modal
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (dashboardTab === "live_monitor") {
+          setDashboardTab("grouped_exams");
+          setSubmissionViewMode("by_exam");
+        }
+        submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 60);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (appAlert) {
+          setAppAlert(null);
+        } else if (showArchiveModal) {
+          setShowArchiveModal(false);
+        } else if (showAccessHelpModal) {
+          setShowAccessHelpModal(false);
+        } else if (showPrintModal) {
+          setShowPrintModal(false);
+        } else if (showPreviewModal) {
+          setShowPreviewModal(false);
+        } else if (showFormsModal) {
+          setShowFormsModal(false);
+        } else if (showAiModal) {
+          setShowAiModal(false);
+        } else if (selectedSub) {
+          setSelectedSub(null);
+          setSpeedGraderScopeIds(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    dashboardTab,
+    appAlert,
+    showArchiveModal,
+    showAccessHelpModal,
+    showPrintModal,
+    showPreviewModal,
+    showFormsModal,
+    showAiModal,
+    selectedSub,
+  ]);
 
   // Cumulative ZIP export state
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
@@ -1566,14 +1610,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
       }
 
-      if (db) {
-        try {
-          await fbSet(fbRef(db, `sessions/${cleanPin}`), null);
-        } catch (rtdbErr) {
-          console.warn("Rimozione sessione RTDB non riuscita (non bloccante):", rtdbErr);
-        }
-      }
-
       if (monitorPin === cleanPin) {
         setMonitorPin("");
         setPin("");
@@ -1692,13 +1728,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         } catch (delErr) {
           console.warn("Chiusura sessione fallita:", delErr);
-        }
-        if (db) {
-          try {
-            await fbSet(fbRef(db, `sessions/${cleanPin}`), null);
-          } catch (rtdbErr) {
-            console.warn("Rimozione RTDB non riuscita:", rtdbErr);
-          }
         }
       }
       setMonitorPin("");
@@ -1925,16 +1954,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               : s
           )
         );
-        if (db) {
-          try {
-            await fbSet(fbRef(db, `sessions/${cleanPin}/releasedClasses`), nextReleasedClasses);
-            if (!nextReleased) {
-              await fbSet(fbRef(db, `sessions/${cleanPin}/solutionsReleased`), false);
-            }
-          } catch (rtdbErr) {
-            console.warn("RTDB per-class release sync failed (non-blocking):", rtdbErr);
-          }
-        }
       } else {
         const resetClasses = !nextReleased ? [] : nextReleasedClasses;
         if (!nextReleased) {
@@ -1958,16 +1977,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               : s
           )
         );
-        if (db) {
-          try {
-            await fbSet(fbRef(db, `sessions/${cleanPin}/solutionsReleased`), nextReleased);
-            if (!nextReleased) {
-              await fbSet(fbRef(db, `sessions/${cleanPin}/autoReleaseSolutions`), false);
-            }
-          } catch (rtdbErr) {
-            console.warn("RTDB release sync failed (non-blocking):", rtdbErr);
-          }
-        }
       }
 
       // Sync unlock / re-strip state onto matching saved submissions in `valutazioni`
@@ -2081,13 +2090,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, autoReleaseSolutions: nextEnabled } : s))
       );
-      if (db) {
-        try {
-          await fbSet(fbRef(db, `sessions/${cleanPin}/autoReleaseSolutions`), nextEnabled);
-        } catch (rtdbErr) {
-          console.warn("RTDB auto-release sync failed (non-blocking):", rtdbErr);
-        }
-      }
       showNotify(
         "success",
         nextEnabled
@@ -2113,13 +2115,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, allowQuestionReadAloud: nextEnabled } : s))
       );
-      if (db) {
-        try {
-          await fbSet(fbRef(db, `sessions/${cleanPin}/allowQuestionReadAloud`), nextEnabled);
-        } catch (rtdbErr) {
-          console.warn("RTDB read-aloud sync failed (non-blocking):", rtdbErr);
-        }
-      }
       showNotify(
         "success",
         nextEnabled
@@ -2145,13 +2140,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, allowAudioAnswers: nextEnabled } : s))
       );
-      if (db) {
-        try {
-          await fbSet(fbRef(db, `sessions/${cleanPin}/allowAudioAnswers`), nextEnabled);
-        } catch (rtdbErr) {
-          console.warn("RTDB audio-answers sync failed (non-blocking):", rtdbErr);
-        }
-      }
       showNotify(
         "success",
         nextEnabled
@@ -2177,13 +2165,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, allowRecoveryPlan: nextEnabled } : s))
       );
-      if (db) {
-        try {
-          await fbSet(fbRef(db, `sessions/${cleanPin}/allowRecoveryPlan`), nextEnabled);
-        } catch (rtdbErr) {
-          console.warn("RTDB recovery-plan sync failed (non-blocking):", rtdbErr);
-        }
-      }
       showNotify(
         "success",
         nextEnabled
@@ -2228,15 +2209,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         )
       );
 
-      if (db) {
-        try {
-          await fbSet(fbRef(db, `sessions/${cleanPin}/expiry`), nextExpiry);
-          await fbSet(fbRef(db, `sessions/${cleanPin}/maxExtendedExpiry`), nextMaxExtendedExpiry);
-        } catch (rtdbErr) {
-          console.warn("RTDB expiry extension sync warning (non-blocking):", rtdbErr);
-        }
-      }
-
       const clockStr = new Date(nextExpiry).toLocaleTimeString("it-IT", {
         hour: "2-digit",
         minute: "2-digit",
@@ -2252,7 +2224,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // Syncs individual student time extensions done in ClassroomLiveMonitor with TeacherDashboard state + RTDB
+  // Syncs individual student time extensions done in ClassroomLiveMonitor with TeacherDashboard state
   const handleSessionMaxExtended = async (targetPin: string, nextMaxIso: string) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
     const nextMs = Date.parse(nextMaxIso);
@@ -2268,13 +2240,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           : s;
       })
     );
-    if (db) {
-      try {
-        await fbSet(fbRef(db, `sessions/${cleanPin}/maxExtendedExpiry`), nextMaxIso);
-      } catch (rtdbErr) {
-        console.warn("RTDB maxExtendedExpiry sync warning (non-blocking):", rtdbErr);
-      }
-    }
   };
 
   // Bulk-unlock all visible deferred submissions directly from the Submissions Registry
@@ -3053,43 +3018,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           autoOpenAccessibilityBar: besAutoOpenBar,
         };
 
-        const filaBExtra = mixFilaAB && prepData?.sanitizedFilaBExam
-          ? {
-              mixFilaAB: true,
-              filaBTitle: filaBExamObj.title || filaBTitle || `${examObj.title || "Esame"} (Fila B)`,
-              filaBData: prepData.sanitizedFilaBExam,
-              encryptedFilaBAnswerKey: prepData.encryptedFilaBAnswerKey,
-            }
-          : { mixFilaAB: false };
-
         const parsedClasses = parseAllowedClassList(targetClass);
         const cleanTargetClass = parsedClasses.length === 1 ? parsedClasses[0] : (parsedClasses.length === 0 ? normalizeClassLabel(targetClass) : "");
         const effectiveAllowedClasses = parsedClasses.length > 0 ? parsedClasses : (cleanTargetClass ? [cleanTargetClass] : []);
         const effectiveRestrictClasses = !!(restrictToAllowedClasses && effectiveAllowedClasses.length > 0);
-        const sessionPayload = {
-          data: sanitizedExam,
-          encryptedAnswerKey,
-          expiry: expiryDate.toISOString(),
-          teacherId: user?.uid || "mock_teacher",
-          teacherEmail: user?.email || "docente_sandbox@scuola.it",
-          backendUrl: "AI_STUDIO_GENAI_INTEGRATA",
-          randomizeQuestions,
-          deferSolutions,
-          solutionsReleased: !deferSolutions,
-          autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
-          besOptions: besOptionsPayload,
-          allowAudioAnswers,
-          allowQuestionReadAloud,
-          allowRecoveryPlan,
-          ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
-          ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
-          ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
-          ...filaBExtra,
-          severityPreset: "normale",
-          active: true,
-          createdAt: createdAtIso,
-          sessionId: newSessionId
-        };
 
         // Purge leftovers from any previous run of this same PIN so two different
         // classes sharing a PIN code can never be mixed inside the live monitor.
@@ -3147,15 +3079,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         };
 
         await setDoc(docRef, firestoreMetadataPayload);
-
-        // RTDB Fallback/Backup (Only if available, do not block on it)
-        if (db) {
-          try {
-            await fbSet(fbRef(db, `sessions/${targetPin}`), sessionPayload);
-          } catch (rtdbErr) {
-            console.warn("RTDB backup write failed (non-blocking):", rtdbErr);
-          }
-        }
 
         // Update local activeSessions list directly instead of re-reading active_sessions from Firestore
         const createdSummary: LiveSessionSummary = {
@@ -5035,10 +4958,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       exam.title,
       sub.Tipo || "",
       displaySubmissionGrade(sub),
-      (() => {
-        const m = submissionMetaMap.get(sub.id);
-        return m && m.objectiveTotal > 0 ? `${m.objectiveCorrect} su ${m.objectiveTotal}` : "";
-      })(),
+      submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
       sub.Autovalutazione || "",
       sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
@@ -5088,10 +5008,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       sub.Pin || "",
       sub.Tipo || "",
       displaySubmissionGrade(sub),
-      (() => {
-        const m = submissionMetaMap.get(sub.id);
-        return m && m.objectiveTotal > 0 ? `${m.objectiveCorrect} su ${m.objectiveTotal}` : "";
-      })(),
+      submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
       sub.Autovalutazione || "",
       sub.AntiCopia_TabSwitch || 0,
       sub.AntiCopia_IncollaBloccato || 0,
@@ -5284,10 +5201,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       sub.Pin || "",
       sub.Timestamp ? new Date(sub.Timestamp).toLocaleString("it-IT") : "",
       displaySubmissionGrade(sub),
-      (() => {
-        const m = submissionMetaMap.get(sub.id);
-        return m && m.objectiveTotal > 0 ? `${m.objectiveCorrect} su ${m.objectiveTotal}` : "";
-      })(),
+      submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
       sub.Autovalutazione || "",
       sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
@@ -5328,6 +5242,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         resolvedClass: string;
         objectiveCorrect: number;
         objectiveTotal: number;
+        objectiveScoreLabel: string;
       }
     >();
     submissions.forEach((sub) => {
@@ -5358,6 +5273,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         objectiveCorrect = 0;
         objectiveTotal = 0;
       }
+      const objectiveScoreLabel = formatObjectiveScoreLabel(objectiveCorrect, objectiveTotal);
       map.set(sub.id, {
         displayGrade,
         numericGrade,
@@ -5370,6 +5286,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         resolvedClass,
         objectiveCorrect,
         objectiveTotal,
+        objectiveScoreLabel,
       });
     });
     return map;
@@ -7616,6 +7533,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   filteredClassesCount={filteredClassSummaries.length}
                   statusCounts={statusCounts}
                   deleteNotify={deleteNotify}
+                  searchInputRef={searchInputRef}
                 />
 
                 {/* VIEW A: BY STUDENT (Grouped by student with tests count & details) */}
@@ -7837,9 +7755,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
                                             <div className="text-left sm:text-right">
                                               <span className="text-[10px] text-slate-400 block">Voto</span>
-                                              <span className={`font-extrabold font-mono text-xs ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
-                                                {subGradeLabel}
-                                              </span>
+                                              <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                                                <span className={`font-extrabold font-mono text-xs ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
+                                                  {subGradeLabel}
+                                                </span>
+                                                {meta?.objectiveScoreLabel && (
+                                                  <span
+                                                    className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
+                                                    title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
+                                                  >
+                                                    {meta.objectiveScoreLabel}
+                                                  </span>
+                                                )}
+                                              </div>
                                             </div>
 
                                             <div>
@@ -8307,7 +8235,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   </p>
                                                 </td>
                                                 <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
-                                                  {subGradeLabel}
+                                                  <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                                                    <span>{subGradeLabel}</span>
+                                                    {meta?.objectiveScoreLabel && (
+                                                      <span
+                                                        className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
+                                                        title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
+                                                      >
+                                                        {meta.objectiveScoreLabel}
+                                                      </span>
+                                                    )}
+                                                  </div>
                                                 </td>
                                                 <td className="p-2 text-center text-indigo-300 font-mono text-xs">
                                                   {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
@@ -8876,12 +8814,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
                                                 <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
                                                   <span>{subGradeLabel}</span>
-                                                  {meta && meta.objectiveTotal > 0 && (
+                                                  {meta?.objectiveScoreLabel && (
                                                     <span
                                                       className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
-                                                      title={`Quesiti giusti: ${meta.objectiveCorrect} su ${meta.objectiveTotal}`}
+                                                      title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
                                                     >
-                                                      {meta.objectiveCorrect} su {meta.objectiveTotal}
+                                                      {meta.objectiveScoreLabel}
                                                     </span>
                                                   )}
                                                 </div>

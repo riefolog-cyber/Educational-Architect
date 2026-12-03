@@ -11,6 +11,7 @@ export interface SubmissionTableMeta {
   displayGrade: string;
   hasDiscrepancy: boolean;
   resolvedClass?: string;
+  objectiveScoreLabel?: string;
 }
 
 export interface TeacherChronologicalTableProps {
@@ -239,7 +240,17 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                         subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"
                       }`}
                     >
-                      {subGradeLabel}
+                      <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                        <span>{subGradeLabel}</span>
+                        {meta?.objectiveScoreLabel && (
+                          <span
+                            className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
+                            title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
+                          >
+                            {meta.objectiveScoreLabel}
+                          </span>
+                        )}
+                      </div>
                       {subHasDiscrepancy && (
                         <button
                           type="button"

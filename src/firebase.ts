@@ -1,6 +1,5 @@
 import { initializeApp, getApp, getApps, FirebaseApp } from "firebase/app";
 import { getAuth, Auth, GoogleAuthProvider } from "firebase/auth";
-import { getDatabase, Database } from "firebase/database";
 import {
   getFirestore,
   initializeFirestore,
@@ -12,7 +11,6 @@ import firebaseConfig from "../firebase-applet-config.json";
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
-let db: Database | null = null;
 let dbFirestore: Firestore | null = null;
 let googleProvider: GoogleAuthProvider | null = null;
 
@@ -24,9 +22,6 @@ try {
   }
   
   auth = getAuth(app);
-  if ((firebaseConfig as any).databaseURL) {
-    db = getDatabase(app);
-  }
   const initFirestoreWithSettings = (settings: Record<string, any>) =>
     firebaseConfig.firestoreDatabaseId
       ? initializeFirestore(app!, settings, firebaseConfig.firestoreDatabaseId)
@@ -189,4 +184,4 @@ export async function getAuthHeaders(forceRefresh = false): Promise<Record<strin
   }
 }
 
-export { auth, db, dbFirestore, googleProvider };
+export { auth, dbFirestore, googleProvider };

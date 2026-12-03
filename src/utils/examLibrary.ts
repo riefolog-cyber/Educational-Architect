@@ -6,8 +6,15 @@
  * one device (PC, tablet, phone) appear immediately on every other device.
  */
 
-import { dbFirestore, handleFirestoreError, isFirestoreQuotaExceededError, OperationType } from "../firebase";
-import { collection, getDocs, doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
+import {
+  dbFirestore,
+  handleFirestoreError,
+  isClientFirestoreQuotaCoolingDown,
+  isFirestoreQuotaExceededError,
+  noteClientFirestoreQuotaExceeded,
+  OperationType,
+} from "../firebase";
+import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, query, limit } from "firebase/firestore";
 import { sanitizeFibQuestion } from "./examStructureRepair";
 import { isWorkbookExamData } from "../utils";
 
@@ -621,7 +628,7 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
     itemsMap.set(it.id, it);
   }
 
-  if (dbFirestore) {
+  if (dbFirestore && !isClientFirestoreQuotaCoolingDown()) {
     let quotaHit = false;
     // Flush any pending offline deletions first so deleted items stay deleted across devices
     if (deletedIds.size > 0) {
@@ -631,6 +638,7 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
           deletedIds.delete(delId);
         } catch (err) {
           if (isFirestoreQuotaExceededError(err)) {
+            noteClientFirestoreQuotaExceeded();
             quotaHit = true;
             break;
           }
@@ -644,7 +652,7 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
 
     if (!quotaHit) {
       try {
-        const snap = await getDocs(collection(dbFirestore, "exam_library"));
+        const snap = await getDocs(query(collection(dbFirestore, "exam_library"), limit(250)));
         const cloudIds = new Set<string>();
         const cloudCleanTitles = new Set<string>();
         const staleCloudIdsToPurge: string[] = [];
@@ -705,7 +713,10 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
               await deleteLibraryDocPairFromCloud(purgeId);
               deletedIds.delete(purgeId);
             } catch (purgeErr) {
-              if (isFirestoreQuotaExceededError(purgeErr)) break;
+              if (isFirestoreQuotaExceededError(purgeErr)) {
+                noteClientFirestoreQuotaExceeded();
+                break;
+              }
             }
           }
           writeDeletedIds(normEmail, deletedIds);
@@ -739,7 +750,10 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
               cloudIds.add(localIt.id);
               if (localCleanTitle) cloudCleanTitles.add(localCleanTitle);
             } catch (pushErr) {
-              if (isFirestoreQuotaExceededError(pushErr)) break;
+              if (isFirestoreQuotaExceededError(pushErr)) {
+                noteClientFirestoreQuotaExceeded();
+                break;
+              }
               if (isPermissionDeniedError(pushErr)) {
                 handleFirestoreError(pushErr, OperationType.WRITE, `exam_library/${localIt.id}`);
               }
@@ -748,7 +762,9 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
           }
         }
       } catch (cloudErr: any) {
-        if (!isFirestoreQuotaExceededError(cloudErr) && isPermissionDeniedError(cloudErr)) {
+        if (isFirestoreQuotaExceededError(cloudErr)) {
+          noteClientFirestoreQuotaExceeded();
+        } else if (isPermissionDeniedError(cloudErr)) {
           handleFirestoreError(cloudErr, OperationType.LIST, "exam_library");
         }
         console.warn("[examLibrary] Lettura Firestore exam_library fallita (uso cache locale):", cloudErr);
@@ -956,7 +972,9 @@ export async function deleteLibraryExam(
         removeDeletedId(normEmail, targetId);
       } catch (cloudErr: any) {
         allDeletedFromCloud = false;
-        if (!isFirestoreQuotaExceededError(cloudErr) && isPermissionDeniedError(cloudErr)) {
+        if (isFirestoreQuotaExceededError(cloudErr)) {
+          noteClientFirestoreQuotaExceeded();
+        } else if (isPermissionDeniedError(cloudErr)) {
           handleFirestoreError(cloudErr, OperationType.DELETE, `exam_library/${targetId}`);
         }
         lastCloudError = cloudErr?.message || "connessione Cloud non disponibile";

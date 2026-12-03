@@ -25,9 +25,18 @@ import { createFirestoreQuotaCircuit } from "./server/firestoreQuota";
 dotenv.config();
 
 export const app = express();
+app.disable("x-powered-by");
 // Trust single reverse-proxy hop (Cloud Run / Nginx) so req.ip uses the proxy-appended IP
 // rather than trusting client-spoofed leading X-Forwarded-For entries.
 app.set("trust proxy", 1);
+// Baseline iframe-safe security headers (no X-Frame-Options so AI Studio preview iframe works;
+// microphone stays allowed for same-origin BES oral answers).
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=(self)");
+  next();
+});
 const PORT = Number(process.env.PORT) || 3000;
 
 const splitSecretCandidates = (raw?: string): string[] =>
@@ -2728,7 +2737,16 @@ app.use("/api", (_req, res, next) => {
   next();
 });
 
-// Queue API Endpoints
+// Health & Queue API Endpoints
+app.get("/api/health", (_req, res) => {
+  res.json({
+    ok: true,
+    status: "healthy",
+    uptimeSec: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
+
 app.get("/api/evaluate/warmup", (_req, res) => {
   res.json({
     warmedUp: true,
@@ -4893,11 +4911,26 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
         if (parsed) rows.push(parsed);
       }
     }
-    rows.sort((a, b) => {
-      const tA = Date.parse(String(a?.Timestamp || ""));
-      const tB = Date.parse(String(b?.Timestamp || ""));
-      return (Number.isFinite(tB) ? tB : 0) - (Number.isFinite(tA) ? tA : 0);
-    });
+    const parseSubmissionTimestampMs = (raw: unknown): number => {
+      const s = String(raw || "").trim();
+      if (!s) return 0;
+      const direct = Date.parse(s);
+      if (Number.isFinite(direct)) return direct;
+      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+      if (m) {
+        const parsed = new Date(
+          Number(m[3]),
+          Number(m[2]) - 1,
+          Number(m[1]),
+          Number(m[4] || 0),
+          Number(m[5] || 0),
+          Number(m[6] || 0)
+        ).getTime();
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return 0;
+    };
+    rows.sort((a, b) => parseSubmissionTimestampMs(b?.Timestamp) - parseSubmissionTimestampMs(a?.Timestamp));
 
     return res.json({ submissions: rows });
   } catch (err: any) {
@@ -8028,12 +8061,30 @@ async function startServer() {
     if (err.type === "entity.too.large") {
       return res.status(413).json({ error: "Payload troppo grande" });
     }
-    res.status(500).json({ error: "Errore interno del server", details: err?.message || "Errore imprevisto" });
+    const isProd = process.env.NODE_ENV === "production";
+    res.status(500).json(
+      isProd
+        ? { error: "Errore interno del server" }
+        : { error: "Errore interno del server", details: err?.message || "Errore imprevisto" }
+    );
   });
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`[Educational Architect] Server listening at http://localhost:${PORT}`);
   });
+
+  let shuttingDown = false;
+  const gracefulShutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Educational Architect] Received ${signal}, closing HTTP server gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.once("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  process.once("SIGINT", () => gracefulShutdown("SIGINT"));
 }
 
 export function stripBase64ImagesForPrompt(examJsonOrObj: string | Record<string, any>): string {

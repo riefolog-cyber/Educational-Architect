@@ -104,7 +104,6 @@ export default defineConfig(() => {
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
-        'firebase/database',
         'lucide-react',
         'motion/react',
         'jspdf',

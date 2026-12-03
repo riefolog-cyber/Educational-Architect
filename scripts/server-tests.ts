@@ -3741,6 +3741,40 @@ async function main() {
         globalThis.fetch = prevFetch;
       }
     });
+
+    await runTest("Health & Security Headers: GET /api/health risponde 200 con header di sicurezza iframe-safe", async () => {
+      const healthResp = await new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: any }>((resolve, reject) => {
+        const req = http.request(
+          { hostname: "127.0.0.1", port, path: "/api/health", method: "GET" },
+          (res) => {
+            let raw = "";
+            res.on("data", (c) => {
+              raw += c;
+            });
+            res.on("end", () => {
+              let parsed: any = null;
+              try {
+                parsed = JSON.parse(raw);
+              } catch {}
+              resolve({ status: res.statusCode || 0, headers: res.headers, body: parsed });
+            });
+          }
+        );
+        req.on("error", reject);
+        req.end();
+      });
+
+      assert.equal(healthResp.status, 200);
+      assert.equal(healthResp.body?.ok, true);
+      assert.equal(healthResp.body?.status, "healthy");
+      assert.equal(typeof healthResp.body?.uptimeSec, "number");
+      assert.equal(healthResp.headers["x-powered-by"], undefined);
+      assert.equal(healthResp.headers["x-frame-options"], undefined);
+      assert.equal(healthResp.headers["x-content-type-options"], "nosniff");
+      assert.equal(healthResp.headers["referrer-policy"], "strict-origin-when-cross-origin");
+      assert.ok(String(healthResp.headers["permissions-policy"] || "").includes("microphone=(self)"));
+      assert.equal(healthResp.headers["cache-control"], "no-store");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

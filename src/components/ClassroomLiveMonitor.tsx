@@ -31,7 +31,14 @@ import {
 } from "lucide-react";
 import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
-import { auth, dbFirestore, getAuthHeaders, isFirestoreQuotaExceededError } from "../firebase";
+import {
+  auth,
+  dbFirestore,
+  getAuthHeaders,
+  isClientFirestoreQuotaCoolingDown,
+  isFirestoreQuotaExceededError,
+  noteClientFirestoreQuotaExceeded,
+} from "../firebase";
 import type { LiveSessionSummary } from "../types";
 import { deriveStudentPseudonym } from "../utils/privacyPseudonym";
 import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping";
@@ -197,7 +204,12 @@ export default function ClassroomLiveMonitor({
   const relayStudentsRef = useRef<LiveStudentData[]>([]);
   const lastRelaySeenHbRef = useRef<Record<string, number>>({});
   const firestoreQuotaCooldownUntilRef = useRef<number>(0);
-  const isFsQuotaCoolingDown = () => Date.now() < firestoreQuotaCooldownUntilRef.current;
+  const isFsQuotaCoolingDown = () =>
+    Date.now() < firestoreQuotaCooldownUntilRef.current || isClientFirestoreQuotaCoolingDown();
+  const markFsQuotaExceeded = () => {
+    firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+    noteClientFirestoreQuotaExceeded();
+  };
 
   const CLASS_NOTICE_PRESETS = [
     "Ultimi 5 minuti prima della chiusura!",
@@ -319,7 +331,7 @@ export default function ClassroomLiveMonitor({
       },
       (err) => {
         if (isFirestoreQuotaExceededError(err)) {
-          firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          markFsQuotaExceeded();
         }
         console.warn("Session broadcast snapshot error:", err);
       }
@@ -661,7 +673,7 @@ export default function ClassroomLiveMonitor({
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       console.warn("Ricaricamento manuale presenze non riuscito:", err);
       if (isFirestoreQuotaExceededError(err)) {
-        firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+        markFsQuotaExceeded();
         await fetchRelayStudents(opPin, { ramOnly: true });
         if (relayStudentsRef.current.length === 0) {
           setSnapshotError(
@@ -726,7 +738,7 @@ export default function ClassroomLiveMonitor({
           firestoreLiveHealthyRef.current = false;
           console.warn("Classroom live monitor snapshot error:", err);
           if (isFirestoreQuotaExceededError(err)) {
-            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            markFsQuotaExceeded();
             void fetchRelayStudents(cleanPin, { ramOnly: true });
             if (relayStudentsRef.current.length === 0) {
               setSnapshotError(

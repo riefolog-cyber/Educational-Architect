@@ -2,6 +2,37 @@
  * Utility functions for Educational Architect
  */
 
+/**
+ * Safely decodes an HTML numeric character reference into a printable Unicode character,
+ * rejecting control characters (< 32), out-of-range values (> 0x10ffff), and UTF-16 surrogates.
+ */
+export function safeCodePoint(code: number): string {
+  if (!Number.isInteger(code) || code < 32 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+    return " ";
+  }
+  try {
+    return String.fromCodePoint(code);
+  } catch {
+    return " ";
+  }
+}
+
+/**
+ * Formats an objective question score pair (e.g. 29 / 30 -> "29 su 30", 28.5 / 30 -> "28,5 su 30"),
+ * preventing floating-point drift (e.g. 28.333333333333336) in tables, CSV, and PDF ledgers.
+ */
+export function formatObjectiveScoreLabel(score: number, total: number): string {
+  if (!Number.isFinite(score) || !Number.isFinite(total) || total <= 0) return "";
+  const formatNum = (n: number): string => {
+    const rounded = Math.round(n * 100) / 100;
+    if (Math.abs(rounded - Math.round(rounded)) < 0.005) {
+      return String(Math.round(rounded));
+    }
+    return String(rounded).replace(".", ",");
+  };
+  return `${formatNum(Math.max(0, score))} su ${formatNum(total)}`;
+}
+
 // Simple markup formatter supporting bold (**text**), italics (*text*), backticks (`code`), line breaks, headings, and list bullets
 export function formatMarkdown(text: unknown, variant: "dark" | "print" = "dark"): string {
   if (text === null || text === undefined) return "";

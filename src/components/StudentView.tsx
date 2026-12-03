@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 export const __moduleReact = React;
 import { 
-  ref as fbRef, 
-  get as fbGet 
-} from "firebase/database";
-import { 
   collection, 
   doc,
   getDoc,
@@ -57,7 +53,6 @@ import PrintableReportModal from "./PrintableReportModal";
 const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null && val !== "";
 
 import {
-  db,
   dbFirestore,
   getAuthHeaders,
   isClientFirestoreQuotaCoolingDown,
@@ -3452,22 +3447,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             }
           }
         } catch (fsErr) {
-          console.warn("Firestore pin check failed, trying Realtime Database fallback:", fsErr);
+          console.warn("Firestore pin check failed:", fsErr);
         }
 
-        // 2. Secondary Check: Realtime Database Fallback
-        if (!sessionData && db) {
-          try {
-            const sessionRef = fbRef(db, `sessions/${formattedPin}`);
-            const snap = await fbGet(sessionRef);
-            if (snap.exists()) {
-              sessionData = snap.val();
-            }
-          } catch (rtdbErr) {
-            console.warn("RTDB fallback failed:", rtdbErr);
-          }
-        }
-        
         if (sessionData) {
           if (!sessionData.active) {
             setPinError("Questo PIN appartiene a una sessione chiusa dal docente.");

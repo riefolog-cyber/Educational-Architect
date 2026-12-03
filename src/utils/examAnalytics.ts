@@ -21,6 +21,7 @@ import {
   extractBreakdownFromSubmission,
   extractFibExpected,
   formatItalianScholasticGrade,
+  formatObjectiveScoreLabel,
   isFibAnswerCorrect,
   isSubmissionPendingGrade,
   isValidNumericScore,
@@ -1146,7 +1147,10 @@ export function buildExamLedgerSummary(
     try {
       const breakdown = extractBreakdownFromSubmission(sub);
       if (breakdown.objectivePart && breakdown.objectivePart.total > 0) {
-        correctQuestionsLabel = `${breakdown.objectivePart.score} su ${breakdown.objectivePart.total}`;
+        correctQuestionsLabel = formatObjectiveScoreLabel(
+          breakdown.objectivePart.score,
+          breakdown.objectivePart.total
+        );
       }
     } catch {
       correctQuestionsLabel = "";
