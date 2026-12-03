@@ -91,7 +91,7 @@ import {
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
 import { exportSubmissionPdf, exportSubmissionsZip, exportBlankExamPaperPdf, exportExamLedgerPdf } from "../utils/pdfExport";
-import { formatItalianScholasticGrade, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseItalianGrade, computeGradeBreakdown, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection } from "../utils";
+import { formatItalianScholasticGrade, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection } from "../utils";
 import {
   deriveStudentPseudonym,
   getSubmissionBlindCode,
@@ -206,8 +206,22 @@ function submissionStructuredAccuracy(sub: SavedSubmission): number | null {
 function safeTimeMs(value?: string | number | null): number {
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   if (!value) return 0;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : 0;
+  const raw = String(value).trim();
+  const parsed = Date.parse(raw);
+  if (Number.isFinite(parsed)) return parsed;
+  // Fallback for legacy Italian locale dates like "02/12/2026, 10:30:00" or "02/12/2026 10:30"
+  const itMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (itMatch) {
+    const day = Number(itMatch[1]);
+    const month = Number(itMatch[2]) - 1;
+    const year = Number(itMatch[3]);
+    const hour = itMatch[4] ? Number(itMatch[4]) : 0;
+    const min = itMatch[5] ? Number(itMatch[5]) : 0;
+    const sec = itMatch[6] ? Number(itMatch[6]) : 0;
+    const d = new Date(year, month, day, hour, min, sec).getTime();
+    return Number.isFinite(d) ? d : 0;
+  }
+  return 0;
 }
 
 // Borderline case: math grade in [5.5, 6) but solid structured part (>=70%).
@@ -837,10 +851,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [cloudPinLookup, setCloudPinLookup] = useState("");
   const [importingReceipts, setImportingReceipts] = useState(false);
   const [firestoreQuotaBanner, setFirestoreQuotaBanner] = useState<string | null>(null);
-  const DEFAULT_RECENT_SUBMISSIONS_LIMIT = 120;
+  const DEFAULT_RECENT_SUBMISSIONS_LIMIT = 250;
   const DEFAULT_RECENT_SESSIONS_LIMIT = 25;
+  const ISO_TIMESTAMP_UPPER_BOUND = "2099-12-31T23:59:59.999Z";
 
-  // Load submissions database from Cloud Firestore using bounded cursor pagination (120 per page)
+  // Load submissions database from Cloud Firestore using bounded cursor pagination (250 per page)
   // or a targeted single-PIN query (~20 reads) to minimize Read Units, with HTTPS server fallback.
   const handleLoadSubmissions = async (
     forceOrEvent?: boolean | unknown,
@@ -856,10 +871,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     if (!force && lastSubmissionsLoadedAtRef.current > 0 && Date.now() - lastSubmissionsLoadedAtRef.current < 45_000) {
       return;
     }
-    if (loadMore && !lastSubmissionCursorRef.current) {
-      setHasMoreSubmissions(false);
-      return;
-    }
     if (loadMore) {
       setLoadingMoreSubmissions(true);
     } else {
@@ -873,10 +884,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       return Array.from(byId.values()).sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
     };
 
-    const loadViaServerFallback = async (): Promise<SavedSubmission[] | null> => {
+    const loadViaServerFallback = async (loadAll = false): Promise<SavedSubmission[] | null> => {
       try {
         const qs = cleanPinFilter
           ? `?pin=${encodeURIComponent(cleanPinFilter)}`
+          : loadAll
+          ? "?all=1"
           : `?limit=${DEFAULT_RECENT_SUBMISSIONS_LIMIT}`;
         const callApi = async (forceRefresh: boolean) => {
           const authHeaders = await getAuthHeaders(forceRefresh);
@@ -921,15 +934,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
       const cursor = loadMore ? lastSubmissionCursorRef.current : null;
       if (isSuperAdmin) {
+        // Upper bound "2099-..." uses the single-field Timestamp index and prevents legacy
+        // non-ISO dates (e.g. "28/10/2026...") from sorting lexicographically above "2026-...".
         return cursor
           ? query(
               collection(dbFirestore, "valutazioni"),
+              where("Timestamp", "<=", ISO_TIMESTAMP_UPPER_BOUND),
               orderBy("Timestamp", "desc"),
               startAfter(cursor),
               limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
             )
           : query(
               collection(dbFirestore, "valutazioni"),
+              where("Timestamp", "<=", ISO_TIMESTAMP_UPPER_BOUND),
               orderBy("Timestamp", "desc"),
               limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
             );
@@ -939,6 +956,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           ? query(
               collection(dbFirestore, "valutazioni"),
               where("Docente_Email", "==", user?.email || ""),
+              where("Timestamp", "<=", ISO_TIMESTAMP_UPPER_BOUND),
               orderBy("Timestamp", "desc"),
               startAfter(cursor),
               limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
@@ -946,25 +964,30 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           : query(
               collection(dbFirestore, "valutazioni"),
               where("Docente_Email", "==", user?.email || ""),
+              where("Timestamp", "<=", ISO_TIMESTAMP_UPPER_BOUND),
               orderBy("Timestamp", "desc"),
               limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
             );
       }
+      // Unordered fallback when composite index (Docente_Email + Timestamp) is not created:
+      // fetch a wider window (500) so recent/yesterday submissions are not dropped by arbitrary doc-ID order.
+      const fallbackLimit = Math.max(DEFAULT_RECENT_SUBMISSIONS_LIMIT, 500);
       return cursor
         ? query(
             collection(dbFirestore, "valutazioni"),
             where("Docente_Email", "==", user?.email || ""),
             startAfter(cursor),
-            limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
+            limit(fallbackLimit)
           )
         : query(
             collection(dbFirestore, "valutazioni"),
             where("Docente_Email", "==", user?.email || ""),
-            limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
+            limit(fallbackLimit)
           );
     };
 
-    let targetQuery = buildSubmissionsQuery(true);
+    const useServerForLoadMore = loadMore && !lastSubmissionCursorRef.current;
+    let targetQuery = useServerForLoadMore ? null : buildSubmissionsQuery(true);
     const isExplicitUserRetry =
       Boolean(loadMore || cleanPinFilter) ||
       (typeof forceOrEvent === "object" && forceOrEvent !== null);
@@ -993,6 +1016,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           return;
         }
         let qSnap;
+        let usedUnorderedFallback = false;
         try {
           qSnap = await withPromiseTimeout(
             getDocs(targetQuery),
@@ -1002,6 +1026,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         } catch (idxErr: any) {
           // If composite index (Docente_Email + Timestamp) is not yet created, fall back gracefully
           if (!isSuperAdmin && !cleanPinFilter && String(idxErr?.code || "") === "failed-precondition") {
+            usedUnorderedFallback = true;
             targetQuery = buildSubmissionsQuery(false);
             if (!targetQuery) throw idxErr;
             qSnap = await withPromiseTimeout(
@@ -1023,6 +1048,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         });
         list.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
 
+        const pageLimit = usedUnorderedFallback ? Math.max(DEFAULT_RECENT_SUBMISSIONS_LIMIT, 500) : DEFAULT_RECENT_SUBMISSIONS_LIMIT;
         if (cleanPinFilter) {
           setSubmissions((prev) => mergeSubmissionLists(prev, list));
           setSearchQuery(cleanPinFilter);
@@ -1036,17 +1062,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         } else if (loadMore) {
           setSubmissions((prev) => mergeSubmissionLists(prev, list));
           lastSubmissionCursorRef.current = qSnap.docs.length > 0 ? qSnap.docs[qSnap.docs.length - 1] : null;
-          setHasMoreSubmissions(qSnap.docs.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT);
+          setHasMoreSubmissions(qSnap.docs.length >= pageLimit);
         } else {
           setSubmissions(list);
           lastSubmissionCursorRef.current = qSnap.docs.length > 0 ? qSnap.docs[qSnap.docs.length - 1] : null;
-          setHasMoreSubmissions(qSnap.docs.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT);
+          setHasMoreSubmissions(qSnap.docs.length >= pageLimit);
         }
         clearClientFirestoreQuotaCooldown();
         setFirestoreQuotaBanner(null);
         lastSubmissionsLoadedAtRef.current = Date.now();
       } else {
-        const fallbackList = await loadViaServerFallback();
+        const fallbackList = await loadViaServerFallback(loadMore);
         if (fallbackList !== null) {
           if (cleanPinFilter) {
             setSubmissions((prev) => mergeSubmissionLists(prev, fallbackList));
@@ -1056,7 +1082,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           } else {
             setSubmissions(fallbackList);
           }
-          setHasMoreSubmissions(false);
+          lastSubmissionCursorRef.current = null;
+          setHasMoreSubmissions(!loadMore && !cleanPinFilter && fallbackList.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT);
           setFirestoreQuotaBanner(null);
           lastSubmissionsLoadedAtRef.current = Date.now();
         }
@@ -1086,14 +1113,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         );
       } else {
         console.warn("Errore lettura consegne via Firestore SDK, provo canale server:", e);
-        const fallbackList = await loadViaServerFallback();
+        const fallbackList = await loadViaServerFallback(loadMore);
         if (fallbackList !== null) {
           if (cleanPinFilter || loadMore) {
             setSubmissions((prev) => mergeSubmissionLists(prev, fallbackList));
           } else {
             setSubmissions(fallbackList);
           }
-          setHasMoreSubmissions(false);
+          lastSubmissionCursorRef.current = null;
+          setHasMoreSubmissions(!loadMore && !cleanPinFilter && fallbackList.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT);
           lastSubmissionsLoadedAtRef.current = Date.now();
         } else {
           reportFirestoreError(e, OperationType.LIST, "valutazioni");
@@ -1231,7 +1259,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   useEffect(() => {
     handleLoadSubmissions(true);
-  }, []);
+  }, [user?.email]);
 
   // Load the recent live sessions owned by this teacher (bounded to 25 newest to minimize Read Units)
   const handleLoadActiveSessions = async (forceOrEvent?: boolean | unknown) => {
@@ -4987,6 +5015,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       "Titolo Prova",
       "Tipologia",
       "Voto IA Suggerito",
+      "Quesiti Giusti",
       "Autovalutazione",
       "Risposte Orali BES",
       "Uscite Pagina (Tab Switch)",
@@ -5006,6 +5035,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       exam.title,
       sub.Tipo || "",
       displaySubmissionGrade(sub),
+      (() => {
+        const m = submissionMetaMap.get(sub.id);
+        return m && m.objectiveTotal > 0 ? `${m.objectiveCorrect} su ${m.objectiveTotal}` : "";
+      })(),
       sub.Autovalutazione || "",
       sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
@@ -5039,6 +5072,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       "PIN Sessione",
       "Tipologia",
       "Voto IA Suggerito",
+      "Quesiti Giusti",
       "Autovalutazione",
       "Uscite Pagina (Tab Switch)",
       "Incolla Bloccati",
@@ -5054,6 +5088,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       sub.Pin || "",
       sub.Tipo || "",
       displaySubmissionGrade(sub),
+      (() => {
+        const m = submissionMetaMap.get(sub.id);
+        return m && m.objectiveTotal > 0 ? `${m.objectiveCorrect} su ${m.objectiveTotal}` : "";
+      })(),
       sub.Autovalutazione || "",
       sub.AntiCopia_TabSwitch || 0,
       sub.AntiCopia_IncollaBloccato || 0,
@@ -5225,6 +5263,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       "PIN Sessione",
       "Data e Ora Consegna",
       "Voto IA Suggerito",
+      "Quesiti Giusti",
       "Autovalutazione",
       "Risposte Orali BES",
       "Uscite Pagina (Tab Switch)",
@@ -5245,6 +5284,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       sub.Pin || "",
       sub.Timestamp ? new Date(sub.Timestamp).toLocaleString("it-IT") : "",
       displaySubmissionGrade(sub),
+      (() => {
+        const m = submissionMetaMap.get(sub.id);
+        return m && m.objectiveTotal > 0 ? `${m.objectiveCorrect} su ${m.objectiveTotal}` : "";
+      })(),
       sub.Autovalutazione || "",
       sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
@@ -5283,6 +5326,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         examTitle: string;
         timestampMs: number;
         resolvedClass: string;
+        objectiveCorrect: number;
+        objectiveTotal: number;
       }
     >();
     submissions.forEach((sub) => {
@@ -5298,9 +5343,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         (sub.AntiCopia_IncollaBloccato || 0) +
         (sub.AntiCopia_SchermoDiviso || 0);
       const examTitle = getSubmissionExamTitle(sub);
-      const parsedTs = Date.parse(sub.Timestamp);
-      const timestampMs = Number.isNaN(parsedTs) ? 0 : parsedTs;
+      const parsedTs = safeTimeMs(sub.Timestamp);
+      const timestampMs = parsedTs;
       const resolvedClass = resolveSubmissionClass(sub);
+      let objectiveCorrect = 0;
+      let objectiveTotal = 0;
+      try {
+        const breakdown = extractBreakdownFromSubmission(sub);
+        if (breakdown.objectivePart && breakdown.objectivePart.total > 0) {
+          objectiveCorrect = breakdown.objectivePart.score;
+          objectiveTotal = breakdown.objectivePart.total;
+        }
+      } catch {
+        objectiveCorrect = 0;
+        objectiveTotal = 0;
+      }
       map.set(sub.id, {
         displayGrade,
         numericGrade,
@@ -5311,6 +5368,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         examTitle,
         timestampMs,
         resolvedClass,
+        objectiveCorrect,
+        objectiveTotal,
       });
     });
     return map;
@@ -8815,7 +8874,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                 )}
                                               </td>
                                               <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
-                                                {subGradeLabel}
+                                                <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                                                  <span>{subGradeLabel}</span>
+                                                  {meta && meta.objectiveTotal > 0 && (
+                                                    <span
+                                                      className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
+                                                      title={`Quesiti giusti: ${meta.objectiveCorrect} su ${meta.objectiveTotal}`}
+                                                    >
+                                                      {meta.objectiveCorrect} su {meta.objectiveTotal}
+                                                    </span>
+                                                  )}
+                                                </div>
                                               </td>
                                               <td className="p-2 text-center text-indigo-300 font-mono text-xs">
                                                 {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}

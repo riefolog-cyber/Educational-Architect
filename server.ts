@@ -4826,51 +4826,78 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
       });
     }
 
-    const structuredQuery: any = {
-      from: [{ collectionId: "valutazioni" }],
-      limit: maxDocs,
-    };
-    if (filters.length === 1) {
-      structuredQuery.where = filters[0];
-    } else if (filters.length > 1) {
-      structuredQuery.where = {
-        compositeFilter: {
-          op: "AND",
-          filters,
-        },
+    const ISO_TIMESTAMP_UPPER_BOUND = "2099-12-31T23:59:59.999Z";
+    const buildStructuredQuery = (includeTimestampOrder: boolean, docLimit: number): any => {
+      const qFilters = [...filters];
+      if (includeTimestampOrder && !cleanPin) {
+        qFilters.push({
+          fieldFilter: {
+            field: { fieldPath: "Timestamp" },
+            op: "LESS_THAN_OR_EQUAL",
+            value: { stringValue: ISO_TIMESTAMP_UPPER_BOUND },
+          },
+        });
+      }
+      const sq: any = {
+        from: [{ collectionId: "valutazioni" }],
+        limit: docLimit,
       };
-    } else {
-      // Unfiltered primary teacher load: order newest first so bounded limit returns latest exams
-      structuredQuery.orderBy = [{ field: { fieldPath: "Timestamp" }, direction: "DESCENDING" }];
-    }
+      if (qFilters.length === 1) {
+        sq.where = qFilters[0];
+      } else if (qFilters.length > 1) {
+        sq.where = {
+          compositeFilter: {
+            op: "AND",
+            filters: qFilters,
+          },
+        };
+      }
+      if (includeTimestampOrder && !cleanPin) {
+        sq.orderBy = [{ field: { fieldPath: "Timestamp" }, direction: "DESCENDING" }];
+      }
+      return sq;
+    };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12_000);
-    try {
-      const resp = await fetch(queryUrl, {
-        method: "POST",
-        signal: controller.signal,
-        headers: { "Content-Type": "application/json", Authorization: authHeader },
-        body: JSON.stringify({ structuredQuery }),
-      });
-      if (!resp.ok) {
-        if (resp.status === 429) {
-          noteFirestoreRestQuotaStatus(429, "submissions_list");
-          return res.status(429).json({ error: "Quota giornaliera Firestore esaurita." });
-        }
-        const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
-        return res.status(outStatus).json({ error: `Errore lettura registro (HTTP ${resp.status}).` });
+    const runQueryOnce = async (sq: any) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      try {
+        return await fetch(queryUrl, {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json", Authorization: authHeader },
+          body: JSON.stringify({ structuredQuery: sq }),
+        });
+      } finally {
+        clearTimeout(timer);
       }
-      const results = (await resp.json().catch(() => [])) as any[];
-      if (Array.isArray(results)) {
-        for (const item of results) {
-          const parsed = decodeFirestoreDocToPlainObject(item?.document);
-          if (parsed) rows.push(parsed);
-        }
-      }
-    } finally {
-      clearTimeout(timer);
+    };
+
+    let resp = await runQueryOnce(buildStructuredQuery(!cleanPin, maxDocs));
+    // If non-primary teacher lacks a composite index on (Docente_Email, Timestamp), fall back to unordered wider fetch
+    if (!resp.ok && resp.status === 400 && !isPrimary && !cleanPin) {
+      resp = await runQueryOnce(buildStructuredQuery(false, Math.max(maxDocs, 500)));
     }
+    if (!resp.ok) {
+      if (resp.status === 429) {
+        noteFirestoreRestQuotaStatus(429, "submissions_list");
+        return res.status(429).json({ error: "Quota giornaliera Firestore esaurita." });
+      }
+      const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
+      return res.status(outStatus).json({ error: `Errore lettura registro (HTTP ${resp.status}).` });
+    }
+    const results = (await resp.json().catch(() => [])) as any[];
+    if (Array.isArray(results)) {
+      for (const item of results) {
+        const parsed = decodeFirestoreDocToPlainObject(item?.document);
+        if (parsed) rows.push(parsed);
+      }
+    }
+    rows.sort((a, b) => {
+      const tA = Date.parse(String(a?.Timestamp || ""));
+      const tB = Date.parse(String(b?.Timestamp || ""));
+      return (Number.isFinite(tB) ? tB : 0) - (Number.isFinite(tA) ? tA : 0);
+    });
 
     return res.json({ submissions: rows });
   } catch (err: any) {

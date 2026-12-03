@@ -1317,12 +1317,12 @@ export async function exportExamLedgerPdf(
     const headerBaselineY = currentY + headerTextOffsetMm;
     doc.text("#", 16, headerBaselineY);
     doc.text(summary.blindMode ? "CODICE CIECO" : "STUDENTE", 23, headerBaselineY);
-    doc.text("CLASSE", 79, headerBaselineY);
-    doc.text("FILA", 96, headerBaselineY);
-    doc.text("VOTO", 110, headerBaselineY);
-    doc.text("AUTOV.", 135, headerBaselineY);
-    doc.text("STATO", 150, headerBaselineY);
-    doc.text("NOTE", 172, headerBaselineY);
+    doc.text("CLASSE", 76, headerBaselineY);
+    doc.text("FILA", 92, headerBaselineY);
+    doc.text("VOTO / QUESITI", 105, headerBaselineY);
+    doc.text("AUTOV.", 140, headerBaselineY);
+    doc.text("STATO", 154, headerBaselineY);
+    doc.text("NOTE", 174, headerBaselineY);
     currentY += firstRowBaselineOffsetMm;
   };
 
@@ -1342,9 +1342,9 @@ export async function exportExamLedgerPdf(
     doc.setFontSize(8);
     doc.setTextColor(30, 41, 59);
     doc.text(String(idx + 1), 16, currentY);
-    doc.text(sanitizePdfText(row.studentLabel).slice(0, 28), 23, currentY);
-    doc.text(sanitizePdfText(row.className).slice(0, 9), 79, currentY);
-    doc.text(sanitizePdfText(row.assignedFila).slice(0, 7), 96, currentY);
+    doc.text(sanitizePdfText(row.studentLabel).slice(0, 26), 23, currentY);
+    doc.text(sanitizePdfText(row.className).slice(0, 8), 76, currentY);
+    doc.text(sanitizePdfText(row.assignedFila).slice(0, 6), 92, currentY);
 
     doc.setFont("Helvetica", "bold");
     doc.setTextColor(
@@ -1358,13 +1358,16 @@ export async function exportExamLedgerPdf(
         ? 28
         : 95
     );
-    doc.text(sanitizePdfText(row.finalGrade).slice(0, 14), 110, currentY);
+    const gradeWithQuestions = row.correctQuestionsLabel
+      ? `${row.finalGrade} (${row.correctQuestionsLabel})`
+      : row.finalGrade;
+    doc.text(sanitizePdfText(gradeWithQuestions).slice(0, 22), 105, currentY);
 
     doc.setFont("Helvetica", "normal");
     doc.setTextColor(71, 85, 105);
-    doc.text(sanitizePdfText(row.selfGrade).slice(0, 7), 135, currentY);
-    doc.text(sanitizePdfText(row.validatedLabel).slice(0, 11), 150, currentY);
-    doc.text(sanitizePdfText(row.notes).slice(0, 14), 172, currentY);
+    doc.text(sanitizePdfText(row.selfGrade).slice(0, 7), 140, currentY);
+    doc.text(sanitizePdfText(row.validatedLabel).slice(0, 10), 154, currentY);
+    doc.text(sanitizePdfText(row.notes).slice(0, 13), 174, currentY);
     currentY += rowHeightMm;
   });
 

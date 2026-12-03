@@ -18,6 +18,7 @@ import {
   collectWorkbookFillInTheBlank,
   collectWorkbookReflections,
   evaluateMcSelection,
+  extractBreakdownFromSubmission,
   extractFibExpected,
   formatItalianScholasticGrade,
   isFibAnswerCorrect,
@@ -1065,6 +1066,7 @@ export interface ExamLedgerRow {
   className: string;
   assignedFila: string;
   finalGrade: string;
+  correctQuestionsLabel: string;
   numericGrade: number | null;
   selfGrade: string;
   validatedLabel: string;
@@ -1140,6 +1142,16 @@ export function buildExamLedgerSummary(
     if (oralCount > 0) notesParts.push(`${oralCount} risp. orali BES`);
     if (violationsCount > 0) notesParts.push(`${violationsCount} segnalaz.`);
 
+    let correctQuestionsLabel = "";
+    try {
+      const breakdown = extractBreakdownFromSubmission(sub);
+      if (breakdown.objectivePart && breakdown.objectivePart.total > 0) {
+        correctQuestionsLabel = `${breakdown.objectivePart.score} su ${breakdown.objectivePart.total}`;
+      }
+    } catch {
+      correctQuestionsLabel = "";
+    }
+
     return {
       submissionId: sub.id,
       studentLabel: blindMode ? `Studente ${blindCode}` : (sub.Nome || "Anonimo"),
@@ -1147,6 +1159,7 @@ export function buildExamLedgerSummary(
       className: cls,
       assignedFila: sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
       finalGrade,
+      correctQuestionsLabel,
       numericGrade: Number.isFinite(numeric) ? numeric : null,
       selfGrade: sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—",
       validatedLabel: sub.Convalida_Docente_At ? "Convalidato" : "In attesa",
