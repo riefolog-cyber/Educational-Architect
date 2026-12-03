@@ -137,7 +137,6 @@ export default function AiExamGeneratorModal({
       return;
     }
 
-    const videoId = parsedYoutube.videoId;
     const canonicalUrl = parsedYoutube.canonicalUrl;
     const thumbnailUrl = parsedYoutube.thumbnailUrl;
     const controller = new AbortController();

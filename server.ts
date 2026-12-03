@@ -20,6 +20,7 @@ import {
   verifyStudentSessionToken,
   parsePrimaryTeacherEmails,
 } from "./server/studentSessionToken";
+import { createFirestoreQuotaCircuit } from "./server/firestoreQuota";
 
 dotenv.config();
 
@@ -419,7 +420,22 @@ const PRIMARY_TEACHER_EMAILS = parsePrimaryTeacherEmails(
 );
 const teacherAuthCache = new Map<string, { email: string; uid: string; isTeacher: boolean; emailVerified: boolean; expiresAt: number }>();
 
+const firestoreRestQuotaCircuit = createFirestoreQuotaCircuit({
+  onEnterCooldown: (context) => {
+    console.warn(`[FirestoreQuota] HTTP 429 (${context}): pausa chiamate REST Firestore per 5 minuti (modalità RAM-only attiva).`);
+  },
+});
+
+function isFirestoreRestQuotaCoolingDown(): boolean {
+  return firestoreRestQuotaCircuit.isCoolingDown();
+}
+
+function noteFirestoreRestQuotaStatus(status: number, context: string): void {
+  firestoreRestQuotaCircuit.noteStatus(status, context);
+}
+
 async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: string): Promise<boolean> {
+  if (isFirestoreRestQuotaCoolingDown()) return false;
   try {
     const projectId = (firebaseConfig as any).projectId;
     const dbId = (firebaseConfig as any).firestoreDatabaseId || "(default)";
@@ -428,8 +444,8 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
     const cleanUid = String(uid || "").trim();
     if (!cleanEmail && !cleanUid) return false;
 
-    // 1. Direct document GET by email/lowercase-email/uid (compatible with owner-only docenti get rules)
-    const docIds = Array.from(new Set([cleanEmail.toLowerCase(), cleanEmail, cleanUid].filter(Boolean)));
+    // 1. Direct document GET by canonical lowercase email or UID (matches streamlined firestore.rules)
+    const docIds = Array.from(new Set([cleanEmail.toLowerCase(), cleanUid].filter(Boolean)));
     for (const docId of docIds) {
       const getUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/docenti/${encodeURIComponent(docId)}`;
       const controller = new AbortController();
@@ -440,6 +456,10 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
           signal: controller.signal,
           headers: { Authorization: `Bearer ${idToken}` },
         });
+        if (resp.status === 429) {
+          noteFirestoreRestQuotaStatus(429, "docenti_role");
+          return false;
+        }
         if (resp.ok) {
           const docData = (await resp.json().catch(() => null)) as any;
           const roleVal = String(docData?.fields?.role?.stringValue || "");
@@ -1225,11 +1245,15 @@ async function fetchActiveSessionDoc(
   const dbId = (firebaseConfig as any).firestoreDatabaseId || "(default)";
   if (!projectId || !cleanPin) return { ok: false, status: 500, fields: null };
   const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !options?.bypassCache;
-  if (useCache) {
-    const cached = activeSessionDocCache.get(cleanPin);
-    if (cached && cached.expiresAt > Date.now()) {
-      return { ok: cached.ok, status: cached.status, fields: cached.fields };
+  const cached = useCache ? activeSessionDocCache.get(cleanPin) : undefined;
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ok: cached.ok, status: cached.status, fields: cached.fields };
+  }
+  if (isFirestoreRestQuotaCoolingDown()) {
+    if (cached && cached.ok && cached.fields) {
+      return { ok: true, status: 200, fields: cached.fields };
     }
+    return { ok: false, status: 429, fields: null };
   }
   const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/active_sessions/${encodeURIComponent(cleanPin)}`;
   const controller = new AbortController();
@@ -1237,6 +1261,12 @@ async function fetchActiveSessionDoc(
   try {
     const fsResp = await fetch(docUrl, { signal: controller.signal });
     if (!fsResp.ok) {
+      if (fsResp.status === 429) {
+        noteFirestoreRestQuotaStatus(429, "active_session_doc");
+        if (cached && cached.ok && cached.fields) {
+          return { ok: true, status: 200, fields: cached.fields };
+        }
+      }
       if (useCache && fsResp.status === 404) {
         activeSessionDocCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 3_000 });
       }
@@ -1269,11 +1299,15 @@ async function fetchActiveSessionPayloadDoc(
   const dbId = (firebaseConfig as any).firestoreDatabaseId || "(default)";
   if (!projectId || !cleanPin) return { ok: false, status: 500, fields: null };
   const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !options?.bypassCache;
-  if (useCache) {
-    const cached = activeSessionPayloadCache.get(cleanPin);
-    if (cached && cached.expiresAt > Date.now()) {
-      return { ok: cached.ok, status: cached.status, fields: cached.fields };
+  const cached = useCache ? activeSessionPayloadCache.get(cleanPin) : undefined;
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ok: cached.ok, status: cached.status, fields: cached.fields };
+  }
+  if (isFirestoreRestQuotaCoolingDown()) {
+    if (cached && cached.ok && cached.fields) {
+      return { ok: true, status: 200, fields: cached.fields };
     }
+    return { ok: false, status: 429, fields: null };
   }
   const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/active_sessions/${encodeURIComponent(cleanPin)}/payload/exam`;
   const controller = new AbortController();
@@ -1281,6 +1315,12 @@ async function fetchActiveSessionPayloadDoc(
   try {
     const fsResp = await fetch(docUrl, { signal: controller.signal });
     if (!fsResp.ok) {
+      if (fsResp.status === 429) {
+        noteFirestoreRestQuotaStatus(429, "active_session_payload");
+        if (cached && cached.ok && cached.fields) {
+          return { ok: true, status: 200, fields: cached.fields };
+        }
+      }
       if (useCache && fsResp.status === 404) {
         activeSessionPayloadCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 10_000 });
       }
@@ -2955,6 +2995,9 @@ async function mirrorLiveHeartbeatToFirestore(
   record: LiveRelayStudent,
   authHeader?: string
 ): Promise<{ synced: LiveRelayStudent | null; authExpired?: boolean; status?: number }> {
+  if (isFirestoreRestQuotaCoolingDown()) {
+    return { synced: null, status: 429 };
+  }
   const baseUrl = getFirestoreRestBaseUrl();
   if (!baseUrl) return { synced: null };
 
@@ -3086,6 +3129,10 @@ async function mirrorLiveHeartbeatToFirestore(
       console.warn(`[LiveRelay] Firestore mirror 403 per PIN ${cleanPin} (get fallback HTTP ${getResp.status}): ${errSnippet}`);
       return { synced: null, status: 403 };
     }
+    if (resp.status === 429) {
+      noteFirestoreRestQuotaStatus(429, "live_heartbeat_mirror");
+      return { synced: null, status: 429 };
+    }
     console.warn(`[LiveRelay] Firestore mirror HTTP ${resp.status} per PIN ${cleanPin}: ${errSnippet}`);
     return { synced: null, status: resp.status };
   } catch (err: any) {
@@ -3100,6 +3147,9 @@ async function fetchFirestoreLiveStudents(
   cleanPin: string,
   authHeader: string
 ): Promise<{ students: LiveRelayStudent[] | null; status: number }> {
+  if (isFirestoreRestQuotaCoolingDown()) {
+    return { students: null, status: 429 };
+  }
   const baseUrl = getFirestoreRestBaseUrl();
   if (!baseUrl || !authHeader) return { students: null, status: 0 };
   const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students?pageSize=300`;
@@ -3112,7 +3162,11 @@ async function fetchFirestoreLiveStudents(
       signal: controller.signal,
     });
     if (!resp.ok) {
-      console.warn(`[LiveRelay] Firestore live_students read HTTP ${resp.status} per PIN ${cleanPin}`);
+      if (resp.status === 429) {
+        noteFirestoreRestQuotaStatus(429, "live_students_read");
+      } else {
+        console.warn(`[LiveRelay] Firestore live_students read HTTP ${resp.status} per PIN ${cleanPin}`);
+      }
       return { students: null, status: resp.status };
     }
     const data: any = await resp.json().catch(() => null);
@@ -3137,6 +3191,7 @@ async function patchFirestoreLiveDocAsTeacher(
   fields: Record<string, any>,
   authHeader: string
 ): Promise<{ ok: boolean; status: number }> {
+  if (isFirestoreRestQuotaCoolingDown()) return { ok: false, status: 429 };
   const baseUrl = getFirestoreRestBaseUrl();
   if (!baseUrl || !authHeader || !VALID_LIVE_DOC_ID_RE.test(studentId)) return { ok: false, status: 0 };
   const maskParams = Object.keys(fields)
@@ -3152,6 +3207,9 @@ async function patchFirestoreLiveDocAsTeacher(
       signal: controller.signal,
       body: JSON.stringify({ fields }),
     });
+    if (resp.status === 429) {
+      noteFirestoreRestQuotaStatus(429, "live_action_patch");
+    }
     return { ok: resp.ok, status: resp.status };
   } catch {
     return { ok: false, status: 0 };
@@ -3229,6 +3287,7 @@ async function deleteFirestoreLiveDocAsTeacher(
   studentId: string,
   authHeader: string
 ): Promise<boolean> {
+  if (isFirestoreRestQuotaCoolingDown()) return false;
   const baseUrl = getFirestoreRestBaseUrl();
   if (!baseUrl || !authHeader || !VALID_LIVE_DOC_ID_RE.test(studentId)) return false;
   const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students/${encodeURIComponent(studentId)}`;
@@ -3506,12 +3565,14 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       nextRecord.classNoticeAckAt !== existing.classNoticeAckAt ||
       nowMs - lastMirrorMs >= 180_000;
 
-    let fsMirror: { synced: LiveRelayStudent | null; authExpired?: boolean } = { synced: null };
+    let fsMirror: { synced: LiveRelayStudent | null; authExpired?: boolean; status?: number } = { synced: null };
     let throttledFirestoreMirror = false;
-    if (isCriticalTransition) {
+    if (isCriticalTransition && !isFirestoreRestQuotaCoolingDown()) {
       const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
       fsMirror = await mirrorLiveHeartbeatToFirestore(cleanPin, docId, nextRecord, authHeader);
-      if (fsMirror.synced) {
+      if (fsMirror.status === 429) {
+        throttledFirestoreMirror = true;
+      } else if (fsMirror.synced) {
         lastLiveFirestoreMirrorMs.set(mirrorKey, nowMs);
         if (lastLiveFirestoreMirrorMs.size > 4000) {
           const cutoff = nowMs - 2 * 60 * 60_000;
@@ -3581,21 +3642,31 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
     const forceRefresh = req.query?.force === "1" || req.query?.force === "true";
     const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !forceRefresh;
     const cacheKey = isPrimary ? "__primary__" : teacherEmail;
-    if (useCache) {
-      const cached = liveSessionsListCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) {
-        return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions });
+    const cached = liveSessionsListCache.get(cacheKey);
+    if (useCache && cached && cached.expiresAt > Date.now()) {
+      return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions });
+    }
+    if (isFirestoreRestQuotaCoolingDown()) {
+      if (cached) {
+        return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions, quotaFallback: true });
       }
+      return res.status(429).json({ error: "Quota giornaliera Firestore esaurita." });
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      const resp = await fetch(`${baseUrl}/active_sessions?pageSize=100`, {
+      const resp = await fetch(`${baseUrl}/active_sessions?pageSize=30`, {
         method: "GET",
         headers: { Authorization: authHeader },
         signal: controller.signal,
       });
       if (!resp.ok) {
+        if (resp.status === 429) {
+          noteFirestoreRestQuotaStatus(429, "live_sessions");
+          if (cached) {
+            return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions, quotaFallback: true });
+          }
+        }
         return res.status(resp.status).json({ error: "Impossibile caricare le sessioni attive." });
       }
       const data: any = await resp.json().catch(() => null);
@@ -3808,13 +3879,16 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       for (const k of lastLiveFirestoreMirrorMs.keys()) {
         if (k.startsWith(mirrorPrefix)) lastLiveFirestoreMirrorMs.delete(k);
       }
+      if (body.ramOnly === true) {
+        return res.json({ ok: true, firestoreSynced: false });
+      }
       const fsStudents = (await fetchFirestoreLiveStudents(cleanPin, authHeader)).students;
       if (fsStudents && fsStudents.length > 0) {
         await Promise.allSettled(
           fsStudents.map((st) => deleteFirestoreLiveDocAsTeacher(cleanPin, st.id, authHeader))
         );
       }
-      return res.json({ ok: true });
+      return res.json({ ok: true, firestoreSynced: fsStudents !== null });
     }
 
     const studentId = String(body.studentId || "").trim();
@@ -3823,8 +3897,8 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
     if (action === "remove" && studentId) {
       room?.students.delete(studentId);
       lastLiveFirestoreMirrorMs.delete(`${cleanPin}::${studentId}`);
-      await deleteFirestoreLiveDocAsTeacher(cleanPin, studentId, authHeader);
-      return res.json({ ok: true });
+      const deletedFromFs = await deleteFirestoreLiveDocAsTeacher(cleanPin, studentId, authHeader);
+      return res.json({ ok: true, firestoreSynced: deletedFromFs });
     }
 
     if (action === "unlock_all") {
@@ -3851,18 +3925,20 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
           }
         }
       }
-      const fsRead = await fetchFirestoreLiveStudents(cleanPin, authHeader);
-      if (fsRead.status === 401) {
-        return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
-      }
-      if (fsRead.students) {
-        for (const st of fsRead.students) {
-          if (filterIdSet && !filterIdSet.has(st.id)) continue;
-          if (st.locked) lockedIds.add(st.id);
-        }
-      }
-      if (filterIdSet && lockedIds.size === 0) {
+      // When the teacher UI already passes explicit studentIds of locked students, patch them directly
+      // without burning a full live_students collection read on Firestore.
+      if (filterIdSet) {
         for (const sid of filterIdSet) lockedIds.add(sid);
+      } else {
+        const fsRead = await fetchFirestoreLiveStudents(cleanPin, authHeader);
+        if (fsRead.status === 401) {
+          return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+        }
+        if (fsRead.students) {
+          for (const st of fsRead.students) {
+            if (st.locked) lockedIds.add(st.id);
+          }
+        }
       }
       let fsSyncedCount = 0;
       if (lockedIds.size > 0) {
@@ -4506,6 +4582,12 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
 
     const errText = await resp.text().catch(() => "");
     console.warn(`[submissions/save] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
+    if (resp.status === 429) {
+      noteFirestoreRestQuotaStatus(429, "submissions_save");
+      return res.status(429).json({
+        error: "Quota giornaliera del database scolastico esaurita: la tua prova resta salvata al sicuro su questo dispositivo per l'invio successivo.",
+      });
+    }
     const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
     return res.status(outStatus).json({
       error:
@@ -4537,6 +4619,11 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
     const authHeader = String(req.headers.authorization || "");
     if (!baseUrl || !authHeader) {
       return res.status(401).json({ error: "Autenticazione docente richiesta." });
+    }
+    if (isFirestoreRestQuotaCoolingDown()) {
+      return res.status(429).json({
+        error: "Quota giornaliera del database scolastico esaurita: riprova domani oppure aggiorna il piano Firestore.",
+      });
     }
 
     const fields = encodeSubmissionFieldsWithAllowlist(patchData, ALLOWED_TEACHER_SUBMISSION_UPDATE_FIELDS);
@@ -4570,6 +4657,12 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
 
     const errText = await resp.text().catch(() => "");
     console.warn(`[submissions/update] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
+    if (resp.status === 429) {
+      noteFirestoreRestQuotaStatus(429, "submissions_update");
+      return res.status(429).json({
+        error: "Quota giornaliera del database scolastico esaurita: impossibile aggiornare la consegna in questo momento.",
+      });
+    }
     const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : resp.status === 404 ? 404 : 502;
     return res.status(outStatus).json({
       error:
@@ -4624,6 +4717,11 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
     if (!baseUrl) {
       return res.status(503).json({ error: "Database scolastico non configurato." });
     }
+    if (isFirestoreRestQuotaCoolingDown()) {
+      return res.status(429).json({
+        error: "Quota giornaliera del database scolastico esaurita: il piano di recupero resta comunque visibile su questa schermata.",
+      });
+    }
     const authHeader =
       typeof req.headers.authorization === "string" && /^Bearer\s+.+/i.test(req.headers.authorization)
         ? req.headers.authorization
@@ -4655,6 +4753,12 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
     }
     const errText = await resp.text().catch(() => "");
     console.warn(`[submissions/recovery-plan] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
+    if (resp.status === 429) {
+      noteFirestoreRestQuotaStatus(429, "submissions_recovery_plan");
+      return res.status(429).json({
+        error: "Quota giornaliera del database scolastico esaurita: il piano di recupero resta visibile su questa schermata.",
+      });
+    }
     const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : resp.status === 404 ? 404 : 502;
     return res.status(outStatus).json({
       error:
@@ -4672,7 +4776,9 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
   }
 });
 
-// Teacher-only Firestore REST fallback for loading `valutazioni` when WebChannel is blocked
+// Teacher-only Firestore REST fallback for loading `valutazioni` when WebChannel is blocked.
+// Supports ?pin=<PIN> (targeted single-PIN query) and bounded recent loading (?limit=150 or ?all=1)
+// to prevent multi-thousand-document collection scans from exhausting Firestore daily read units.
 app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
@@ -4682,76 +4788,88 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
     if (!baseUrl || !authHeader || !teacherAuth?.email) {
       return res.status(401).json({ error: "Autenticazione docente richiesta." });
     }
+    if (isFirestoreRestQuotaCoolingDown()) {
+      return res.status(429).json({ error: "Quota giornaliera Firestore esaurita." });
+    }
 
     const isPrimary = PRIMARY_TEACHER_EMAILS.has(teacherAuth.email.toLowerCase());
-    const rows: Record<string, any>[] = [];
+    const cleanPin = String(req.query?.pin || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+    const wantsAll = req.query?.all === "1" || req.query?.all === "true";
+    const parsedLimit = Number(req.query?.limit);
+    const maxDocs = wantsAll
+      ? 1500
+      : Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? Math.min(Math.round(parsedLimit), 500)
+      : cleanPin
+      ? 200
+      : 150;
 
-    if (isPrimary) {
-      let pageToken = "";
-      for (let page = 0; page < 15; page++) {
-        const url = `${baseUrl}/valutazioni?pageSize=200${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10_000);
-        try {
-          const resp = await fetch(url, {
-            method: "GET",
-            signal: controller.signal,
-            headers: { Authorization: authHeader },
-          });
-          if (!resp.ok) {
-            const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
-            return res.status(outStatus).json({ error: `Errore lettura registro (HTTP ${resp.status}).` });
-          }
-          const data: any = await resp.json().catch(() => ({}));
-          if (Array.isArray(data?.documents)) {
-            for (const d of data.documents) {
-              const parsed = decodeFirestoreDocToPlainObject(d);
-              if (parsed) rows.push(parsed);
-            }
-          }
-          pageToken = typeof data?.nextPageToken === "string" ? data.nextPageToken : "";
-          if (!pageToken) break;
-        } finally {
-          clearTimeout(timer);
-        }
-      }
+    const rows: Record<string, any>[] = [];
+    const queryUrl = `${baseUrl}:runQuery`;
+    const filters: any[] = [];
+    if (cleanPin) {
+      filters.push({
+        fieldFilter: {
+          field: { fieldPath: "Pin" },
+          op: "EQUAL",
+          value: { stringValue: cleanPin },
+        },
+      });
+    }
+    if (!isPrimary) {
+      filters.push({
+        fieldFilter: {
+          field: { fieldPath: "Docente_Email" },
+          op: "EQUAL",
+          value: { stringValue: teacherAuth.email },
+        },
+      });
+    }
+
+    const structuredQuery: any = {
+      from: [{ collectionId: "valutazioni" }],
+      limit: maxDocs,
+    };
+    if (filters.length === 1) {
+      structuredQuery.where = filters[0];
+    } else if (filters.length > 1) {
+      structuredQuery.where = {
+        compositeFilter: {
+          op: "AND",
+          filters,
+        },
+      };
     } else {
-      const queryUrl = `${baseUrl}:runQuery`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10_000);
-      try {
-        const resp = await fetch(queryUrl, {
-          method: "POST",
-          signal: controller.signal,
-          headers: { "Content-Type": "application/json", Authorization: authHeader },
-          body: JSON.stringify({
-            structuredQuery: {
-              from: [{ collectionId: "valutazioni" }],
-              where: {
-                fieldFilter: {
-                  field: { fieldPath: "Docente_Email" },
-                  op: "EQUAL",
-                  value: { stringValue: teacherAuth.email },
-                },
-              },
-              limit: 1000,
-            },
-          }),
-        });
-        if (!resp.ok) {
-          const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
-          return res.status(outStatus).json({ error: `Errore lettura registro (HTTP ${resp.status}).` });
+      // Unfiltered primary teacher load: order newest first so bounded limit returns latest exams
+      structuredQuery.orderBy = [{ field: { fieldPath: "Timestamp" }, direction: "DESCENDING" }];
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const resp = await fetch(queryUrl, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json", Authorization: authHeader },
+        body: JSON.stringify({ structuredQuery }),
+      });
+      if (!resp.ok) {
+        if (resp.status === 429) {
+          noteFirestoreRestQuotaStatus(429, "submissions_list");
+          return res.status(429).json({ error: "Quota giornaliera Firestore esaurita." });
         }
-        const results = (await resp.json().catch(() => [])) as any[];
-        if (Array.isArray(results)) {
-          for (const item of results) {
-            const parsed = decodeFirestoreDocToPlainObject(item?.document);
-            if (parsed) rows.push(parsed);
-          }
-        }
-      } finally {
-        clearTimeout(timer);
+        const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
+        return res.status(outStatus).json({ error: `Errore lettura registro (HTTP ${resp.status}).` });
       }
+      const results = (await resp.json().catch(() => [])) as any[];
+      if (Array.isArray(results)) {
+        for (const item of results) {
+          const parsed = decodeFirestoreDocToPlainObject(item?.document);
+          if (parsed) rows.push(parsed);
+        }
+      }
+    } finally {
+      clearTimeout(timer);
     }
 
     return res.json({ submissions: rows });
@@ -7771,9 +7889,82 @@ async function startServer() {
     // installs only runtime dependencies (`npm ci --omit=dev`) still boots.
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: "spa",
     });
+
+    // Vite 6 middlewareMode still injects /@vite/client (used by CSS updateStyle)
+    // and unconditionally opens a WebSocket to port 24678 even with hmr:false/ws:false.
+    // Serve a clean no-WebSocket client shim preserving all 5 Vite client exports.
+    const NO_WS_VITE_CLIENT_SHIM = [
+      `const sheetsMap = new Map();`,
+      `if ("document" in globalThis) {`,
+      `  document.querySelectorAll("style[data-vite-dev-id]").forEach((el) => {`,
+      `    sheetsMap.set(el.getAttribute("data-vite-dev-id"), el);`,
+      `  });`,
+      `}`,
+      `const cspNonce = "document" in globalThis ? document.querySelector("meta[property=csp-nonce]")?.nonce : undefined;`,
+      `let lastInsertedStyle;`,
+      `export function updateStyle(id, content) {`,
+      `  let style = sheetsMap.get(id);`,
+      `  if (!style) {`,
+      `    style = document.createElement("style");`,
+      `    style.setAttribute("type", "text/css");`,
+      `    style.setAttribute("data-vite-dev-id", id);`,
+      `    style.textContent = content;`,
+      `    if (cspNonce) style.setAttribute("nonce", cspNonce);`,
+      `    if (!lastInsertedStyle) {`,
+      `      document.head.appendChild(style);`,
+      `      setTimeout(() => { lastInsertedStyle = undefined; }, 0);`,
+      `    } else {`,
+      `      lastInsertedStyle.insertAdjacentElement("afterend", style);`,
+      `    }`,
+      `    lastInsertedStyle = style;`,
+      `  } else {`,
+      `    style.textContent = content;`,
+      `  }`,
+      `  sheetsMap.set(id, style);`,
+      `}`,
+      `export function removeStyle(id) {`,
+      `  const style = sheetsMap.get(id);`,
+      `  if (style) {`,
+      `    document.head.removeChild(style);`,
+      `    sheetsMap.delete(id);`,
+      `  }`,
+      `}`,
+      `export function createHotContext() {`,
+      `  return {`,
+      `    data: {},`,
+      `    accept() {},`,
+      `    acceptExports() {},`,
+      `    dispose() {},`,
+      `    prune() {},`,
+      `    decline() {},`,
+      `    invalidate() {},`,
+      `    on() {},`,
+      `    off() {},`,
+      `    send() {},`,
+      `  };`,
+      `}`,
+      `export function injectQuery(url, queryToInject) {`,
+      `  if (url[0] !== "." && url[0] !== "/") return url;`,
+      `  const pathname = url.replace(/[?#].*$/, "");`,
+      `  const { search, hash } = new URL(url, "http://vite.dev");`,
+      `  return \`\${pathname}?\${queryToInject}\${search ? "&" + search.slice(1) : ""}\${hash || ""}\`;`,
+      `}`,
+      `export class ErrorOverlay extends HTMLElement {}`,
+    ].join("\n");
+
+    app.get("/@vite/client", (_req, res) => {
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.send(NO_WS_VITE_CLIENT_SHIM);
+    });
+
     app.use(vite.middlewares);
     
     app.post("*", (req, res) => {

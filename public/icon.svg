@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="55%" stop-color="#1e1b4b" />
+      <stop offset="100%" stop-color="#0f2942" />
+    </linearGradient>
+    <linearGradient id="accent" x1="96" y1="120" x2="416" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="55%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#818cf8" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="20" y="20" width="472" height="472" rx="96" stroke="#34d399" stroke-opacity="0.22" stroke-width="6" />
+  <!-- Stylized graduation cap -->
+  <path d="M256 124L92 204L256 284L420 204L256 124Z" fill="url(#accent)" />
+  <path d="M152 246V328C152 356 198 384 256 384C314 384 360 356 360 328V246L256 297L152 246Z" fill="#34d399" fill-opacity="0.28" stroke="url(#accent)" stroke-width="14" stroke-linejoin="round" />
+  <!-- Tassel -->
+  <path d="M402 214V314" stroke="#34d399" stroke-width="14" stroke-linecap="round" />
+  <circle cx="402" cy="332" r="16" fill="#22d3ee" />
+</svg>

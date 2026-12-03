@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { 
   onAuthStateChanged, 
   signInWithPopup, 
@@ -8,11 +8,7 @@ import {
 } from "firebase/auth";
 import { 
   doc,
-  getDoc,
-  getDocs, 
-  query, 
-  collection, 
-  where
+  getDoc
 } from "firebase/firestore";
 import { 
   GraduationCap, 
@@ -32,7 +28,7 @@ import {
 } from "lucide-react";
 
 import { motion, AnimatePresence } from "motion/react";
-import { auth, googleProvider, dbFirestore } from "./firebase";
+import { auth, googleProvider, dbFirestore, isFirestoreQuotaExceededError } from "./firebase";
 import { normalizeClassLabel } from "./utils/classGrouping";
 import {
   saveScopedStudentClass,
@@ -44,56 +40,15 @@ import {
   validateDirectStudentEmail,
 } from "./utils/clientStorage";
 import { PrivacyInfoModal, PrivacyBannerBox } from "./components/PrivacyInfoModal";
+import { PWAInstallButton } from "./components/PWAInstallButton";
+import { OfflineBanner } from "./components/OfflineBanner";
 import { isAppleMobile } from "./utils";
-// Helper to retry failed dynamic module imports (e.g. transient dev-proxy / stale Vite dep cache)
-function isChunkOrModuleFetchError(err: unknown): boolean {
-  const msg = String((err as any)?.message || err || "").toLowerCase();
-  return (
-    msg.includes("failed to fetch dynamically imported module") ||
-    msg.includes("importing a module script failed") ||
-    msg.includes("loading chunk") ||
-    msg.includes("outdated optimize dep")
-  );
-}
-
-function lazyWithRetry<T extends React.ComponentType<any>>(
-  factory: () => Promise<{ default: T }>,
-  moduleKey: string,
-  retries = 3
-): React.LazyExoticComponent<T> {
-  return lazy(async () => {
-    const reloadFlagKey = `ea_module_reload_${moduleKey}`;
-    let lastError: unknown;
-    for (let attempt = 0; attempt < retries; attempt++) {
-      try {
-        const mod = await factory();
-        try {
-          sessionStorage.removeItem(reloadFlagKey);
-        } catch {}
-        return mod;
-      } catch (err) {
-        lastError = err;
-        if (attempt < retries - 1) {
-          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
-        }
-      }
-    }
-
-    if (typeof window !== "undefined" && isChunkOrModuleFetchError(lastError)) {
-      try {
-        const lastReload = Number(sessionStorage.getItem(reloadFlagKey) || "0");
-        const now = Date.now();
-        if (!Number.isFinite(lastReload) || now - lastReload > 15000) {
-          sessionStorage.setItem(reloadFlagKey, String(now));
-          window.location.reload();
-          return new Promise<{ default: T }>(() => {});
-        }
-      } catch {}
-    }
-
-    throw lastError;
-  });
-}
+import {
+  lazyWithRetry,
+  isChunkOrModuleFetchError,
+  isStaleReactInstanceError,
+  triggerGuardedPageReload,
+} from "./utils/lazyWithRetry";
 
 // Code splitting: students load only the student bundle, teachers only the (much larger) dashboard bundle.
 const StudentView = lazyWithRetry(() => import("./components/StudentView"), "student");
@@ -147,6 +102,12 @@ class LazyModuleErrorBoundary extends React.Component<LazyBoundaryProps, LazyBou
       hasError: true,
       errorMessage: error?.message || "Errore di caricamento del modulo.",
     };
+  }
+
+  componentDidCatch(error: Error) {
+    if (isStaleReactInstanceError(error) || isChunkOrModuleFetchError(error)) {
+      triggerGuardedPageReload("ea_lazy_boundary_reload");
+    }
   }
 
   render() {
@@ -272,15 +233,44 @@ export default function App() {
     setRole("student");
     setRoleError("");
 
-    // 2. Background check if teacher is listed in Firestore "docenti" (case-insensitive)
-    if (dbFirestore && currentUser?.email) {
+    // 2. Background check if teacher is listed in Firestore "docenti" (only for real authenticated Google accounts)
+    if (
+      dbFirestore &&
+      currentUser?.email &&
+      !currentUser?.isDirectStudent &&
+      !currentUser?.isAnonymous &&
+      auth?.currentUser?.uid &&
+      auth.currentUser.uid === currentUser.uid
+    ) {
+      const roleCacheKey = `ea_role_cache_v1_${currentUser.uid}`;
+      try {
+        const cachedRaw = sessionStorage.getItem(roleCacheKey);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (
+            parsed &&
+            parsed.email === normalizedEmail &&
+            typeof parsed.ts === "number" &&
+            Date.now() - parsed.ts < 60 * 60 * 1000 &&
+            (parsed.role === "admin" || parsed.role === "student")
+          ) {
+            if (isStillCurrent()) {
+              setRole(parsed.role);
+              setRoleChecking(false);
+            }
+            return;
+          }
+        }
+      } catch {}
+
       setRoleChecking(true);
       try {
-        const normalizedEmail = currentUser.email.trim().toLowerCase();
         let isAuthorizedTeacher = false;
+        let hitQuotaLimit = false;
 
+        // firestore.rules isTeacher() authorizes docenti/{email.lower()} or docenti/{uid}
         const directIds = Array.from(
-          new Set([normalizedEmail, String(currentUser.email || "").trim(), String(currentUser.uid || "").trim()].filter(Boolean))
+          new Set([normalizedEmail, String(currentUser.uid || "").trim()].filter(Boolean))
         );
         for (const docId of directIds) {
           if (!isStillCurrent()) return;
@@ -291,34 +281,31 @@ export default function App() {
               isAuthorizedTeacher = true;
               break;
             }
-          } catch {
-            // Fall through to query check
-          }
-        }
-
-        if (!isAuthorizedTeacher) {
-          const docentiCollectionRef = collection(dbFirestore, "docenti");
-          const candidates = Array.from(new Set([currentUser.email, normalizedEmail]));
-          for (const emailCandidate of candidates) {
-            if (!isStillCurrent()) return;
-            const q = query(docentiCollectionRef, where("email", "==", emailCandidate));
-            const querySnapshot = await getDocs(q);
-            if (!querySnapshot.empty && querySnapshot.docs.some((d) => {
-              const r = d.data()?.role;
-              return r === "admin" || r === "teacher";
-            })) {
-              isAuthorizedTeacher = true;
+          } catch (docErr: any) {
+            if (isFirestoreQuotaExceededError(docErr)) {
+              hitQuotaLimit = true;
               break;
             }
           }
         }
 
-        if (isStillCurrent() && isAuthorizedTeacher) {
-          setRole("admin");
+        if (isStillCurrent()) {
+          const resolvedRole: "admin" | "student" = isAuthorizedTeacher ? "admin" : "student";
+          if (resolvedRole === "admin") {
+            setRole("admin");
+          }
+          if (!hitQuotaLimit) {
+            try {
+              sessionStorage.setItem(
+                roleCacheKey,
+                JSON.stringify({ email: normalizedEmail, role: resolvedRole, ts: Date.now() })
+              );
+            } catch {}
+          }
         }
       } catch (e: any) {
         console.warn("Verifica ruolo docente secondario:", e);
-        if (isStillCurrent()) {
+        if (isStillCurrent() && !isFirestoreQuotaExceededError(e)) {
           setRoleError("Verifica temporaneamente non riuscita: se sei un docente abilitato, ricarica la pagina.");
         }
       } finally {
@@ -664,6 +651,9 @@ export default function App() {
             Realizzata dal prof. Riefolo Giovanni, docente di IRC al Ferraris Fermi di Verona
           </p>
           <div className="h-0.5 w-16 bg-emerald-500/35 mx-auto rounded-full" />
+          <div className="mt-3 flex justify-center">
+            <PWAInstallButton />
+          </div>
         </header>
 
         {authLoading ? (
@@ -1360,6 +1350,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <OfflineBanner />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
+export const __moduleReact = React;
 import { 
   ref as fbRef, 
   get as fbGet 
@@ -47,14 +48,23 @@ import {
   Megaphone,
   Bell,
   X,
-  Search
+  Search,
+  Download
 } from "lucide-react";
 
 import PrintableReportModal from "./PrintableReportModal";
 
 const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null && val !== "";
 
-import { db, dbFirestore, getAuthHeaders, reportFirestoreError, OperationType } from "../firebase";
+import {
+  db,
+  dbFirestore,
+  getAuthHeaders,
+  isClientFirestoreQuotaCoolingDown,
+  isFirestoreQuotaExceededError,
+  reportFirestoreError,
+  OperationType,
+} from "../firebase";
 import { Answers, Behavior, Evaluation, Infraction, BesOptions } from "../types";
 import {
   prepareTextForSpeech,
@@ -71,6 +81,7 @@ import {
   EarlySubmitGateStatus,
 } from "../utils/examTimeGate";
 import { buildDeterministicSubmissionDocId } from "../utils/examExpiryGrading";
+import { downloadOfflineSubmissionReceipt } from "../utils/offlineReceipt";
 import {
   formatMarkdown,
   detectGibberish,
@@ -732,6 +743,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [pendingCloudSave, setPendingCloudSave] = useState<{
     rescue: any;
     finalEval: Evaluation;
+    docId?: string;
+    submissionData?: Record<string, any>;
   } | null>(null);
   const [retryingCloudSave, setRetryingCloudSave] = useState(false);
   const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(null);
@@ -758,6 +771,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const lastClassNoticeAtRef = useRef<string | null>(null);
   const dismissedTeacherNoticeAtRef = useRef<string | null>(null);
   const dismissedClassNoticeAtRef = useRef<string | null>(null);
+  const lastTeacherNoticeAckAtRef = useRef<string | null>(null);
+  const lastClassNoticeAckAtRef = useRef<string | null>(null);
+  const firestoreLiveQuotaCooldownUntilRef = useRef<number>(0);
   const [sessionTargetClass, setSessionTargetClass] = useState<string>("");
   const [sessionAllowedClasses, setSessionAllowedClasses] = useState<string[]>([]);
   const [sessionRestrictClasses, setSessionRestrictClasses] = useState<boolean>(false);
@@ -846,6 +862,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     lastClassNoticeAtRef.current = null;
     dismissedTeacherNoticeAtRef.current = null;
     dismissedClassNoticeAtRef.current = null;
+    lastTeacherNoticeAckAtRef.current = null;
+    lastClassNoticeAckAtRef.current = null;
     lastBaseSessionExpiryMsRef.current = 0;
     initialBaseSessionExpiryMsRef.current = 0;
     setRemoteSolutionsReady(false);
@@ -1747,6 +1765,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           : {}),
         ...(activeBesExpiry ? { besExpiryIso: String(activeBesExpiry).slice(0, 64) } : {}),
         ...(activeAssignedFila === "A" || activeAssignedFila === "B" ? { assignedFila: activeAssignedFila } : {}),
+        ...(lastTeacherNoticeAckAtRef.current ? { teacherNoticeAckAt: lastTeacherNoticeAckAtRef.current } : {}),
+        ...(lastClassNoticeAckAtRef.current ? { classNoticeAckAt: lastClassNoticeAckAtRef.current } : {}),
         ...draftFields,
       };
     };
@@ -1794,6 +1814,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             : {}),
           besExpiryIso: (initialPayload as any).besExpiryIso,
           assignedFila: (initialPayload as any).assignedFila,
+          ...(lastTeacherNoticeAckAtRef.current ? { teacherNoticeAckAt: lastTeacherNoticeAckAtRef.current } : {}),
+          ...(lastClassNoticeAckAtRef.current ? { classNoticeAckAt: lastClassNoticeAckAtRef.current } : {}),
           enforceSessionToken: true,
         });
         const sendRelay = async (forceRefresh: boolean) => {
@@ -1891,10 +1913,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     })();
 
     const relayMirroredToFirestore = await relayPromise;
-    if (docRef && !relayMirroredToFirestore) {
+    if (docRef && !relayMirroredToFirestore && Date.now() >= firestoreLiveQuotaCooldownUntilRef.current) {
       try {
         await setDoc(docRef, initialPayload, { merge: true });
       } catch (err: any) {
+        if (isFirestoreQuotaExceededError(err)) {
+          firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          return;
+        }
         // Self-heal once on permission-denied (e.g. student switched tab/device and local
         // joinedAt or tabSwitches fell behind the existing cloud document).
         if (err?.code === "permission-denied") {
@@ -1921,6 +1947,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               return;
             }
           } catch (retryErr) {
+            if (isFirestoreQuotaExceededError(retryErr)) {
+              firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+              return;
+            }
             console.warn("Live progress sync reconciliation failed:", retryErr);
           }
         }
@@ -1959,20 +1989,34 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     return () => clearInterval(interval);
   }, [isExamActive, sessionPin, user?.email, examLocked]);
 
-  // Debounced cloud draft sync while the student writes/selects answers during the exam
+  // Debounced cloud draft sync while the student writes/selects answers during the exam.
+  // Uses an 18s debounce + lightweight fingerprint to avoid redundant HTTP/JSON work during continuous typing
+  // (the 30s periodic heartbeat already handles routine presence and backup).
+  const lastDraftAutosaveSigRef = useRef<string>("");
   useEffect(() => {
     if (!isExamActive || !sessionPin || !user?.email) return;
     if (activeScreen !== "exam-space" && activeScreen !== "self-assessment") return;
+    const mcEntries = Object.entries(answers.mc || {});
+    const oeVals = Object.values(answers.oe || {});
+    const fibVals = Object.values(answers.wbFib || {});
+    const rqVals = Object.values(answers.wbRq || {});
     const hasAnyAnswer =
-      Object.keys(answers.mc || {}).length > 0 ||
-      Object.values(answers.oe || {}).some((v) => String(v || "").trim().length > 0) ||
-      Object.values(answers.wbFib || {}).some((v) => String(v || "").trim().length > 0) ||
-      Object.values(answers.wbRq || {}).some((v) => String(v || "").trim().length > 0);
+      mcEntries.length > 0 ||
+      oeVals.some((v) => String(v || "").trim().length > 0) ||
+      fibVals.some((v) => String(v || "").trim().length > 0) ||
+      rqVals.some((v) => String(v || "").trim().length > 0);
     if (!hasAnyAnswer) return;
+    const textLen =
+      oeVals.reduce<number>((acc, v) => acc + String(v || "").length, 0) +
+      fibVals.reduce<number>((acc, v) => acc + String(v || "").length, 0) +
+      rqVals.reduce<number>((acc, v) => acc + String(v || "").length, 0);
+    const sig = `${activeScreen}|mc:${mcEntries.map(([k, v]) => `${k}=${v}`).join(",")}|len:${textLen}`;
+    if (sig === lastDraftAutosaveSigRef.current) return;
     const syncStatus = activeScreen === "self-assessment" ? "self_evaluating" : "in_progress";
     const timer = setTimeout(() => {
+      lastDraftAutosaveSigRef.current = sig;
       syncLiveProgressRef.current(syncStatus);
-    }, 8_000);
+    }, 18_000);
     return () => clearTimeout(timer);
   }, [answers, isExamActive, sessionPin, user?.email, activeScreen]);
 
@@ -2120,23 +2164,23 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         body: lockBody,
       });
     };
-    void sendLockRelay()
-      .then(async (r) => {
-        if (r.status === 403 && readStudentSessionToken(pinToUse)) {
-          clearStudentSessionToken(pinToUse);
-          return sendLockRelay();
-        }
-        return r;
-      })
-      .then((r) => (r.ok ? r.json().catch(() => null) : null))
-      .then((data) => {
+    let lockRelaySyncedToFirestore = false;
+    try {
+      let r = await sendLockRelay();
+      if (r.status === 403 && readStudentSessionToken(pinToUse)) {
+        clearStudentSessionToken(pinToUse);
+        r = await sendLockRelay();
+      }
+      if (r.ok) {
+        const data = await r.json().catch(() => null);
         if (data?.studentSessionToken) {
           saveStudentSessionToken(data.studentSessionToken, pinToUse);
         }
-      })
-      .catch(() => {});
+        lockRelaySyncedToFirestore = Boolean(data?.firestoreSynced);
+      }
+    } catch {}
 
-    if (!dbFirestore) return;
+    if (!dbFirestore || lockRelaySyncedToFirestore || Date.now() < firestoreLiveQuotaCooldownUntilRef.current) return;
     try {
       await setDoc(
         doc(dbFirestore, "active_sessions", pinToUse, "live_students", liveDocId),
@@ -2153,6 +2197,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         { merge: true }
       );
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+        return;
+      }
       console.warn("Stato blocco prova non sincronizzato:", err);
     }
   };
@@ -2225,9 +2273,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   }, [activeScreen, examLocked]);
 
-  // Remote unlock & live notice: listen on the student's live_students document using normalized PIN
+  // Remote unlock listener ("Zero-Snapshot" while unlocked):
+  // Teacher notices, extra time, and routine unlock state are already delivered via /api/live/heartbeat (0 Firestore reads).
+  // Attach the Firestore onSnapshot on live_students/{id} ONLY while the student is actively locked, so teacher unlocks
+  // arrive in <1s without burning Firestore read units for unlocked students or post-submission screens.
   useEffect(() => {
     if (!dbFirestore || !sessionPin || !user?.email) return;
+    if (!examLocked || activeScreen === "results" || activeScreen === "enter-pin") return;
+    if (Date.now() < firestoreLiveQuotaCooldownUntilRef.current) return;
     const cleanPin = sessionPin.trim().toUpperCase();
     if (!cleanPin) return;
     const liveDocId = getLiveStudentDocId(user.email, cleanPin);
@@ -2318,10 +2371,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
         // A stale or missing `locked` field must never release the block by itself.
       },
-      (err) => console.warn("Ascolto sblocco docente non disponibile:", err)
+      (err) => {
+        if (isFirestoreQuotaExceededError(err)) {
+          firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          return;
+        }
+        console.warn("Ascolto sblocco docente non disponibile:", err);
+      }
     );
     return () => unsubscribe();
-  }, [sessionPin, user?.email]);
+  }, [sessionPin, user?.email, examLocked, activeScreen]);
   const latestAnswersRef = useRef(answers);
   const latestPinRef = useRef(sessionPin);
   useEffect(() => {
@@ -2778,7 +2837,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       const q = query(
         collection(dbFirestore, "valutazioni"),
         where("Email", "==", user.email),
-        limit(100)
+        limit(30)
       );
       const querySnapshot = await getDocs(q);
       const list: any[] = [];
@@ -2793,8 +2852,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       });
       setHistoryList(list);
     } catch (err: any) {
-      console.error("Errore caricamento storico:", err);
-      setHistoryError("Impossibile caricare lo storico delle prove: " + err.message);
+      if (isFirestoreQuotaExceededError(err)) {
+        setHistoryError("Quota giornaliera del database temporaneamente esaurita: lo storico tornerà disponibile dopo il reset giornaliero.");
+      } else {
+        console.error("Errore caricamento storico:", err);
+        setHistoryError("Impossibile caricare lo storico delle prove: " + err.message);
+      }
     } finally {
       setHistoryLoading(false);
     }
@@ -2931,9 +2994,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   }, [activeSubTab]);
 
-  // Real-time session listener: class-wide broadcast notices, targetClass, allowedClasses, and deferred solutions release
+  // Real-time session listener: class-wide broadcast notices, targetClass, allowedClasses, and deferred solutions release.
+  // Automatically detached on enter-pin and once the exam is finished with solutions already released (saves Firestore reads).
   useEffect(() => {
     if (!dbFirestore || !sessionPin) return;
+    if (activeScreen === "enter-pin") return;
+    if (activeScreen === "results" && (!deferSolutionsSession || solutionsReleased)) return;
+    if (Date.now() < firestoreLiveQuotaCooldownUntilRef.current) return;
     const cleanPin = sessionPin.trim().toUpperCase();
     if (!cleanPin) return;
     const unsub = onSnapshot(
@@ -3050,10 +3117,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           });
         }
       },
-      (err) => console.warn("Ascolto sessione live:", err)
+      (err) => {
+        if (isFirestoreQuotaExceededError(err)) {
+          firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          return;
+        }
+        console.warn("Ascolto sessione live:", err);
+      }
     );
     return () => unsub();
-  }, [dbFirestore, sessionPin, besExtraTimePercent]);
+  }, [dbFirestore, sessionPin, besExtraTimePercent, activeScreen, deferSolutionsSession, solutionsReleased]);
 
   // Re-evaluate incoming class broadcast reactively when either the broadcast or resolvedStudentClass updates
   useEffect(() => {
@@ -3481,27 +3554,38 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
           // One attempt only: if this student already submitted for this session,
           // re-entry (and a second attempt) is not allowed.
+          // Use an O(1) deterministic doc lookup (1 read) when sessionId is known to avoid
+          // scanning multiple historical submissions in `valutazioni`.
           try {
-            const attemptsQuery = query(
-              collection(dbFirestore, "valutazioni"),
-              where("Pin", "==", formattedPin),
-              where("Email", "==", user?.email || ""),
-              limit(20)
-            );
-            const attemptsSnap = await getDocs(attemptsQuery);
-            const currentRunId = String(sessionData.sessionId || "");
-            const alreadySubmitted = attemptsSnap.docs.some(d => {
-              const row = d.data() as any;
-              const rowRunId = String(row.Session_Id || "");
-              return currentRunId && rowRunId ? rowRunId === currentRunId : true;
-            });
+            const currentRunId = String(sessionData.sessionId || sessionData.sessionRunId || "");
+            let alreadySubmitted = false;
+            if (currentRunId) {
+              const detPseudoId = deriveStudentPseudonym(
+                user?.email || user?.displayName || "anonimo",
+                currentRunId
+              );
+              const detDocId = buildDeterministicSubmissionDocId(currentRunId, detPseudoId);
+              const detSnap = await getDoc(doc(dbFirestore, "valutazioni", detDocId));
+              alreadySubmitted = detSnap.exists();
+            } else {
+              const attemptsQuery = query(
+                collection(dbFirestore, "valutazioni"),
+                where("Pin", "==", formattedPin),
+                where("Email", "==", user?.email || ""),
+                limit(5)
+              );
+              const attemptsSnap = await getDocs(attemptsQuery);
+              alreadySubmitted = !attemptsSnap.empty;
+            }
             if (alreadySubmitted) {
               setPinError("⛔ Hai già consegnato questa prova: la consegna è una sola. Se il docente vuole concedere un nuovo tentativo, cancella la consegna dal registro e comunica il PIN.");
               setPinLoading(false);
               return;
             }
           } catch (dupErr) {
-            console.warn("Verifica consegne precedente non riuscita, prosigo:", dupErr);
+            if (!isFirestoreQuotaExceededError(dupErr)) {
+              console.warn("Verifica consegne precedente non riuscita, prosigo:", dupErr);
+            }
           }
 
           setSessionPin(formattedPin);
@@ -4894,6 +4978,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     setRetryingCloudSave(true);
     setSavingStatus("Registrazione dei risultati nel registro elettronico...");
+    let builtDocId = "";
+    let builtSubmissionData: Record<string, any> | undefined;
     try {
       const timestamp = new Date().toISOString();
       const cleanStr = (val: any, maxLen: number) => {
@@ -5012,6 +5098,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         resolvedPseudoId,
         upgradedRescue.fallbackDocId
       );
+      builtDocId = targetDocId;
+      builtSubmissionData = submissionData;
 
       let savedDocId = "";
       let lastSaveErr: any = null;
@@ -5051,9 +5139,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               }
               break;
             }
-            // If WebChannel timed out or is unavailable on school Wi-Fi, fail over immediately
-            // to the same-origin HTTPS fallback instead of burning another 20s on a dead socket.
-            if (isRequestTimeoutError(detErr) || errCode === "unavailable" || errCode === "invalid-argument") {
+            // If WebChannel timed out, quota is exhausted, or network is unavailable, fail over immediately
+            if (
+              isFirestoreQuotaExceededError(detErr) ||
+              isRequestTimeoutError(detErr) ||
+              errCode === "unavailable" ||
+              errCode === "invalid-argument"
+            ) {
               break;
             }
           }
@@ -5061,8 +5153,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       }
 
       // Same-origin HTTPS fallback via /api/submissions/save when school Wi-Fi / mobile proxies
-      // block Firestore WebChannel (still 100% validated by firestore.rules on the Firestore REST API).
-      if (!savedDocId) {
+      // block Firestore WebChannel (skip if Firestore already reported daily quota exhaustion).
+      if (!savedDocId && !isFirestoreQuotaExceededError(lastSaveErr)) {
         try {
           setSavingStatus("Salvataggio alternativo nel registro tramite canale sicuro HTTPS...");
           const savePin = sessionPin || String(submissionData.Pin || "");
@@ -5108,6 +5200,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       cleanupLocalAfterCloudSave();
       setPendingCloudSave(null);
+      try {
+        const emailKey = String(user?.email || "").trim().toLowerCase();
+        if (emailKey) localStorage.removeItem(`ea_pending_cloud_save_${emailKey}`);
+      } catch {
+        // ignore storage errors
+      }
       setActiveSubmissionId(savedDocId);
       setSavingStatus("✓ Tutti i voti e le note di integrità sono salvati nel database del docente!");
       void syncLiveProgress("submitted", {
@@ -5121,12 +5219,28 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     } catch (dbErr: any) {
       console.error("Errore salvataggio firestore:", dbErr);
       const dbInfo = reportFirestoreError(dbErr, OperationType.CREATE, "valutazioni");
-      setPendingCloudSave({
+      const nextPending = {
         rescue: upgradedRescue,
         finalEval,
-      });
+        docId: builtDocId || undefined,
+        submissionData: builtSubmissionData,
+      };
+      setPendingCloudSave(nextPending);
+      if (!isSharedPc) {
+        try {
+          const emailKey = String(user?.email || "").trim().toLowerCase();
+          if (emailKey) {
+            localStorage.setItem(
+              `ea_pending_cloud_save_${emailKey}`,
+              JSON.stringify({ ...nextPending, savedAt: Date.now() })
+            );
+          }
+        } catch {
+          // ignore quota/private-mode storage errors
+        }
+      }
       setSavingStatus(
-        `⚠️ Registrazione su Cloud non riuscita (${dbInfo.error}). Il voto e le risposte sono al sicuro su questo dispositivo: premi "Riprova salvataggio" appena torna la rete.`
+        `⚠️ Registrazione su Cloud non riuscita (${dbInfo.error}). Il voto e le risposte sono al sicuro su questo dispositivo: verrà ritentato l'invio automatico al ripristino della rete oppure puoi scaricare la ricevuta offline.`
       );
       return false;
     } finally {
@@ -5134,13 +5248,65 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   };
 
+  // Restore any un-synced offline submission saved before an accidental tab reload
+  const pendingCloudRestoredRef = useRef(false);
+  const autoRetryCountRef = useRef(0);
+
+  useEffect(() => {
+    if (pendingCloudRestoredRef.current || isSharedPc) return;
+    const emailKey = String(user?.email || "").trim().toLowerCase();
+    if (!emailKey) return;
+    pendingCloudRestoredRef.current = true;
+    try {
+      const raw = localStorage.getItem(`ea_pending_cloud_save_${emailKey}`);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      // Ignore entries older than 7 days
+      if (parsed?.savedAt && Date.now() - Number(parsed.savedAt) > 7 * 24 * 60 * 60 * 1000) {
+        localStorage.removeItem(`ea_pending_cloud_save_${emailKey}`);
+        return;
+      }
+      if (parsed?.rescue && parsed?.finalEval) {
+        setPendingCloudSave({
+          rescue: parsed.rescue,
+          finalEval: parsed.finalEval,
+          docId: parsed.docId,
+          submissionData: parsed.submissionData,
+        });
+        if (navigator.onLine && !isClientFirestoreQuotaCoolingDown()) {
+          void persistEvaluatedSubmissionToCloud(parsed.rescue, parsed.finalEval);
+        }
+      }
+    } catch {
+      // ignore corrupted local storage payload
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.email, isSharedPc]);
+
   // Automatically flush any pending Cloud submission save the moment school Wi-Fi reconnects
+  // and schedule bounded background retries (10s -> 25s -> 60s) when online & not quota-throttled.
   useEffect(() => {
     if (!isOnline || !pendingCloudSave || retryingCloudSave) return;
+    if (isClientFirestoreQuotaCoolingDown()) return;
+
     const reconnectCycle = onlineReconnectCounterRef.current;
-    if (reconnectCycle === 0 || reconnectCycle === lastAutoRetryReconnectRef.current) return;
-    lastAutoRetryReconnectRef.current = reconnectCycle;
-    void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval);
+    if (reconnectCycle > 0 && reconnectCycle !== lastAutoRetryReconnectRef.current) {
+      lastAutoRetryReconnectRef.current = reconnectCycle;
+      autoRetryCountRef.current = 0;
+      void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval);
+      return;
+    }
+
+    const backoffDelaysMs = [10_000, 25_000, 60_000];
+    if (autoRetryCountRef.current >= backoffDelaysMs.length) return;
+    const delayMs = backoffDelaysMs[autoRetryCountRef.current];
+    const timer = window.setTimeout(() => {
+      if (!navigator.onLine || isClientFirestoreQuotaCoolingDown()) return;
+      autoRetryCountRef.current += 1;
+      void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval);
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOnline, pendingCloudSave, retryingCloudSave]);
 
@@ -8808,19 +8974,39 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   <div className="text-xs text-amber-100 leading-relaxed">
                     <p className="font-bold text-amber-300">Consegna non ancora sincronizzata nel registro docente</p>
                     <p className="mt-1">
-                      Il tuo voto e tutte le risposte sono già salvati in locale su questo dispositivo. Premi il pulsante qui sotto appena torna la connessione per completare la consegna al docente (non rifarai la prova).
+                      Il tuo voto e tutte le risposte sono già salvati in locale su questo dispositivo. Premi &ldquo;Riprova salvataggio&rdquo; appena torna disponibile il registro, oppure scarica la ricevuta JSON da inviare al docente (non rifarai la prova).
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={retryingCloudSave}
-                  onClick={() => void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval)}
-                  className="w-full py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
-                >
-                  <RefreshCw className={`w-4 h-4 ${retryingCloudSave ? "animate-spin" : ""}`} />
-                  <span>{retryingCloudSave ? "Salvataggio nel registro in corso..." : "Riprova salvataggio nel registro docente"}</span>
-                </button>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    disabled={retryingCloudSave}
+                    onClick={() => void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval)}
+                    className="flex-1 py-3 px-4 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${retryingCloudSave ? "animate-spin" : ""}`} />
+                    <span>{retryingCloudSave ? "Salvataggio nel registro in corso..." : "Riprova salvataggio"}</span>
+                  </button>
+                  {pendingCloudSave.submissionData && pendingCloudSave.docId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ok = downloadOfflineSubmissionReceipt(
+                          pendingCloudSave.docId!,
+                          pendingCloudSave.submissionData!
+                        );
+                        if (ok) {
+                          setInfractionToastMsg("📥 Ricevuta consegna scaricata: consegnala al docente per l'importazione nel registro.");
+                        }
+                      }}
+                      className="flex-1 py-3 px-4 bg-slate-900 hover:bg-slate-800 border border-amber-400/50 text-amber-200 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Scarica ricevuta (.json)</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -9084,16 +9270,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 type="button"
                 onClick={() => {
                   dismissedTeacherNoticeAtRef.current = teacherNoticeBanner.at;
+                  lastTeacherNoticeAckAtRef.current = new Date().toISOString();
                   setTeacherNoticeBanner(null);
-                  const cleanPin = sessionPin.trim().toUpperCase();
-                  if (dbFirestore && cleanPin && user?.email) {
-                    const liveDocId = getLiveStudentDocId(user.email, cleanPin);
-                    void setDoc(
-                      doc(dbFirestore, "active_sessions", cleanPin, "live_students", liveDocId),
-                      { teacherNoticeAckAt: new Date().toISOString() },
-                      { merge: true }
-                    ).catch(() => {});
-                  }
+                  const currentStatus =
+                    activeScreen === "self-assessment"
+                      ? "self_evaluating"
+                      : isExamActive
+                      ? "in_progress"
+                      : "waiting";
+                  void syncLiveProgressRef.current(currentStatus);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-100 text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
                 title="Chiudi e conferma lettura avviso"
@@ -9123,16 +9308,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 type="button"
                 onClick={() => {
                   dismissedClassNoticeAtRef.current = classNoticeBanner.at;
+                  lastClassNoticeAckAtRef.current = new Date().toISOString();
                   setClassNoticeBanner(null);
-                  const cleanPin = sessionPin.trim().toUpperCase();
-                  if (dbFirestore && cleanPin && user?.email) {
-                    const liveDocId = getLiveStudentDocId(user.email, cleanPin);
-                    void setDoc(
-                      doc(dbFirestore, "active_sessions", cleanPin, "live_students", liveDocId),
-                      { classNoticeAckAt: new Date().toISOString() },
-                      { merge: true }
-                    ).catch(() => {});
-                  }
+                  const currentStatus =
+                    activeScreen === "self-assessment"
+                      ? "self_evaluating"
+                      : isExamActive
+                      ? "in_progress"
+                      : "waiting";
+                  void syncLiveProgressRef.current(currentStatus);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/35 text-teal-100 text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
                 title="Chiudi e conferma lettura avviso di classe"

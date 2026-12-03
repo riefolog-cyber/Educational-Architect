@@ -1,0 +1,491 @@
+import React from "react";
+import {
+  Award,
+  Clock,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  Layers,
+  ListOrdered,
+  Search,
+  Users,
+} from "lucide-react";
+
+export type DashboardTabMode = "submissions" | "grouped_exams" | "grouped_classes" | "live_monitor";
+export type SubmissionViewMode = "chronological" | "by_student" | "by_exam" | "by_class";
+export type SubmissionFilterStatus = "all" | "unvalidated" | "pending_nv" | "violations" | "attention";
+export type ChronologicalSortMode = "grade_desc" | "grade_asc" | "recent" | "name_asc" | "violations_desc";
+export type StudentSortMode = "highest_avg" | "lowest_avg" | "most_tests" | "name_asc" | "recent";
+export type ExamSortMode = "highest_avg" | "recent" | "most_students" | "pin_asc" | "highest_pass_rate";
+export type ClassSortMode = "name_asc" | "highest_avg" | "lowest_avg" | "most_students" | "most_submissions";
+export type RosterSortMode = "grade_desc" | "grade_asc" | "name_asc" | "recent";
+
+export interface TeacherSubmissionsFilterBarProps {
+  dashboardTab: DashboardTabMode;
+  setDashboardTab: React.Dispatch<React.SetStateAction<DashboardTabMode>>;
+  submissionViewMode: SubmissionViewMode;
+  setSubmissionViewMode: React.Dispatch<React.SetStateAction<SubmissionViewMode>>;
+  chronologicalSortBy: ChronologicalSortMode;
+  setChronologicalSortBy: React.Dispatch<React.SetStateAction<ChronologicalSortMode>>;
+  studentSortBy: StudentSortMode;
+  setStudentSortBy: React.Dispatch<React.SetStateAction<StudentSortMode>>;
+  examSortBy: ExamSortMode;
+  setExamSortBy: React.Dispatch<React.SetStateAction<ExamSortMode>>;
+  classSortBy: ClassSortMode;
+  setClassSortBy: React.Dispatch<React.SetStateAction<ClassSortMode>>;
+  examRosterSort: RosterSortMode;
+  setExamRosterSort: React.Dispatch<React.SetStateAction<RosterSortMode>>;
+  classRosterSort: RosterSortMode;
+  setClassRosterSort: React.Dispatch<React.SetStateAction<RosterSortMode>>;
+  searchQuery: string;
+  setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
+  filterType: "All" | "Quiz" | "Workbook";
+  setFilterType: React.Dispatch<React.SetStateAction<"All" | "Quiz" | "Workbook">>;
+  filterClass: string;
+  setFilterClass: React.Dispatch<React.SetStateAction<string>>;
+  availableClasses: string[];
+  filterStatus: SubmissionFilterStatus;
+  setFilterStatus: React.Dispatch<React.SetStateAction<SubmissionFilterStatus>>;
+  blindGradingMode: boolean;
+  setBlindGradingMode: React.Dispatch<React.SetStateAction<boolean>>;
+  totalSubmissionsCount: number;
+  filteredSubmissionsCount: number;
+  filteredStudentsCount: number;
+  filteredExamsCount: number;
+  filteredClassesCount: number;
+  statusCounts: {
+    total: number;
+    unvalidated: number;
+    pendingNv: number;
+    violations: number;
+    attention: number;
+  };
+  deleteNotify: { type: "success" | "error"; message: string } | null;
+}
+
+export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarProps> = ({
+  dashboardTab,
+  setDashboardTab,
+  submissionViewMode,
+  setSubmissionViewMode,
+  chronologicalSortBy,
+  setChronologicalSortBy,
+  studentSortBy,
+  setStudentSortBy,
+  examSortBy,
+  setExamSortBy,
+  classSortBy,
+  setClassSortBy,
+  examRosterSort,
+  setExamRosterSort,
+  classRosterSort,
+  setClassRosterSort,
+  searchQuery,
+  setSearchQuery,
+  filterType,
+  setFilterType,
+  filterClass,
+  setFilterClass,
+  availableClasses,
+  filterStatus,
+  setFilterStatus,
+  blindGradingMode,
+  setBlindGradingMode,
+  totalSubmissionsCount,
+  filteredSubmissionsCount,
+  filteredStudentsCount,
+  filteredExamsCount,
+  filteredClassesCount,
+  statusCounts,
+  deleteNotify,
+}) => {
+  return (
+    <>
+      {/* View Mode Switcher: Cronologico vs Per Studente vs Gruppo per Prove */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-1.5 bg-slate-950/70 border border-white/10 rounded-2xl">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setDashboardTab("submissions");
+              setSubmissionViewMode("chronological");
+            }}
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              submissionViewMode === "chronological" && dashboardTab === "submissions"
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            <span>Tutte le Consegne</span>
+            <span className="text-[11px] font-mono opacity-80">
+              ({filteredSubmissionsCount})
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDashboardTab("submissions");
+              setSubmissionViewMode("by_student");
+            }}
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              submissionViewMode === "by_student" && dashboardTab === "submissions"
+                ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Per Studente</span>
+            <span className="text-[11px] font-mono opacity-80">
+              ({filteredStudentsCount})
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDashboardTab("grouped_exams");
+              setSubmissionViewMode("by_exam");
+            }}
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              submissionViewMode === "by_exam" || dashboardTab === "grouped_exams"
+                ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Gruppo per Prove</span>
+            <span className="text-[11px] font-mono opacity-80">
+              ({filteredExamsCount})
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDashboardTab("grouped_classes");
+              setSubmissionViewMode("by_class");
+            }}
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              submissionViewMode === "by_class" || dashboardTab === "grouped_classes"
+                ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <GraduationCap className="w-3.5 h-3.5" />
+            <span>Gruppo per Classi</span>
+            <span className="text-[11px] font-mono opacity-80">
+              ({filteredClassesCount})
+            </span>
+          </button>
+        </div>
+
+        {submissionViewMode === "chronological" && (
+          <div className="flex items-center gap-2 justify-end px-2">
+            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
+              <ListOrdered className="w-3 h-3 text-indigo-400" />
+              <span>Ordina per:</span>
+            </span>
+            <select
+              value={chronologicalSortBy}
+              onChange={(e) => setChronologicalSortBy(e.target.value as ChronologicalSortMode)}
+              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+            >
+              <option value="grade_desc">🏆 Voto IA decrescente (10 ➔ 1)</option>
+              <option value="grade_asc">📉 Voto IA crescente (1 ➔ 10)</option>
+              <option value="recent">🕒 Consegna più recente</option>
+              <option value="name_asc">🔤 Nome Studente (A-Z)</option>
+              <option value="violations_desc">⚠️ Più segnalazioni anticopia</option>
+            </select>
+          </div>
+        )}
+
+        {submissionViewMode === "by_student" && (
+          <div className="flex items-center gap-2 justify-end px-2">
+            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
+              <ListOrdered className="w-3 h-3 text-teal-400" />
+              <span>Ordina:</span>
+            </span>
+            <select
+              value={studentSortBy}
+              onChange={(e) => setStudentSortBy(e.target.value as StudentSortMode)}
+              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+            >
+              <option value="highest_avg">🏆 Voto IA decrescente (Media 10 ➔ 1)</option>
+              <option value="lowest_avg">📉 Voto IA crescente (Media 1 ➔ 10)</option>
+              <option value="most_tests">📚 Più prove fatte (decrescente)</option>
+              <option value="name_asc">🔤 Nome Studente (A-Z)</option>
+              <option value="recent">🕒 Ultima prova recente</option>
+            </select>
+          </div>
+        )}
+
+        {submissionViewMode === "by_exam" && (
+          <div className="flex items-center gap-2 justify-end px-2">
+            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
+              <ListOrdered className="w-3 h-3 text-purple-400" />
+              <span>Ordina:</span>
+            </span>
+            <select
+              value={examSortBy}
+              onChange={(e) => setExamSortBy(e.target.value as ExamSortMode)}
+              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+            >
+              <option value="highest_avg">🏆 Media Voti IA decrescente (più alta)</option>
+              <option value="recent">🕒 Ultima somministrazione recente</option>
+              <option value="most_students">👥 Più studenti partecipanti</option>
+              <option value="pin_asc">🔢 PIN sessione (crescente)</option>
+              <option value="highest_pass_rate">📈 Sufficienze più alte</option>
+            </select>
+          </div>
+        )}
+
+        {submissionViewMode === "by_class" && (
+          <div className="flex items-center gap-2 justify-end px-2">
+            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
+              <ListOrdered className="w-3 h-3 text-teal-400" />
+              <span>Ordina Classi:</span>
+            </span>
+            <select
+              value={classSortBy}
+              onChange={(e) => setClassSortBy(e.target.value as ClassSortMode)}
+              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+            >
+              <option value="name_asc">🎓 Ordine naturale classe (1A ➔ 5Z)</option>
+              <option value="highest_avg">🏆 Media Voti decrescente</option>
+              <option value="lowest_avg">📉 Media Voti crescente</option>
+              <option value="most_students">👥 Più studenti</option>
+              <option value="most_submissions">📝 Più consegne</option>
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Filter bar */}
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex-1 relative">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+          <input
+            type="text"
+            placeholder={
+              blindGradingMode
+                ? submissionViewMode === "by_exam"
+                  ? "Cerca prova per titolo, PIN sessione o codice anonimo (es. STU-...)..."
+                  : submissionViewMode === "by_class"
+                  ? "Cerca classe (es. 3A), PIN prova o codice anonimo (es. STU-...)..."
+                  : "Cerca per codice anonimo (es. STU-7K4M9P) o PIN prova..."
+                : submissionViewMode === "by_exam"
+                ? "Cerca prova per titolo, PIN sessione o studente..."
+                : submissionViewMode === "by_class"
+                ? "Cerca classe (es. 3A), studente, prova o PIN..."
+                : submissionViewMode === "by_student"
+                ? "Cerca studente per nome, e-mail o PIN prova..."
+                : "Cerca studente per nome, classe o e-mail..."
+            }
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-4 py-2 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500 text-xs"
+          />
+        </div>
+
+        <div className="flex gap-2 shrink-0 flex-wrap items-center">
+          {availableClasses.length > 0 && (
+            <select
+              value={filterClass}
+              onChange={(e) => setFilterClass(e.target.value)}
+              className="px-3 py-2 text-xs font-semibold rounded-xl bg-slate-950/80 border border-teal-500/30 text-teal-200 outline-none cursor-pointer"
+              title="Filtra le consegne per classe / sezione"
+            >
+              <option value="All">🎓 Tutte le classi ({totalSubmissionsCount})</option>
+              {availableClasses.map((clsName) => (
+                <option key={clsName} value={clsName}>
+                  {clsName}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setChronologicalSortBy("recent");
+              setStudentSortBy("recent");
+              setExamRosterSort("recent");
+              setExamSortBy("recent");
+              setClassRosterSort("recent");
+            }}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+              (submissionViewMode === "chronological" && chronologicalSortBy === "recent") ||
+              (submissionViewMode === "by_student" && studentSortBy === "recent") ||
+              (submissionViewMode === "by_exam" && examRosterSort === "recent") ||
+              (submissionViewMode === "by_class" && classRosterSort === "recent")
+                ? "bg-indigo-600/30 border-indigo-500/50 text-indigo-200 shadow-sm font-bold"
+                : "bg-slate-950/50 border-white/10 text-slate-400 hover:text-white"
+            }`}
+            title="Ordina l'elenco per data e ora di consegna più recente (predefinito)"
+          >
+            <Clock className="w-3.5 h-3.5 text-indigo-400" />
+            <span>🕒 Più Recenti</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setChronologicalSortBy("grade_desc");
+              setStudentSortBy("highest_avg");
+              setExamRosterSort("grade_desc");
+              setExamSortBy("highest_avg");
+              setClassRosterSort("grade_desc");
+              setClassSortBy("highest_avg");
+            }}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+              (submissionViewMode === "chronological" && chronologicalSortBy === "grade_desc") ||
+              (submissionViewMode === "by_student" && studentSortBy === "highest_avg") ||
+              (submissionViewMode === "by_exam" && examRosterSort === "grade_desc") ||
+              (submissionViewMode === "by_class" && classRosterSort === "grade_desc")
+                ? "bg-teal-500/20 border-teal-500/40 text-teal-300 shadow-sm font-bold"
+                : "bg-slate-950/50 border-white/10 text-slate-400 hover:text-white"
+            }`}
+            title="Ordina l'elenco studenti per Voto IA decrescente (10 ➔ 1)"
+          >
+            <Award className="w-3.5 h-3.5 text-teal-400" />
+            <span>🏆 Voto IA Decrescente</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBlindGradingMode(!blindGradingMode)}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+              blindGradingMode
+                ? "bg-amber-500/15 border-amber-500/30 text-amber-300 shadow-sm"
+                : "bg-slate-950/50 border-white/5 text-slate-400 hover:text-white"
+            }`}
+            title="Attiva la modalità di correzione in cieco anonimizzando i nomi degli studenti (conforme a GDPR e Regolamento d'Istituto)"
+          >
+            {blindGradingMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{blindGradingMode ? "Cieco: ATTIVO (Mostra Nomi)" : "Correzione in Cieco"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterType("All")}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer ${
+              filterType === "All"
+                ? "bg-white text-slate-950 font-bold"
+                : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
+            }`}
+          >
+            Tutti
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterType("Quiz")}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer ${
+              filterType === "Quiz"
+                ? "bg-white text-slate-950 font-bold"
+                : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
+            }`}
+          >
+            Quiz
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterType("Workbook")}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer ${
+              filterType === "Workbook"
+                ? "bg-white text-slate-950 font-bold"
+                : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
+            }`}
+          >
+            Workbook
+          </button>
+        </div>
+      </div>
+
+      {/* Quick-filter status pills */}
+      {totalSubmissionsCount > 0 && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500 mr-1">
+            Stato rapido:
+          </span>
+          <button
+            type="button"
+            onClick={() => setFilterStatus("all")}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+              filterStatus === "all"
+                ? "bg-white text-slate-950 border-white font-bold shadow-sm"
+                : "bg-slate-950/50 text-slate-400 border-white/10 hover:text-white"
+            }`}
+          >
+            Tutte ({statusCounts.total})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterStatus((prev) => (prev === "unvalidated" ? "all" : "unvalidated"))}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+              filterStatus === "unvalidated"
+                ? "bg-indigo-500/25 text-indigo-200 border-indigo-400/60 font-bold shadow-sm"
+                : "bg-slate-950/50 text-slate-400 border-white/10 hover:text-indigo-200"
+            }`}
+          >
+            Da convalidare ({statusCounts.unvalidated})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterStatus((prev) => (prev === "pending_nv" ? "all" : "pending_nv"))}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+              filterStatus === "pending_nv"
+                ? "bg-rose-500/25 text-rose-200 border-rose-400/60 font-bold shadow-sm"
+                : statusCounts.pendingNv > 0
+                ? "bg-rose-500/10 text-rose-300 border-rose-500/25 hover:bg-rose-500/20"
+                : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
+            }`}
+          >
+            Sospese N.V. ({statusCounts.pendingNv})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterStatus((prev) => (prev === "violations" ? "all" : "violations"))}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+              filterStatus === "violations"
+                ? "bg-amber-500/25 text-amber-200 border-amber-400/60 font-bold shadow-sm"
+                : statusCounts.violations > 0
+                ? "bg-amber-500/10 text-amber-300 border-amber-500/25 hover:bg-amber-500/20"
+                : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
+            }`}
+          >
+            Con segnalazioni ({statusCounts.violations})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterStatus((prev) => (prev === "attention" ? "all" : "attention"))}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+              filterStatus === "attention"
+                ? "bg-orange-500/25 text-orange-200 border-orange-400/60 font-bold shadow-sm"
+                : statusCounts.attention > 0
+                ? "bg-orange-500/10 text-orange-300 border-orange-500/25 hover:bg-orange-500/20"
+                : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
+            }`}
+          >
+            Da attenzionare &lt;6 ({statusCounts.attention})
+          </button>
+          {filterStatus !== "all" && (
+            <button
+              type="button"
+              onClick={() => setFilterStatus("all")}
+              className="px-2 py-1 text-[10px] font-semibold text-slate-400 hover:text-white underline cursor-pointer"
+            >
+              Ripristina
+            </button>
+          )}
+        </div>
+      )}
+
+      {deleteNotify && (
+        <div
+          className={`p-3.5 rounded-2xl mb-4 text-xs font-semibold border ${
+            deleteNotify.type === "success"
+              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/15"
+              : "bg-red-500/10 text-red-400 border-red-500/15"
+          } animate-fadeIn`}
+        >
+          {deleteNotify.message}
+        </div>
+      )}
+    </>
+  );
+};

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
+export const __moduleReact = React;
 // jspdf è caricato dinamicamente in handleExportPDF per non pesare il bundle iniziale
 
 import { 
@@ -13,6 +14,9 @@ import {
   where,
   orderBy,
   limit,
+  startAfter,
+  type QueryDocumentSnapshot,
+  type DocumentData,
   deleteDoc,
   updateDoc,
   writeBatch
@@ -65,9 +69,11 @@ import {
 import {
   db,
   dbFirestore,
-  handleFirestoreError,
   reportFirestoreError,
   isFirestoreQuotaExceededError,
+  isClientFirestoreQuotaCoolingDown,
+  noteClientFirestoreQuotaExceeded,
+  clearClientFirestoreQuotaCooldown,
   FIRESTORE_QUOTA_UPGRADE_URL,
   OperationType,
   getAuthHeaders,
@@ -75,6 +81,7 @@ import {
 import { SavedSubmission, LiveSessionSummary, ExamSummary, StudentSummary, ClassSummary, AiModalPrefill, BesOptions } from "../types";
 import { TTS_VOICE_OPTIONS, TtsVoiceName, pickBestItalianSpeechVoice } from "../utils/speechUtils";
 import { serializeExamForSubmission, serializeBoundedJson } from "../utils/submissionSerialization";
+import { parseOfflineSubmissionReceipts } from "../utils/offlineReceipt";
 import {
   normalizeClassLabel,
   parseAllowedClassList,
@@ -117,12 +124,20 @@ import {
 } from "../utils/examLibrary";
 import GoogleFormsImportModal from "./GoogleFormsImportModal";
 import ExamLibraryPanel from "./ExamLibraryPanel";
-const AiExamGeneratorModal = lazy(() => import("./AiExamGeneratorModal"));
-const ClassroomLiveMonitor = lazy(() => import("./ClassroomLiveMonitor"));
-const PrintableReportModal = lazy(() => import("./PrintableReportModal"));
-const ExamItemAnalysisPanel = lazy(() => import("./ExamItemAnalysisPanel"));
-const SubmissionDetailModal = lazy(() => import("./SubmissionDetailModal"));
-const ExamPreviewModal = lazy(() => import("./ExamPreviewModal"));
+import { TeacherActionSummaryBar } from "./TeacherActionSummaryBar";
+import { TeacherArchiveModal } from "./TeacherArchiveModal";
+import { TeacherGdprMemoCard } from "./TeacherGdprMemoCard";
+import { TeacherAccessHelpModal } from "./TeacherAccessHelpModal";
+import { TeacherSubmissionsFilterBar } from "./TeacherSubmissionsFilterBar";
+import { TeacherChronologicalTable } from "./TeacherChronologicalTable";
+import { chunkArray, countTodaySubmissions } from "../utils/archiveCleanup";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+const AiExamGeneratorModal = lazyWithRetry(() => import("./AiExamGeneratorModal"), "ai_exam_gen");
+const ClassroomLiveMonitor = lazyWithRetry(() => import("./ClassroomLiveMonitor"), "live_monitor");
+const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "printable_report");
+const ExamItemAnalysisPanel = lazyWithRetry(() => import("./ExamItemAnalysisPanel"), "item_analysis");
+const SubmissionDetailModal = lazyWithRetry(() => import("./SubmissionDetailModal"), "submission_detail");
+const ExamPreviewModal = lazyWithRetry(() => import("./ExamPreviewModal"), "exam_preview");
 import { isDeferredUnlockedForStudent, addMinutesToExpiryIso } from "../utils/deferredSolutions";
 import {
   stripExamAnswers,
@@ -563,7 +578,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [filterStatus, setFilterStatus] = useState<"all" | "unvalidated" | "pending_nv" | "violations" | "attention">("all");
 
   // View mode: "chronological", "by_student", "by_exam", or "by_class" (grouped by scholastic class)
-  const [submissionViewMode, setSubmissionViewMode] = useState<"chronological" | "by_student" | "by_exam" | "by_class">("chronological");
+  const [submissionViewMode, setSubmissionViewMode] = useState<"chronological" | "by_student" | "by_exam" | "by_class">("by_exam");
   const [studentSortBy, setStudentSortBy] = useState<"highest_avg" | "lowest_avg" | "most_tests" | "name_asc" | "recent">("recent");
   const [examSortBy, setExamSortBy] = useState<"highest_avg" | "recent" | "most_students" | "pin_asc" | "highest_pass_rate">("recent");
   const [classSortBy, setClassSortBy] = useState<"name_asc" | "highest_avg" | "lowest_avg" | "most_students" | "most_submissions">("name_asc");
@@ -631,11 +646,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [aiModalPrefill, setAiModalPrefill] = useState<AiModalPrefill | null>(null);
   const [showFormsModal, setShowFormsModal] = useState<boolean>(false);
-  const [dashboardTab, setDashboardTab] = useState<"submissions" | "grouped_exams" | "grouped_classes" | "live_monitor">("submissions");
+  const [dashboardTab, setDashboardTab] = useState<"submissions" | "grouped_exams" | "grouped_classes" | "live_monitor">("grouped_exams");
   const [printableSub, setPrintableSub] = useState<SavedSubmission | null>(null);
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
-  const [showGdprUpgradeMemo, setShowGdprUpgradeMemo] = useState<boolean>(false);
+  const [showArchiveModal, setShowArchiveModal] = useState<boolean>(false);
+  const submissionsSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Cumulative ZIP export state
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
@@ -814,35 +830,67 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   const lastSubmissionsLoadedAtRef = useRef<number>(0);
   const lastSessionsLoadedAtRef = useRef<number>(0);
-  const [showAllHistoricalSubmissions, setShowAllHistoricalSubmissions] = useState(false);
+  const lastSubmissionCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const offlineReceiptInputRef = useRef<HTMLInputElement | null>(null);
+  const [hasMoreSubmissions, setHasMoreSubmissions] = useState(false);
+  const [loadingMoreSubmissions, setLoadingMoreSubmissions] = useState(false);
+  const [cloudPinLookup, setCloudPinLookup] = useState("");
+  const [importingReceipts, setImportingReceipts] = useState(false);
   const [firestoreQuotaBanner, setFirestoreQuotaBanner] = useState<string | null>(null);
   const DEFAULT_RECENT_SUBMISSIONS_LIMIT = 120;
   const DEFAULT_RECENT_SESSIONS_LIMIT = 25;
 
-  // Load submissions database from Cloud Firestore (bounded to recent 120 by default to save Read Units,
-  // with on-demand full history load and HTTPS server fallback for blocked school Wi-Fi)
+  // Load submissions database from Cloud Firestore using bounded cursor pagination (120 per page)
+  // or a targeted single-PIN query (~20 reads) to minimize Read Units, with HTTPS server fallback.
   const handleLoadSubmissions = async (
     forceOrEvent?: boolean | unknown,
-    options?: { loadAll?: boolean }
+    options?: { loadMore?: boolean; pinFilter?: string }
   ) => {
-    const loadAll = Boolean(options?.loadAll || showAllHistoricalSubmissions);
-    const force = forceOrEvent !== false || Boolean(options?.loadAll);
+    const loadMore = Boolean(options?.loadMore);
+    const cleanPinFilter = String(options?.pinFilter || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, "")
+      .slice(0, 32);
+    const force = forceOrEvent !== false || loadMore || Boolean(cleanPinFilter);
     if (!force && lastSubmissionsLoadedAtRef.current > 0 && Date.now() - lastSubmissionsLoadedAtRef.current < 45_000) {
       return;
     }
-    if (options?.loadAll) {
-      setShowAllHistoricalSubmissions(true);
+    if (loadMore && !lastSubmissionCursorRef.current) {
+      setHasMoreSubmissions(false);
+      return;
     }
-    setLoadingSubmissions(true);
+    if (loadMore) {
+      setLoadingMoreSubmissions(true);
+    } else {
+      setLoadingSubmissions(true);
+    }
+
+    const mergeSubmissionLists = (existing: SavedSubmission[], incoming: SavedSubmission[]): SavedSubmission[] => {
+      const byId = new Map<string, SavedSubmission>();
+      for (const item of existing) byId.set(item.id, item);
+      for (const item of incoming) byId.set(item.id, item);
+      return Array.from(byId.values()).sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+    };
+
     const loadViaServerFallback = async (): Promise<SavedSubmission[] | null> => {
       try {
+        const qs = cleanPinFilter
+          ? `?pin=${encodeURIComponent(cleanPinFilter)}`
+          : `?limit=${DEFAULT_RECENT_SUBMISSIONS_LIMIT}`;
         const callApi = async (forceRefresh: boolean) => {
           const authHeaders = await getAuthHeaders(forceRefresh);
-          return fetchWithTimeout("/api/submissions/list", { method: "GET", headers: authHeaders }, 15_000);
+          return fetchWithTimeout(`/api/submissions/list${qs}`, { method: "GET", headers: authHeaders }, 15_000);
         };
         let resp = await callApi(false);
         if (resp.status === 401) {
           resp = await callApi(true);
+        }
+        if (resp.status === 429) {
+          setFirestoreQuotaBanner(
+            "Quota giornaliera gratuita Firestore esaurita: le letture Cloud sono sospese fino al reset automatico di domani (puoi comunque usare editor, generatore IA e libreria locale, oppure effettuare l'upgrade del database)."
+          );
+          return null;
         }
         if (!resp.ok) return null;
         const data = await resp.json().catch(() => null);
@@ -857,20 +905,58 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
     };
 
-    const buildSubmissionsQuery = () => {
+    const isSuperAdmin = belongsToTeacherEmail(user?.email, "riefolog@gmail.com");
+
+    const buildSubmissionsQuery = (useOrderedSecondary = true) => {
       if (!dbFirestore) return null;
-      const isSuperAdmin = belongsToTeacherEmail(user?.email, "riefolog@gmail.com");
+      if (cleanPinFilter) {
+        return isSuperAdmin
+          ? query(collection(dbFirestore, "valutazioni"), where("Pin", "==", cleanPinFilter), limit(200))
+          : query(
+              collection(dbFirestore, "valutazioni"),
+              where("Pin", "==", cleanPinFilter),
+              where("Docente_Email", "==", user?.email || ""),
+              limit(200)
+            );
+      }
+      const cursor = loadMore ? lastSubmissionCursorRef.current : null;
       if (isSuperAdmin) {
-        return loadAll
-          ? collection(dbFirestore, "valutazioni")
+        return cursor
+          ? query(
+              collection(dbFirestore, "valutazioni"),
+              orderBy("Timestamp", "desc"),
+              startAfter(cursor),
+              limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
+            )
           : query(
               collection(dbFirestore, "valutazioni"),
               orderBy("Timestamp", "desc"),
               limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
             );
       }
-      return loadAll
-        ? query(collection(dbFirestore, "valutazioni"), where("Docente_Email", "==", user?.email || ""))
+      if (useOrderedSecondary) {
+        return cursor
+          ? query(
+              collection(dbFirestore, "valutazioni"),
+              where("Docente_Email", "==", user?.email || ""),
+              orderBy("Timestamp", "desc"),
+              startAfter(cursor),
+              limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
+            )
+          : query(
+              collection(dbFirestore, "valutazioni"),
+              where("Docente_Email", "==", user?.email || ""),
+              orderBy("Timestamp", "desc"),
+              limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
+            );
+      }
+      return cursor
+        ? query(
+            collection(dbFirestore, "valutazioni"),
+            where("Docente_Email", "==", user?.email || ""),
+            startAfter(cursor),
+            limit(DEFAULT_RECENT_SUBMISSIONS_LIMIT)
+          )
         : query(
             collection(dbFirestore, "valutazioni"),
             where("Docente_Email", "==", user?.email || ""),
@@ -878,41 +964,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           );
     };
 
-    const targetQuery = buildSubmissionsQuery();
+    let targetQuery = buildSubmissionsQuery(true);
+    const isExplicitUserRetry =
+      Boolean(loadMore || cleanPinFilter) ||
+      (typeof forceOrEvent === "object" && forceOrEvent !== null);
 
     try {
       if (dbFirestore && targetQuery) {
-        const qSnap = await withPromiseTimeout(
-          getDocs(targetQuery),
-          12_000,
-          "Timeout lettura consegne Firestore."
-        );
-        const list: SavedSubmission[] = [];
-        qSnap.forEach(docSnap => {
-          const data = docSnap.data();
-          list.push({
-            id: docSnap.id,
-            ...data
-          } as SavedSubmission);
-        });
-        // Sort recently created submissions first (NaN-safe)
-        list.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
-        setSubmissions(list);
-        setFirestoreQuotaBanner(null);
-        lastSubmissionsLoadedAtRef.current = Date.now();
-      } else {
-        const fallbackList = await loadViaServerFallback();
-        if (fallbackList !== null) {
-          setSubmissions(fallbackList);
-          setFirestoreQuotaBanner(null);
-          lastSubmissionsLoadedAtRef.current = Date.now();
-        }
-      }
-    } catch (e: any) {
-      if (isFirestoreQuotaExceededError(e)) {
-        reportFirestoreError(e, OperationType.LIST, "valutazioni");
-        let cachedCount = 0;
-        if (targetQuery) {
+        if (!isExplicitUserRetry && isClientFirestoreQuotaCoolingDown()) {
+          let cachedCount = 0;
           try {
             const cacheSnap = await getDocsFromCache(targetQuery);
             const cachedList: SavedSubmission[] = [];
@@ -922,6 +982,99 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             cachedList.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
             if (cachedList.length > 0) {
               setSubmissions(cachedList);
+              cachedCount = cachedList.length;
+            }
+          } catch {}
+          setFirestoreQuotaBanner(
+            cachedCount > 0
+              ? `Quota giornaliera gratuita Firestore esaurita: stai visualizzando ${cachedCount} consegne dalla cache locale. La quota si azzererà automaticamente domani oppure puoi effettuare l'upgrade del database.`
+              : "Quota giornaliera gratuita Firestore esaurita: le letture Cloud sono sospese fino al reset automatico di domani (puoi comunque usare editor, generatore IA e libreria locale, oppure effettuare l'upgrade del database)."
+          );
+          return;
+        }
+        let qSnap;
+        try {
+          qSnap = await withPromiseTimeout(
+            getDocs(targetQuery),
+            12_000,
+            "Timeout lettura consegne Firestore."
+          );
+        } catch (idxErr: any) {
+          // If composite index (Docente_Email + Timestamp) is not yet created, fall back gracefully
+          if (!isSuperAdmin && !cleanPinFilter && String(idxErr?.code || "") === "failed-precondition") {
+            targetQuery = buildSubmissionsQuery(false);
+            if (!targetQuery) throw idxErr;
+            qSnap = await withPromiseTimeout(
+              getDocs(targetQuery),
+              12_000,
+              "Timeout lettura consegne Firestore."
+            );
+          } else {
+            throw idxErr;
+          }
+        }
+        const list: SavedSubmission[] = [];
+        qSnap.forEach(docSnap => {
+          const data = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            ...data
+          } as SavedSubmission);
+        });
+        list.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+
+        if (cleanPinFilter) {
+          setSubmissions((prev) => mergeSubmissionLists(prev, list));
+          setSearchQuery(cleanPinFilter);
+          showNotify(
+            list.length > 0 ? "success" : "error",
+            list.length > 0
+              ? `Trovate ${list.length} consegne nel Cloud per il PIN ${cleanPinFilter}.`
+              : `Nessuna consegna trovata nel Cloud per il PIN ${cleanPinFilter}.`,
+            4000
+          );
+        } else if (loadMore) {
+          setSubmissions((prev) => mergeSubmissionLists(prev, list));
+          lastSubmissionCursorRef.current = qSnap.docs.length > 0 ? qSnap.docs[qSnap.docs.length - 1] : null;
+          setHasMoreSubmissions(qSnap.docs.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT);
+        } else {
+          setSubmissions(list);
+          lastSubmissionCursorRef.current = qSnap.docs.length > 0 ? qSnap.docs[qSnap.docs.length - 1] : null;
+          setHasMoreSubmissions(qSnap.docs.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT);
+        }
+        clearClientFirestoreQuotaCooldown();
+        setFirestoreQuotaBanner(null);
+        lastSubmissionsLoadedAtRef.current = Date.now();
+      } else {
+        const fallbackList = await loadViaServerFallback();
+        if (fallbackList !== null) {
+          if (cleanPinFilter) {
+            setSubmissions((prev) => mergeSubmissionLists(prev, fallbackList));
+            setSearchQuery(cleanPinFilter);
+          } else if (loadMore) {
+            setSubmissions((prev) => mergeSubmissionLists(prev, fallbackList));
+          } else {
+            setSubmissions(fallbackList);
+          }
+          setHasMoreSubmissions(false);
+          setFirestoreQuotaBanner(null);
+          lastSubmissionsLoadedAtRef.current = Date.now();
+        }
+      }
+    } catch (e: any) {
+      if (isFirestoreQuotaExceededError(e)) {
+        reportFirestoreError(e, OperationType.LIST, "valutazioni");
+        let cachedCount = 0;
+        if (targetQuery && !loadMore) {
+          try {
+            const cacheSnap = await getDocsFromCache(targetQuery);
+            const cachedList: SavedSubmission[] = [];
+            cacheSnap.forEach((docSnap) => {
+              cachedList.push({ id: docSnap.id, ...docSnap.data() } as SavedSubmission);
+            });
+            cachedList.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+            if (cachedList.length > 0) {
+              setSubmissions((prev) => (cleanPinFilter ? mergeSubmissionLists(prev, cachedList) : cachedList));
               cachedCount = cachedList.length;
             }
           } catch {}
@@ -935,7 +1088,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         console.warn("Errore lettura consegne via Firestore SDK, provo canale server:", e);
         const fallbackList = await loadViaServerFallback();
         if (fallbackList !== null) {
-          setSubmissions(fallbackList);
+          if (cleanPinFilter || loadMore) {
+            setSubmissions((prev) => mergeSubmissionLists(prev, fallbackList));
+          } else {
+            setSubmissions(fallbackList);
+          }
+          setHasMoreSubmissions(false);
           lastSubmissionsLoadedAtRef.current = Date.now();
         } else {
           reportFirestoreError(e, OperationType.LIST, "valutazioni");
@@ -944,6 +1102,130 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
     } finally {
       setLoadingSubmissions(false);
+      setLoadingMoreSubmissions(false);
+    }
+  };
+
+  // Bulk import of student offline delivery receipts (.json) exported during quota or network outages
+  const handleImportOfflineReceipts = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setImportingReceipts(true);
+    let importedCount = 0;
+    let alreadyPresentCount = 0;
+    let invalidCount = 0;
+    let quotaStopped = false;
+    const newlyMerged: SavedSubmission[] = [];
+
+    try {
+      const authHeaders = await getAuthHeaders(false).catch(() => ({ "Content-Type": "application/json" }));
+      const fileList: File[] = Array.from(files);
+      for (const file of fileList) {
+        if (quotaStopped) break;
+        const text = await file.text().catch(() => "");
+        const parsed = parseOfflineSubmissionReceipts(text);
+        invalidCount += parsed.invalidCount;
+
+        for (const receipt of parsed.receipts) {
+          const payload: Record<string, any> = {
+            ...receipt.submissionData,
+            Docente_Email: String(receipt.submissionData.Docente_Email || user?.email || "").trim(),
+          };
+          let savedOk = false;
+          let existed = false;
+
+          if (dbFirestore) {
+            try {
+              const ref = doc(dbFirestore, "valutazioni", receipt.docId);
+              await withPromiseTimeout(setDoc(ref, payload), 10_000, "Timeout importazione ricevuta.");
+              savedOk = true;
+            } catch (fsErr: any) {
+              if (isFirestoreQuotaExceededError(fsErr)) {
+                quotaStopped = true;
+                setFirestoreQuotaBanner(
+                  "Quota giornaliera gratuita Firestore esaurita: impossibile importare le ricevute sul Cloud oggi. Riprova domani dopo il reset della quota."
+                );
+                break;
+              }
+              if (String(fsErr?.code || "") === "permission-denied") {
+                existed = true;
+              }
+            }
+          }
+
+          if (!savedOk && !existed && !quotaStopped) {
+            try {
+              const resp = await fetchWithTimeout(
+                "/api/submissions/save",
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", ...authHeaders },
+                  body: JSON.stringify({ docId: receipt.docId, submissionData: payload }),
+                },
+                12_000
+              );
+              if (resp.status === 429) {
+                quotaStopped = true;
+                setFirestoreQuotaBanner(
+                  "Quota giornaliera gratuita Firestore esaurita: impossibile importare le ricevute sul Cloud oggi. Riprova domani dopo il reset della quota."
+                );
+                break;
+              }
+              if (resp.ok) {
+                const body = await resp.json().catch(() => ({}));
+                if (body?.alreadyExists) existed = true;
+                else savedOk = true;
+              }
+            } catch {}
+          }
+
+          if (savedOk) {
+            importedCount += 1;
+            newlyMerged.push({ id: receipt.docId, ...payload } as SavedSubmission);
+          } else if (existed) {
+            alreadyPresentCount += 1;
+            newlyMerged.push({ id: receipt.docId, ...payload } as SavedSubmission);
+          } else if (!quotaStopped) {
+            invalidCount += 1;
+          }
+        }
+      }
+
+      if (newlyMerged.length > 0) {
+        setSubmissions((prev) => {
+          const byId = new Map<string, SavedSubmission>();
+          for (const item of prev) byId.set(item.id, item);
+          for (const item of newlyMerged) byId.set(item.id, item);
+          return Array.from(byId.values()).sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+        });
+      }
+
+      if (quotaStopped) {
+        showNotify(
+          "error",
+          importedCount > 0
+            ? `Importate ${importedCount} ricevute prima del blocco quota giornaliera Firestore. Riprova domani per le restanti.`
+            : "Quota giornaliera Firestore esaurita: conserva i file .json delle ricevute e importali domani dopo il reset.",
+          6500
+        );
+      } else if (importedCount > 0 || alreadyPresentCount > 0) {
+        const parts: string[] = [];
+        if (importedCount > 0) parts.push(`${importedCount} importate nel registro`);
+        if (alreadyPresentCount > 0) parts.push(`${alreadyPresentCount} già presenti`);
+        if (invalidCount > 0) parts.push(`${invalidCount} non valide`);
+        showNotify("success", `Ricevute offline: ${parts.join(", ")}.`, 5500);
+      } else {
+        showNotify(
+          "error",
+          "Nessuna ricevuta consegna valida trovata nei file selezionati.",
+          4500
+        );
+      }
+    } finally {
+      setImportingReceipts(false);
+      if (offlineReceiptInputRef.current) {
+        offlineReceiptInputRef.current.value = "";
+      }
     }
   };
 
@@ -1004,6 +1286,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         if (resp.status === 401) {
           resp = await callApi(true);
         }
+        if (resp.status === 429) {
+          noteClientFirestoreQuotaExceeded();
+          setFirestoreQuotaBanner(
+            (prev) =>
+              prev ||
+              "Quota giornaliera gratuita Firestore esaurita: le letture Cloud sono sospese fino al reset automatico di domani (puoi comunque usare editor, generatore IA e libreria locale, oppure effettuare l'upgrade del database)."
+          );
+          return null;
+        }
         if (!resp.ok) return null;
         const data = await resp.json().catch(() => null);
         const rows = Array.isArray(data?.sessions) ? data.sessions : [];
@@ -1027,8 +1318,28 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         )
       : null;
 
+    const isExplicitSessionRetry = typeof forceOrEvent === "object" && forceOrEvent !== null;
+
     try {
       if (dbFirestore && sessionsQuery) {
+        if (!isExplicitSessionRetry && isClientFirestoreQuotaCoolingDown()) {
+          try {
+            const cacheSnap = await getDocsFromCache(sessionsQuery);
+            const cachedList: LiveSessionSummary[] = [];
+            cacheSnap.forEach((docSnap) => {
+              const item = mapSessionRow(docSnap.id, docSnap.data());
+              if (item) cachedList.push(item);
+            });
+            cachedList.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
+            if (cachedList.length > 0) setActiveSessions(cachedList);
+          } catch {}
+          setFirestoreQuotaBanner(
+            (prev) =>
+              prev ||
+              "Quota giornaliera gratuita Firestore esaurita: le letture Cloud sono sospese fino al reset automatico di domani (puoi comunque usare editor, generatore IA e libreria locale, oppure effettuare l'upgrade del database)."
+          );
+          return;
+        }
         const qSnap = await getDocs(sessionsQuery);
         const list: LiveSessionSummary[] = [];
         qSnap.forEach((docSnap) => {
@@ -1037,6 +1348,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         });
         list.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
         setActiveSessions(list);
+        clearClientFirestoreQuotaCooldown();
         lastSessionsLoadedAtRef.current = Date.now();
       } else {
         const fallbackList = await loadViaServerFallback();
@@ -1082,16 +1394,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     handleLoadActiveSessions(true);
   }, [user?.email]);
 
-  // Keep active_sessions list fresh across devices while monitoring live aula (low-frequency + hidden-tab pause)
+  // Keep active_sessions list fresh across devices while monitoring live aula (low-frequency + hidden-tab & quota pause)
   useEffect(() => {
-    if (dashboardTab !== "live_monitor" || !user?.email) return;
+    if (dashboardTab !== "live_monitor" || !user?.email || firestoreQuotaBanner) return;
     const interval = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void handleLoadActiveSessions(false);
     }, 120_000);
     return () => window.clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardTab, user?.email]);
+  }, [dashboardTab, user?.email, firestoreQuotaBanner]);
 
   const isSessionLive = (s: LiveSessionSummary) => {
     if (!s.active) return false;
@@ -1129,7 +1441,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [terminatingPin, setTerminatingPin] = useState<string | null>(null);
   const [terminatingAll, setTerminatingAll] = useState(false);
 
-  const purgeLiveStudents = async (cleanPin: string) => {
+  const purgeLiveStudents = async (cleanPin: string, options?: { skipFirestorePurge?: boolean }) => {
     if (!cleanPin) return;
     try {
       const sendClear = async (forceRefresh: boolean) => {
@@ -1139,7 +1451,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           {
             method: "POST",
             headers: { "Content-Type": "application/json", ...authHeaders },
-            body: JSON.stringify({ action: "clear_room" }),
+            body: JSON.stringify({
+              action: "clear_room",
+              ...(options?.skipFirestorePurge ? { ramOnly: true } : {}),
+            }),
           },
           12_000
         );
@@ -1151,7 +1466,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     } catch {
       // Non-blocking relay clear
     }
-    if (!dbFirestore) return;
+    if (!dbFirestore || options?.skipFirestorePurge) return;
     try {
       const liveColRef = collection(dbFirestore, "active_sessions", cleanPin, "live_students");
       const snap = await getDocs(liveColRef);
@@ -1238,9 +1553,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     } catch (err: any) {
       console.error("Terminazione sessione fallita:", err);
       setAppAlert({ msg: `❌ Impossibile terminare la sessione ${cleanPin}: ${err?.message || "errore sconosciuto"}` });
+      if (!isFirestoreQuotaExceededError(err)) {
+        await handleLoadActiveSessions();
+      }
     } finally {
       setTerminatingPin(null);
-      await handleLoadActiveSessions();
     }
   };
 
@@ -1292,9 +1609,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
     } catch (err: any) {
       showNotify("error", `Impossibile eliminare definitivamente l'archivio ${cleanPin}: ${err?.message || "errore"}`);
+      if (!isFirestoreQuotaExceededError(err)) {
+        await handleLoadActiveSessions();
+      }
     } finally {
       setTerminatingPin(null);
-      await handleLoadActiveSessions();
     }
   };
 
@@ -2320,7 +2639,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
     setLibrary(prev => prev.filter(it => it.id !== item.id));
     try {
-      const delRes = await deleteLibraryExam(teacherEmail, item.id);
+      const delRes = await deleteLibraryExam(teacherEmail, item.id, {
+        title: item.title,
+        duplicateIds: item.duplicateCloudIds,
+      });
       setLibrary(readLocalLibraryExams(teacherEmail));
       if (delRes.deletedFromCloud) {
         setLibraryMsg(`"${item.title}" eliminata definitivamente da tutti i dispositivi.`);
@@ -2743,7 +3065,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
         // Purge leftovers from any previous run of this same PIN so two different
         // classes sharing a PIN code can never be mixed inside the live monitor.
-        await purgeLiveStudents(targetPin);
+        // Skip the Firestore subcollection scan when activating a brand-new PIN not present in activeSessions.
+        const pinAlreadyExists = activeSessions.some((s) => (s.pin || "").trim().toUpperCase() === targetPin);
+        await purgeLiveStudents(targetPin, { skipFirestorePurge: !pinAlreadyExists });
 
         // Store heavy exam body + encrypted keys in a dedicated sub-document read ONCE on student entry,
         // keeping active_sessions/{pin} tiny (~1 KB = 1 Read Unit) for live listeners and session lists.
@@ -2805,11 +3129,39 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         }
 
+        // Update local activeSessions list directly instead of re-reading active_sessions from Firestore
+        const createdSummary: LiveSessionSummary = {
+          pin: targetPin,
+          title: firestoreMetadataPayload.title,
+          expiry: firestoreMetadataPayload.expiry,
+          maxExtendedExpiry: null,
+          createdAt: createdAtIso,
+          sessionId: newSessionId,
+          active: true,
+          archived: false,
+          archivedAt: null,
+          teacherEmail: firestoreMetadataPayload.teacherEmail,
+          deferSolutions,
+          solutionsReleased: !deferSolutions,
+          autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
+          solutionsReleasedAt: null,
+          besOptions: besOptionsPayload,
+          mixFilaAB: firestoreMetadataPayload.mixFilaAB,
+          filaBTitle: (firestoreMetadataPayload as any).filaBTitle,
+          allowAudioAnswers,
+          allowQuestionReadAloud,
+          allowRecoveryPlan,
+          targetClass: cleanTargetClass || undefined,
+          allowedClasses: effectiveAllowedClasses.length > 0 ? effectiveAllowedClasses : undefined,
+          restrictToAllowedClasses: effectiveRestrictClasses,
+        };
+        setActiveSessions((prev) => [createdSummary, ...prev.filter((s) => s.pin !== targetPin)]);
+        lastSessionsLoadedAtRef.current = Date.now();
+
         setPinStatus(`✅ Sessione Live per il PIN ${targetPin} attivata (chiavi protette lato server)! Gli studenti bloccati possono essere sbloccati con 1 click dal Monitor d'Aula.`);
         setDashboardTab("live_monitor");
         setPin(targetPin);
         setMonitorPin(targetPin);
-        await handleLoadActiveSessions();
         
         const friendlyScadenza = expiryDate.toLocaleString("it-IT", {
           day: "2-digit",
@@ -2821,8 +3173,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
       } catch (err: any) {
         console.error("Firestore activation failed:", err);
-        setPinStatus(`❌ Errore d'attivazione: ${err.message}`);
-        setAppAlert({ msg: `❌ Errore durante l'attivazione della sessione: ${err.message}` });
+        if (isFirestoreQuotaExceededError(err)) {
+          setFirestoreQuotaBanner(
+            (prev) =>
+              prev ||
+              "Quota giornaliera gratuita Firestore esaurita: l'attivazione di nuove sessioni Cloud tornerà disponibile dopo il reset giornaliero o l'upgrade del database."
+          );
+          const friendlyQuotaMsg =
+            "Quota giornaliera gratuita del database Firestore esaurita: riprova dopo il reset giornaliero oppure attiva il piano Blaze dal banner in alto.";
+          setPinStatus(`❌ ${friendlyQuotaMsg}`);
+          setAppAlert({ msg: `❌ Impossibile attivare la sessione: ${friendlyQuotaMsg}` });
+        } else {
+          setPinStatus(`❌ Errore d'attivazione: ${err.message}`);
+          setAppAlert({ msg: `❌ Errore durante l'attivazione della sessione: ${err.message}` });
+        }
       }
     } else {
       setPinStatus("⚠️ Modalità Sandbox: Database scolastico non connesso. Usa i codici STORIA42 o SCIENZA101 nello Studente.");
@@ -3009,8 +3373,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       } catch (e: any) {
         console.error("Errore eliminazione:", e);
         setConfirmDeleteId(null);
-        showNotify("error", `❌ Errore d'eliminazione: ${e.message}. Verifica i permessi.`, 6000);
-        handleFirestoreError(e, OperationType.DELETE, `valutazioni/${id}`);
+        reportFirestoreError(e, OperationType.DELETE, `valutazioni/${id}`);
+        if (isFirestoreQuotaExceededError(e)) {
+          setFirestoreQuotaBanner(
+            (prev) =>
+              prev ||
+              "Quota giornaliera gratuita Firestore esaurita: le operazioni Cloud sono sospese fino al reset automatico di domani."
+          );
+          showNotify("error", "❌ Quota giornaliera Firestore esaurita: riprova dopo il reset o esegui l'upgrade.", 6000);
+        } else {
+          showNotify("error", `❌ Errore d'eliminazione: ${e.message}. Verifica i permessi.`, 6000);
+        }
       }
     } else {
       showNotify("error", "⚠️ Database scolastico non disponibile.", 4000);
@@ -3052,14 +3425,97 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     } catch (e: any) {
       console.error("Errore durante l'eliminazione del gruppo prova:", e);
       setConfirmDeleteExamKey(null);
-      showNotify(
-        "error",
-        `❌ Errore durante l'eliminazione della prova: ${e.message}. Verifica i permessi del database.`,
-        6000
-      );
-      handleFirestoreError(e, OperationType.DELETE, `valutazioni/${exam.key}`);
+      reportFirestoreError(e, OperationType.DELETE, `valutazioni/${exam.key}`);
+      if (isFirestoreQuotaExceededError(e)) {
+        setFirestoreQuotaBanner(
+          (prev) =>
+            prev ||
+            "Quota giornaliera gratuita Firestore esaurita: le operazioni Cloud sono sospese fino al reset automatico di domani."
+        );
+        showNotify("error", "❌ Quota giornaliera Firestore esaurita: riprova dopo il reset o esegui l'upgrade.", 6000);
+      } else {
+        showNotify(
+          "error",
+          `❌ Errore durante l'eliminazione della prova: ${e.message}. Verifica i permessi del database.`,
+          6000
+        );
+      }
     } finally {
       setIsDeletingExamGroup(null);
+    }
+  };
+
+  // Batch archive-and-purge handler invoked after ZIP safety export in TeacherArchiveModal
+  const handlePurgeArchivedData = async (
+    submissionIds: string[],
+    sessionPins: string[],
+    onProgress: (done: number, total: number) => void
+  ): Promise<{ deletedSubmissions: number; deletedSessions: number }> => {
+    if (!dbFirestore) {
+      throw new Error("Database scolastico non disponibile.");
+    }
+
+    const totalOps = submissionIds.length + sessionPins.length;
+    let completed = 0;
+    let deletedSubmissions = 0;
+    let deletedSessions = 0;
+
+    try {
+      const subChunks = chunkArray(submissionIds, 350);
+      for (const chunk of subChunks) {
+        const batch = writeBatch(dbFirestore);
+        for (const id of chunk) {
+          batch.delete(doc(dbFirestore, "valutazioni", id));
+        }
+        await batch.commit();
+        deletedSubmissions += chunk.length;
+        completed += chunk.length;
+        onProgress(completed, totalOps);
+      }
+
+      if (deletedSubmissions > 0) {
+        const idSet = new Set(submissionIds);
+        setSubmissions((prev) => prev.filter((sub) => !idSet.has(sub.id)));
+        if (selectedSub && idSet.has(selectedSub.id)) {
+          setSelectedSub(null);
+        }
+      }
+
+      for (const rawPin of sessionPins) {
+        const cleanPin = String(rawPin || "").trim().toUpperCase();
+        if (!cleanPin) continue;
+        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
+        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
+        deletedSessions += 1;
+        completed += 1;
+        onProgress(completed, totalOps);
+      }
+
+      if (deletedSessions > 0) {
+        const pinSet = new Set(sessionPins.map((p) => String(p || "").trim().toUpperCase()));
+        setActiveSessions((prev) => prev.filter((s) => !pinSet.has(String(s.pin || "").trim().toUpperCase())));
+      }
+
+      showNotify(
+        "success",
+        `✅ Archivio completato: rimosse ${deletedSubmissions} consegne e ${deletedSessions} sessioni chiuse dal Cloud.`,
+        5500
+      );
+      return { deletedSubmissions, deletedSessions };
+    } catch (e: any) {
+      reportFirestoreError(e, OperationType.DELETE, "valutazioni/archive_purge");
+      if (isFirestoreQuotaExceededError(e)) {
+        noteClientFirestoreQuotaExceeded();
+        setFirestoreQuotaBanner(
+          (prev) =>
+            prev ||
+            "Quota giornaliera gratuita Firestore esaurita: le operazioni Cloud sono sospese fino al reset automatico di domani."
+        );
+        throw new Error(
+          "Quota giornaliera Firestore esaurita: il backup ZIP è comunque al sicuro sul dispositivo, riprova la pulizia dopo il reset."
+        );
+      }
+      throw e;
     }
   };
 
@@ -3634,6 +4090,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         }
         let queriedFirestore = false;
+        let hitQuotaLimit = false;
         try {
           const qPin = query(collection(dbFirestore, "valutazioni"), where("Pin", "==", cleanPin));
           const pinSnap = await withPromiseTimeout(getDocs(qPin), 12_000, "Timeout lettura consegne PIN.");
@@ -3642,13 +4099,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           });
           queriedFirestore = true;
         } catch (qErr) {
+          if (isFirestoreQuotaExceededError(qErr)) {
+            hitQuotaLimit = true;
+          }
           console.warn("[FinalizeExpired] Impossibile interrogare valutazioni per PIN via SDK:", qErr);
         }
-        if (!queriedFirestore) {
+        if (!queriedFirestore && !hitQuotaLimit) {
           try {
             const fetchList = async (forceRefresh: boolean) => {
               const authHeaders = await getAuthHeaders(forceRefresh);
-              return fetchWithTimeout("/api/submissions/list", { method: "GET", headers: authHeaders }, 12_000);
+              return fetchWithTimeout(
+                `/api/submissions/list?pin=${encodeURIComponent(cleanPin)}`,
+                { method: "GET", headers: authHeaders },
+                12_000
+              );
             };
             let listResp = await fetchList(false);
             if (listResp.status === 401) listResp = await fetchList(true);
@@ -5140,19 +5604,37 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   }, [studentSummaries, submissionMetaMap, searchQuery, filterType, filterClass, studentSortBy, blindGradingMode, filterStatus, matchesStatusFilter]);
 
   // Group submissions by exam / test session (strictly scoped to selected class)
+  const getSubmissionExamGroupKey = React.useCallback(
+    (sub: SavedSubmission): string => {
+      const pinClean = (sub.Pin || "").trim();
+      const examTitle = submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub);
+      const runId = (sub.Session_Id || "").trim();
+      return pinClean
+        ? `PIN_${pinClean.toUpperCase()}_${runId ? `RUN_${runId}` : fallbackRunBucket(sub, examTitle)}`
+        : `NOPIN_${examTitle}_${sub.Tipo}`;
+    },
+    [submissionMetaMap]
+  );
+
+  const todaySubmissionsCount = React.useMemo(
+    () => countTodaySubmissions(submissions),
+    [submissions]
+  );
+
+  const activeLiveSessionsCount = React.useMemo(() => {
+    const nowMs = Date.now();
+    return activeSessions.filter((s) => {
+      if (s.active === false || s.archived) return false;
+      const expMs = s.expiry ? Date.parse(s.expiry) : NaN;
+      return !Number.isFinite(expMs) || expMs > nowMs;
+    }).length;
+  }, [activeSessions]);
+
   const examSummaries: ExamSummary[] = React.useMemo(() => {
     const map = new Map<string, SavedSubmission[]>();
 
     classScopedSubmissions.forEach(sub => {
-      const pinClean = (sub.Pin || "").trim();
-      const examTitle = submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub);
-      // Group by PIN + session run id. Reusing the same PIN for a second class
-      // creates a new session id, so the two classes never end up in one card.
-      // Legacy submissions without a session id fall back to title + day bucket.
-      const runId = (sub.Session_Id || "").trim();
-      const key = pinClean
-        ? `PIN_${pinClean.toUpperCase()}_${runId ? `RUN_${runId}` : fallbackRunBucket(sub, examTitle)}`
-        : `NOPIN_${examTitle}_${sub.Tipo}`;
+      const key = getSubmissionExamGroupKey(sub);
 
       if (!map.has(key)) {
         map.set(key, []);
@@ -5446,6 +5928,48 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           </div>
         </div>
       )}
+
+      {/* Quick daily action summary bar ("Da fare oggi") */}
+      <TeacherActionSummaryBar
+        pendingNvCount={statusCounts.pendingNv}
+        unvalidatedCount={statusCounts.unvalidated}
+        violationsCount={statusCounts.violations}
+        todaySubmissionsCount={todaySubmissionsCount}
+        activeLiveSessionsCount={activeLiveSessionsCount}
+        totalSubmissionsCount={submissions.length}
+        activeFilterStatus={filterStatus}
+        onSelectPendingNv={() => {
+          setDashboardTab("grouped_exams");
+          setSubmissionViewMode("by_exam");
+          setFilterStatus((prev) => (prev === "pending_nv" ? "all" : "pending_nv"));
+          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+        onSelectUnvalidated={() => {
+          setDashboardTab("grouped_exams");
+          setSubmissionViewMode("by_exam");
+          setFilterStatus((prev) => (prev === "unvalidated" ? "all" : "unvalidated"));
+          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+        onSelectViolations={() => {
+          setDashboardTab("submissions");
+          setSubmissionViewMode("chronological");
+          setChronologicalSortBy("violations_desc");
+          setFilterStatus((prev) => (prev === "violations" ? "all" : "violations"));
+          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+        onSelectTodayOrLive={() => {
+          if (activeLiveSessionsCount > 0) {
+            setDashboardTab("live_monitor");
+            void handleLoadActiveSessions(false);
+          } else {
+            setDashboardTab("grouped_exams");
+            setSubmissionViewMode("by_exam");
+            setFilterStatus("all");
+            setExamSortBy("recent");
+          }
+          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+      />
 
       <div className="flex flex-col gap-6">
         
@@ -6614,7 +7138,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         </div>
 
         {/* Full-width block: Database Submissions Explorer & Classroom Live Monitor */}
-        <div className="space-y-6">
+        <div ref={submissionsSectionRef} className="space-y-6">
           <div className="bg-slate-900/40 border border-white/10 p-5 sm:p-6 rounded-3xl backdrop-blur-md space-y-6">
             
             {/* Tab switch between Registro Consegne, Gruppo per Prove and Monitoraggio Live */}
@@ -6921,16 +7445,70 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           : "Scarica ZIP PDF"}
                       </span>
                     </button>
-                    {!showAllHistoricalSubmissions && submissions.length >= DEFAULT_RECENT_SUBMISSIONS_LIMIT && (
+                    <button
+                      type="button"
+                      disabled={submissions.length === 0 && activeSessions.length === 0}
+                      onClick={() => setShowArchiveModal(true)}
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border border-purple-400/35 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+                      title="Esporta in ZIP (JSON + CSV) e pulisci vecchie prove/sessioni dal database attivo per mantenere bassi i consumi Firestore"
+                    >
+                      <Archive className="w-3.5 h-3.5 text-purple-300" />
+                      <span>Archivia e pulisci</span>
+                    </button>
+                    <input
+                      ref={offlineReceiptInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      multiple
+                      onChange={handleImportOfflineReceipts}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={importingReceipts}
+                      onClick={() => offlineReceiptInputRef.current?.click()}
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+                      title="Importa una o più ricevute JSON scaricate dagli studenti in caso di blocco rete o esaurimento quota"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>{importingReceipts ? "Importazione..." : "Importa ricevute"}</span>
+                    </button>
+                    <form
+                      onSubmit={(ev) => {
+                        ev.preventDefault();
+                        const clean = cloudPinLookup.trim().toUpperCase();
+                        if (clean) void handleLoadSubmissions(true, { pinFilter: clean });
+                      }}
+                      className="flex items-center bg-slate-900/90 border border-white/10 rounded-xl overflow-hidden"
+                      title="Carica dal Cloud solo le consegne di un PIN specifico (~20 letture anziché l'intero storico)"
+                    >
+                      <input
+                        type="text"
+                        value={cloudPinLookup}
+                        onChange={(ev) => setCloudPinLookup(ev.target.value.toUpperCase())}
+                        placeholder="PIN Cloud..."
+                        maxLength={24}
+                        className="w-24 px-2.5 py-1.5 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none font-mono"
+                      />
+                      <button
+                        type="submit"
+                        disabled={loadingSubmissions || !cloudPinLookup.trim()}
+                        className="px-2 py-1.5 bg-slate-800 hover:bg-indigo-600 text-slate-300 hover:text-white text-xs transition-colors cursor-pointer disabled:opacity-40"
+                        aria-label="Cerca consegne per PIN nel Cloud"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                    {hasMoreSubmissions && (
                       <button
                         type="button"
-                        onClick={() => void handleLoadSubmissions(true, { loadAll: true })}
-                        disabled={loadingSubmissions}
+                        onClick={() => void handleLoadSubmissions(true, { loadMore: true })}
+                        disabled={loadingMoreSubmissions || loadingSubmissions}
                         className="flex items-center gap-1 py-1.5 px-3 bg-slate-800/90 hover:bg-slate-700 text-amber-200 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
-                        title="Di default vengono caricate le ultime 120 consegne per ridurre le letture Firestore. Clicca per caricare tutto lo storico."
+                        title="Carica la pagina successiva di 120 consegne storiche (paginazione incrementale a basso consumo)"
                       >
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>Carica tutto lo storico</span>
+                        <Clock className={`w-3.5 h-3.5 ${loadingMoreSubmissions ? "animate-spin" : ""}`} />
+                        <span>{loadingMoreSubmissions ? "Caricamento..." : `Carica altre ${DEFAULT_RECENT_SUBMISSIONS_LIMIT}`}</span>
                       </button>
                     )}
                     <button
@@ -6944,383 +7522,42 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </div>
                 </div>
 
-                {/* View Mode Switcher: Cronologico vs Per Studente vs Gruppo per Prove */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-1.5 bg-slate-950/70 border border-white/10 rounded-2xl">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDashboardTab("submissions");
-                        setSubmissionViewMode("chronological");
-                      }}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        submissionViewMode === "chronological" && dashboardTab === "submissions"
-                          ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>Tutte le Consegne</span>
-                      <span className="text-[11px] font-mono opacity-80">
-                        ({filteredSubmissions.length})
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDashboardTab("submissions");
-                        setSubmissionViewMode("by_student");
-                      }}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        submissionViewMode === "by_student" && dashboardTab === "submissions"
-                          ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      <span>Per Studente</span>
-                      <span className="text-[11px] font-mono opacity-80">
-                        ({filteredStudentSummaries.length})
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDashboardTab("grouped_exams");
-                        setSubmissionViewMode("by_exam");
-                      }}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        submissionViewMode === "by_exam" || dashboardTab === "grouped_exams"
-                          ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>Gruppo per Prove</span>
-                      <span className="text-[11px] font-mono opacity-80">
-                        ({filteredExamSummaries.length})
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDashboardTab("grouped_classes");
-                        setSubmissionViewMode("by_class");
-                      }}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        submissionViewMode === "by_class" || dashboardTab === "grouped_classes"
-                          ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      <GraduationCap className="w-3.5 h-3.5" />
-                      <span>Gruppo per Classi</span>
-                      <span className="text-[11px] font-mono opacity-80">
-                        ({filteredClassSummaries.length})
-                      </span>
-                    </button>
-                  </div>
-
-                  {submissionViewMode === "chronological" && (
-                    <div className="flex items-center gap-2 justify-end px-2">
-                      <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-                        <ListOrdered className="w-3 h-3 text-indigo-400" />
-                        <span>Ordina per:</span>
-                      </span>
-                      <select
-                        value={chronologicalSortBy}
-                        onChange={(e) => setChronologicalSortBy(e.target.value as any)}
-                        className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
-                      >
-                        <option value="grade_desc">🏆 Voto IA decrescente (10 ➔ 1)</option>
-                        <option value="grade_asc">📉 Voto IA crescente (1 ➔ 10)</option>
-                        <option value="recent">🕒 Consegna più recente</option>
-                        <option value="name_asc">🔤 Nome Studente (A-Z)</option>
-                        <option value="violations_desc">⚠️ Più segnalazioni anticopia</option>
-                      </select>
-                    </div>
-                  )}
-
-                  {submissionViewMode === "by_student" && (
-                    <div className="flex items-center gap-2 justify-end px-2">
-                      <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-                        <ListOrdered className="w-3 h-3 text-teal-400" />
-                        <span>Ordina:</span>
-                      </span>
-                      <select
-                        value={studentSortBy}
-                        onChange={(e) => setStudentSortBy(e.target.value as any)}
-                        className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
-                      >
-                        <option value="highest_avg">🏆 Voto IA decrescente (Media 10 ➔ 1)</option>
-                        <option value="lowest_avg">📉 Voto IA crescente (Media 1 ➔ 10)</option>
-                        <option value="most_tests">📚 Più prove fatte (decrescente)</option>
-                        <option value="name_asc">🔤 Nome Studente (A-Z)</option>
-                        <option value="recent">🕒 Ultima prova recente</option>
-                      </select>
-                    </div>
-                  )}
-
-                  {submissionViewMode === "by_exam" && (
-                    <div className="flex items-center gap-2 justify-end px-2">
-                      <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-                        <ListOrdered className="w-3 h-3 text-purple-400" />
-                        <span>Ordina:</span>
-                      </span>
-                      <select
-                        value={examSortBy}
-                        onChange={(e) => setExamSortBy(e.target.value as any)}
-                        className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
-                      >
-                        <option value="highest_avg">🏆 Media Voti IA decrescente (più alta)</option>
-                        <option value="recent">🕒 Ultima somministrazione recente</option>
-                        <option value="most_students">👥 Più studenti partecipanti</option>
-                        <option value="pin_asc">🔢 PIN sessione (crescente)</option>
-                        <option value="highest_pass_rate">📈 Sufficienze più alte</option>
-                      </select>
-                    </div>
-                  )}
-
-                  {submissionViewMode === "by_class" && (
-                    <div className="flex items-center gap-2 justify-end px-2">
-                      <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-                        <ListOrdered className="w-3 h-3 text-teal-400" />
-                        <span>Ordina Classi:</span>
-                      </span>
-                      <select
-                        value={classSortBy}
-                        onChange={(e) => setClassSortBy(e.target.value as any)}
-                        className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
-                      >
-                        <option value="name_asc">🎓 Ordine naturale classe (1A ➔ 5Z)</option>
-                        <option value="highest_avg">🏆 Media Voti decrescente</option>
-                        <option value="lowest_avg">📉 Media Voti crescente</option>
-                        <option value="most_students">👥 Più studenti</option>
-                        <option value="most_submissions">📝 Più consegne</option>
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                {/* Filter bar */}
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <div className="flex-1 relative">
-                    <Search className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                    <input
-                      type="text"
-                      placeholder={
-                        blindGradingMode
-                          ? submissionViewMode === "by_exam"
-                            ? "Cerca prova per titolo, PIN sessione o codice anonimo (es. STU-...)..."
-                            : submissionViewMode === "by_class"
-                            ? "Cerca classe (es. 3A), PIN prova o codice anonimo (es. STU-...)..."
-                            : "Cerca per codice anonimo (es. STU-7K4M9P) o PIN prova..."
-                          : submissionViewMode === "by_exam"
-                          ? "Cerca prova per titolo, PIN sessione o studente..."
-                          : submissionViewMode === "by_class"
-                          ? "Cerca classe (es. 3A), studente, prova o PIN..."
-                          : submissionViewMode === "by_student"
-                          ? "Cerca studente per nome, e-mail o PIN prova..."
-                          : "Cerca studente per nome, classe o e-mail..."
-                      }
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-4 py-2 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500 text-xs"
-                    />
-                  </div>
-
-                  <div className="flex gap-2 shrink-0 flex-wrap items-center">
-                    {availableClasses.length > 0 && (
-                      <select
-                        value={filterClass}
-                        onChange={(e) => setFilterClass(e.target.value)}
-                        className="px-3 py-2 text-xs font-semibold rounded-xl bg-slate-950/80 border border-teal-500/30 text-teal-200 outline-none cursor-pointer"
-                        title="Filtra le consegne per classe / sezione"
-                      >
-                        <option value="All">🎓 Tutte le classi ({submissions.length})</option>
-                        {availableClasses.map((clsName) => (
-                          <option key={clsName} value={clsName}>
-                            {clsName}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      onClick={() => {
-                        setChronologicalSortBy("recent");
-                        setStudentSortBy("recent");
-                        setExamRosterSort("recent");
-                        setExamSortBy("recent");
-                        setClassRosterSort("recent");
-                      }}
-                      className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
-                        (submissionViewMode === "chronological" && chronologicalSortBy === "recent") ||
-                        (submissionViewMode === "by_student" && studentSortBy === "recent") ||
-                        (submissionViewMode === "by_exam" && examRosterSort === "recent") ||
-                        (submissionViewMode === "by_class" && classRosterSort === "recent")
-                          ? "bg-indigo-600/30 border-indigo-500/50 text-indigo-200 shadow-sm font-bold"
-                          : "bg-slate-950/50 border-white/10 text-slate-400 hover:text-white"
-                      }`}
-                      title="Ordina l'elenco per data e ora di consegna più recente (predefinito)"
-                    >
-                      <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>🕒 Più Recenti</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setChronologicalSortBy("grade_desc");
-                        setStudentSortBy("highest_avg");
-                        setExamRosterSort("grade_desc");
-                        setExamSortBy("highest_avg");
-                        setClassRosterSort("grade_desc");
-                        setClassSortBy("highest_avg");
-                      }}
-                      className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
-                        (submissionViewMode === "chronological" && chronologicalSortBy === "grade_desc") ||
-                        (submissionViewMode === "by_student" && studentSortBy === "highest_avg") ||
-                        (submissionViewMode === "by_exam" && examRosterSort === "grade_desc") ||
-                        (submissionViewMode === "by_class" && classRosterSort === "grade_desc")
-                          ? "bg-teal-500/20 border-teal-500/40 text-teal-300 shadow-sm font-bold"
-                          : "bg-slate-950/50 border-white/10 text-slate-400 hover:text-white"
-                      }`}
-                      title="Ordina l'elenco studenti per Voto IA decrescente (10 ➔ 1)"
-                    >
-                      <Award className="w-3.5 h-3.5 text-teal-400" />
-                      <span>🏆 Voto IA Decrescente</span>
-                    </button>
-                    <button
-                      onClick={() => setBlindGradingMode(!blindGradingMode)}
-                      className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
-                        blindGradingMode
-                          ? "bg-amber-500/15 border-amber-500/30 text-amber-300 shadow-sm"
-                          : "bg-slate-950/50 border-white/5 text-slate-400 hover:text-white"
-                      }`}
-                      title="Attiva la modalità di correzione in cieco anonimizzando i nomi degli studenti (conforme a GDPR e Regolamento d'Istituto)"
-                    >
-                      {blindGradingMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      <span>{blindGradingMode ? "Cieco: ATTIVO (Mostra Nomi)" : "Correzione in Cieco"}</span>
-                    </button>
-                    <button
-                      onClick={() => setFilterType("All")}
-                      className={`px-3.5 py-2 text-xs font-semibold rounded-xl ${
-                        filterType === "All"
-                          ? "bg-white text-slate-950 font-bold"
-                          : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      Tutti
-                    </button>
-                    <button
-                      onClick={() => setFilterType("Quiz")}
-                      className={`px-3.5 py-2 text-xs font-semibold rounded-xl ${
-                        filterType === "Quiz"
-                          ? "bg-white text-slate-950 font-bold"
-                          : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      Quiz
-                    </button>
-                    <button
-                      onClick={() => setFilterType("Workbook")}
-                      className={`px-3.5 py-2 text-xs font-semibold rounded-xl ${
-                        filterType === "Workbook"
-                          ? "bg-white text-slate-950 font-bold"
-                          : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      Workbook
-                    </button>
-                  </div>
-                </div>
-
-                {/* Quick-filter status pills */}
-                {submissions.length > 0 && (
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500 mr-1">
-                      Stato rapido:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus("all")}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
-                        filterStatus === "all"
-                          ? "bg-white text-slate-950 border-white font-bold shadow-sm"
-                          : "bg-slate-950/50 text-slate-400 border-white/10 hover:text-white"
-                      }`}
-                    >
-                      Tutte ({statusCounts.total})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus((prev) => (prev === "unvalidated" ? "all" : "unvalidated"))}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
-                        filterStatus === "unvalidated"
-                          ? "bg-indigo-500/25 text-indigo-200 border-indigo-400/60 font-bold shadow-sm"
-                          : "bg-slate-950/50 text-slate-400 border-white/10 hover:text-indigo-200"
-                      }`}
-                    >
-                      Da convalidare ({statusCounts.unvalidated})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus((prev) => (prev === "pending_nv" ? "all" : "pending_nv"))}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
-                        filterStatus === "pending_nv"
-                          ? "bg-rose-500/25 text-rose-200 border-rose-400/60 font-bold shadow-sm"
-                          : statusCounts.pendingNv > 0
-                          ? "bg-rose-500/10 text-rose-300 border-rose-500/25 hover:bg-rose-500/20"
-                          : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
-                      }`}
-                    >
-                      Sospese N.V. ({statusCounts.pendingNv})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus((prev) => (prev === "violations" ? "all" : "violations"))}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
-                        filterStatus === "violations"
-                          ? "bg-amber-500/25 text-amber-200 border-amber-400/60 font-bold shadow-sm"
-                          : statusCounts.violations > 0
-                          ? "bg-amber-500/10 text-amber-300 border-amber-500/25 hover:bg-amber-500/20"
-                          : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
-                      }`}
-                    >
-                      Con segnalazioni ({statusCounts.violations})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus((prev) => (prev === "attention" ? "all" : "attention"))}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
-                        filterStatus === "attention"
-                          ? "bg-orange-500/25 text-orange-200 border-orange-400/60 font-bold shadow-sm"
-                          : statusCounts.attention > 0
-                          ? "bg-orange-500/10 text-orange-300 border-orange-500/25 hover:bg-orange-500/20"
-                          : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
-                      }`}
-                    >
-                      Da attenzionare &lt;6 ({statusCounts.attention})
-                    </button>
-                    {filterStatus !== "all" && (
-                      <button
-                        type="button"
-                        onClick={() => setFilterStatus("all")}
-                        className="px-2 py-1 text-[10px] font-semibold text-slate-400 hover:text-white underline cursor-pointer"
-                      >
-                        Ripristina
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {deleteNotify && (
-                  <div className={`p-3.5 rounded-2xl mb-4 text-xs font-semibold border ${
-                    deleteNotify.type === "success" 
-                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/15" 
-                      : "bg-red-500/10 text-red-400 border-red-500/15"
-                  } animate-fadeIn`}>
-                    {deleteNotify.message}
-                  </div>
-                )}
+                <TeacherSubmissionsFilterBar
+                  dashboardTab={dashboardTab}
+                  setDashboardTab={setDashboardTab}
+                  submissionViewMode={submissionViewMode}
+                  setSubmissionViewMode={setSubmissionViewMode}
+                  chronologicalSortBy={chronologicalSortBy}
+                  setChronologicalSortBy={setChronologicalSortBy}
+                  studentSortBy={studentSortBy}
+                  setStudentSortBy={setStudentSortBy}
+                  examSortBy={examSortBy}
+                  setExamSortBy={setExamSortBy}
+                  classSortBy={classSortBy}
+                  setClassSortBy={setClassSortBy}
+                  examRosterSort={examRosterSort}
+                  setExamRosterSort={setExamRosterSort}
+                  classRosterSort={classRosterSort}
+                  setClassRosterSort={setClassRosterSort}
+                  searchQuery={searchQuery}
+                  setSearchQuery={setSearchQuery}
+                  filterType={filterType}
+                  setFilterType={setFilterType}
+                  filterClass={filterClass}
+                  setFilterClass={setFilterClass}
+                  availableClasses={availableClasses}
+                  filterStatus={filterStatus}
+                  setFilterStatus={setFilterStatus}
+                  blindGradingMode={blindGradingMode}
+                  setBlindGradingMode={setBlindGradingMode}
+                  totalSubmissionsCount={submissions.length}
+                  filteredSubmissionsCount={filteredSubmissions.length}
+                  filteredStudentsCount={filteredStudentSummaries.length}
+                  filteredExamsCount={filteredExamSummaries.length}
+                  filteredClassesCount={filteredClassSummaries.length}
+                  statusCounts={statusCounts}
+                  deleteNotify={deleteNotify}
+                />
 
                 {/* VIEW A: BY STUDENT (Grouped by student with tests count & details) */}
                 {submissionViewMode === "by_student" && (
@@ -8695,265 +8932,28 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 {/* VIEW B: CHRONOLOGICAL (All submissions row by row) */}
                 {submissionViewMode === "chronological" && (
-                  <div className="space-y-3 animate-fadeIn">
-                    {chronologicalSortBy === "grade_desc" && (
-                      <div className="flex items-center justify-between px-3.5 py-2 bg-teal-500/10 border border-teal-500/20 rounded-xl text-teal-300 text-xs font-semibold">
-                        <span className="flex items-center gap-2">
-                          <Award className="w-4 h-4 text-teal-400" />
-                          <span>Elenco studenti ordinato per <b>Voto IA decrescente (10 ➔ 1)</b></span>
-                        </span>
-                        <span className="text-[11px] text-teal-400/80 font-mono">
-                          {filteredSubmissions.length} {filteredSubmissions.length === 1 ? "elaborato" : "elaborati"}
-                        </span>
-                      </div>
-                    )}
-                    {chronologicalSortBy === "recent" && (
-                      <div className="flex items-center justify-between px-3.5 py-2 bg-indigo-500/10 border border-indigo-500/20 rounded-xl text-indigo-300 text-xs font-semibold">
-                        <span className="flex items-center gap-2">
-                          <Clock className="w-4 h-4 text-indigo-400" />
-                          <span>Elenco ordinato per <b>Consegne più recenti</b> (ultimi elaborati ricevuti in alto)</span>
-                        </span>
-                        <span className="text-[11px] text-indigo-400/80 font-mono">
-                          {filteredSubmissions.length} {filteredSubmissions.length === 1 ? "elaborato" : "elaborati"}
-                        </span>
-                      </div>
-                    )}
-                    <div className="overflow-x-auto border border-white/5 rounded-2xl">
-                      <table className="w-full text-left border-collapse text-xs">
-                        <thead>
-                          <tr className="bg-slate-950/80 text-slate-400 uppercase tracking-wider font-bold text-[10px] border-b border-white/5 select-none">
-                            <th className="p-2 sm:p-3 text-center w-12">#</th>
-                            <th 
-                              onClick={() => setChronologicalSortBy(prev => prev === "name_asc" ? "recent" : "name_asc")}
-                              className="p-2 sm:p-3 cursor-pointer hover:text-white transition-colors"
-                              title="Clicca per ordinare per nome studente (A-Z)"
-                            >
-                              <span className="inline-flex items-center gap-1">
-                                <span>Studente</span>
-                                {chronologicalSortBy === "name_asc" && <span className="text-teal-400 font-bold">↓</span>}
-                              </span>
-                            </th>
-                            <th 
-                              onClick={() => setChronologicalSortBy("recent")}
-                              className="p-2 sm:p-3 cursor-pointer hover:text-white transition-colors"
-                              title="Clicca per ordinare per data consegna più recente"
-                            >
-                              <span className="inline-flex items-center gap-1">
-                                <span>Tipologia / Consegna</span>
-                                {chronologicalSortBy === "recent" && <span className="text-indigo-400 font-bold">↓</span>}
-                              </span>
-                            </th>
-                            <th 
-                              onClick={() => setChronologicalSortBy(prev => prev === "grade_desc" ? "grade_asc" : "grade_desc")}
-                              className="p-2 sm:p-3 text-center cursor-pointer hover:text-teal-300 transition-colors"
-                              title="Clicca per invertire ordinamento Voto IA (Decrescente 10➔1 / Crescente 1➔10)"
-                            >
-                              <span className="inline-flex items-center gap-1 justify-center">
-                                <span>Voto IA</span>
-                                {chronologicalSortBy === "grade_desc" && <span className="text-teal-400 font-bold">↓</span>}
-                                {chronologicalSortBy === "grade_asc" && <span className="text-teal-400 font-bold">↑</span>}
-                              </span>
-                            </th>
-                            <th className="p-2 sm:p-3 text-center">Autoval.</th>
-                            <th 
-                              onClick={() => setChronologicalSortBy(prev => prev === "violations_desc" ? "grade_desc" : "violations_desc")}
-                              className="p-2 sm:p-3 text-center cursor-pointer hover:text-amber-300 transition-colors"
-                              title="Clicca per ordinare per note anticopia"
-                            >
-                              <span className="inline-flex items-center gap-1 justify-center">
-                                <span>Note Copia</span>
-                                {chronologicalSortBy === "violations_desc" && <span className="text-amber-400 font-bold">↓</span>}
-                              </span>
-                            </th>
-                            <th className="p-2 sm:p-3 text-right">Azioni</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/5 bg-slate-950/20">
-                          {loadingSubmissions ? (
-                            <tr>
-                              <td colSpan={7} className="p-8 text-center text-slate-400 text-xs">
-                                <div className="flex items-center justify-center gap-2">
-                                  <RefreshCw className="w-4 h-4 animate-spin text-teal-400" />
-                                  <span>Lettura record da database in corso...</span>
-                                </div>
-                              </td>
-                            </tr>
-                          ) : filteredSubmissions.length === 0 ? (
-                            <tr>
-                              <td colSpan={7} className="p-8 text-center text-slate-400 text-xs italic">
-                                Nessun elaborato archiviato corrisponde ai criteri impostati.
-                              </td>
-                            </tr>
-                          ) : (
-                            filteredSubmissions.map((sub, sIdx) => {
-                              const meta = submissionMetaMap.get(sub.id);
-                              const totalViolations = meta?.totalViolations ?? ((sub.AntiCopia_TabSwitch || 0) + (sub.AntiCopia_IncollaBloccato || 0) + (sub.AntiCopia_SchermoDiviso || 0));
-                              const pendingOpen = meta?.pendingOpen ?? 0;
-                              const subGradeLabel = meta?.displayGrade ?? displaySubmissionGrade(sub);
-                              const subHasDiscrepancy = meta?.hasDiscrepancy ?? false;
-                              return (
-                                <tr key={sub.id} className="hover:bg-white/5 transition-colors group">
-                                  <td className="p-2 sm:p-3 text-center font-mono font-bold text-xs">
-                                    {chronologicalSortBy === "grade_desc" ? (
-                                      sIdx === 0 ? <span className="text-amber-300 font-extrabold" title="1° Posto Voto IA">🥇 1</span> :
-                                      sIdx === 1 ? <span className="text-slate-300 font-extrabold" title="2° Posto Voto IA">🥈 2</span> :
-                                      sIdx === 2 ? <span className="text-amber-600 font-extrabold" title="3° Posto Voto IA">🥉 3</span> :
-                                      <span className="text-slate-500">{sIdx + 1}</span>
-                                    ) : (
-                                      <span className="text-slate-500">{sIdx + 1}</span>
-                                    )}
-                                  </td>
-                                  <td className="p-2 sm:p-3 max-w-[80px] sm:max-w-[200px]">
-                                  {blindGradingMode ? (
-                                    <div>
-                                      <p className="font-mono font-bold text-amber-300 truncate text-[11px] sm:text-xs">
-                                        Studente {getSubmissionBlindCode(sub)}
-                                      </p>
-                                      <p className="hidden sm:block text-[9px] text-slate-500 font-mono italic truncate mt-0.5">
-                                        • Identità Cieca (GDPR) •
-                                      </p>
-                                    </div>
-                                  ) : (
-                                    <div>
-                                      <p className="font-semibold text-white truncate text-[11px] sm:text-xs">{sub.Nome || "Anonimo"}</p>
-                                      <p className="hidden sm:block text-[10px] text-slate-400 truncate mt-0.5">{sub.Email}</p>
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="p-2 sm:p-3">
-                                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-1 sm:gap-1.5 flex-wrap">
-                                    <span className={`px-1.5 sm:px-2 py-0.5 rounded text-[9px] sm:text-[10px] uppercase font-mono font-bold ${
-                                      sub.Tipo === "Quiz" 
-                                        ? "bg-teal-500/10 text-teal-400 border border-teal-500/10" 
-                                        : "bg-purple-500/10 text-purple-400 border border-purple-500/10"
-                                    }`}>
-                                      {sub.Tipo}
-                                    </span>
-                                    {sub.Pin && (
-                                      <span className="px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] bg-slate-800 text-slate-300 font-mono border border-white/5 font-semibold">
-                                        PIN: {sub.Pin}
-                                      </span>
-                                    )}
-                                    {meta?.resolvedClass && meta.resolvedClass !== UNSPECIFIED_CLASS_LABEL && (
-                                      <span className="px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] bg-teal-500/15 text-teal-200 font-mono border border-teal-500/30 font-semibold">
-                                        {meta.resolvedClass}
-                                      </span>
-                                    )}
-                                    {sub.Soluzioni_Differite ? (
-                                      <span
-                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] bg-amber-500/15 text-amber-300 font-mono border border-amber-500/30 font-semibold"
-                                        title="Soluzioni ancora bloccate per lo studente (Rilascio Differito)"
-                                      >
-                                        <Lock className="w-2.5 h-2.5" />
-                                        Differite
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <p className="text-[9px] sm:text-[10px] text-slate-400 mt-1 whitespace-nowrap">
-                                    {new Date(sub.Timestamp).toLocaleDateString("it-IT", { month: "2-digit", day: "2-digit" })} 
-                                    <span className="hidden sm:inline"> {new Date(sub.Timestamp).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</span>
-                                  </p>
-                                </td>
-                                <td className={`p-2 sm:p-3 text-center font-display font-extrabold text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
-                                  {subGradeLabel}
-                                  {subHasDiscrepancy && (
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleRecalculateGrade(sub);
-                                      }}
-                                      disabled={recalculatingId === sub.id}
-                                      className="block mx-auto mt-1 px-1.5 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[9px] rounded font-mono cursor-pointer transition-all animate-pulse"
-                                      title="Discrepanza rilevata: Prova a 15 crocette con 0 domande aperte. Clicca per correggere il voto automaticamente"
-                                    >
-                                      {recalculatingId === sub.id ? "..." : "⚠️ Correggi Voto"}
-                                    </button>
-                                  )}
-                                  {pendingOpen > 0 && (
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setSelectedSub(sub);
-                                      }}
-                                      className="block mx-auto mt-1 px-1.5 py-0.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/40 text-[9px] rounded font-mono cursor-pointer transition-colors"
-                                      title={`${pendingOpen} domanda/e aperta/e consegnata/e ma non ancora valutata/e. Apri la scheda e usa "Ricalcola Voto".`}
-                                    >
-                                      {pendingOpen} aperte da valutare
-                                    </button>
-                                  )}
-                                </td>
-                                <td className="p-2 sm:p-3 text-center font-display font-medium text-indigo-400 text-[10px] sm:text-xs">
-                                  {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
-                                </td>
-                                <td className="p-2 sm:p-3 text-center">
-                                  {totalViolations > 0 ? (
-                                    <span className="px-1 py-0.5 sm:px-1.5 bg-yellow-500/10 border border-yellow-500/10 text-yellow-500 rounded text-[9px] sm:text-[10px] font-semibold flex flex-col items-center justify-center font-mono leading-tight">
-                                      <span className="text-yellow-400 text-[10px] sm:text-[11px]">{totalViolations}</span>
-                                      <span className="text-[7px] sm:text-[8px] uppercase tracking-wider">Segn.</span>
-                                    </span>
-                                  ) : (
-                                    <span className="text-emerald-400 font-mono text-[10px] sm:text-[11px] font-bold">✓</span>
-                                  )}
-                                </td>
-                                <td className="p-1 sm:p-3 text-right">
-                                  <div className="flex justify-end items-center gap-2">
-                                    {confirmDeleteId === sub.id ? (
-                                      <div className="flex items-center gap-1.5 bg-red-950/40 border border-red-500/35 p-1 rounded-xl animate-fadeIn">
-                                        <span className="text-[10px] text-red-300 font-bold px-1.5 uppercase select-none">Eliminare?</span>
-                                        <button
-                                          onClick={() => handleDeleteSubmissionDirectly(sub.id)}
-                                          className="px-2 py-1 bg-red-500 hover:bg-red-400 text-slate-950 font-bold text-[10px] rounded-lg transition-colors cursor-pointer select-none"
-                                        >
-                                          Sì
-                                        </button>
-                                        <button
-                                          onClick={() => setConfirmDeleteId(null)}
-                                          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[10px] rounded-lg transition-colors cursor-pointer select-none"
-                                        >
-                                          No
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <div className="flex items-center gap-1.5">
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setPrintableSub(sub);
-                                            setShowPrintModal(true);
-                                          }}
-                                          className="p-1.5 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-indigo-500/20"
-                                          title="Stampa Scheda Valutazione A4 / PDF"
-                                        >
-                                          <Printer className="w-3.5 h-3.5" />
-                                        </button>
-                                        <button
-                                          onClick={() => {
-                                            setSpeedGraderScopeIds(null);
-                                            setSelectedSub(sub);
-                                          }}
-                                          className="px-2.5 py-1 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 text-[10px] font-bold rounded cursor-pointer"
-                                        >
-                                          Esamina
-                                        </button>
-                                        <button
-                                          onClick={() => setConfirmDeleteId(sub.id)}
-                                          className="text-red-400 hover:text-red-300 p-1.5 bg-red-500/10 hover:bg-red-500/20 rounded transition-colors cursor-pointer"
-                                          title="Elimina valutazione"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                  <TeacherChronologicalTable
+                    filteredSubmissions={filteredSubmissions}
+                    submissionMetaMap={submissionMetaMap}
+                    chronologicalSortBy={chronologicalSortBy}
+                    setChronologicalSortBy={setChronologicalSortBy}
+                    loadingSubmissions={loadingSubmissions}
+                    blindGradingMode={blindGradingMode}
+                    recalculatingId={recalculatingId}
+                    confirmDeleteId={confirmDeleteId}
+                    setConfirmDeleteId={setConfirmDeleteId}
+                    displaySubmissionGrade={displaySubmissionGrade}
+                    onRecalculateGrade={handleRecalculateGrade}
+                    onInspectSubmission={(sub) => {
+                      setSpeedGraderScopeIds(null);
+                      setSelectedSub(sub);
+                    }}
+                    onPrintSubmission={(sub) => {
+                      setPrintableSub(sub);
+                      setShowPrintModal(true);
+                    }}
+                    onDeleteSubmission={handleDeleteSubmissionDirectly}
+                  />
                 )}
               </>
             )}
@@ -8961,85 +8961,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         </div>
 
         {/* Collapsible teacher memo for future GDPR pure pseudonymization upgrade (documentation only) */}
-        <section
-          aria-label="Promemoria futuro upgrade pseudonimizzazione GDPR"
-          className="mt-8 bg-slate-900/45 border border-white/10 rounded-2xl overflow-hidden"
-        >
-          <button
-            type="button"
-            onClick={() => setShowGdprUpgradeMemo((v) => !v)}
-            aria-expanded={showGdprUpgradeMemo}
-            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-200 truncate">
-                  Promemoria futuro upgrade · Pseudonimizzazione GDPR pura (Zero-PII nel Cloud)
-                </p>
-                <p className="text-[11px] text-slate-400 truncate">
-                  Nota tecnica di progetto non ancora attiva nel codice — apri per consultare il flusso previsto.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[10px] font-mono uppercase tracking-wide text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-md">
-                Solo nota · Futuro upgrade
-              </span>
-              {showGdprUpgradeMemo ? (
-                <ChevronUp className="w-4 h-4 text-slate-400" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-slate-400" />
-              )}
-            </div>
-          </button>
-
-          {showGdprUpgradeMemo && (
-            <div className="px-4 pb-4 pt-2 border-t border-white/10 space-y-3 text-xs text-slate-300 leading-relaxed">
-              <p className="text-[11px] text-slate-400">
-                <strong className="text-slate-200">Stato attuale:</strong> l&apos;IA riceve già solo risposte ripulite senza nome/email, mentre il database cloud salva ancora anagrafica e codice nello stesso record. Per la pseudonimizzazione in senso stretto (art. 4 n. 5 GDPR), la tabella <span className="font-mono text-teal-300">codice ↔ studente</span> dovrà restare separata dal cloud.
-              </p>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
-                  <p className="text-[11px] font-bold text-teal-300">
-                    1. Prima della verifica (una volta l&apos;anno per classe)
-                  </p>
-                  <p className="text-[11px] text-slate-300">
-                    Carichi l&apos;elenco alunni <strong>solo in locale nel browser</strong> (mai inviato al cloud). L&apos;app genera codici casuali di 6 caratteri (es. <span className="font-mono text-white">K7M-4P</span>), fa scaricare un <strong>file chiave</strong> locale e i bigliettini stampabili da distribuire.
-                  </p>
-                </div>
-
-                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
-                  <p className="text-[11px] font-bold text-teal-300">
-                    2. Durante la verifica in aula
-                  </p>
-                  <p className="text-[11px] text-slate-300">
-                    Lo studente non usa login Google e non digita nome o email: entra solo con <strong>PIN + codice personale</strong>. In cloud e verso l&apos;IA viaggiano solo codice e risposte. Sul PC docente con file chiave caricato, il monitor live traduce localmente i codici nei nomi reali.
-                  </p>
-                </div>
-
-                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
-                  <p className="text-[11px] font-bold text-teal-300">
-                    3. Dopo la verifica (correzione, CSV e PDF)
-                  </p>
-                  <p className="text-[11px] text-slate-300">
-                    Sul dispositivo con il file chiave caricato vedi i nomi veri, correggi, esporti il CSV per il registro e scarichi i PDF nominativi (traduzione solo in memoria locale). Da un altro PC senza file chiave compaiono solo i codici.
-                  </p>
-                </div>
-
-                <div className="bg-slate-950/60 border border-white/10 rounded-xl p-3 space-y-1">
-                  <p className="text-[11px] font-bold text-amber-300">
-                    4. Aspetti operativi da valutare prima dell&apos;adozione
-                  </p>
-                  <p className="text-[11px] text-slate-300">
-                    Gestione codici dimenticati, prevenzione scambi tramite codici casuali (non progressivi), consultazione esiti con PIN + codice e custodia sicura del file chiave. Alternativa organizzativa: copertura del progetto cloud con <strong>DPA scolastico</strong> e nomina art. 28 GDPR.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
+        <TeacherGdprMemoCard />
       </div>
 
       {selectedSub && (() => {
@@ -9169,113 +9091,28 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       )}
 
       {/* Educational Access & Concurrency Help Modal */}
-      {showAccessHelpModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-white/10 w-full max-w-xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-fadeIn">
-            <div className="flex justify-between items-center bg-slate-950 p-5 border-b border-white/5">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-xl">
-                  <HelpCircle className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">Chiarimenti Tecnici Accesso Studenti</h3>
-                  <p className="text-[11px] text-slate-400">Guida per il docente sulla gestione delle classi e degli account Google</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAccessHelpModal(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <TeacherAccessHelpModal
+        isOpen={showAccessHelpModal}
+        onClose={() => setShowAccessHelpModal(false)}
+      />
 
-            <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-xs leading-relaxed text-slate-300">
-              <div className="p-3.5 bg-teal-500/10 border border-teal-500/20 rounded-2xl space-y-1">
-                <p className="font-bold text-teal-300 flex items-center gap-1.5 text-sm">
-                  <span>✓ 1. Limite di Accessi Simultanei: NON ESISTE</span>
-                </p>
-                <p className="text-teal-200/90 text-[11px]">
-                  La piattaforma e i server Cloud di Firebase supportano <b>centinaia di connessioni simultanee</b> senza alcun rallentamento o quota di utenti concorrenti. Se alcuni studenti entrano e altri no, la causa <b>non è</b> il numero di studenti collegati contemporaneamente.
-                </p>
-              </div>
-
-              <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-2xl space-y-1.5">
-                <p className="font-bold text-amber-300 flex items-center gap-1.5 text-sm">
-                  <span>⚠️ 2. La Vera Causa: Policy Google Workspace per Minori (&lt;18 anni)</span>
-                </p>
-                <p className="text-slate-300 text-[11px]">
-                  Negli istituti scolastici italiani che usano Google Workspace for Education, Google ha attivato una policy di sicurezza restrittiva: per tutti gli studenti minori di 18 anni, <b>l'accesso con pulsante Google a qualsiasi applicazione web di terze parti viene bloccato</b> con il messaggio <i>"Accesso bloccato: l'amministratore della tua organizzazione non ha verificato questa app"</i> (errore <code>admin_policy_enforced</code>).
-                </p>
-                <p className="text-slate-400 text-[11px]">
-                  Gli studenti maggiorenni (es. 5ª superiore) o i docenti invece riescono ad accedere con Google perché i loro account non sono soggetti a questa restrizione.
-                </p>
-              </div>
-
-              <div className="p-3.5 bg-indigo-500/10 border border-indigo-500/20 rounded-2xl space-y-1.5">
-                <p className="font-bold text-indigo-300 flex items-center gap-1.5 text-sm">
-                  <span>📱 3. Cookie di Terze Parti e Pop-up su Smartphone</span>
-                </p>
-                <p className="text-slate-300 text-[11px]">
-                  Se gli studenti aprono il link dal cellulare su Safari (iPhone) o Chrome mobile, i browser bloccano spesso i pop-up di login o i cookie cross-origin. Inoltre, se il link viene toccato all'interno di WhatsApp o Google Classroom, Google blocca il login OAuth nel browser interno (errore <i>disallowed_useragent</i>).
-                </p>
-              </div>
-
-              <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl space-y-1.5">
-                <p className="font-bold text-emerald-300 flex items-center gap-1.5 text-sm">
-                  <span>💡 4. La Soluzione Garantita: Accesso Diretto Studente</span>
-                </p>
-                <p className="text-emerald-100 text-[11px] leading-relaxed">
-                  Nella schermata di benvenuto dell'app abbiamo reso predefinita la scheda <b>"Accesso Studente"</b>.
-                  <br />
-                  L'alunno inserisce semplicemente <b>Nome, Cognome, Classe</b> e la sua email <b>@ferrarisfermiclass.it</b>:
-                </p>
-                <ul className="list-disc list-inside text-emerald-200/90 text-[11px] space-y-0.5 pt-1">
-                  <li>Funziona sempre al 100% su qualsiasi computer, tablet o smartphone.</li>
-                  <li>Non richiede approvazioni di Google Workspace né sblocco di pop-up.</li>
-                  <li>Tutti i voti, risposte e note anticopia vengono registrati regolarmente a suo nome nel presente registro docente!</li>
-                </ul>
-              </div>
-
-              <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl space-y-2">
-                <p className="font-bold text-rose-300 flex items-center gap-1.5 text-sm">
-                  <span>📱 5. Blocco accesso Google / cookie di sessione su iPhone e iPad</span>
-                </p>
-                <p className="text-slate-300 text-[11px] leading-relaxed">
-                  Se su iPhone/iPad compare una schermata di blocco Google Admin o l'accesso viene interrotto subito dopo la scelta dell'account:
-                </p>
-                <div className="space-y-1.5 text-[11px] text-slate-200">
-                  <p><b>Perché accade su iPhone (anche quando con lo stesso account su Android si entra)?</b></p>
-                  <p className="text-slate-400">
-                    Se con lo stesso account scolastico su Android l'accesso riesce e su iPhone no, spesso <b>non è un problema di permessi dell'account</b>: è Safari su iOS che blocca i cookie di sessione tra siti (protezione ITP anti-tracciamento) e invia automaticamente la sessione scolastica di Classroom/Drive.
-                  </p>
-                  <p><b>Come far entrare subito gli studenti da iPhone (3 opzioni):</b></p>
-                  <ol className="list-decimal list-inside text-rose-200/90 space-y-1.5 pl-1">
-                    <li><b>Aprire con Google Chrome per iOS:</b> Se lo studente ha l'app Chrome su iPhone, il link si apre direttamente senza blocchi.</li>
-                    <li><b>Disattivare "Blocca cookie tra siti" in Safari:</b> Su iPhone andare in <i>Impostazioni &rarr; Safari</i> e disattivare la spunta su <i>"Blocca cookie tra siti"</i> (o <i>"Impedisci tracciamento tra siti"</i>), quindi ricaricare il link.</li>
-                    <li><b>Scheda Privata (Anonima) in Safari:</b> Aprire Safari, toccare l'icona schede in basso a destra, scegliere <i>"Privata"</i> e incollare il link della prova.</li>
-                  </ol>
-                  <p className="pt-1"><b>Per sbloccare definitivamente gli account scolastici:</b></p>
-                  <p className="text-slate-400">
-                    L'amministratore Google Workspace dell'istituto può autorizzare l'applicazione da <code>admin.google.com</code> &rarr; <i>Sicurezza</i> &rarr; <i>Controllo accessi e dati</i> &rarr; <i>Controlli API</i> per l'Unità Organizzativa degli Studenti.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 bg-slate-950 border-t border-white/5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowAccessHelpModal(false)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
-              >
-                Ho Capito, Chiudi
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Archive & Cleanup Modal */}
+      <TeacherArchiveModal
+        isOpen={showArchiveModal}
+        onClose={() => setShowArchiveModal(false)}
+        teacherEmail={user?.email || ""}
+        submissions={submissions}
+        examOptions={examSummaries.map((ex) => ({
+          key: ex.key,
+          pin: ex.pin,
+          title: ex.title,
+          count: ex.submissions.length,
+          latestDate: ex.latestDate,
+        }))}
+        activeSessions={activeSessions}
+        getExamKey={getSubmissionExamGroupKey}
+        onPurgeArchived={handlePurgeArchivedData}
+      />
 
       {/* Floating ZIP Export Progress Indicator */}
       {isExportingZip && zipProgress && (

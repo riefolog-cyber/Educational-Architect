@@ -2377,7 +2377,8 @@ async function main() {
       const rulesText = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"), "utf8");
       assert.equal(/\bis\s+number\b/.test(rulesText), false, "firestore.rules deve usare 'is int || is float' (helper isNum), mai 'is number'");
       assert.ok(/function\s+isNum\s*\(/.test(rulesText), "Helper isNum deve essere definito in firestore.rules");
-      assert.ok(rulesText.includes("request.query.limit <= 100"), "allow list su /valutazioni per !isSignedIn() deve imporre un limite massimo");
+      const limitMatch = rulesText.match(/request\.query\.limit\s*<=\s*(\d+)/);
+      assert.ok(limitMatch && Number(limitMatch[1]) > 0 && Number(limitMatch[1]) <= 35, "allow list su /valutazioni per !isSignedIn() deve imporre un limite massimo <= 35");
     });
 
     await runTest("StudentSessionToken & LiveRelay Anti-Spoofing: rilascia token firmato e blocca spoofing (403)", async () => {
@@ -3542,6 +3543,200 @@ async function main() {
         assert.equal(payloadDocFetched, true, "unlock-solutions must resolve vault key from /payload/exam when hasExternalPayload=true");
         assert.equal(unlockRes.data?.unlocked, true);
         assert.equal(unlockRes.data?.resolvedDomande?.multipleChoice?.[0]?.correctIndex, 1);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("GET /api/submissions/list?pin uses bounded PIN-filtered runQuery and propagates HTTP 429 cleanly", async () => {
+      const prevFetch = globalThis.fetch;
+      let capturedQueryBody: any = null;
+      let forceQuota429 = false;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("firestore.googleapis.com") && url.includes(":runQuery")) {
+          capturedQueryBody = init?.body ? JSON.parse(String(init.body)) : null;
+          if (forceQuota429) {
+            return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }), {
+              status: 429,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: "projects/test/databases/(default)/documents/valutazioni/sub_pin777_1",
+                  fields: {
+                    Pin: { stringValue: "PIN777" },
+                    Email: { stringValue: "luca@scuola.it" },
+                    Voto_Suggerito: { stringValue: "8" },
+                  },
+                },
+              },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const pinRes = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/submissions/list?pin=PIN777",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(pinRes.status, 200);
+        assert.equal(capturedQueryBody?.structuredQuery?.where?.fieldFilter?.field?.fieldPath, "Pin");
+        assert.equal(capturedQueryBody?.structuredQuery?.where?.fieldFilter?.value?.stringValue, "PIN777");
+        assert.equal(capturedQueryBody?.structuredQuery?.limit, 200);
+        assert.equal(pinRes.data?.submissions?.length, 1);
+        assert.equal(pinRes.data?.submissions?.[0]?.id, "sub_pin777_1");
+
+        forceQuota429 = true;
+        const quotaRes = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/submissions/list",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(quotaRes.status, 429);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("POST /api/live/action clear_room con ramOnly=true salta Firestore e /api/submissions/save propaga HTTP 429", async () => {
+      const prevFetch = globalThis.fetch;
+      let firestoreCalls = 0;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("firestore.googleapis.com") && url.includes("/live_students")) {
+          firestoreCalls += 1;
+          return new Response(JSON.stringify({ documents: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.includes("firestore.googleapis.com") && url.includes("/valutazioni")) {
+          return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }), {
+            status: 429,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const clearRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/NEWPIN99",
+          { action: "clear_room", ramOnly: true },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(clearRes.status, 200);
+        assert.equal(clearRes.data?.ok, true);
+        assert.equal(clearRes.data?.firestoreSynced, false);
+        assert.equal(firestoreCalls, 0, "clear_room con ramOnly=true non deve leggere Firestore");
+
+        const saveRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/submissions/save",
+          {
+            docId: "sub_quota_test_1",
+            submissionData: {
+              Email: "studente@scuola.it",
+              Classe: "3A",
+              Pin: "NEWPIN99",
+              Tipo: "Quiz",
+              Titolo_Verifica: "Verifica Quota",
+              Voto_Suggerito: "N.V.",
+              Timestamp: new Date().toISOString(),
+            },
+          },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(saveRes.status, 429);
+        assert.ok(String(saveRes.data?.error || "").includes("Quota giornaliera"));
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("unlock_all con studentIds salta la lettura live_students su Firestore e /update + /recovery-plan propagano HTTP 429", async () => {
+      const prevFetch = globalThis.fetch;
+      let liveCollectionGetCalls = 0;
+      let livePatchCalls = 0;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("firestore.googleapis.com") && url.includes("/live_students")) {
+          if (method === "GET") {
+            liveCollectionGetCalls += 1;
+            return new Response(JSON.stringify({ documents: [] }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (method === "PATCH") {
+            livePatchCalls += 1;
+            return new Response(JSON.stringify({ name: url }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+        }
+        if (url.includes("firestore.googleapis.com") && url.includes("/valutazioni/")) {
+          return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }), {
+            status: 429,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const unlockRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/FASTPIN1",
+          { action: "unlock_all", studentIds: ["stu_locked_1", "stu_locked_2"] },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(unlockRes.status, 200);
+        assert.equal(unlockRes.data?.ok, true);
+        assert.equal(unlockRes.data?.firestoreSynced, true);
+        assert.equal(liveCollectionGetCalls, 0, "unlock_all con studentIds non deve leggere tutta la collezione live_students");
+        assert.equal(livePatchCalls, 2, "unlock_all deve applicare PATCH diretto sui soli studentIds forniti");
+
+        const updateRes = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/update/sub_quota_u1",
+          { updatePayload: { Voto_Suggerito: "8" } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(updateRes.status, 429);
+        assert.ok(String(updateRes.data?.error || "").includes("Quota giornaliera"));
+
+        const recoveryRes = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/sub_quota_u1",
+          { pianoRecupero: "### Piano di ripasso\nRipassa il capitolo 3." },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(recoveryRes.status, 429);
+        assert.ok(String(recoveryRes.data?.error || "").includes("Quota giornaliera"));
       } finally {
         globalThis.fetch = prevFetch;
       }

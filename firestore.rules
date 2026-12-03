@@ -42,7 +42,6 @@ service cloud.firestore {
       return isPrimaryTeacher() || (
         isSignedIn() && (
           exists(/databases/$(database)/documents/docenti/$(request.auth.token.email.lower())) ||
-          (request.auth.token.email != request.auth.token.email.lower() && exists(/databases/$(database)/documents/docenti/$(request.auth.token.email))) ||
           exists(/databases/$(database)/documents/docenti/$(request.auth.uid))
         )
       );
@@ -413,7 +412,7 @@ service cloud.firestore {
       );
       allow list: if isTeacher() ||
         (isSignedIn() && resource.data.Email == request.auth.token.email) ||
-        (!isSignedIn() && request.query.limit != null && request.query.limit <= 100 && resource.data.Email is string && resource.data.Email.size() > 0);
+        (!isSignedIn() && request.query.limit != null && request.query.limit <= 35 && resource.data.Email is string && resource.data.Email.size() > 0);
       allow create: if isValidId(valId) &&
         isValidSubmissionCreate(incoming()) &&
         (!isSignedIn() || incoming().Email.lower() == request.auth.token.email.lower() || isTeacher());

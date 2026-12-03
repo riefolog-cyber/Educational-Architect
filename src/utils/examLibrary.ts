@@ -6,8 +6,8 @@
  * one device (PC, tablet, phone) appear immediately on every other device.
  */
 
-import { dbFirestore, handleFirestoreError, OperationType } from "../firebase";
-import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
+import { dbFirestore, handleFirestoreError, isFirestoreQuotaExceededError, OperationType } from "../firebase";
+import { collection, getDocs, doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
 import { sanitizeFibQuestion } from "./examStructureRepair";
 import { isWorkbookExamData } from "../utils";
 
@@ -29,6 +29,8 @@ export interface ExamLibraryItem {
   updatedAt: string;
   /** True when confirmed written/read from Cloud Firestore; false if awaiting upload. */
   syncedToCloud?: boolean;
+  /** Hidden duplicate Cloud/local doc IDs collapsed under this title so deletion purges every copy. */
+  duplicateCloudIds?: string[];
 }
 
 export interface NewLibraryExam {
@@ -112,6 +114,11 @@ const keyFor = (emailKey: string) =>
 const deletedKeyFor = (teacherEmail: string) =>
   `exam_library_deleted_${canonicalScopeKey(teacherEmail)}`;
 
+const deletedTitlesKeyFor = (teacherEmail: string) =>
+  `exam_library_deleted_titles_${canonicalScopeKey(teacherEmail)}`;
+
+const DELETED_TITLE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 function readDeletedIds(teacherEmail: string): Set<string> {
   try {
     const raw = localStorage.getItem(deletedKeyFor(teacherEmail));
@@ -133,9 +140,11 @@ function writeDeletedIds(teacherEmail: string, ids: Set<string>): void {
   } catch {}
 }
 
-function addDeletedId(teacherEmail: string, id: string): void {
+function addDeletedIds(teacherEmail: string, ids: Iterable<string>): void {
   const set = readDeletedIds(teacherEmail);
-  set.add(id);
+  for (const id of ids) {
+    if (id) set.add(String(id));
+  }
   writeDeletedIds(teacherEmail, set);
 }
 
@@ -144,6 +153,75 @@ function removeDeletedId(teacherEmail: string, id: string): void {
   if (set.delete(id)) {
     writeDeletedIds(teacherEmail, set);
   }
+}
+
+function readDeletedTitles(teacherEmail: string): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(deletedTitlesKeyFor(teacherEmail));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const now = Date.now();
+    const cleaned: Record<string, number> = {};
+    let pruned = false;
+    for (const [titleKey, ts] of Object.entries(parsed)) {
+      const n = Number(ts);
+      if (titleKey && Number.isFinite(n) && now - n <= DELETED_TITLE_TTL_MS) {
+        cleaned[titleKey] = n;
+      } else {
+        pruned = true;
+      }
+    }
+    if (pruned) {
+      writeDeletedTitles(teacherEmail, cleaned);
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+function writeDeletedTitles(teacherEmail: string, titles: Record<string, number>): void {
+  try {
+    const keys = Object.keys(titles);
+    if (keys.length === 0) {
+      localStorage.removeItem(deletedTitlesKeyFor(teacherEmail));
+    } else {
+      localStorage.setItem(deletedTitlesKeyFor(teacherEmail), JSON.stringify(titles));
+    }
+  } catch {}
+}
+
+function addDeletedTitle(teacherEmail: string, title: string, nowMs = Date.now()): void {
+  const cleanT = cleanExamTitle(title);
+  if (!cleanT) return;
+  const map = readDeletedTitles(teacherEmail);
+  map[cleanT] = Math.max(nowMs, map[cleanT] || 0);
+  writeDeletedTitles(teacherEmail, map);
+}
+
+function removeDeletedTitle(teacherEmail: string, title: string): void {
+  const cleanT = cleanExamTitle(title);
+  if (!cleanT) return;
+  const map = readDeletedTitles(teacherEmail);
+  if (cleanT in map) {
+    delete map[cleanT];
+    writeDeletedTitles(teacherEmail, map);
+  }
+}
+
+export function isDeletedByTitleTombstone(
+  title: string | undefined,
+  updatedAtIso: string | undefined,
+  deletedTitles: Readonly<Record<string, number>>
+): boolean {
+  const cleanT = cleanExamTitle(title || "");
+  if (!cleanT) return false;
+  const tombMs = deletedTitles[cleanT];
+  if (!Number.isFinite(tombMs)) return false;
+  const docMs = Date.parse(String(updatedAtIso || ""));
+  if (!Number.isFinite(docMs)) return true;
+  return docMs <= tombMs + 2000;
 }
 
 function isPermissionDeniedError(err: any): boolean {
@@ -253,6 +331,7 @@ function getLocalStorageBuckets(teacherEmail: string): string[] {
 function readLocalAll(teacherEmail: string): ExamLibraryItem[] {
   const normEmail = normalizeEmail(teacherEmail) || "anon";
   const deletedIds = readDeletedIds(normEmail);
+  const deletedTitles = readDeletedTitles(normEmail);
   const items: ExamLibraryItem[] = [];
   const seenIds = new Set<string>();
 
@@ -265,6 +344,7 @@ function readLocalAll(teacherEmail: string): ExamLibraryItem[] {
 
       for (const item of parsed) {
         if (!item || !item.id || seenIds.has(item.id) || deletedIds.has(item.id)) continue;
+        if (isDeletedByTitleTombstone(item.title, item.updatedAt, deletedTitles)) continue;
         if (item.teacherEmail && !belongsToTeacherEmail(item.teacherEmail, normEmail)) continue;
         seenIds.add(item.id);
         const cleanedJson = item.examJson ? sanitizeWorkbookExamJson(item.examJson) : item.examJson;
@@ -282,11 +362,16 @@ function readLocalAll(teacherEmail: string): ExamLibraryItem[] {
 
 function writeLocalAll(teacherEmail: string, items: ExamLibraryItem[]): void {
   try {
-    const scopeKey = canonicalScopeKey(teacherEmail);
+    const norm = normalizeEmail(teacherEmail) || "anon";
+    const scopeKey = canonicalScopeKey(norm);
     localStorage.setItem(keyFor(scopeKey), JSON.stringify(items));
-    const norm = normalizeEmail(teacherEmail);
-    if (norm && norm !== scopeKey) {
-      localStorage.setItem(keyFor(norm), JSON.stringify(items));
+    // Clear redundant alias/sandbox buckets so deleted exams can never resurface from stale local copies
+    for (const bucket of getLocalStorageBuckets(norm)) {
+      if (bucket !== scopeKey) {
+        try {
+          localStorage.removeItem(keyFor(bucket));
+        } catch {}
+      }
     }
   } catch (e: any) {
     if (e?.name === "QuotaExceededError") {
@@ -330,9 +415,10 @@ function firestoreDocToItem(id: string, data: any, fallbackEmail: string): ExamL
   };
 }
 
-function deduplicateAndSort(items: ExamLibraryItem[]): ExamLibraryItem[] {
+export function deduplicateAndSort(items: ExamLibraryItem[]): ExamLibraryItem[] {
   const titleMap = new Map<string, ExamLibraryItem>();
-  for (const item of items) {
+  for (const rawItem of items) {
+    const item: ExamLibraryItem = { ...rawItem };
     const cleanT = cleanExamTitle(item.title);
     if (!cleanT) {
       titleMap.set(item.id, item);
@@ -346,13 +432,24 @@ function deduplicateAndSort(items: ExamLibraryItem[]): ExamLibraryItem[] {
     }
 
     const timeCmp = String(item.updatedAt || "").localeCompare(String(prev.updatedAt || ""));
-    if (
+    const itemWins =
       timeCmp > 0 ||
       (timeCmp === 0 && item.syncedToCloud && !prev.syncedToCloud) ||
-      (timeCmp === 0 && item.questionCount > prev.questionCount)
-    ) {
-      titleMap.set(cleanT, item);
+      (timeCmp === 0 && item.questionCount > prev.questionCount);
+
+    const winner = itemWins ? item : prev;
+    const loser = itemWins ? prev : item;
+    const dupSet = new Set<string>([
+      ...(winner.duplicateCloudIds || []),
+      ...(loser.duplicateCloudIds || []),
+    ]);
+    if (loser.id && loser.id !== winner.id) {
+      dupSet.add(loser.id);
     }
+    if (dupSet.size > 0) {
+      winner.duplicateCloudIds = Array.from(dupSet);
+    }
+    titleMap.set(cleanT, winner);
   }
 
   const finalItems = Array.from(titleMap.values());
@@ -462,16 +559,25 @@ export async function loadLibraryExamBody(
 
 /**
  * Pure conflict-resolution check for listLibraryExams auto-push:
- * returns true only when a local library item is absent from Cloud or is an unsynced
- * local edit that is NOT older than the Cloud copy already resolved in `itemsMap`.
+ * returns true ONLY for genuinely unsynced local creations/edits (`syncedToCloud === false`)
+ * that are NOT deleted and NOT older than the Cloud copy already resolved in `itemsMap`.
+ * Previously synced items (`syncedToCloud === true`) that are now absent from Cloud were
+ * deleted on Cloud and MUST NEVER be re-uploaded.
  */
 export function shouldPushLocalLibraryItem(
   localIt: Pick<ExamLibraryItem, "id" | "title" | "updatedAt" | "syncedToCloud" | "examJson">,
   resolvedInMap: Pick<ExamLibraryItem, "updatedAt" | "syncedToCloud"> | undefined,
-  cloudIds: ReadonlySet<string>,
-  cloudCleanTitles: ReadonlySet<string>
+  _cloudIds: ReadonlySet<string>,
+  _cloudCleanTitles: ReadonlySet<string>,
+  deletedIds?: ReadonlySet<string>,
+  deletedTitles?: Readonly<Record<string, number>>
 ): boolean {
-  if (!localIt.examJson) return false;
+  if (!hasRealExamJsonBody(localIt.examJson)) return false;
+  if (localIt.syncedToCloud !== false) return false;
+  if (deletedIds?.has(localIt.id)) return false;
+  if (deletedTitles && isDeletedByTitleTombstone(localIt.title, localIt.updatedAt, deletedTitles)) {
+    return false;
+  }
   if (
     resolvedInMap &&
     resolvedInMap.syncedToCloud === true &&
@@ -479,10 +585,7 @@ export function shouldPushLocalLibraryItem(
   ) {
     return false;
   }
-  const localCleanTitle = cleanExamTitle(localIt.title);
-  const alreadyInCloudById = cloudIds.has(localIt.id);
-  const alreadyInCloudByTitle = Boolean(localCleanTitle && cloudCleanTitles.has(localCleanTitle));
-  return localIt.syncedToCloud === false || (!alreadyInCloudById && !alreadyInCloudByTitle);
+  return true;
 }
 
 /**
@@ -492,19 +595,26 @@ export function shouldPushLocalLibraryItem(
 export function hasPendingLocalLibrarySync(teacherEmail: string): boolean {
   const normEmail = normalizeEmail(teacherEmail) || "anon";
   if (readDeletedIds(normEmail).size > 0) return true;
-  return readLocalAll(normEmail).some((it) => it.syncedToCloud === false && Boolean(it.examJson));
+  return readLocalAll(normEmail).some((it) => it.syncedToCloud === false && hasRealExamJsonBody(it.examJson));
+}
+
+async function deleteLibraryDocPairFromCloud(docId: string): Promise<void> {
+  if (!dbFirestore || !docId) return;
+  await deleteDoc(doc(dbFirestore, "exam_library", docId, "body", "content")).catch(() => {});
+  await deleteDoc(doc(dbFirestore, "exam_library", docId));
 }
 
 /**
  * Lists all saved exams owned by `teacherEmail` (including school/personal aliases and
  * legacy cloud-saved docs) from Cloud Firestore 'exam_library' + local cache.
- * Automatically flushes pending offline deletions and pushes local-only saves up to Cloud
- * so every device sees the exact same library.
+ * Automatically flushes pending offline deletions and pushes genuinely unsynced local-only
+ * saves up to Cloud without ever resurrecting deleted exams.
  */
 export async function listLibraryExams(teacherEmail: string): Promise<ExamLibraryItem[]> {
   const normEmail = normalizeEmail(teacherEmail) || "anon";
   const localItems = readLocalAll(normEmail);
   const deletedIds = readDeletedIds(normEmail);
+  const deletedTitles = readDeletedTitles(normEmail);
   const itemsMap = new Map<string, ExamLibraryItem>();
 
   for (const it of localItems) {
@@ -512,13 +622,18 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
   }
 
   if (dbFirestore) {
+    let quotaHit = false;
     // Flush any pending offline deletions first so deleted items stay deleted across devices
     if (deletedIds.size > 0) {
       for (const delId of Array.from(deletedIds)) {
         try {
-          await deleteDoc(doc(dbFirestore, "exam_library", delId));
+          await deleteLibraryDocPairFromCloud(delId);
           deletedIds.delete(delId);
         } catch (err) {
+          if (isFirestoreQuotaExceededError(err)) {
+            quotaHit = true;
+            break;
+          }
           if (isPermissionDeniedError(err)) {
             handleFirestoreError(err, OperationType.DELETE, `exam_library/${delId}`);
           }
@@ -527,142 +642,123 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
       writeDeletedIds(normEmail, deletedIds);
     }
 
-    try {
-      const snap = await getDocs(collection(dbFirestore, "exam_library"));
-      const cloudIds = new Set<string>();
-      const cloudCleanTitles = new Set<string>();
+    if (!quotaHit) {
+      try {
+        const snap = await getDocs(collection(dbFirestore, "exam_library"));
+        const cloudIds = new Set<string>();
+        const cloudCleanTitles = new Set<string>();
+        const staleCloudIdsToPurge: string[] = [];
 
-      snap.forEach((d) => {
-        const id = d.id;
-        if (deletedIds.has(id)) return;
-        const data = d.data() as any;
-        if (!data || !belongsToTeacherEmail(data.teacherEmail, normEmail)) return;
+        snap.forEach((d) => {
+          const id = d.id;
+          const data = d.data() as any;
+          if (!data || !belongsToTeacherEmail(data.teacherEmail, normEmail)) return;
 
-        const cloudItem = firestoreDocToItem(id, data, normEmail);
-        if (!cloudItem) return;
+          if (deletedIds.has(id)) {
+            staleCloudIdsToPurge.push(id);
+            return;
+          }
 
-        cloudIds.add(id);
-        const ct = cleanExamTitle(cloudItem.title);
-        if (ct) cloudCleanTitles.add(ct);
+          const cloudItem = firestoreDocToItem(id, data, normEmail);
+          if (!cloudItem) return;
 
-        const existing = itemsMap.get(id);
-        if (!existing) {
-          itemsMap.set(id, cloudItem);
-        } else {
-          const cmp = String(cloudItem.updatedAt).localeCompare(String(existing.updatedAt));
-          const preservedBody =
-            cloudItem.hasExternalBody && !hasRealExamJsonBody(cloudItem.examJson) && cmp === 0 && hasRealExamJsonBody(existing.examJson)
-              ? existing.examJson
-              : cloudItem.examJson;
-          if (cmp > 0 || (cmp === 0 && (!existing.syncedToCloud || cloudItem.questionCount >= existing.questionCount))) {
-            itemsMap.set(id, { ...cloudItem, examJson: preservedBody });
-          } else if (existing.syncedToCloud === false && cmp < 0) {
-            // Keep newer unsynced local copy so the push loop below updates Cloud
+          if (isDeletedByTitleTombstone(cloudItem.title, cloudItem.updatedAt, deletedTitles)) {
+            staleCloudIdsToPurge.push(id);
+            return;
+          }
+
+          cloudIds.add(id);
+          const ct = cleanExamTitle(cloudItem.title);
+          if (ct) cloudCleanTitles.add(ct);
+
+          const existing = itemsMap.get(id);
+          if (!existing) {
+            itemsMap.set(id, cloudItem);
           } else {
-            itemsMap.set(id, { ...existing, syncedToCloud: true });
-          }
-        }
-      });
-
-      // Auto-sync any local-only or genuinely newer pending items up to Cloud Firestore
-      // without overwriting a newer version already saved from another device.
-      for (const localIt of localItems) {
-        if (deletedIds.has(localIt.id)) continue;
-        const resolvedInMap = itemsMap.get(localIt.id);
-        const needsPush = shouldPushLocalLibraryItem(
-          localIt,
-          resolvedInMap,
-          cloudIds,
-          cloudCleanTitles
-        );
-
-        if (needsPush && hasRealExamJsonBody(localIt.examJson)) {
-          const localCleanTitle = cleanExamTitle(localIt.title);
-          try {
-            const toUpload: ExamLibraryItem = {
-              ...localIt,
-              teacherEmail: normalizeEmail(localIt.teacherEmail) || normEmail,
-              hasExternalBody: true,
-              syncedToCloud: true,
-            };
-            await setDoc(doc(dbFirestore, "exam_library", localIt.id, "body", "content"), buildFirestoreBodyPayload(toUpload));
-            await setDoc(doc(dbFirestore, "exam_library", localIt.id), buildFirestorePayload(toUpload, { externalBody: true }), { merge: true });
-            itemsMap.set(localIt.id, toUpload);
-            cloudIds.add(localIt.id);
-            if (localCleanTitle) cloudCleanTitles.add(localCleanTitle);
-          } catch (pushErr) {
-            if (isPermissionDeniedError(pushErr)) {
-              handleFirestoreError(pushErr, OperationType.WRITE, `exam_library/${localIt.id}`);
+            const cmp = String(cloudItem.updatedAt).localeCompare(String(existing.updatedAt));
+            const preservedBody =
+              cloudItem.hasExternalBody && !hasRealExamJsonBody(cloudItem.examJson) && cmp === 0 && hasRealExamJsonBody(existing.examJson)
+                ? existing.examJson
+                : cloudItem.examJson;
+            if (cmp > 0 || (cmp === 0 && (!existing.syncedToCloud || cloudItem.questionCount >= existing.questionCount))) {
+              itemsMap.set(id, { ...cloudItem, examJson: preservedBody });
+            } else if (existing.syncedToCloud === false && cmp < 0) {
+              // Keep newer unsynced local copy so the push loop below updates Cloud
+            } else {
+              itemsMap.set(id, { ...existing, syncedToCloud: true });
             }
-            console.warn("[examLibrary] Sync automatico verso Cloud rimandato:", pushErr);
+          }
+        });
+
+        // Any previously synced local item absent from Cloud was permanently deleted on Cloud:
+        // drop it from the local cache so it can never reappear.
+        for (const localIt of localItems) {
+          if (localIt.syncedToCloud !== false && !cloudIds.has(localIt.id)) {
+            itemsMap.delete(localIt.id);
           }
         }
+
+        // Best-effort purge of any leftover Cloud copies matching local tombstones
+        if (staleCloudIdsToPurge.length > 0) {
+          for (const purgeId of staleCloudIdsToPurge) {
+            try {
+              await deleteLibraryDocPairFromCloud(purgeId);
+              deletedIds.delete(purgeId);
+            } catch (purgeErr) {
+              if (isFirestoreQuotaExceededError(purgeErr)) break;
+            }
+          }
+          writeDeletedIds(normEmail, deletedIds);
+        }
+
+        // Auto-sync ONLY genuinely unsynced local creations/edits up to Cloud Firestore
+        for (const localIt of localItems) {
+          if (deletedIds.has(localIt.id)) continue;
+          const resolvedInMap = itemsMap.get(localIt.id);
+          const needsPush = shouldPushLocalLibraryItem(
+            localIt,
+            resolvedInMap,
+            cloudIds,
+            cloudCleanTitles,
+            deletedIds,
+            deletedTitles
+          );
+
+          if (needsPush) {
+            const localCleanTitle = cleanExamTitle(localIt.title);
+            try {
+              const toUpload: ExamLibraryItem = {
+                ...localIt,
+                teacherEmail: normalizeEmail(localIt.teacherEmail) || normEmail,
+                hasExternalBody: true,
+                syncedToCloud: true,
+              };
+              await setDoc(doc(dbFirestore, "exam_library", localIt.id, "body", "content"), buildFirestoreBodyPayload(toUpload));
+              await setDoc(doc(dbFirestore, "exam_library", localIt.id), buildFirestorePayload(toUpload, { externalBody: true }), { merge: true });
+              itemsMap.set(localIt.id, toUpload);
+              cloudIds.add(localIt.id);
+              if (localCleanTitle) cloudCleanTitles.add(localCleanTitle);
+            } catch (pushErr) {
+              if (isFirestoreQuotaExceededError(pushErr)) break;
+              if (isPermissionDeniedError(pushErr)) {
+                handleFirestoreError(pushErr, OperationType.WRITE, `exam_library/${localIt.id}`);
+              }
+              console.warn("[examLibrary] Sync automatico verso Cloud rimandato:", pushErr);
+            }
+          }
+        }
+      } catch (cloudErr: any) {
+        if (!isFirestoreQuotaExceededError(cloudErr) && isPermissionDeniedError(cloudErr)) {
+          handleFirestoreError(cloudErr, OperationType.LIST, "exam_library");
+        }
+        console.warn("[examLibrary] Lettura Firestore exam_library fallita (uso cache locale):", cloudErr);
       }
-    } catch (cloudErr: any) {
-      if (isPermissionDeniedError(cloudErr)) {
-        handleFirestoreError(cloudErr, OperationType.LIST, "exam_library");
-      }
-      console.warn("[examLibrary] Lettura Firestore exam_library fallita (uso cache locale):", cloudErr);
     }
   }
 
   const finalItems = deduplicateAndSort(Array.from(itemsMap.values()));
   writeLocalAll(normEmail, finalItems);
   return finalItems;
-}
-
-/**
- * Real-time subscription to Cloud Firestore 'exam_library' so changes made on any device
- * appear automatically without manual page reload.
- */
-export function subscribeLibraryExams(
-  teacherEmail: string,
-  onItems: (items: ExamLibraryItem[]) => void,
-  onError?: (err: unknown) => void
-): () => void {
-  if (!dbFirestore) return () => {};
-  const normEmail = normalizeEmail(teacherEmail) || "anon";
-
-  return onSnapshot(
-    collection(dbFirestore, "exam_library"),
-    (snap) => {
-      const deletedIds = readDeletedIds(normEmail);
-      const localPending = readLocalAll(normEmail).filter((it) => it.syncedToCloud === false && !deletedIds.has(it.id));
-      const itemsMap = new Map<string, ExamLibraryItem>();
-
-      for (const p of localPending) {
-        itemsMap.set(p.id, p);
-      }
-
-      snap.forEach((d) => {
-        if (deletedIds.has(d.id)) return;
-        const data = d.data() as any;
-        if (!data || !belongsToTeacherEmail(data.teacherEmail, normEmail)) return;
-        const cloudItem = firestoreDocToItem(d.id, data, normEmail);
-        if (!cloudItem) return;
-
-        const existing = itemsMap.get(d.id);
-        if (!existing || String(cloudItem.updatedAt).localeCompare(String(existing.updatedAt)) >= 0) {
-          itemsMap.set(d.id, cloudItem);
-        }
-      });
-
-      const finalItems = deduplicateAndSort(Array.from(itemsMap.values()));
-      writeLocalAll(normEmail, finalItems);
-      onItems(finalItems);
-    },
-    (err) => {
-      if (isPermissionDeniedError(err)) {
-        try {
-          handleFirestoreError(err, OperationType.LIST, "exam_library");
-        } catch (wrapped) {
-          onError?.(wrapped);
-          return;
-        }
-      }
-      onError?.(err);
-    }
-  );
 }
 
 /**
@@ -706,6 +802,7 @@ export async function saveLibraryExam(
   };
 
   removeDeletedId(normEmail, finalId);
+  removeDeletedTitle(normEmail, item.title);
 
   let syncedToCloud = false;
   let cloudError: string | undefined;
@@ -757,7 +854,7 @@ export async function saveLibraryExam(
   if (dbFirestore && syncedToCloud && duplicateIdsToClean.length > 0) {
     for (const dupId of duplicateIdsToClean) {
       try {
-        await deleteDoc(doc(dbFirestore, "exam_library", dupId));
+        await deleteLibraryDocPairFromCloud(dupId);
       } catch {}
     }
   }
@@ -766,45 +863,110 @@ export async function saveLibraryExam(
 }
 
 /**
- * Permanently deletes a saved exam from the teacher's local cache and Cloud Firestore.
+ * Permanently deletes a saved exam (plus any hidden duplicate Cloud/local docs sharing
+ * the same title) from every local cache bucket and Cloud Firestore.
  */
 export async function deleteLibraryExam(
   teacherEmail: string,
-  id: string
+  id: string,
+  options?: { title?: string; duplicateIds?: string[] }
 ): Promise<DeleteLibraryResult> {
   const normEmail = normalizeEmail(teacherEmail) || "anon";
-  addDeletedId(normEmail, id);
+  const idsToDelete = new Set<string>([id, ...(options?.duplicateIds || [])].filter(Boolean));
+  let resolvedTitle = String(options?.title || "").trim();
 
+  // Inspect all local buckets to collect title + any sibling duplicates sharing the same title
+  for (const bucket of getLocalStorageBuckets(normEmail)) {
+    try {
+      const raw = localStorage.getItem(keyFor(bucket));
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      for (const it of parsed) {
+        if (!it || !it.id) continue;
+        if (idsToDelete.has(String(it.id))) {
+          if (!resolvedTitle && it.title) resolvedTitle = String(it.title).trim();
+          if (Array.isArray(it.duplicateCloudIds)) {
+            for (const dId of it.duplicateCloudIds) {
+              if (dId) idsToDelete.add(String(dId));
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const cleanT = cleanExamTitle(resolvedTitle);
+  if (cleanT) {
+    for (const bucket of getLocalStorageBuckets(normEmail)) {
+      try {
+        const raw = localStorage.getItem(keyFor(bucket));
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        for (const it of parsed) {
+          if (it && it.id && cleanExamTitle(it.title || "") === cleanT) {
+            idsToDelete.add(String(it.id));
+            if (Array.isArray(it.duplicateCloudIds)) {
+              for (const dId of it.duplicateCloudIds) {
+                if (dId) idsToDelete.add(String(dId));
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // Persist tombstones BEFORE mutating caches/Cloud so no reload or duplicate doc can resurrect this exam
+  addDeletedIds(normEmail, idsToDelete);
+  if (resolvedTitle) {
+    addDeletedTitle(normEmail, resolvedTitle);
+  }
+
+  // Purge from every local bucket
+  const scopeKey = canonicalScopeKey(normEmail);
   for (const bucket of getLocalStorageBuckets(normEmail)) {
     try {
       const raw = localStorage.getItem(keyFor(bucket));
       if (!raw) continue;
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        localStorage.setItem(
-          keyFor(bucket),
-          JSON.stringify(parsed.filter((it: any) => it?.id !== id))
-        );
+        const filtered = parsed.filter((it: any) => {
+          if (!it) return false;
+          if (idsToDelete.has(String(it.id || ""))) return false;
+          if (cleanT && cleanExamTitle(it.title || "") === cleanT) return false;
+          return true;
+        });
+        if (bucket === scopeKey) {
+          localStorage.setItem(keyFor(bucket), JSON.stringify(filtered));
+        } else {
+          localStorage.removeItem(keyFor(bucket));
+        }
       }
     } catch {}
   }
 
   if (dbFirestore) {
-    try {
-      await deleteDoc(doc(dbFirestore, "exam_library", id, "body", "content")).catch(() => {});
-      await deleteDoc(doc(dbFirestore, "exam_library", id));
-      removeDeletedId(normEmail, id);
-      return { deletedFromCloud: true };
-    } catch (cloudErr: any) {
-      if (isPermissionDeniedError(cloudErr)) {
-        handleFirestoreError(cloudErr, OperationType.DELETE, `exam_library/${id}`);
+    let allDeletedFromCloud = true;
+    let lastCloudError: string | undefined;
+    for (const targetId of Array.from(idsToDelete)) {
+      try {
+        await deleteLibraryDocPairFromCloud(targetId);
+        removeDeletedId(normEmail, targetId);
+      } catch (cloudErr: any) {
+        allDeletedFromCloud = false;
+        if (!isFirestoreQuotaExceededError(cloudErr) && isPermissionDeniedError(cloudErr)) {
+          handleFirestoreError(cloudErr, OperationType.DELETE, `exam_library/${targetId}`);
+        }
+        lastCloudError = cloudErr?.message || "connessione Cloud non disponibile";
+        console.warn("[examLibrary] Eliminazione da Firestore rimandata:", cloudErr);
+        if (isFirestoreQuotaExceededError(cloudErr)) break;
       }
-      console.warn("[examLibrary] Eliminazione da Firestore rimandata:", cloudErr);
-      return {
-        deletedFromCloud: false,
-        cloudError: cloudErr?.message || "connessione Cloud non disponibile",
-      };
     }
+    return allDeletedFromCloud
+      ? { deletedFromCloud: true }
+      : { deletedFromCloud: false, cloudError: lastCloudError };
   }
 
   return { deletedFromCloud: false, cloudError: "database Cloud non configurato" };
@@ -825,6 +987,7 @@ export async function renameLibraryExam(
   }
 
   const normEmail = normalizeEmail(teacherEmail) || "anon";
+  removeDeletedTitle(normEmail, cleanTitle);
   const now = new Date().toISOString();
   let updatedItem: ExamLibraryItem | null = null;
 
@@ -995,7 +1158,12 @@ export function buildLibraryBackup(items: ExamLibraryItem[]): string {
       version: 1,
       exportedAt: new Date().toISOString(),
       items: items.map((entry) => {
-        const { id: _id, syncedToCloud: _synced, ...rest } = entry as ExamLibraryItem & { sharedCode?: string };
+        const {
+          id: _id,
+          syncedToCloud: _synced,
+          duplicateCloudIds: _dups,
+          ...rest
+        } = entry as ExamLibraryItem & { sharedCode?: string };
         delete (rest as { sharedCode?: string }).sharedCode;
         return rest;
       }),

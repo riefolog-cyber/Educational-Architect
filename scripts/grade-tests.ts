@@ -7,6 +7,21 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import {
+  buildOfflineSubmissionReceipt,
+  parseOfflineSubmissionReceipts,
+  OFFLINE_RECEIPT_SCHEMA,
+} from "../src/utils/offlineReceipt";
+import { createFirestoreQuotaCircuit } from "../server/firestoreQuota";
+import {
+  buildArchiveJsonPayload,
+  buildArchiveSummaryCsv,
+  chunkArray,
+  countTodaySubmissions,
+  getPreviousSchoolYearCutoffMs,
+  selectArchivableSessions,
+  selectSubmissionsForArchive,
+} from "../src/utils/archiveCleanup";
+import {
   computeGradeBreakdown,
   extractBreakdownFromSubmission,
   detectGradeDiscrepancy,
@@ -165,6 +180,8 @@ import {
   parseLibraryBackup,
   countLibraryQuestions,
   shouldPushLocalLibraryItem,
+  deduplicateAndSort,
+  isDeletedByTitleTombstone,
 } from "../src/utils/examLibrary";
 import { SavedSubmission } from "../src/types";
 
@@ -4970,15 +4987,69 @@ test("CodeReview: examLibrary shouldPushLocalLibraryItem evita sovrascritture Cl
   const newerLocal = { ...staleLocal, updatedAt: "2026-11-29T10:10:00.000Z" };
   assert.equal(shouldPushLocalLibraryItem(newerLocal, newerLocal, cloudIds, cloudTitles), true);
 
-  // Brand new local exam absent from Cloud SHOULD push
-  const brandNew = {
+  // Previously synced local item now absent from Cloud was DELETED on Cloud and MUST NOT resurrect
+  const deletedOnCloud = {
     id: "lib_2",
     title: "Geografia",
     updatedAt: "2026-11-29T10:12:00.000Z",
     syncedToCloud: true,
     examJson: '{"title":"Geografia"}',
   };
-  assert.equal(shouldPushLocalLibraryItem(brandNew, brandNew, cloudIds, cloudTitles), true);
+  assert.equal(shouldPushLocalLibraryItem(deletedOnCloud, deletedOnCloud, cloudIds, cloudTitles), false);
+
+  // Genuinely unsynced brand-new offline exam SHOULD push unless tombstoned
+  const brandNewOffline = {
+    id: "lib_3",
+    title: "Geografia Nuova",
+    updatedAt: "2026-11-29T10:15:00.000Z",
+    syncedToCloud: false,
+    examJson: '{"title":"Geografia Nuova"}',
+  };
+  assert.equal(shouldPushLocalLibraryItem(brandNewOffline, brandNewOffline, cloudIds, cloudTitles), true);
+  assert.equal(
+    shouldPushLocalLibraryItem(brandNewOffline, brandNewOffline, cloudIds, cloudTitles, new Set(["lib_3"])),
+    false
+  );
+  const tombMs = Date.parse("2026-11-29T10:16:00.000Z");
+  assert.equal(
+    shouldPushLocalLibraryItem(brandNewOffline, brandNewOffline, cloudIds, cloudTitles, undefined, {
+      "geografia nuova": tombMs,
+    }),
+    false
+  );
+  assert.equal(isDeletedByTitleTombstone("Geografia Nuova", "2026-11-29T10:15:00.000Z", { "geografia nuova": tombMs }), true);
+  assert.equal(isDeletedByTitleTombstone("Geografia Nuova", "2026-11-29T10:25:00.000Z", { "geografia nuova": tombMs }), false);
+
+  // deduplicateAndSort tracks hidden duplicate Cloud IDs so deletion purges every copy permanently
+  const deduped = deduplicateAndSort([
+    {
+      id: "lib_old",
+      teacherEmail: "riefolog@gmail.com",
+      title: "Verifica Storia (PIN 1234)",
+      examType: "Quiz",
+      examJson: "{}",
+      source: "Editor",
+      questionCount: 5,
+      createdAt: "2026-11-28T10:00:00.000Z",
+      updatedAt: "2026-11-28T10:00:00.000Z",
+      syncedToCloud: true,
+    },
+    {
+      id: "lib_new",
+      teacherEmail: "riefolog@gmail.com",
+      title: "Verifica Storia",
+      examType: "Quiz",
+      examJson: "{}",
+      source: "Editor",
+      questionCount: 5,
+      createdAt: "2026-11-29T10:00:00.000Z",
+      updatedAt: "2026-11-29T10:00:00.000Z",
+      syncedToCloud: true,
+    },
+  ]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].id, "lib_new");
+  assert.deepEqual(deduped[0].duplicateCloudIds, ["lib_old"]);
 
   // parseLibraryBackup accepts a single exported Quiz JSON as well as a Workbook JSON
   const singleQuizJson = JSON.stringify({
@@ -5552,6 +5623,151 @@ test("Round 27 Fix: serializeExamForSubmission e serializeBoundedJson producono 
 test("Round 28 Fix: TTS_VOICE_OPTIONS espone Kore come voce di default valida", () => {
   assert.ok(TTS_VOICE_OPTIONS.some((v) => v.id === "Kore"));
   assert.ok(!TTS_VOICE_OPTIONS.some((v) => (v.id as string) === "Aoede"));
+});
+
+test("OfflineReceipt: buildOfflineSubmissionReceipt e parseOfflineSubmissionReceipts gestiscono ricevuta singola, batch, deduplica e input invalidi", () => {
+  const receipt = buildOfflineSubmissionReceipt("sub_run1_stu1", {
+    Email: "mario.rossi@scuola.it",
+    Classe: "3A",
+    Pin: "STO3A",
+    Tipo: "Quiz",
+    Voto_Suggerito: "7.5",
+    Timestamp: "2026-12-02T10:00:00.000Z",
+  });
+  assert.equal(receipt.schema, OFFLINE_RECEIPT_SCHEMA);
+  assert.equal(receipt.docId, "sub_run1_stu1");
+
+  const singleParsed = parseOfflineSubmissionReceipts(JSON.stringify(receipt));
+  assert.equal(singleParsed.receipts.length, 1);
+  assert.equal(singleParsed.invalidCount, 0);
+  assert.equal(singleParsed.receipts[0].docId, "sub_run1_stu1");
+  assert.equal(singleParsed.receipts[0].submissionData.Email, "mario.rossi@scuola.it");
+
+  // Batch with duplicate docId + invalid item + legacy rescue format
+  const batchJson = JSON.stringify([
+    receipt,
+    receipt,
+    { docId: "bad", submissionData: { Email: "", Tipo: "Invalid" } },
+    {
+      docId: "sub_legacy_2",
+      payload: {
+        Email: "elena@scuola.it",
+        Tipo: "Workbook",
+        Timestamp: "2026-12-02T10:05:00.000Z",
+      },
+    },
+  ]);
+  const batchParsed = parseOfflineSubmissionReceipts(batchJson);
+  assert.equal(batchParsed.receipts.length, 2);
+  assert.equal(batchParsed.invalidCount, 1);
+  assert.equal(batchParsed.receipts[1].docId, "sub_legacy_2");
+  assert.equal(batchParsed.receipts[1].submissionData.Classe, "N.D.");
+
+  const broken = parseOfflineSubmissionReceipts("{not valid json");
+  assert.equal(broken.receipts.length, 0);
+  assert.equal(broken.invalidCount, 1);
+});
+
+test("FirestoreQuotaCircuit: attiva cooldown su HTTP 429, ignora altri status e scade dopo cooldownMs", () => {
+  let enteredContext = "";
+  const circuit = createFirestoreQuotaCircuit({
+    cooldownMs: 60_000,
+    bypassInTestMode: false,
+    onEnterCooldown: (ctx) => {
+      enteredContext = ctx;
+    },
+  });
+  assert.equal(circuit.isCoolingDown(1_000), false);
+  assert.equal(circuit.noteStatus(500, "err", 1_000), false);
+  assert.equal(circuit.isCoolingDown(1_000), false);
+
+  assert.equal(circuit.noteStatus(429, "submissions_save", 10_000), true);
+  assert.equal(enteredContext, "submissions_save");
+  assert.equal(circuit.isCoolingDown(20_000), true);
+  assert.equal(circuit.getCooldownRemainingMs(20_000), 50_000);
+  assert.equal(circuit.isCoolingDown(70_001), false);
+
+  circuit.noteStatus(429, "second", 80_000);
+  assert.equal(circuit.isCoolingDown(81_000), true);
+  circuit.reset();
+  assert.equal(circuit.isCoolingDown(81_000), false);
+});
+
+test("archiveCleanup: seleziona consegne/sessioni per età, protegge sessioni attive e round-trip JSON con Importa ricevute", () => {
+  const nowMs = new Date(2026, 11, 2, 12, 0, 0).getTime(); // 2 Dic 2026
+  const cutoffPrevYear = getPreviousSchoolYearCutoffMs(nowMs);
+  assert.equal(new Date(cutoffPrevYear).getFullYear(), 2026);
+  assert.equal(new Date(cutoffPrevYear).getMonth(), 8); // September
+
+  const subs: any[] = [
+    {
+      id: "sub_old_year",
+      Timestamp: "2026-05-15T09:30:00.000Z",
+      Docente_Email: "prof@scuola.it",
+      Tipo: "Quiz",
+      Pin: "OLD1",
+      Session_Titolo: "Storia 2025/26",
+      Nome: "Luca Rossi",
+      Email: "luca@scuola.it",
+      Classe: "3A",
+      Voto_Suggerito: "8",
+      Autovalutazione: "8",
+      AntiCopia_TabSwitch: 0,
+      AntiCopia_IncollaBloccato: 0,
+      AntiCopia_InfractionsLog: "[]",
+      Full_Evaluation: "{}",
+      Risposte_Studente: "{}",
+    },
+    {
+      id: "sub_today",
+      Timestamp: new Date(2026, 11, 2, 9, 15, 0).toISOString(),
+      Docente_Email: "prof@scuola.it",
+      Tipo: "Workbook",
+      Pin: "NEW1",
+      Session_Titolo: "Etica",
+      Nome: "Giulia Verdi",
+      Email: "giulia@scuola.it",
+      Classe: "4B",
+      Voto_Suggerito: "7.5",
+      Autovalutazione: "7",
+      AntiCopia_TabSwitch: 1,
+      AntiCopia_IncollaBloccato: 0,
+      AntiCopia_InfractionsLog: "[]",
+      Full_Evaluation: "{}",
+      Risposte_Studente: "{}",
+    },
+  ];
+
+  assert.equal(countTodaySubmissions(subs, nowMs), 1);
+
+  const prevYearSubs = selectSubmissionsForArchive(subs, { preset: "prev_school_year", nowMs });
+  assert.deepEqual(prevYearSubs.map((s) => s.id), ["sub_old_year"]);
+
+  const sessions: any[] = [
+    { pin: "OLD1", title: "Storia", active: false, expiry: "2026-05-15T11:00:00.000Z", createdAt: "2026-05-15T09:00:00.000Z", sessionId: "r1", teacherEmail: "prof@scuola.it" },
+    { pin: "LIVE1", title: "In corso", active: true, expiry: new Date(nowMs + 3600_000).toISOString(), createdAt: new Date(nowMs - 600_000).toISOString(), sessionId: "r2", teacherEmail: "prof@scuola.it" },
+  ];
+  const archivableSess = selectArchivableSessions(sessions, { preset: "prev_school_year", nowMs });
+  assert.deepEqual(archivableSess.map((s) => s.pin), ["OLD1"]);
+
+  // JSON archive must be 100% re-importable via parseOfflineSubmissionReceipts
+  const jsonArchive = buildArchiveJsonPayload(prevYearSubs, {
+    teacherEmail: "prof@scuola.it",
+    presetLabel: "Anno scolastico precedente",
+    exportedAtIso: new Date(nowMs).toISOString(),
+  });
+  const parsedBack = parseOfflineSubmissionReceipts(jsonArchive);
+  assert.equal(parsedBack.invalidCount, 0);
+  assert.equal(parsedBack.receipts.length, 1);
+  assert.equal(parsedBack.receipts[0].docId, "sub_old_year");
+  assert.equal(parsedBack.receipts[0].submissionData.Email, "luca@scuola.it");
+
+  const csv = buildArchiveSummaryCsv(prevYearSubs);
+  assert.ok(csv.startsWith("\uFEFF"));
+  assert.ok(csv.includes("sub_old_year"));
+  assert.ok(csv.includes("Storia 2025/26"));
+
+  assert.equal(chunkArray(Array.from({ length: 800 }, (_, i) => i), 350).length, 3);
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

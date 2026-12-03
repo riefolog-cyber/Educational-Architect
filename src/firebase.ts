@@ -7,8 +7,6 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   Firestore,
-  doc,
-  getDocFromServer,
 } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
 
@@ -107,15 +105,42 @@ function buildFirestoreErrorInfo(error: unknown, operationType: OperationType, p
   };
 }
 
-export function reportFirestoreError(error: unknown, operationType: OperationType, path: string | null): FirestoreErrorInfo {
-  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  return errInfo;
+const CLIENT_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+const CLIENT_QUOTA_STORAGE_KEY = "ea_firestore_quota_cooldown_until";
+let clientQuotaCooldownUntilMs = 0;
+
+export function noteClientFirestoreQuotaExceeded(): void {
+  const until = Date.now() + CLIENT_QUOTA_COOLDOWN_MS;
+  clientQuotaCooldownUntilMs = until;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(CLIENT_QUOTA_STORAGE_KEY, String(until));
+    }
+  } catch {}
 }
 
-export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
-  const errInfo = reportFirestoreError(error, operationType, path);
-  throw new Error(JSON.stringify(errInfo));
+export function clearClientFirestoreQuotaCooldown(): void {
+  clientQuotaCooldownUntilMs = 0;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(CLIENT_QUOTA_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function isClientFirestoreQuotaCoolingDown(): boolean {
+  const now = Date.now();
+  if (now < clientQuotaCooldownUntilMs) return true;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const stored = Number(sessionStorage.getItem(CLIENT_QUOTA_STORAGE_KEY) || "0");
+      if (Number.isFinite(stored) && now < stored) {
+        clientQuotaCooldownUntilMs = stored;
+        return true;
+      }
+    }
+  } catch {}
+  return false;
 }
 
 export function isFirestoreQuotaExceededError(error: unknown): boolean {
@@ -131,29 +156,26 @@ export function isFirestoreQuotaExceededError(error: unknown): boolean {
   );
 }
 
+export function reportFirestoreError(error: unknown, operationType: OperationType, path: string | null): FirestoreErrorInfo {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  if (isFirestoreQuotaExceededError(error)) {
+    noteClientFirestoreQuotaExceeded();
+    console.warn('Firestore Quota Notice:', JSON.stringify(errInfo));
+  } else {
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+  }
+  return errInfo;
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo = reportFirestoreError(error, operationType, path);
+  throw new Error(JSON.stringify(errInfo));
+}
+
 export const FIRESTORE_QUOTA_UPGRADE_URL =
   firebaseConfig.projectId && firebaseConfig.firestoreDatabaseId
     ? `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`
     : "https://firebase.google.com/pricing#cloud-firestore";
-
-async function testConnection(): Promise<boolean> {
-  if (!dbFirestore) return false;
-  try {
-    await getDocFromServer(doc(dbFirestore, "active_sessions", "__connection_probe__"));
-    return true;
-  } catch (err: any) {
-    const msg = String(err?.message || "");
-    if (msg.includes("the client is offline") || err?.code === "unavailable") {
-      console.warn("Controlla la configurazione Firebase o la connessione di rete: Firestore risulta offline.");
-      return false;
-    }
-    return true;
-  }
-}
-
-if (typeof window !== "undefined") {
-  void testConnection();
-}
 
 export async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   try {
