@@ -4107,6 +4107,185 @@ async function main() {
       assert.equal(tamperedVerify.status, 200);
       assert.equal(tamperedVerify.data?.status, "tampered");
     });
+
+    await runTest("Zero-PII Roll Call: calcola presenti e mancanti per classe in locale senza toccare il cloud", async () => {
+      const {
+        generateClassRoster,
+        buildZeroPiiLookupMap,
+        buildZeroPiiSyntheticEmail,
+        computeZeroPiiRollCall,
+      } = await import("../src/utils/zeroPiiRoster");
+
+      const r3b = generateClassRoster("3B", ["Bianchi Luca", "Conti Sara", "Rossi Marco"]);
+      const r4a = generateClassRoster("4A", ["Verdi Anna", "Neri Paolo"]);
+      const map = buildZeroPiiLookupMap([r3b, r4a]);
+
+      // Only 3B-01 (Bianchi Luca) joined so far
+      const present = [
+        {
+          studentEmail: buildZeroPiiSyntheticEmail("3B-01"),
+          studentName: "3B-01",
+          studentClass: "3B",
+        },
+      ];
+
+      const rc3b = computeZeroPiiRollCall(map, present, { targetClass: "3B" });
+      assert.ok(rc3b);
+      assert.deepEqual(rc3b.targetClasses, ["3B"]);
+      assert.equal(rc3b.expectedTotal, 3);
+      assert.equal(rc3b.presentCount, 1);
+      assert.deepEqual(
+        rc3b.missingEntries.map((e) => e.code),
+        ["3B-02", "3B-03"]
+      );
+
+      // Multi-class session with active classFilter="4A" scopes roll call to 4A
+      const rcMultiFiltered = computeZeroPiiRollCall(map, present, {
+        allowedClasses: ["3B", "4A"],
+        activeClassFilter: "4A",
+      });
+      assert.ok(rcMultiFiltered);
+      assert.deepEqual(rcMultiFiltered.targetClasses, ["4A"]);
+      assert.equal(rcMultiFiltered.expectedTotal, 2);
+      assert.equal(rcMultiFiltered.presentCount, 0);
+
+      // Session without explicit targetClass infers class from connected Zero-PII student
+      const rcInferred = computeZeroPiiRollCall(map, present);
+      assert.ok(rcInferred);
+      assert.deepEqual(rcInferred.targetClasses, ["3B"]);
+      assert.equal(rcInferred.presentCount, 1);
+      assert.equal(rcInferred.missingEntries.length, 2);
+    });
+
+    await runTest("Zero-PII CSV import hardening & zero synthetic email leaks in analytics/ledger/archive CSV", async () => {
+      const {
+        parseStudentNamesList,
+        buildZeroPiiSyntheticEmail,
+      } = await import("../src/utils/zeroPiiRoster.js");
+      const {
+        computeExamItemAnalysis,
+        buildExamOutcomeMatrix,
+        buildExamItemAnalysisCsv,
+        buildExamLedgerSummary,
+      } = await import("../src/utils/examAnalytics.js");
+      const { buildArchiveSummaryCsv } = await import("../src/utils/archiveCleanup.js");
+
+      // 1. Real-world Argo DidUP / ClasseViva / Excel CSV & TSV parsing
+      const csvRaw = [
+        "\uFEFF\"Cognome\";\"Nome\";\"Email\"",
+        "1;\"Bianchi\";\"Luca\";luca.bianchi@scuola.it",
+        "2;Conti;Sara;sara.conti@scuola.it",
+        "N.;Alunno;Classe",
+        "3.\tRossi\tMarco",
+        "Verdi Anna",
+      ].join("\r\n");
+      const parsed = parseStudentNamesList(csvRaw);
+      assert.deepEqual(parsed, ["Bianchi Luca", "Conti Sara", "Rossi Marco", "Verdi Anna"]);
+
+      // 2. Zero-PII synthetic email must never leak into outcome matrix, item analysis CSV, ledger, or archive CSV
+      const syntheticEmail = buildZeroPiiSyntheticEmail("3B-02");
+      const zpSub = {
+        id: "zp-sub-1",
+        Timestamp: "2026-05-10T09:15:00.000Z",
+        Nome: "Conti Sara (3B-02)",
+        Email: syntheticEmail,
+        Classe: "3B",
+        Tipo: "Quiz" as const,
+        Pin: "123456",
+        Voto_Suggerito: "8",
+        Domande_Esame: JSON.stringify({
+          title: "Verifica Zero-PII",
+          multipleChoice: [
+            { id: "q1", question: "2+2?", options: ["3", "4"], correctIndex: 1 },
+          ],
+        }),
+        Risposte_Studente: JSON.stringify({ multipleChoice: { q1: 1 } }),
+        Auth_Mode: "zero_pii_code" as const,
+        ZeroPii_Code: "3B-02",
+      };
+
+      const analysis = computeExamItemAnalysis([zpSub as any]);
+      const matrix = buildExamOutcomeMatrix([zpSub as any]);
+      assert.equal(matrix.columns.length, 1);
+      assert.equal(matrix.rows.length, 1);
+      assert.equal(matrix.rows[0].studentEmail, "3B-02");
+      assert.ok(!matrix.rows[0].studentEmail.includes("@anonimo.zeropii.local"));
+
+      const itemCsv = buildExamItemAnalysisCsv(analysis, matrix, { examTitle: "Verifica Zero-PII" });
+      assert.ok(itemCsv.includes("3B-02"));
+      assert.ok(!itemCsv.includes("@anonimo.zeropii.local"));
+
+      const ledger = buildExamLedgerSummary([zpSub as any], { examTitle: "Verifica Zero-PII", pin: "123456" });
+      assert.equal(ledger.rows.length, 1);
+      assert.equal(ledger.rows[0].secondaryLabel, "3B-02");
+      assert.ok(!ledger.rows[0].secondaryLabel.includes("@anonimo.zeropii.local"));
+
+      const archiveCsv = buildArchiveSummaryCsv([zpSub as any]);
+      assert.ok(archiveCsv.includes("3B-02"));
+      assert.ok(!archiveCsv.includes("@anonimo.zeropii.local"));
+    });
+
+    await runTest("ElectronicRegisterExport: preset Argo/ClasseViva/Axios/Standard, arrotondamenti, onlyValidated e Zero-PII", async () => {
+      const { buildElectronicRegisterCsv } = await import("../src/utils/gradebookExport.js");
+      const { buildZeroPiiSyntheticEmail } = await import("../src/utils/zeroPiiRoster.js");
+
+      const subValidated = {
+        id: "reg-1",
+        Timestamp: "2026-05-12T10:00:00.000Z",
+        Nome: "Bianchi Luca (3B-01)",
+        Email: buildZeroPiiSyntheticEmail("3B-01"),
+        Classe: "3B",
+        Tipo: "Quiz" as const,
+        Pin: "777111",
+        Session_Titolo: "Verifica Storia",
+        Voto_Suggerito: "7.35",
+        Convalida_Docente_At: "2026-05-12T11:00:00.000Z",
+        Feedback_Generale: "**Ottimo** lavoro sulla *Costituzione*.",
+        Auth_Mode: "zero_pii_code" as const,
+        ZeroPii_Code: "3B-01",
+      };
+      const subDraft = {
+        id: "reg-2",
+        Timestamp: "2026-05-12T10:05:00.000Z",
+        Nome: "Conti Sara",
+        Email: "sara.conti@scuola.it",
+        Classe: "3B",
+        Tipo: "Quiz" as const,
+        Pin: "777111",
+        Session_Titolo: "Verifica Storia",
+        Voto_Suggerito: "6.4",
+      };
+
+      const argoQuarters = buildElectronicRegisterCsv([subValidated as any, subDraft as any], {
+        preset: "argo_didup",
+        roundingMode: "quarters",
+        blindMode: false,
+        onlyValidated: false,
+      });
+      assert.ok(argoQuarters.includes("3B-01"));
+      assert.ok(!argoQuarters.includes("@anonimo.zeropii.local"));
+      assert.ok(argoQuarters.includes('"7,25"'));
+      assert.ok(argoQuarters.includes('"6,5"'));
+
+      const cvValidatedOnly = buildElectronicRegisterCsv([subValidated as any, subDraft as any], {
+        preset: "classeviva",
+        roundingMode: "halves",
+        blindMode: false,
+        onlyValidated: true,
+      });
+      assert.ok(cvValidatedOnly.includes("Bianchi Luca (3B-01)"));
+      assert.ok(!cvValidatedOnly.includes("Conti Sara"));
+      assert.ok(cvValidatedOnly.includes('"7,5"'));
+      assert.ok(cvValidatedOnly.includes("Ottimo lavoro sulla Costituzione."));
+
+      const axiosIntegers = buildElectronicRegisterCsv([subValidated as any], {
+        preset: "axios",
+        roundingMode: "integers",
+        blindMode: false,
+      });
+      assert.ok(axiosIntegers.includes('"7"'));
+      assert.ok(!axiosIntegers.includes("@anonimo.zeropii.local"));
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

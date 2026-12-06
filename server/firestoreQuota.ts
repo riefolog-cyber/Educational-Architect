@@ -1,4 +1,4 @@
-export const DEFAULT_FIRESTORE_REST_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+const DEFAULT_FIRESTORE_REST_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
 
 export interface FirestoreQuotaCircuitOptions {
   cooldownMs?: number;

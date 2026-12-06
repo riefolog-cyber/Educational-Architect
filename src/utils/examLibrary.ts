@@ -69,7 +69,7 @@ function normalizeEmail(email: unknown): string {
   return String(email || "").toLowerCase().trim();
 }
 
-export function getTeacherAliasEmails(teacherEmail: string): string[] {
+function getTeacherAliasEmails(teacherEmail: string): string[] {
   const norm = normalizeEmail(teacherEmail) || "anon";
   for (const group of TEACHER_ALIAS_GROUPS) {
     if (group.includes(norm)) {
@@ -273,7 +273,7 @@ export function sanitizeWorkbookExamJson(rawJson: string): string {
   }
 }
 
-export function cleanExamTitle(t: string): string {
+function cleanExamTitle(t: string): string {
   return (t || "")
     .replace(/\s*\(PIN\s*[^)]+\)$/i, "")
     .replace(/\s*-\s*PIN\s*[^)]+$/i, "")

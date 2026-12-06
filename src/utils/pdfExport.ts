@@ -545,12 +545,12 @@ export function createSubmissionPdfDoc(
 
         if (entry.detail && isValidNumericScore(entry.detail.score)) {
           checkPageBreak(12);
-          writeText(`Analisi Correttiva Tutor IA (Voto: ${entry.detail.score}/10):`, 8.5, true, [79, 70, 229], 15);
+          writeText(`Analisi Correttiva Tutor IA (Voto: ${entry.detail.score}/10):`, 8.5, true, [5, 122, 85], 15);
           currentY += 1;
           if (deferredSolutionsLocked) {
             writeText("Commento analitico riservato fino allo sblocco delle soluzioni differite.", 8.5, false, [100, 116, 139], 15);
           } else {
-            writeParagraphs(entry.detail.feedback || "", 8.5, [79, 70, 229], 15);
+            writeParagraphs(entry.detail.feedback || "", 8.5, [30, 41, 59], 15);
           }
         } else {
           checkPageBreak(12);
@@ -713,12 +713,12 @@ export function createSubmissionPdfDoc(
 
         if (entry.detail && isValidNumericScore(entry.detail.score)) {
           checkPageBreak(12);
-          writeText(`Feedback Didattico Customizzato (Punteggio: ${entry.detail.score}/10):`, 8.5, true, [79, 70, 229], 15);
+          writeText(`Feedback Didattico Customizzato (Punteggio: ${entry.detail.score}/10):`, 8.5, true, [5, 122, 85], 15);
           currentY += 1;
           if (deferredSolutionsLocked) {
             writeText("Commento analitico riservato fino allo sblocco delle soluzioni differite.", 8.5, false, [100, 116, 139], 15);
           } else {
-            writeParagraphs(entry.detail.feedback || "", 8.5, [79, 70, 229], 15);
+            writeParagraphs(entry.detail.feedback || "", 8.5, [30, 41, 59], 15);
           }
         } else {
           checkPageBreak(12);
@@ -1045,7 +1045,7 @@ export async function exportBlankExamPaperPdf(
   const sections = Array.isArray(examObj.sections) ? examObj.sections : [];
   sections.forEach((sec: any, sIdx: number) => {
     checkBreak(18);
-    writeWrapped(`SEZIONE ${sIdx + 1}: ${String(sec?.title || "Modulo")}`, 11, true, [79, 70, 229], 15, 5.4);
+    writeWrapped(`SEZIONE ${sIdx + 1}: ${String(sec?.title || "Modulo")}`, 11, true, [5, 122, 85], 15, 5.4);
     currentY += 1;
 
     if (sec?.sintesi) {
@@ -1105,7 +1105,7 @@ export async function exportBlankExamPaperPdf(
   if (options?.includeTeacherKeyPage !== false && (mcKeyEntries.length > 0 || fibKeyEntries.length > 0)) {
     doc.addPage();
     currentY = 20;
-    writeWrapped("CHIAVE RISPOSTE PER IL DOCENTE (FOGLIO STACCATO)", 12, true, [79, 70, 229], 15, 5.5);
+    writeWrapped("CHIAVE RISPOSTE PER IL DOCENTE (FOGLIO STACCATO)", 12, true, [5, 122, 85], 15, 5.5);
     writeWrapped(`${title}${trackLabel ? ` - ${trackLabel}` : ""}`, 9.5, false, [100, 116, 139], 15, 4.8);
     currentY += 4;
 
@@ -1211,7 +1211,7 @@ export async function exportExamLedgerPdf(
 
   doc.setFont("Helvetica", "bold");
   doc.setFontSize(8.5);
-  doc.setTextColor(79, 70, 229);
+  doc.setTextColor(5, 122, 85);
   doc.text("EDUCATIONAL ARCHITECT | VERBALE E TABELLONE SCRUTINIO PROVA", 18, 21);
 
   doc.setFontSize(13);
@@ -1292,7 +1292,7 @@ export async function exportExamLedgerPdf(
     currentY += 1;
     doc.setFont("Helvetica", "bold");
     doc.setFontSize(8.5);
-    doc.setTextColor(88, 28, 135);
+    doc.setTextColor(15, 23, 42);
     doc.text(
       sanitizePdfText(
         `Equità Fila A / Fila B: Fila A (${summary.filaEquity.filaA.count} st., media ${summary.filaEquity.filaA.averageFormatted}) vs Fila B (${summary.filaEquity.filaB.count} st., media ${summary.filaEquity.filaB.averageFormatted})${

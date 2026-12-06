@@ -47,7 +47,7 @@ function preservedDidacticFields(q: any): { weight?: number; criteria?: string }
 /**
  * Strips markdown fences, quotes, and common formatting artifacts
  */
-export function cleanRawJsonText(rawText: string): string {  if (!rawText) return "";
+function cleanRawJsonText(rawText: string): string {  if (!rawText) return "";
   // Remove BOM if present
   let text = rawText.replace(/^\uFEFF/, "").trim();
 
@@ -80,7 +80,7 @@ function getErrorPosition(errMessage: string): number | null {
   return null;
 }
 
-export function describeJsonError(errMessage: string, text: string): string {
+function describeJsonError(errMessage: string, text: string): string {
   const pos = getErrorPosition(errMessage);
   if (pos === null || !text) return errMessage;
   const window = 90;

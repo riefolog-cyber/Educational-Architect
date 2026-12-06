@@ -722,7 +722,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
         className="w-full px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <BarChart2 className="w-4 h-4 text-indigo-400 shrink-0" />
+          <BarChart2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold text-slate-200">
             Statistiche per Domanda (Item Analysis)
           </span>
@@ -758,7 +758,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
           {filaBundle?.hasMixedFila && (
             <div className="space-y-2.5 pb-2 border-b border-white/5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-purple-200">
+                <span className="text-[11px] font-semibold text-[#E6C282]">
                   🔀 Prova mista nello stesso PIN: seleziona la traccia da analizzare
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -785,8 +785,8 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                         effectiveFila === tab.key
-                          ? "bg-purple-500 text-white shadow-sm"
-                          : "bg-slate-900 text-slate-300 border border-white/10 hover:text-white"
+                          ? "bg-[#D4A55A] text-[#1A1205] shadow-sm"
+                          : "bg-[#111622] text-slate-300 border border-white/10 hover:text-white"
                       }`}
                     >
                       {tab.label}
@@ -796,9 +796,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               </div>
 
               {equitySummary.hasMixedFila && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-xl bg-purple-950/25 border border-purple-500/20 text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-xl bg-[#0B0F17] border border-[#D4A55A]/25 text-[11px]">
                   <div>
-                    <span className="text-[10px] uppercase tracking-wider text-purple-300 font-bold">Fila A ({equitySummary.filaA.count})</span>
+                    <span className="text-[10px] uppercase tracking-wider text-[#E6C282] font-bold">Fila A ({equitySummary.filaA.count})</span>
                     <p className="text-slate-100 font-bold mt-0.5">
                       Media {equitySummary.filaA.averageFormatted}
                       {equitySummary.filaA.passRate !== null && (
@@ -807,7 +807,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     </p>
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase tracking-wider text-purple-300 font-bold">Fila B ({equitySummary.filaB.count})</span>
+                    <span className="text-[10px] uppercase tracking-wider text-[#E6C282] font-bold">Fila B ({equitySummary.filaB.count})</span>
                     <p className="text-slate-100 font-bold mt-0.5">
                       Media {equitySummary.filaB.averageFormatted}
                       {equitySummary.filaB.passRate !== null && (
@@ -837,9 +837,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
           )}
 
           {metacognitionSummary.count >= 2 && (
-            <div className="p-2.5 rounded-xl bg-slate-900/70 border border-indigo-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="p-2.5 rounded-xl bg-[#0B0F17] border border-emerald-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-indigo-300">🧭 Calibrazione Metacognitiva ({metacognitionSummary.count} alunni):</span>
+                <span className="font-bold text-emerald-300">🧭 Calibrazione Metacognitiva ({metacognitionSummary.count} alunni):</span>
                 <span className="text-slate-300">
                   Autovoto medio <b className="text-white">{metacognitionSummary.avgSelfGrade?.toFixed(2)}</b> vs esito <b className="text-white">{metacognitionSummary.avgFinalGrade?.toFixed(2)}</b>
                 </span>
@@ -878,7 +878,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                   <button
                     type="button"
                     onClick={() => setGradeBandFilter(null)}
-                    className="text-[10px] font-semibold text-indigo-300 hover:text-white underline cursor-pointer"
+                    className="text-[10px] font-semibold text-emerald-300 hover:text-white underline cursor-pointer"
                   >
                     Mostra tutte le fasce
                   </button>
@@ -975,7 +975,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     type="button"
                     onClick={handleSynthesizeClassErrors}
                     disabled={synthesizingErrors}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 text-[#E6C282] border border-[#D4A55A]/35 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
                     title="Genera in modo anonimizzato i pattern di errore della classe e una traccia di ripasso da 15 minuti"
                   >
                     {synthesizingErrors ? (
@@ -1094,9 +1094,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               )}
 
               {errorSynthesis && (
-                <div className="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/30 space-y-2.5 text-xs">
+                <div className="p-3.5 rounded-xl bg-[#0B0F17] border border-[#D4A55A]/30 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#E6C282] flex items-center gap-1.5">
                       <BookOpenCheck className="w-3.5 h-3.5" />
                       <span>Debriefing Errori Classe (Elaborazione Anonimizzata)</span>
                     </p>
@@ -1104,7 +1104,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       <button
                         type="button"
                         onClick={handleCopyErrorSynthesis}
-                        className="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                       >
                         {copiedSynthesis ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         <span>{copiedSynthesis ? "Copiata!" : "Copia scaletta"}</span>
@@ -1240,7 +1240,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                                 {blindGradingMode ? `Studente ${row.pseudoId}` : row.studentName}
                               </span>
                               {row.assignedFila && (
-                                <span className="px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 font-mono text-[9px] shrink-0">
+                                <span className="px-1 py-0.2 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 font-mono text-[9px] shrink-0">
                                   {row.assignedFila}
                                 </span>
                               )}

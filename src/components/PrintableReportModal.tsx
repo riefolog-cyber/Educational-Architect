@@ -297,15 +297,15 @@ export default function PrintableReportModal({
 
             {/* Grade & Metacognitive Banner */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 print-break-avoid">
-              <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center justify-between sm:col-span-2">
+              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between sm:col-span-2">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-indigo-900 tracking-wider block">
+                  <span className="text-[10px] uppercase font-bold text-emerald-900 tracking-wider block">
                     {isTeacherValidated
                       ? "Voto Convalidato dal Docente (Scala Docimologica Decimale)"
                       : "Voto della Prova (Scala Docimologica Decimale)"}
                   </span>
                   <div className="flex flex-wrap items-baseline gap-2 mt-1">
-                    <span className="text-3xl font-black text-indigo-700 font-serif">
+                    <span className="text-3xl font-black text-emerald-800 font-serif">
                       {pendingEvaluation ? "N.V." : submission.Voto_Suggerito || "N.D."}
                     </span>
                     {!pendingEvaluation &&
@@ -313,15 +313,15 @@ export default function PrintableReportModal({
                       !String(submission.Voto_Suggerito).includes("(") &&
                       !String(submission.Voto_Suggerito).includes("/10") &&
                       !String(submission.Voto_Suggerito).includes("/ 10") && (
-                        <span className="text-xs text-indigo-900 font-semibold">/ 10</span>
+                        <span className="text-xs text-emerald-900 font-semibold">/ 10</span>
                       )}
                     {!deferredSolutionsLocked && objectiveScoreLabel && (
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-white text-indigo-900 border border-indigo-200">
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-white text-emerald-900 border border-emerald-200">
                         Quesiti giusti: {objectiveScoreLabel}
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] text-indigo-800 mt-1">
+                  <p className="text-[10px] text-emerald-900/90 mt-1">
                     {pendingEvaluation
                       ? evaluationObj?.aiOpenGradingDisabled
                         ? "Modalità Senza IA (D.M. 215/2026): risposte aperte riservate alla valutazione manuale del docente."
@@ -335,7 +335,7 @@ export default function PrintableReportModal({
                       : "Proposta di bozza non vincolante: richiede verifica e convalida esplicita del docente."}
                   </p>
                 </div>
-                <Award className="w-12 h-12 text-indigo-300 shrink-0" />
+                <Award className="w-12 h-12 text-emerald-300 shrink-0" />
               </div>
 
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl">
@@ -428,7 +428,7 @@ export default function PrintableReportModal({
                       <div key={entry.id || idx} className="p-3 bg-white border border-slate-200 rounded-xl space-y-1 print-break-avoid">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-900">
                           <span>{isQuiz ? `Quesito Aperto ${idx + 1}` : `Riflessione Critica ${idx + 1}`}</span>
-                          <span className={`px-2 py-0.5 rounded font-mono ${hasValidScore ? "bg-indigo-100 text-indigo-800" : "bg-amber-100 text-amber-800"}`}>
+                          <span className={`px-2 py-0.5 rounded font-mono ${hasValidScore ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-amber-100 text-amber-800"}`}>
                             Punteggio: {hasValidScore ? `${formattedScore}/10` : "N.V. (in attesa)"}
                           </span>
                         </div>
@@ -468,12 +468,12 @@ export default function PrintableReportModal({
 
             {/* Personalized Recovery Plan (when available, unlocked, and toggled on) */}
             {canShowRecoveryPlan && includeRecoveryPlan && (
-              <div className="p-4 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
+              <div className="p-4 bg-emerald-50/60 border border-emerald-200 rounded-xl space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
                   <span>🧭 Piano di Studio e Recupero Personalizzato</span>
                 </h3>
                 <div
-                  className="text-xs text-slate-800 leading-relaxed space-y-1.5 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-indigo-950 [&_h3]:mt-2 [&_strong]:text-slate-900 [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5"
+                  className="text-xs text-slate-800 leading-relaxed space-y-1.5 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-emerald-950 [&_h3]:mt-2 [&_strong]:text-slate-900 [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5"
                   dangerouslySetInnerHTML={{
                     __html: formatMarkdown(recoveryPlanText, "print"),
                   }}

@@ -330,6 +330,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
   onCloseRef.current = onClose;
   const onNavigateRef = useRef(onNavigate);
   onNavigateRef.current = onNavigate;
+  const quickValidateRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!submission) return;
@@ -358,15 +359,30 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
           setClassEditError(null);
           return;
         }
+        if (codeEditOpen) {
+          e.preventDefault();
+          setCodeEditOpen(false);
+          setCodeEditError(null);
+          return;
+        }
         e.preventDefault();
         onCloseRef.current();
         return;
       }
-      if (!onNavigateRef.current || !totalCount || totalCount <= 1 || isBusySaving) return;
-      if (gradeEditOpen || classEditOpen || Boolean(editingItemKey)) return;
+      if (isBusySaving || gradeEditOpen || classEditOpen || codeEditOpen || Boolean(editingItemKey)) return;
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || targetEl?.isContentEditable) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        if (quickValidateRef.current) {
+          e.preventDefault();
+          quickValidateRef.current();
+        }
+        return;
+      }
+
+      if (!onNavigateRef.current || !totalCount || totalCount <= 1) return;
       if (e.key === "ArrowLeft" && (currentIndex ?? 0) > 0) {
         e.preventDefault();
         onNavigateRef.current("prev");
@@ -377,7 +393,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [submission, currentIndex, totalCount, editingItemKey, gradeEditOpen, classEditOpen, isBusySaving]);
+  }, [submission, currentIndex, totalCount, editingItemKey, gradeEditOpen, classEditOpen, codeEditOpen, isBusySaving]);
 
   if (!submission) return null;
 
@@ -489,6 +505,17 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
       // Parent handler reports validation error cleanly without skipping the student.
     }
   };
+
+  quickValidateRef.current =
+    onValidateSubmission && displayGrade !== "N.V." && validatingId !== submission.id
+      ? () => {
+          if (canAdvanceNext) {
+            void handleValidateAndNext();
+          } else {
+            void onValidateSubmission(submission).catch(() => {});
+          }
+        }
+      : null;
 
   const handleSaveClassEdit = async () => {
     if (!onUpdateClass || savingClass) return;
@@ -956,16 +983,16 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               {evalObj?.aiOpenGradingDisabled && (
                 <>
                   <span className="text-slate-600">·</span>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-500/30 font-semibold">
-                    🛡️ Modalità Senza IA (D.M. 215/2026)
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-200 border border-amber-500/30 font-mono font-semibold">
+                    Modalità Senza IA (D.M. 215/2026)
                   </span>
                 </>
               )}
               {Number(submission.Oral_Answers_Count || 0) > 0 && (
                 <>
                   <span className="text-slate-600">·</span>
-                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-200 border border-sky-500/30 font-semibold">
-                    🎙️ {Number(submission.Oral_Answers_Count)} risp. orali
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-200 border border-sky-500/30 font-mono font-semibold">
+                    {Number(submission.Oral_Answers_Count)} risp. orali
                   </span>
                 </>
               )}
@@ -1003,9 +1030,10 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   setGradeEditError(null);
                   setGradeEditOpen(true);
                 }}
-                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 font-bold rounded-xl text-xs cursor-pointer transition-colors"
+                className="px-3 py-2 bg-[#161D2C] hover:bg-[#1C2538] text-[#F3F5F8] border border-white/[0.1] font-semibold rounded-xl text-xs cursor-pointer transition-colors flex items-center gap-1.5"
               >
-                ✏️ Ritocca voto finale (decisione docente)
+                <Pencil className="w-3.5 h-3.5 text-[#D4A55A]" />
+                <span>Ritocca voto finale</span>
               </button>
               {onValidateSubmission && (
                 <button
@@ -1020,7 +1048,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   className={`px-3.5 py-2 font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                     submission.Convalida_Docente_At
                       ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35"
-                      : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm"
+                      : "bg-emerald-500 hover:bg-emerald-400 text-[#04140E]"
                   }`}
                 >
                   <ShieldCheck className="w-4 h-4" />
@@ -1028,8 +1056,8 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     {validatingId === submission.id
                       ? "Convalida..."
                       : submission.Convalida_Docente_At
-                      ? "✓ Aggiorna Convalida Ufficiale"
-                      : "✓ Convalida Voto Ufficiale"}
+                      ? "Aggiorna Convalida"
+                      : "Convalida Voto Ufficiale"}
                   </span>
                 </button>
               )}
@@ -1038,13 +1066,19 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   type="button"
                   disabled={displayGrade === "N.V." || validatingId === submission.id || isBusySaving}
                   onClick={handleValidateAndNext}
-                  title="Convalida ufficialmente questo voto e passa automaticamente alla consegna successiva"
+                  title="Convalida ufficialmente questo voto e passa automaticamente alla consegna successiva (Ctrl+Invio)"
                   className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   <span>{validatingId === submission.id ? "Convalida..." : "Convalida & Avanti"}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
+              )}
+              {onValidateSubmission && displayGrade !== "N.V." && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 ml-auto text-[10px] font-mono text-[#6F7B91]">
+                  {totalCount && totalCount > 1 && <span>← → naviga ·</span>}
+                  <span>Ctrl+↵ convalida</span>
+                </span>
               )}
             </div>
           ) : (
@@ -1714,8 +1748,8 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-950 p-4 border-t border-white/5 flex flex-col sm:flex-row justify-between items-center gap-3">
-          <span className="text-[10px] text-slate-500">ID record: {submission.id}</span>
+        <div className="bg-[#0B0F17] p-4 border-t border-white/[0.08] flex flex-col sm:flex-row justify-between items-center gap-3">
+          <span className="text-[10px] font-mono text-[#6F7B91]">ID record: {submission.id}</span>
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"

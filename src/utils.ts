@@ -1938,7 +1938,7 @@ function parseNumericFibValue(s: string): number | null {
 
 // Common pedagogical synonym clusters for Italian secondary school assessments.
 // Enables teachers to flexibly accept valid synonyms and conceptual equivalents in cloze tests.
-export const FIB_SYNONYM_CLUSTERS: readonly string[][] = [
+const FIB_SYNONYM_CLUSTERS: readonly string[][] = [
   // Audiovisivo, cinema e formati multimediali
   ["docuserie", "docuseries", "docserie", "doc serie", "docu serie", "docu-serie", "documentario", "documentari", "docufilm", "docu film", "serie documentario", "serie documentaria", "film documentario", "reportage"],
   // Diritto, atti, prove, fonti e ricostruzione processuale
@@ -1996,7 +1996,7 @@ export const FIB_SYNONYM_CLUSTERS: readonly string[][] = [
 /**
  * Checks morphological equivalence for Italian words (singular/plural, compact hyphens/spaces).
  */
-export function areItalianInflectionsEqual(w1: string, w2: string): boolean {
+function areItalianInflectionsEqual(w1: string, w2: string): boolean {
   if (!w1 || !w2) return false;
   if (w1 === w2) return true;
   const c1 = w1.replace(/[\s-_]/g, "");
@@ -2030,7 +2030,7 @@ export function areItalianInflectionsEqual(w1: string, w2: string): boolean {
 /**
  * Checks if two terms belong to an accepted pedagogical synonym cluster in Italian.
  */
-export function areFibSynonyms(user: string, expected: string): boolean {
+function areFibSynonyms(user: string, expected: string): boolean {
   if (!user || !expected) return false;
   const u = normalizeFibAnswer(user);
   const e = normalizeFibAnswer(expected);

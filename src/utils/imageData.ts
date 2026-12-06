@@ -10,7 +10,7 @@
 
 import { MAX_IMAGE_CHARS, normalizeQuestionImage } from "./googleFormsLink";
 
-export const MAX_IMAGE_SIDE = 720;
+const MAX_IMAGE_SIDE = 720;
 export const MAX_RAW_IMAGE_BYTES = 12 * 1024 * 1024; // 12 MB pre-decode cap
 const WEBP_QUALITY = 0.72;
 

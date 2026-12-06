@@ -461,17 +461,30 @@ const ExamTimerBanner: React.FC<{
   isOnline: boolean;
   noticeCount: number;
   onOpenNotices: () => void;
-}> = React.memo(({ store, besExtraTimePercent, isOnline, noticeCount, onOpenNotices }) => {
+  answeredCount?: number;
+  totalQuestions?: number;
+  onJumpNextMissing?: () => void;
+}> = React.memo(({
+  store,
+  besExtraTimePercent,
+  isOnline,
+  noticeCount,
+  onOpenNotices,
+  answeredCount = 0,
+  totalQuestions = 0,
+  onJumpNextMissing,
+}) => {
   const { remainingTimeText, timerUrgent } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const missingCount = Math.max(0, totalQuestions - answeredCount);
   return (
     <div
-      className={`fixed top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl border shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center gap-3 text-xs sm:text-sm tracking-wide z-50 transition-colors ${
+      className={`fixed top-4 left-1/2 -translate-x-1/2 px-3.5 sm:px-4 py-2 rounded-xl border shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center gap-2.5 sm:gap-3 text-xs sm:text-sm tracking-wide z-50 transition-colors max-w-[calc(100vw-1rem)] ${
         timerUrgent
           ? "bg-rose-950/95 border-rose-500/45 text-rose-100"
           : "bg-[#111622]/95 border-white/[0.1] text-[#F3F5F8]"
       }`}
     >
-      <div className="flex items-center gap-1.5 font-bold font-mono tabular-nums">
+      <div className="flex items-center gap-1.5 font-bold font-mono tabular-nums shrink-0">
         <Timer className={`w-4 h-4 ${timerUrgent ? "text-rose-400" : "text-emerald-400"}`} />
         <span>{remainingTimeText}</span>
         {besExtraTimePercent > 0 && (
@@ -480,14 +493,37 @@ const ExamTimerBanner: React.FC<{
           </span>
         )}
       </div>
+      {totalQuestions > 0 && (
+        <>
+          <span className="text-[#6F7B91]" aria-hidden="true">·</span>
+          {missingCount > 0 && onJumpNextMissing ? (
+            <button
+              type="button"
+              onClick={onJumpNextMissing}
+              title={`Vai al prossimo quesito senza risposta (${missingCount} rimasti)`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] hover:border-[#D4A55A]/45 text-[11px] font-mono font-bold text-[#F3F5F8] tabular-nums cursor-pointer transition-colors shrink-0"
+            >
+              <span className="text-[#D4A55A]">{answeredCount}/{totalQuestions}</span>
+              <span className="hidden md:inline text-[#8E9AAE] font-sans font-medium">· prossimo</span>
+            </button>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-mono font-bold text-emerald-300 tabular-nums shrink-0"
+              title="Tutti i quesiti hanno una risposta"
+            >
+              {answeredCount}/{totalQuestions} ✓
+            </span>
+          )}
+        </>
+      )}
       <span className="text-[#6F7B91] hidden sm:inline" aria-hidden="true">·</span>
-      <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+      <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium shrink-0">
         <span>Bozza salvata</span>
         <span>✓</span>
       </span>
-      <span className="text-[#6F7B91]" aria-hidden="true">·</span>
+      <span className="text-[#6F7B91] hidden md:inline" aria-hidden="true">·</span>
       <div
-        className="flex items-center gap-1.5 text-[11px] font-mono"
+        className="hidden md:flex items-center gap-1.5 text-[11px] font-mono shrink-0"
         title={isOnline ? "Connesso al server d'istituto" : "Connessione scolastica momentaneamente assente: risposte salvate in locale"}
       >
         <span className={`w-2 h-2 rounded-full ${isOnline ? "bg-emerald-400" : "bg-amber-400"}`} />
@@ -501,7 +537,7 @@ const ExamTimerBanner: React.FC<{
           <button
             type="button"
             onClick={onOpenNotices}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 border border-[#D4A55A]/35 text-[#D4A55A] text-[11px] font-bold cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 border border-[#D4A55A]/35 text-[#D4A55A] text-[11px] font-bold cursor-pointer transition-colors shrink-0"
             title="Rileggi gli avvisi ricevuti dal docente durante la prova"
           >
             <Bell className="w-3 h-3" />
@@ -713,6 +749,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [showMissingQuestionsModal, setShowMissingQuestionsModal] = useState(false);
   const isInteractingWithInAppDialogRef = useRef(false);
   const [appAlert, setAppAlert] = useState<{ msg: string; onOk?: () => void } | null>(null);
+
+  useEffect(() => {
+    if (!appAlert) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        const cb = appAlert.onOk;
+        setAppAlert(null);
+        cb?.();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [appAlert]);
   
   // Real-time split screen and display integrity state
   const [splitScreenInfo, setSplitScreenInfo] = useState<SplitScreenDetection>(() => detectSplitScreenStatus());
@@ -5903,15 +5953,50 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   return (
     <div className="w-full max-w-3xl mx-auto">
       {/* Timer persistent floating banner during exam taking */}
-      {isExamActive && (
-        <ExamTimerBanner
-          store={timerUiStore}
-          besExtraTimePercent={besExtraTimePercent}
-          isOnline={isOnline}
-          noticeCount={noticeHistory.length}
-          onOpenNotices={() => setShowNoticeHistory(true)}
-        />
-      )}
+      {isExamActive && (() => {
+        const totalQuestions = (() => {
+          if (!examData) return 0;
+          if (examType === "quiz") {
+            return (
+              collectExamMultipleChoice(examData).length +
+              collectQuizOpenEnded(examData).length +
+              (examData?.reflectionQuestions?.length || 0)
+            );
+          }
+          const sections = Array.isArray(examData?.sections) ? examData.sections : [];
+          return (
+            (examData?.multipleChoice?.length || 0) +
+            (examData?.fillInTheBlank?.length || 0) +
+            (examData?.reflectionQuestions?.length || 0) +
+            sections.reduce(
+              (acc: number, sec: any) =>
+                acc +
+                (sec?.multipleChoice?.length || 0) +
+                (sec?.fillInTheBlank?.length || 0) +
+                (sec?.reflectionQuestions?.length || 0),
+              0
+            )
+          );
+        })();
+        const missingNow = activeScreen === "exam-space" && totalQuestions > 0 ? getMissingQuestions() : [];
+        const answeredCount = Math.max(0, totalQuestions - missingNow.length);
+        return (
+          <ExamTimerBanner
+            store={timerUiStore}
+            besExtraTimePercent={besExtraTimePercent}
+            isOnline={isOnline}
+            noticeCount={noticeHistory.length}
+            onOpenNotices={() => setShowNoticeHistory(true)}
+            answeredCount={activeScreen === "exam-space" ? answeredCount : 0}
+            totalQuestions={activeScreen === "exam-space" ? totalQuestions : 0}
+            onJumpNextMissing={
+              missingNow.length > 0
+                ? () => handleJumpToMissingQuestion(missingNow[0].anchorId)
+                : undefined
+            }
+          />
+        );
+      })()}
 
       {/* Offline Alert Banner */}
       {isExamActive && !isOnline && (
@@ -8982,16 +9067,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           role="alertdialog"
           aria-modal="true"
           aria-label="Avviso applicazione"
-          className="fixed inset-0 bg-slate-950/80 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed"
+          className="fixed inset-0 bg-[#06090F]/85 backdrop-blur-sm z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed"
         >
-          <div className="bg-slate-900 border border-white/10 rounded-2xl p-6 max-w-md w-full shadow-2xl">
-            <p className="text-sm text-slate-100 max-w-md mb-6 whitespace-pre-line text-left">
+          <div className="bg-[#111622] border border-white/[0.1] rounded-2xl p-6 max-w-md w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+            <p className="text-sm text-[#F3F5F8] max-w-md mb-6 whitespace-pre-line text-left leading-relaxed">
               {appAlert.msg}
             </p>
             <button
               type="button"
               onClick={() => { appAlert.onOk?.(); setAppAlert(null); }}
-              className="px-8 py-3 bg-white text-slate-950 font-bold hover:bg-slate-100 rounded-xl max-w-xs transition-colors shadow-lg active:scale-95 cursor-pointer"
+              className="px-8 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl max-w-xs transition-colors active:scale-95 cursor-pointer"
             >
               OK
             </button>
@@ -9146,8 +9231,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       )}
 
       {infractionToastMsg && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100015] max-w-md w-[calc(100%-2rem)] px-4 py-2.5 bg-amber-950/95 border border-amber-500/40 rounded-xl text-amber-100 text-xs text-center shadow-2xl animate-fadeIn">
-          {/^[🟢🛡️✅⚠️🔓📩🎙️⏳📌📢⏱]/u.test(infractionToastMsg) ? infractionToastMsg : `⚠️ ${infractionToastMsg}`}
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100015] max-w-md w-[calc(100%-2rem)] px-4 py-2.5 bg-[#111622] border border-amber-500/45 rounded-xl text-amber-100 text-xs text-center shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
+          {/^[🟢🛡️✅⚠️🔓📩⏳📌📢⏱]/u.test(infractionToastMsg) ? infractionToastMsg : `⚠️ ${infractionToastMsg}`}
         </div>
       )}
 

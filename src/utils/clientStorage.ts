@@ -27,7 +27,7 @@ function getDefaultSessionStorage(): StorageLike | null {
   }
 }
 
-export const SHARED_PC_MODE_KEY = "ea_shared_pc_mode";
+const SHARED_PC_MODE_KEY = "ea_shared_pc_mode";
 
 export function isSharedPcSessionActive(
   sessionStore: StorageLike | null = getDefaultSessionStorage()
@@ -136,12 +136,12 @@ export function normalizeIdentityKey(email?: string | null): string {
   return raw.replace(/[^a-z0-9._-]+/g, "_").slice(0, 96) || "anon";
 }
 
-export function getScopedExamLockKey(email: string | null | undefined, pin: string): string {
+function getScopedExamLockKey(email: string | null | undefined, pin: string): string {
   const cleanPin = String(pin || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "_");
   return `ea_exam_lock_${normalizeIdentityKey(email)}_${cleanPin}`;
 }
 
-export function getScopedActiveExamLockKey(email: string | null | undefined): string {
+function getScopedActiveExamLockKey(email: string | null | undefined): string {
   return `ea_active_exam_lock_${normalizeIdentityKey(email)}`;
 }
 
@@ -298,7 +298,7 @@ export function clearScopedExamLock(
   }
 }
 
-export function getScopedStudentClassKey(email: string | null | undefined): string {
+function getScopedStudentClassKey(email: string | null | undefined): string {
   return `ea_student_class_${normalizeIdentityKey(email)}`;
 }
 
@@ -392,7 +392,7 @@ const SHARED_PC_PREFIXES = [
   "ea_stu_tok_",
 ];
 
-export function getScopedStudentSessionTokenKey(pin?: string | null, email?: string | null): string {
+function getScopedStudentSessionTokenKey(pin?: string | null, email?: string | null): string {
   const cleanPin = String(pin || "").trim().toUpperCase();
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!cleanPin || !cleanEmail) return "";

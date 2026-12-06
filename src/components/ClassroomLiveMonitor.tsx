@@ -24,7 +24,10 @@ import {
   Volume2,
   VolumeX,
   Bell,
-  BellOff
+  BellOff,
+  Copy,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch, query, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
@@ -43,11 +46,13 @@ import { addMinutesToExpiryIso, getEffectiveAutoReleaseDeadlineMs } from "../uti
 import { sanitizeCsvCell } from "../utils/gradebookExport";
 import { fetchWithTimeout } from "../utils/networkResilience";
 import {
+  computeZeroPiiRollCall,
   extractZeroPiiCodeFromEntity,
   formatSubmissionEmailOrCode,
   resolveZeroPiiDisplayName,
   type ZeroPiiResolvedEntry,
 } from "../utils/zeroPiiRoster";
+import { copyTextToClipboard } from "../utils";
 import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAlert";
 import { parseExamExpiryMs } from "../utils/examTimeGate";
 import { collectExtendedSessionDeadlines } from "../utils/examExpiryGrading";
@@ -244,6 +249,9 @@ export default function ClassroomLiveMonitor({
     return s.studentName;
   };
 
+  const [copiedPin, setCopiedPin] = useState(false);
+  const [showMissingRollCall, setShowMissingRollCall] = useState(false);
+  const [copiedRollCallCode, setCopiedRollCallCode] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const activePinRef = useRef(cleanPin);
   activePinRef.current = cleanPin;
@@ -2053,9 +2061,31 @@ export default function ClassroomLiveMonitor({
             <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shrink-0" />
             <h3 className="text-base font-display font-bold text-[#F3F5F8] flex items-center gap-2 flex-wrap tracking-tight">
               <span>Monitoraggio Live dell'Aula</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-lg bg-[#0B0F17] text-[#D4A55A] font-mono font-bold border border-white/[0.08] tabular-nums">
-                PIN: {cleanPin || "—"}
-              </span>
+              {cleanPin ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(cleanPin);
+                    if (ok) {
+                      setCopiedPin(true);
+                      scheduleTimer(() => setCopiedPin(false), 1800);
+                    }
+                  }}
+                  title="Copia PIN negli appunti per condividerlo con la classe"
+                  className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-lg bg-[#0B0F17] hover:bg-[#161D2C] text-[#D4A55A] font-mono font-bold border border-white/[0.08] hover:border-[#D4A55A]/45 tabular-nums cursor-pointer transition-colors"
+                >
+                  <span>PIN: {cleanPin}</span>
+                  {copiedPin ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3 text-[#8E9AAE]" />
+                  )}
+                </button>
+              ) : (
+                <span className="text-xs px-2.5 py-0.5 rounded-lg bg-[#0B0F17] text-[#D4A55A] font-mono font-bold border border-white/[0.08] tabular-nums">
+                  PIN: —
+                </span>
+              )}
               {(() => {
                 const maxExtMs = parseExamExpiryMs(activeMonitoredSession?.maxExtendedExpiry, currentTime);
                 const baseExpMs = parseExamExpiryMs(activeMonitoredSession?.expiry, currentTime);
@@ -2063,14 +2093,17 @@ export default function ClassroomLiveMonitor({
                 if (baseExpMs !== null && maxExtMs <= baseExpMs + 30_000) return null;
                 return (
                   <span
-                    className="text-[11px] px-2 py-0.5 rounded-lg bg-sky-500/15 text-sky-200 border border-sky-500/30 font-mono font-bold"
+                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-sky-500/12 text-sky-200 border border-sky-500/30 font-mono font-bold tabular-nums"
                     title="Scadenza effettiva più estesa considerando proroghe individuali/collettive attive"
                   >
-                    ⏱️ Estesa fino alle{" "}
-                    {new Date(maxExtMs).toLocaleTimeString("it-IT", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                    <Clock className="w-3 h-3 text-sky-300" />
+                    <span>
+                      Estesa fino alle{" "}
+                      {new Date(maxExtMs).toLocaleTimeString("it-IT", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
                   </span>
                 );
               })()}
@@ -2341,11 +2374,11 @@ export default function ClassroomLiveMonitor({
             className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
               blindLimMode
                 ? "bg-amber-500/20 border-amber-500/40 text-amber-200 hover:bg-amber-500/30"
-                : "bg-slate-950/70 border-white/10 text-slate-300 hover:text-white hover:border-white/25"
+                : "bg-[#0B0F17] border-white/[0.08] text-[#C6D0DF] hover:text-[#F3F5F8] hover:border-white/20"
             }`}
             title="Oscura nomi, email e dettagli infrazioni quando proietti il monitor sulla LIM in classe"
           >
-            {blindLimMode ? <EyeOff className="w-3.5 h-3.5 text-amber-300" /> : <Eye className="w-3.5 h-3.5 text-slate-400" />}
+            {blindLimMode ? <EyeOff className="w-3.5 h-3.5 text-amber-300" /> : <Eye className="w-3.5 h-3.5 text-[#8E9AAE]" />}
             <span>{blindLimMode ? "Modalità LIM: Cieca" : "Modalità LIM (Cieca)"}</span>
           </button>
           <button
@@ -2364,7 +2397,7 @@ export default function ClassroomLiveMonitor({
             className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
               expirySoundEnabled
                 ? "bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25"
-                : "bg-slate-950/70 border-white/10 text-slate-400 hover:text-white hover:border-white/25"
+                : "bg-[#0B0F17] border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8] hover:border-white/20"
             }`}
             title={
               expirySoundEnabled
@@ -2372,7 +2405,7 @@ export default function ClassroomLiveMonitor({
                 : "Avviso sonoro alla scadenza disattivato (clicca per attivare e ascoltare il suono di prova)"
             }
           >
-            {expirySoundEnabled ? <Bell className="w-3.5 h-3.5 text-amber-300" /> : <BellOff className="w-3.5 h-3.5 text-slate-400" />}
+            {expirySoundEnabled ? <Bell className="w-3.5 h-3.5 text-amber-300" /> : <BellOff className="w-3.5 h-3.5 text-[#8E9AAE]" />}
             <span>{expirySoundEnabled ? "Suono Scadenza: ON" : "Suono Scadenza: OFF"}</span>
           </button>
           {cleanPin && onFinalizeExpiredSession && (() => {
@@ -2518,10 +2551,10 @@ export default function ClassroomLiveMonitor({
                 setConfirmClear(true);
               }}
               disabled={clearing}
-              className="px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 text-slate-300 hover:text-red-300 hover:border-red-500/40 text-xs font-mono flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
+              className="px-3 py-1.5 rounded-xl bg-[#0B0F17] border border-white/[0.08] text-[#C6D0DF] hover:text-rose-300 hover:border-rose-500/40 text-xs font-mono flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
               title="Svuota la lista live di tutti gli alunni del PIN selezionato"
             >
-              <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+              <Trash2 className="w-3.5 h-3.5 text-[#8E9AAE]" />
               <span>Svuota aula</span>
             </button>
           )}
@@ -2819,52 +2852,58 @@ export default function ClassroomLiveMonitor({
           type="button"
           onClick={() => setFilter("all")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
-            filter === "all" ? "bg-indigo-950/50 border-indigo-500/50 ring-2 ring-indigo-500/30 shadow-lg shadow-indigo-950/40" : "bg-slate-900/60 border-white/10 hover:border-indigo-500/30 hover:bg-slate-900/80"
+            filter === "all"
+              ? "bg-[#161D2C] border-[#D4A55A]/45 ring-1 ring-[#D4A55A]/25"
+              : "bg-[#111622] border-white/[0.08] hover:border-[#D4A55A]/30 hover:bg-[#161D2C]/80"
           }`}
         >
-          <div className="flex items-center justify-between text-slate-400 mb-1.5">
-            <span className="text-[10px] uppercase font-bold tracking-wider group-hover:text-indigo-300 transition-colors">Connessi</span>
-            <Users className="w-4 h-4 text-indigo-400" />
+          <div className="flex items-center justify-between text-[#8E9AAE] mb-1.5">
+            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-[#D4A55A] transition-colors">Connessi</span>
+            <Users className="w-4 h-4 text-[#D4A55A]" />
           </div>
-          <p className="text-2xl font-bold font-mono text-white">{connectedCount}</p>
-          <p className="text-[10px] text-slate-400 mt-1">Dispositivi in aula</p>
+          <p className="text-2xl font-bold font-mono tabular-nums text-[#F3F5F8]">{connectedCount}</p>
+          <p className="text-[10px] text-[#8E9AAE] mt-1">Dispositivi in aula</p>
         </button>
 
         <button
           type="button"
           onClick={() => setFilter(filter === "in_progress" ? "all" : "in_progress")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
-            filter === "in_progress" ? "bg-amber-950/50 border-amber-500/50 ring-2 ring-amber-500/30 shadow-lg shadow-amber-950/40" : "bg-slate-900/60 border-white/10 hover:border-amber-500/30 hover:bg-slate-900/80"
+            filter === "in_progress"
+              ? "bg-[#161D2C] border-amber-500/45 ring-1 ring-amber-500/25"
+              : "bg-[#111622] border-white/[0.08] hover:border-amber-500/30 hover:bg-[#161D2C]/80"
           }`}
         >
-          <div className="flex items-center justify-between text-slate-400 mb-1.5">
-            <span className="text-[10px] uppercase font-bold tracking-wider group-hover:text-amber-300 transition-colors">In Prova</span>
+          <div className="flex items-center justify-between text-[#8E9AAE] mb-1.5">
+            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-amber-300 transition-colors">In Prova</span>
             <Activity className="w-4 h-4 text-amber-400 animate-pulse" />
           </div>
-          <p className="text-2xl font-bold font-mono text-amber-300">{inProgressCount}</p>
-          <p className="text-[10px] text-slate-400 mt-1">Stanno compilando</p>
+          <p className="text-2xl font-bold font-mono tabular-nums text-amber-300">{inProgressCount}</p>
+          <p className="text-[10px] text-[#8E9AAE] mt-1">Stanno compilando</p>
         </button>
 
         <button
           type="button"
           onClick={() => setFilter(filter === "submitted" ? "all" : "submitted")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
-            filter === "submitted" ? "bg-emerald-950/50 border-emerald-500/50 ring-2 ring-emerald-500/30 shadow-lg shadow-emerald-950/40" : "bg-slate-900/60 border-white/10 hover:border-emerald-500/30 hover:bg-slate-900/80"
+            filter === "submitted"
+              ? "bg-[#161D2C] border-emerald-500/45 ring-1 ring-emerald-500/25"
+              : "bg-[#111622] border-white/[0.08] hover:border-emerald-500/30 hover:bg-[#161D2C]/80"
           }`}
         >
-          <div className="flex items-center justify-between text-slate-400 mb-1.5">
-            <span className="text-[10px] uppercase font-bold tracking-wider group-hover:text-emerald-300 transition-colors">Consegnati</span>
+          <div className="flex items-center justify-between text-[#8E9AAE] mb-1.5">
+            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-emerald-300 transition-colors">Consegnati</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="flex items-baseline gap-2">
-            <p className="text-2xl font-bold font-mono text-emerald-300">{submittedCount}</p>
+            <p className="text-2xl font-bold font-mono tabular-nums text-emerald-300">{submittedCount}</p>
             {submittedCount > 0 && (
               <span className="text-[11px] text-emerald-400/90 font-medium truncate max-w-[130px]" title={submittedNamesSummary}>
                 {submittedNamesSummary}
               </span>
             )}
           </div>
-          <p className="text-[10px] text-slate-400 mt-1">
+          <p className="text-[10px] text-[#8E9AAE] mt-1">
             {submittedCount === 0 ? "Nessuna consegna" : submittedCount === 1 ? "1 prova completata" : `${submittedCount} prove completate`}
           </p>
         </button>
@@ -2873,45 +2912,121 @@ export default function ClassroomLiveMonitor({
           type="button"
           onClick={() => setFilter(filter === "locked" || filter === "alerts" ? "all" : lockedCount > 0 ? "locked" : "alerts")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
-            filter === "locked" || filter === "alerts" ? "bg-red-950/50 border-red-500/50 ring-2 ring-red-500/40 shadow-lg shadow-red-950/40" : "bg-slate-900/60 border-white/10 hover:border-red-500/30 hover:bg-slate-900/80"
+            filter === "locked" || filter === "alerts"
+              ? "bg-[#161D2C] border-rose-500/45 ring-1 ring-rose-500/25"
+              : "bg-[#111622] border-white/[0.08] hover:border-rose-500/30 hover:bg-[#161D2C]/80"
           }`}
         >
-          <div className="flex items-center justify-between text-slate-400 mb-1.5">
-            <span className="text-[10px] uppercase font-bold tracking-wider group-hover:text-red-300 transition-colors">Allarmi & Blocchi</span>
+          <div className="flex items-center justify-between text-[#8E9AAE] mb-1.5">
+            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-rose-300 transition-colors">Allarmi &amp; Blocchi</span>
             {lockedCount > 0 ? (
-              <Lock className="w-4 h-4 text-red-400 animate-bounce" />
+              <Lock className="w-4 h-4 text-rose-400" />
             ) : (
-              <ShieldAlert className="w-4 h-4 text-red-400" />
+              <ShieldAlert className="w-4 h-4 text-rose-400" />
             )}
           </div>
           <div className="flex items-baseline gap-2">
-            <p className="text-2xl font-bold font-mono text-red-400">{alertsCount}</p>
+            <p className="text-2xl font-bold font-mono tabular-nums text-rose-400">{alertsCount}</p>
             {lockedCount > 0 && (
-              <span className="text-xs font-mono font-bold text-red-400">
+              <span className="text-xs font-mono font-bold text-rose-300">
                 ({lockedCount} con blocco attivo)
               </span>
             )}
           </div>
-          <p className="text-[10px] text-slate-400 mt-1">
+          <p className="text-[10px] text-[#8E9AAE] mt-1">
             {lockedCount > 0 ? "Richiedono sblocco 1-click" : "Uscite / Copia-incolla"}
           </p>
         </button>
       </div>
 
+      {/* Zero-PII Client-Side Live Roll Call (Domain 1 only — respects LIM Blind Mode) */}
+      {activeMonitoredSession?.zeroPiiMode && zeroPiiLookupMap && zeroPiiLookupMap.size > 0 && (() => {
+        const rollCall = computeZeroPiiRollCall(zeroPiiLookupMap, resolvedStudents, {
+          allowedClasses: activeMonitoredSession.allowedClasses,
+          targetClass: activeMonitoredSession.targetClass,
+          activeClassFilter: classFilter,
+        });
+        if (!rollCall) return null;
+        const missingCount = rollCall.missingEntries.length;
+        return (
+          <div className="p-3.5 rounded-2xl bg-[#111622] border border-white/[0.08] space-y-2.5 animate-fadeIn">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs flex-wrap">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-300 border border-emerald-500/25">
+                  Appello Zero-PII · {rollCall.targetClasses.join(", ")}
+                </span>
+                <span className="font-mono font-bold tabular-nums text-[#F3F5F8]">
+                  {rollCall.presentCount}/{rollCall.expectedTotal} presenti
+                </span>
+                {missingCount === 0 ? (
+                  <span className="text-emerald-300 font-medium">Tutti gli alunni della classe risultano connessi.</span>
+                ) : (
+                  <span className="text-amber-300 font-medium">
+                    · {missingCount} {missingCount === 1 ? "non ancora connesso" : "non ancora connessi"}
+                  </span>
+                )}
+              </div>
+              {missingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowMissingRollCall((prev) => !prev)}
+                  className="px-2.5 py-1 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-xs font-semibold text-[#C6D0DF] hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <span>{showMissingRollCall ? "Nascondi mancanti" : "Mostra mancanti"}</span>
+                  {showMissingRollCall ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              )}
+            </div>
+            {showMissingRollCall && missingCount > 0 && (
+              <div className="pt-2 border-t border-white/[0.07] flex flex-wrap gap-1.5">
+                {rollCall.missingEntries.map((entry) => {
+                  const isCopied = copiedRollCallCode === entry.code;
+                  return (
+                    <button
+                      key={entry.code}
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyTextToClipboard(entry.code);
+                        if (ok) {
+                          setCopiedRollCallCode(entry.code);
+                          scheduleTimer(() => setCopiedRollCallCode((prev) => (prev === entry.code ? null : prev)), 1600);
+                        }
+                      }}
+                      title="Clicca per copiare il codice anonimo dell'alunno (utile se ha smarrito il talloncino)"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0B0F17] hover:bg-[#161D2C] border border-white/[0.08] hover:border-emerald-500/35 text-xs transition-colors cursor-pointer"
+                    >
+                      <span className="font-mono font-bold text-emerald-300 tabular-nums">{entry.code}</span>
+                      {!blindLimMode && (
+                        <span className="text-[#C6D0DF] font-medium max-w-[160px] truncate">{entry.fullName}</span>
+                      )}
+                      {isCopied ? (
+                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                      ) : (
+                        <Copy className="w-2.5 h-2.5 text-[#6F7B91] shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+          <Search className="w-4 h-4 text-[#6F7B91] absolute left-3 top-2.5" />
           <input
             type="text"
             placeholder={
               blindLimMode
                 ? "Cerca codice anonimo (es. STU-7K4M9P)..."
-                : "Cerca alunno per nome, cognome o classe..."
+                : "Cerca alunno per nome, cognome, codice o classe..."
             }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-slate-950/80 border border-white/10 rounded-xl text-white text-xs outline-none focus:border-indigo-400"
+            className="w-full pl-9 pr-3 py-2 bg-[#0B0F17] border border-white/[0.08] rounded-xl text-[#F3F5F8] placeholder:text-[#6F7B91] text-xs outline-none focus:border-emerald-500/50"
           />
         </div>
 

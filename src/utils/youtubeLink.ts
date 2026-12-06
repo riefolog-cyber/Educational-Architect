@@ -4,7 +4,7 @@
  * 11-character video ID to eliminate URL/host spoofing.
  */
 
-export const YOUTUBE_ALLOWED_HOSTS = new Set([
+const YOUTUBE_ALLOWED_HOSTS = new Set([
   "youtube.com",
   "www.youtube.com",
   "m.youtube.com",
@@ -24,7 +24,7 @@ export interface ParsedYoutubeLink {
   startSeconds?: number;
 }
 
-export function isValidYoutubeVideoId(id: string): boolean {
+function isValidYoutubeVideoId(id: string): boolean {
   return YOUTUBE_VIDEO_ID_RE.test(String(id || ""));
 }
 
@@ -32,7 +32,7 @@ export function isValidYoutubeVideoId(id: string): boolean {
  * Parses YouTube timestamp query params (`90`, `90s`, `2m30s`, `1h2m3s`).
  * Returns positive integer seconds capped at 10 hours (36000s), or undefined.
  */
-export function parseYoutubeTimestampSeconds(raw: string | null): number | undefined {
+function parseYoutubeTimestampSeconds(raw: string | null): number | undefined {
   const val = String(raw || "").trim().toLowerCase();
   if (!val) return undefined;
   let total = 0;

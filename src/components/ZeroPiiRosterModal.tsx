@@ -11,8 +11,12 @@ import {
   Printer,
   Trash2,
   Plus,
+  Pencil,
+  Check,
   CheckCircle2,
   AlertCircle,
+  Copy,
+  Search,
 } from "lucide-react";
 import {
   ZeroPiiClassRoster,
@@ -25,6 +29,7 @@ import {
   parseStudentNamesList,
 } from "../utils/zeroPiiRoster";
 import { normalizeClassLabel } from "../utils/classGrouping";
+import { copyTextToClipboard } from "../utils";
 
 interface ZeroPiiRosterModalProps {
   isOpen: boolean;
@@ -58,27 +63,76 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
   const [exportPassConfirm, setExportPassConfirm] = useState("");
   const [exporting, setExporting] = useState(false);
 
+  const [confirmDeleteRosterId, setConfirmDeleteRosterId] = useState<string | null>(null);
+  const [editingEntryCode, setEditingEntryCode] = useState<string | null>(null);
+  const [editingEntryName, setEditingEntryName] = useState<string>("");
+  const [studentSearch, setStudentSearch] = useState<string>("");
+  const [copiedEntryCode, setCopiedEntryCode] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const wasOpenRef = useRef<boolean>(false);
+
   // Vault import state
   const [importFileText, setImportFileText] = useState("");
   const [importFileName, setImportFileName] = useState("");
   const [importPass, setImportPass] = useState("");
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const rosterCsvInputRef = useRef<HTMLInputElement | null>(null);
+
+  const parsedNamesPreviewCount = useMemo(() => parseStudentNamesList(namesText).length, [namesText]);
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
     if (!isOpen) return;
-    if (defaultClassName && !classNameInput) {
-      setClassNameInput(normalizeClassLabel(defaultClassName));
-    }
-    if (rosters.length > 0 && !selectedRosterId) {
+
+    if (justOpened) {
+      setStudentSearch("");
+      setConfirmDeleteRosterId(null);
+      setEditingEntryCode(null);
+      setEditingEntryName("");
+      const firstDefaultClass = normalizeClassLabel(
+        String(defaultClassName || "").split(/[;,]/)[0] || ""
+      );
+      if (firstDefaultClass) {
+        setClassNameInput(firstDefaultClass);
+        const matched = rosters.find(
+          (r) => normalizeClassLabel(r.className) === firstDefaultClass
+        );
+        if (matched) {
+          setSelectedRosterId(matched.id);
+        }
+      } else if (rosters.length > 0 && !selectedRosterId) {
+        setSelectedRosterId(rosters[0].id);
+      }
+    } else if (rosters.length > 0 && !selectedRosterId) {
       setSelectedRosterId(rosters[0].id);
     }
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (editingEntryCode) {
+        e.preventDefault();
+        setEditingEntryCode(null);
+        setEditingEntryName("");
+        return;
+      }
+      if (confirmDeleteRosterId) {
+        e.preventDefault();
+        setConfirmDeleteRosterId(null);
+        return;
+      }
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, defaultClassName, classNameInput, rosters, selectedRosterId, onClose]);
+  }, [isOpen, defaultClassName, rosters, selectedRosterId, editingEntryCode, confirmDeleteRosterId, onClose]);
 
   const selectedRoster = useMemo(
     () => rosters.find((r) => r.id === selectedRosterId) || rosters[0] || null,
@@ -160,6 +214,44 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     setStatusMsg({ type: "ok", text: feedbackText });
   };
 
+  const handleRosterFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setStatusMsg(null);
+    if (file.size > 512 * 1024) {
+      setStatusMsg({
+        type: "err",
+        text: "File troppo grande (max 512 KB). Esporta solo l'elenco alunni in CSV o TXT.",
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === "string" ? reader.result : "";
+      const cleaned = parseStudentNamesList(raw);
+      if (cleaned.length === 0) {
+        setStatusMsg({
+          type: "err",
+          text: `Nessun nominativo valido trovato in "${file.name}". Controlla che ci sia un alunno per riga (o colonne Cognome;Nome).`,
+        });
+        return;
+      }
+      setNamesText(cleaned.join("\n"));
+      setStatusMsg({
+        type: "ok",
+        text: `Caricati ${cleaned.length} alunni in locale da "${file.name}" (intestazioni e numeri di registro filtrati). Controlla l'elenco e clicca Genera Codici Anonimi.`,
+      });
+    };
+    reader.onerror = () => {
+      setStatusMsg({
+        type: "err",
+        text: "Impossibile leggere il file selezionato. Riprova con un file CSV o TXT UTF-8.",
+      });
+    };
+    reader.readAsText(file, "UTF-8");
+  };
+
   const handleAddSingleStudent = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRoster) return;
@@ -190,8 +282,58 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     if (selectedRosterId === id) {
       setSelectedRosterId(next[0]?.id || "");
     }
+    setConfirmDeleteRosterId(null);
+    setEditingEntryCode(null);
     setHasUnsavedVaultChanges(next.length > 0);
     setStatusMsg({ type: "ok", text: "Classe rimossa dalla sessione locale." });
+  };
+
+  const handleSaveEntryRename = (rosterId: string, code: string) => {
+    const cleaned = editingEntryName.replace(/\s+/g, " ").trim().slice(0, 120);
+    if (cleaned.length < 2) {
+      setStatusMsg({ type: "err", text: "Inserisci un nominativo valido (almeno 2 caratteri)." });
+      return;
+    }
+    const targetRoster = rosters.find((r) => r.id === rosterId);
+    const cleanedLower = cleaned.toLowerCase();
+    const duplicate = targetRoster?.entries.find(
+      (e) => e.code !== code && e.fullName.trim().toLowerCase() === cleanedLower
+    );
+    if (duplicate) {
+      setStatusMsg({
+        type: "err",
+        text: `Il nominativo "${cleaned}" è già assegnato al codice ${duplicate.code} in questa classe.`,
+      });
+      return;
+    }
+    const next = rosters.map((r) =>
+      r.id === rosterId
+        ? {
+            ...r,
+            updatedAt: new Date().toISOString(),
+            entries: r.entries.map((e) => (e.code === code ? { ...e, fullName: cleaned } : e)),
+          }
+        : r
+    );
+    onChangeRosters(next);
+    setEditingEntryCode(null);
+    setEditingEntryName("");
+    setHasUnsavedVaultChanges(true);
+    setStatusMsg({
+      type: "ok",
+      text: `Nominativo aggiornato per il codice ${code} (il codice stampato sul talloncino resta invariato).`,
+    });
+  };
+
+  const handleCopyEntryCode = async (code: string) => {
+    const ok = await copyTextToClipboard(code);
+    if (ok) {
+      setCopiedEntryCode(code);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedEntryCode(null), 1600);
+    } else {
+      setStatusMsg({ type: "err", text: `Copia manuale codice: ${code}` });
+    }
   };
 
   const handleRemoveEntry = (rosterId: string, code: string) => {
@@ -201,6 +343,10 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
         : r
     );
     onChangeRosters(next);
+    if (editingEntryCode === code) {
+      setEditingEntryCode(null);
+      setEditingEntryName("");
+    }
     setHasUnsavedVaultChanges(true);
   };
 
@@ -251,11 +397,28 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
   const handleImportFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setImportFileName("");
+      setImportFileText("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setStatusMsg({
+        type: "err",
+        text: "Il file selezionato supera 2 MB e non sembra un file chiave .zeropii.json valido.",
+      });
+      return;
+    }
     setImportFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
       setImportFileText(String(reader.result || ""));
       setStatusMsg(null);
+    };
+    reader.onerror = () => {
+      setImportFileText("");
+      setStatusMsg({
+        type: "err",
+        text: "Impossibile leggere il file selezionato. Riprova o verifica i permessi del file.",
+      });
     };
     reader.readAsText(file);
   };
@@ -430,7 +593,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               {/* Generator form */}
               <form
                 onSubmit={handleGenerateRoster}
-                className="p-4 rounded-2xl bg-slate-950/60 border border-white/10 space-y-3"
+                className="p-4 rounded-2xl bg-[#0B0F17] border border-white/10 space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
@@ -455,7 +618,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       }}
                       placeholder="es. 3B"
                       maxLength={30}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white font-mono uppercase focus:border-emerald-400 outline-none"
+                      className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/10 text-xs text-white font-mono uppercase focus:border-emerald-400 outline-none"
                     />
                   </div>
                   <div className="sm:col-span-2">
@@ -468,21 +631,46 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       onChange={(e) => setSchoolYearInput(e.target.value)}
                       placeholder="2026/2027"
                       maxLength={20}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none"
+                      className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/10 text-xs text-white focus:border-emerald-400 outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                    Elenco alunni (un nome per riga — puoi incollare direttamente dal registro elettronico)
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-[10px] font-bold uppercase text-slate-400">
+                      Elenco alunni (incolla da Argo / ClasseViva / Excel oppure importa CSV/TXT)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {parsedNamesPreviewCount > 0 && (
+                        <span className="text-[10px] font-mono text-emerald-300">
+                          {parsedNamesPreviewCount} {parsedNamesPreviewCount === 1 ? "alunno rilevato" : "alunni rilevati"}
+                        </span>
+                      )}
+                      <input
+                        ref={rosterCsvInputRef}
+                        type="file"
+                        accept=".csv,.txt,.tsv,text/csv,text/plain"
+                        onChange={handleRosterFileImport}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => rosterCsvInputRef.current?.click()}
+                        className="px-2.5 py-1 rounded-lg bg-[#111622] hover:bg-white/[0.08] border border-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title="Carica localmente un CSV o TXT esportato dal registro elettronico (nessun dato viene inviato al server)"
+                      >
+                        <Upload className="w-3 h-3 text-emerald-400" />
+                        <span>Importa CSV / TXT</span>
+                      </button>
+                    </div>
+                  </div>
                   <textarea
                     rows={5}
                     value={namesText}
                     onChange={(e) => setNamesText(e.target.value)}
-                    placeholder={"Bianchi Luca\nConti Sara\nRossi Marco\n..."}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none resize-y font-sans"
+                    placeholder={"Bianchi Luca\nConti Sara\nRossi Marco\n(supporta anche righe CSV come 1;Bianchi;Luca;email@scuola.it)"}
+                    className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/10 text-xs text-white focus:border-emerald-400 outline-none resize-y font-sans"
                   />
                 </div>
 
@@ -491,13 +679,13 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     <span className="text-emerald-200">
                       La classe <b>{matchingExistingRoster.className}</b> ha già {matchingExistingRoster.entries.length} alunni.
                     </span>
-                    <div className="inline-flex rounded-lg bg-slate-900 border border-white/10 p-0.5 text-[10px] font-bold">
+                    <div className="inline-flex rounded-lg bg-[#111622] border border-white/10 p-0.5 text-[10px] font-bold">
                       <button
                         type="button"
                         onClick={() => setExistingClassMode("merge")}
                         className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                           existingClassMode === "merge"
-                            ? "bg-emerald-600 text-white"
+                            ? "bg-emerald-500 text-[#04140E]"
                             : "text-slate-400 hover:text-white"
                         }`}
                       >
@@ -508,7 +696,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                         onClick={() => setExistingClassMode("replace")}
                         className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                           existingClassMode === "replace"
-                            ? "bg-amber-600 text-white"
+                            ? "bg-amber-500 text-[#1C1104]"
                             : "text-slate-400 hover:text-white"
                         }`}
                       >
@@ -526,7 +714,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                   </p>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-xs transition-colors cursor-pointer"
                   >
                     {matchingExistingRoster && existingClassMode === "merge"
                       ? `Aggiungi a ${matchingExistingRoster.className}`
@@ -543,11 +731,15 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       <button
                         key={r.id}
                         type="button"
-                        onClick={() => setSelectedRosterId(r.id)}
+                        onClick={() => {
+                          setSelectedRosterId(r.id);
+                          setStudentSearch("");
+                          setConfirmDeleteRosterId(null);
+                        }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                           selectedRoster?.id === r.id
-                            ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/50"
-                            : "bg-slate-950/60 text-slate-400 border-white/10 hover:text-white"
+                            ? "bg-emerald-500/15 text-emerald-200 border-emerald-500/40"
+                            : "bg-[#0B0F17] text-[#8E9AAE] border-white/[0.08] hover:text-[#F3F5F8]"
                         }`}
                       >
                         {r.className} ({r.entries.length})
@@ -556,7 +748,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                   </div>
 
                   {selectedRoster && (
-                    <div className="p-4 rounded-2xl bg-slate-950/70 border border-white/10 space-y-3">
+                    <div className="p-4 rounded-2xl bg-[#0B0F17] border border-white/[0.08] space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h4 className="text-sm font-bold text-white">
@@ -583,14 +775,34 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                             <Download className="w-3.5 h-3.5 text-[#D4A55A]" />
                             <span>Salva Chiave Cifrata</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteRoster(selectedRoster.id)}
-                            className="p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
-                            title="Rimuovi classe dalla sessione locale"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {confirmDeleteRosterId === selectedRoster.id ? (
+                            <div className="flex items-center gap-1.5 px-2 py-1 rounded-xl bg-rose-950/60 border border-rose-500/40">
+                              <span className="text-[10px] font-semibold text-rose-200">Eliminare {selectedRoster.className}?</span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRoster(selectedRoster.id)}
+                                className="px-2 py-0.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-[#0B0F17] text-[10px] font-bold cursor-pointer transition-colors"
+                              >
+                                Sì
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRosterId(null)}
+                                className="px-2 py-0.5 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] text-[10px] font-semibold cursor-pointer transition-colors"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRosterId(selectedRoster.id)}
+                              className="p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
+                              title="Rimuovi classe dalla sessione locale"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -601,39 +813,139 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                           onChange={(e) => setSingleStudentName(e.target.value)}
                           placeholder={`Aggiungi un nuovo alunno a ${selectedRoster.className} (es. Verdi Marco)...`}
                           maxLength={120}
-                          className="flex-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none"
+                          className="flex-1 px-3 py-1.5 rounded-xl bg-[#0B0F17] border border-white/[0.08] text-xs text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
                         />
                         <button
                           type="submit"
-                          className="px-3 py-1.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                          className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>Aggiungi</span>
                         </button>
                       </form>
 
-                      <div className="max-h-56 overflow-y-auto rounded-xl border border-white/10 divide-y divide-white/5">
-                        {selectedRoster.entries.map((entry) => (
-                          <div
-                            key={entry.code}
-                            className="px-3 py-2 flex items-center justify-between gap-3 text-xs hover:bg-white/[0.03]"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span className="font-mono font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-md shrink-0">
-                                {entry.code}
-                              </span>
-                              <span className="text-slate-100 font-medium truncate">{entry.fullName}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveEntry(selectedRoster.id, entry.code)}
-                              className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer"
-                              title="Rimuovi studente"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
+                      {selectedRoster.entries.length > 8 && (
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-[#6F7B91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={studentSearch}
+                            onChange={(e) => setStudentSearch(e.target.value)}
+                            placeholder={`Cerca alunno o codice in ${selectedRoster.className}...`}
+                            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#111622] border border-white/[0.08] text-xs text-[#F3F5F8] placeholder:text-[#6F7B91] focus:border-emerald-500/50 outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div className="max-h-56 overflow-y-auto rounded-xl border border-white/[0.08] divide-y divide-white/[0.05] bg-[#111622]">
+                        {(() => {
+                          const q = studentSearch.trim().toLowerCase();
+                          const visibleEntries = q
+                            ? selectedRoster.entries.filter(
+                                (e) =>
+                                  e.fullName.toLowerCase().includes(q) ||
+                                  e.code.toLowerCase().includes(q)
+                              )
+                            : selectedRoster.entries;
+                          if (visibleEntries.length === 0) {
+                            return (
+                              <div className="px-3 py-4 text-center text-xs text-[#8E9AAE]">
+                                Nessun alunno corrisponde a &ldquo;{studentSearch.trim()}&rdquo;.
+                              </div>
+                            );
+                          }
+                          return visibleEntries.map((entry) => {
+                            const isEditing = editingEntryCode === entry.code;
+                            const isCopied = copiedEntryCode === entry.code;
+                            return (
+                              <div
+                                key={entry.code}
+                                className="px-3 py-2 flex items-center justify-between gap-2.5 text-xs hover:bg-white/[0.02]"
+                              >
+                                <div className="flex items-center gap-3 min-w-0 flex-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyEntryCode(entry.code)}
+                                    title="Copia codice anonimo negli appunti"
+                                    className="font-mono font-bold text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 px-2 py-0.5 rounded-md shrink-0 tabular-nums inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                  >
+                                    <span>{entry.code}</span>
+                                    {isCopied ? (
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="w-2.5 h-2.5 opacity-60" />
+                                    )}
+                                  </button>
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={editingEntryName}
+                                      onChange={(e) => setEditingEntryName(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          e.preventDefault();
+                                          handleSaveEntryRename(selectedRoster.id, entry.code);
+                                        }
+                                      }}
+                                      maxLength={120}
+                                      autoFocus
+                                      className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[#0B0F17] border border-emerald-500/45 text-xs text-[#F3F5F8] outline-none"
+                                    />
+                                  ) : (
+                                    <span className="text-[#F3F5F8] font-medium truncate">{entry.fullName}</span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {isEditing ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSaveEntryRename(selectedRoster.id, entry.code)}
+                                        className="p-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 cursor-pointer"
+                                        title="Salva nominativo"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingEntryCode(null);
+                                          setEditingEntryName("");
+                                        }}
+                                        className="p-1 rounded-lg text-[#8E9AAE] hover:text-[#F3F5F8] cursor-pointer"
+                                        title="Annulla modifica"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingEntryCode(entry.code);
+                                          setEditingEntryName(entry.fullName);
+                                        }}
+                                        className="text-[#6F7B91] hover:text-[#D4A55A] p-1 cursor-pointer transition-colors"
+                                        title="Correggi nominativo mantenendo lo stesso codice"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveEntry(selectedRoster.id, entry.code)}
+                                        className="text-[#6F7B91] hover:text-rose-400 p-1 cursor-pointer transition-colors"
+                                        title="Rimuovi studente"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          });
+                        })()}
                       </div>
                     </div>
                   )}
@@ -682,14 +994,14 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               {/* Import Encrypted Vault */}
               <form
                 onSubmit={handleImportVault}
-                className="p-4 rounded-2xl bg-slate-950/70 border border-emerald-500/25 space-y-3"
+                className="p-4 rounded-2xl bg-[#0B0F17] border border-emerald-500/25 space-y-3"
               >
-                <div className="flex items-center gap-2 text-emerald-300 font-bold text-xs uppercase tracking-wider">
+                <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs uppercase tracking-wider">
                   <Upload className="w-4 h-4" />
                   <span>Carica File Chiave dal PC</span>
                 </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Carica il tuo file <code>.zeropii.json</code> per decodificare automaticamente i nomi degli alunni nel Monitor Live, nelle Consegne, nei PDF e nel CSV per il registro.
+                <p className="text-[11px] text-[#8E9AAE] leading-relaxed">
+                  Carica il tuo file <code className="font-mono text-[#C6D0DF]">.zeropii.json</code> per decodificare automaticamente i nomi degli alunni nel Monitor Live, nelle Consegne, nei PDF e nel CSV per il registro.
                 </p>
                 <div className="space-y-2">
                   <input
@@ -697,7 +1009,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     type="file"
                     accept=".json,.zeropii.json,application/json"
                     onChange={handleImportFileSelect}
-                    className="block w-full text-[11px] text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-emerald-300 hover:file:bg-slate-700 cursor-pointer"
+                    className="block w-full text-[11px] text-[#C6D0DF] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#161D2C] file:text-emerald-300 hover:file:bg-[#1C2538] cursor-pointer"
                   />
                   {importFileName && (
                     <p className="text-[10px] text-emerald-300 font-mono truncate">File: {importFileName}</p>
@@ -707,13 +1019,13 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     value={importPass}
                     onChange={(e) => setImportPass(e.target.value)}
                     placeholder="Password del file chiave"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/[0.08] text-xs text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={importing || !importFileText}
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs transition-colors cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04140E] font-bold text-xs transition-colors cursor-pointer"
                 >
                   {importing ? "Decifratura in corso..." : "Sblocca Nomi Solo in Locale"}
                 </button>

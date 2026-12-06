@@ -3,6 +3,7 @@ import { formatItalianDateTime, parseFlexibleTimestampMs } from "../utils";
 import { sanitizeCsvCell } from "./gradebookExport";
 import { OFFLINE_RECEIPT_SCHEMA } from "./offlineReceipt";
 import { parseExamExpiryMs } from "./examTimeGate";
+import { formatSubmissionEmailOrCode } from "./zeroPiiRoster";
 
 export type ArchiveAgePreset =
   | "30d"
@@ -16,7 +17,7 @@ export type ArchiveAgePreset =
  * or Italian formatted date ("dd/mm/yyyy, hh:mm:ss" or "dd/mm/yyyy hh:mm").
  * Returns 0 when unparseable.
  */
-export function parseSubmissionTimestampMs(sub: Partial<SavedSubmission>): number {
+function parseSubmissionTimestampMs(sub: Partial<SavedSubmission>): number {
   return parseFlexibleTimestampMs((sub as any)?.Timestamp);
 }
 
@@ -32,7 +33,7 @@ export function getPreviousSchoolYearCutoffMs(nowMs: number = Date.now()): numbe
   return new Date(schoolYearStartYear, 8, 1, 0, 0, 0, 0).getTime();
 }
 
-export function getArchiveCutoffMs(
+function getArchiveCutoffMs(
   preset: ArchiveAgePreset,
   nowMs: number = Date.now()
 ): number | null {
@@ -139,7 +140,7 @@ export function buildArchiveSummaryCsv(submissions: SavedSubmission[]): string {
       s.Tipo || "",
       s.Classe || "",
       s.Nome || "",
-      s.Email || "",
+      formatSubmissionEmailOrCode(s),
       s.Voto_Suggerito || "",
       s.Convalida_Docente_At ? "Sì" : "No",
       s.AntiCopia_TabSwitch ?? 0,

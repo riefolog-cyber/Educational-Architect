@@ -83,9 +83,9 @@ export interface LinkedFormPayload {
 }
 
 const FORM_ID_RE = /^1FAIpQLS[A-Za-z0-9_-]{8,}$/;
-export const ALLOWED_FORM_HOSTS = ["docs.google.com", "forms.google.com", "forms.gle"];
+const ALLOWED_FORM_HOSTS = ["docs.google.com", "forms.google.com", "forms.gle"];
 
-export const FORM_LINK_ERROR =
+const FORM_LINK_ERROR =
   "Incolla il link del modulo Google (docs.google.com/forms/... oppure forms.gle/...).";
 
 /** True when the URL host is one Google serves forms from. */
@@ -184,7 +184,7 @@ function matchKey(value: string): string {
 }
 
 /** Bracket-aware extraction of the FB_PUBLIC_LOAD_DATA_ array. */
-export function extractPublicLoadData(html: string): unknown[] | null {
+function extractPublicLoadData(html: string): unknown[] | null {
   const marker = html.indexOf("FB_PUBLIC_LOAD_DATA_");
   if (marker === -1) return null;
   const start = html.indexOf("[", marker);

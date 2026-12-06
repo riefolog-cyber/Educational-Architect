@@ -25,7 +25,7 @@ export interface ParsedReceiptBatch {
 
 const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
-export function isValidOfflineReceiptDocId(docId: string): boolean {
+function isValidOfflineReceiptDocId(docId: string): boolean {
   return VALID_DOC_ID_RE.test(String(docId || "").trim());
 }
 

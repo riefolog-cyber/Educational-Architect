@@ -1,6 +1,6 @@
 import { normalizeClassLabel } from "./classGrouping";
 
-export const ZERO_PII_SYNTHETIC_DOMAIN = "anonimo.zeropii.local";
+const ZERO_PII_SYNTHETIC_DOMAIN = "anonimo.zeropii.local";
 const ZERO_PII_SESSION_STORAGE_KEY = "ea_zeropii_unlocked_rosters_v1";
 const ZERO_PII_VAULT_FORMAT = "ea-zeropii-vault-v1";
 const ZERO_PII_PBKDF2_ITERATIONS = 210_000;
@@ -195,29 +195,94 @@ export function doesSubmissionBelongToZeroPiiCode(
   return String(entity.Email || entity.studentEmail || "").trim().toLowerCase() === synthetic;
 }
 
+const ROSTER_HEADER_WORDS = new Set([
+  "cognome",
+  "nome",
+  "alunno",
+  "alunni",
+  "studente",
+  "studenti",
+  "nominativo",
+  "nominativi",
+  "cognome e nome",
+  "nome e cognome",
+  "elenco",
+  "classe",
+  "email",
+  "e-mail",
+  "mail",
+  "n",
+  "n.",
+  "nr",
+  "id",
+]);
+
+function stripCsvQuotes(cell: string): string {
+  const t = cell.trim();
+  if (t.length >= 2 && ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")))) {
+    return t.slice(1, -1).replace(/""/g, '"').trim();
+  }
+  return t;
+}
+
 export function parseStudentNamesList(rawText: string): string[] {
   const lines = String(rawText || "")
+    .replace(/^\uFEFF/, "")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
 
   const parsed: string[] = [];
-  for (const line of lines) {
-    // Strip optional leading numbering (e.g. "1. ", "02) ", "3 - ", "- ")
-    let clean = line.replace(/^(?:\d{1,3}\s*[.):\-–]\s*|[-•*]\s+)/, "").trim();
-    // Handle CSV / tab pasted rows from electronic register (e.g. "Bianchi;Luca" or "Bianchi\tLuca")
-    if (clean.includes("\t")) {
-      const cols = clean.split("\t").map((c) => c.trim()).filter(Boolean);
-      clean = cols.slice(0, 2).join(" ");
-    } else if (clean.includes(";")) {
-      const cols = clean.split(";").map((c) => c.trim()).filter(Boolean);
-      clean = cols.slice(0, 2).join(" ");
-    } else if (clean.includes(",")) {
-      const cols = clean.split(",").map((c) => c.trim()).filter(Boolean);
-      if (cols.length >= 2 && cols[0].length <= 40 && cols[1].length <= 40) {
-        clean = `${cols[0]} ${cols[1]}`;
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    let clean = line;
+
+    // Handle CSV / tab pasted rows from electronic register (e.g. "1;Bianchi;Luca;luca@scuola.it")
+    const delim = clean.includes("\t")
+      ? "\t"
+      : clean.includes(";")
+      ? ";"
+      : clean.includes(",")
+      ? ","
+      : null;
+
+    if (delim) {
+      let cols = clean
+        .split(delim)
+        .map(stripCsvQuotes)
+        .filter(Boolean);
+
+      // Drop leading numeric row-index column (e.g. "1;Bianchi;Luca")
+      if (cols.length >= 2 && /^\d{1,3}[.)]?$/.test(cols[0])) {
+        cols = cols.slice(1);
+      }
+      // Drop email columns so "Bianchi Luca;luca@scuola.it" keeps only the name
+      cols = cols.filter((c) => !c.includes("@"));
+      if (cols.length === 0) continue;
+
+      // Skip common CSV header rows anywhere (e.g. "Cognome;Nome;Email" or repeated "N.;Alunno;Classe")
+      if (cols.every((c) => ROSTER_HEADER_WORDS.has(c.toLowerCase()))) {
+        continue;
+      }
+
+      if (delim === ",") {
+        clean =
+          cols.length >= 2 && cols[0].length <= 40 && cols[1].length <= 40
+            ? `${cols[0]} ${cols[1]}`
+            : cols[0];
+      } else {
+        clean = cols.slice(0, 2).join(" ");
+      }
+    } else {
+      clean = stripCsvQuotes(clean);
+      // Skip standalone single-column header rows (e.g. "Nominativo", "Alunno")
+      if (ROSTER_HEADER_WORDS.has(clean.toLowerCase())) {
+        continue;
       }
     }
+
+    // Strip optional leading numbering (e.g. "1. ", "02) ", "3 - ", "- ")
+    clean = clean.replace(/^(?:\d{1,3}\s*[.):\-–]\s*|[-•*]\s+)/, "").trim();
     clean = clean.replace(/\s+/g, " ").trim().slice(0, 120);
     if (clean.length >= 2) {
       parsed.push(clean);
@@ -709,3 +774,106 @@ export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string 
 </body>
 </html>`;
 }
+
+export interface ZeroPiiRollCallSummary {
+  targetClasses: string[];
+  expectedTotal: number;
+  presentCount: number;
+  missingEntries: ZeroPiiResolvedEntry[];
+}
+
+/**
+ * Computes a 100% client-side attendance roll call for a Zero-PII session by
+ * comparing expected roster codes (Domain 1) against connected/submitted
+ * students seen in the live monitor. Never sends names to any server.
+ */
+export function computeZeroPiiRollCall(
+  lookupMap: Map<string, ZeroPiiResolvedEntry> | undefined | null,
+  presentEntities: Array<{
+    Email?: string;
+    studentEmail?: string;
+    Pseudo_Id?: string;
+    Nome?: string;
+    studentName?: string;
+    Classe?: string;
+    studentClass?: string;
+  }>,
+  options?: {
+    allowedClasses?: string[];
+    targetClass?: string;
+    activeClassFilter?: string;
+  }
+): ZeroPiiRollCallSummary | null {
+  if (!lookupMap || lookupMap.size === 0) return null;
+
+  const presentCodes = new Set<string>();
+  const inferredClasses = new Set<string>();
+  for (const entity of presentEntities) {
+    const code = extractZeroPiiCodeFromEntity(entity);
+    if (code) {
+      presentCodes.add(code);
+      const matched = lookupMap.get(code);
+      if (matched?.className) {
+        inferredClasses.add(normalizeClassLabel(matched.className));
+      }
+    }
+    const cls = normalizeClassLabel(entity.studentClass || entity.Classe || "");
+    if (cls) inferredClasses.add(cls);
+  }
+
+  const targetClassSet = new Set<string>();
+  const activeFilter = normalizeClassLabel(options?.activeClassFilter || "");
+  if (activeFilter && activeFilter !== "ALL") {
+    targetClassSet.add(activeFilter);
+  } else {
+    for (const raw of options?.allowedClasses || []) {
+      const norm = normalizeClassLabel(raw);
+      if (norm) targetClassSet.add(norm);
+    }
+    const singleTarget = normalizeClassLabel(options?.targetClass || "");
+    if (singleTarget) targetClassSet.add(singleTarget);
+    if (targetClassSet.size === 0) {
+      for (const cls of inferredClasses) {
+        if (cls) targetClassSet.add(cls);
+      }
+    }
+    if (targetClassSet.size === 0) {
+      const allLoadedClasses = new Set<string>();
+      for (const entry of lookupMap.values()) {
+        const norm = normalizeClassLabel(entry.className);
+        if (norm) allLoadedClasses.add(norm);
+      }
+      if (allLoadedClasses.size === 1) {
+        for (const cls of allLoadedClasses) targetClassSet.add(cls);
+      }
+    }
+  }
+
+  if (targetClassSet.size === 0) return null;
+
+  const expectedEntries: ZeroPiiResolvedEntry[] = [];
+  for (const entry of lookupMap.values()) {
+    const normClass = normalizeClassLabel(entry.className);
+    if (targetClassSet.has(normClass)) {
+      expectedEntries.push(entry);
+    }
+  }
+  if (expectedEntries.length === 0) return null;
+
+  expectedEntries.sort((a, b) => {
+    const clsCmp = a.className.localeCompare(b.className, "it", { numeric: true });
+    if (clsCmp !== 0) return clsCmp;
+    return a.code.localeCompare(b.code, "it", { numeric: true });
+  });
+
+  const missingEntries = expectedEntries.filter((e) => !presentCodes.has(normalizeZeroPiiCode(e.code)));
+  const presentCount = expectedEntries.length - missingEntries.length;
+
+  return {
+    targetClasses: Array.from(targetClassSet).sort((a, b) => a.localeCompare(b, "it", { numeric: true })),
+    expectedTotal: expectedEntries.length,
+    presentCount,
+    missingEntries,
+  };
+}
+

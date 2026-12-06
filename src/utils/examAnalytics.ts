@@ -31,6 +31,7 @@ import {
 import { getSubmissionBlindCode } from "./privacyPseudonym";
 import { resolveSubmissionClass } from "./classGrouping";
 import { sanitizeCsvCell } from "./gradebookExport";
+import { formatSubmissionEmailOrCode } from "./zeroPiiRoster";
 
 function hasFibKey(fib: any): boolean {
   return Boolean(extractFibExpected(fib));
@@ -819,7 +820,7 @@ export function buildExamOutcomeMatrix(submissions: SavedSubmission[]): ExamOutc
     return {
       submissionId: sub.id,
       studentName: String(sub.Nome || "Studente"),
-      studentEmail: String(sub.Email || ""),
+      studentEmail: formatSubmissionEmailOrCode(sub),
       pseudoId: getSubmissionBlindCode(sub),
       className: resolveSubmissionClass(sub),
       assignedFila: sub.Assigned_Fila,
@@ -1159,7 +1160,7 @@ export function buildExamLedgerSummary(
     return {
       submissionId: sub.id,
       studentLabel: blindMode ? `Studente ${blindCode}` : (sub.Nome || "Anonimo"),
-      secondaryLabel: blindMode ? blindCode : (sub.Email || blindCode),
+      secondaryLabel: blindMode ? blindCode : (formatSubmissionEmailOrCode(sub) || blindCode),
       className: cls,
       assignedFila: sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
       finalGrade,

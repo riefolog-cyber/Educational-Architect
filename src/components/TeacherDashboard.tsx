@@ -82,7 +82,7 @@ import {
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
 import { exportSubmissionPdf, exportSubmissionsZip, exportBlankExamPaperPdf, exportExamLedgerPdf } from "../utils/pdfExport";
-import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection } from "../utils";
+import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection, copyTextToClipboard } from "../utils";
 import {
   deriveStudentPseudonym,
   getSubmissionBlindCode,
@@ -120,6 +120,7 @@ import { TeacherArchiveModal } from "./TeacherArchiveModal";
 import { TeacherAccessHelpModal } from "./TeacherAccessHelpModal";
 import { TeacherSubmissionsFilterBar } from "./TeacherSubmissionsFilterBar";
 import { TeacherChronologicalTable } from "./TeacherChronologicalTable";
+import { ElectronicRegisterExportModal } from "./ElectronicRegisterExportModal";
 import { chunkArray, countTodaySubmissions } from "../utils/archiveCleanup";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 const AiExamGeneratorModal = lazyWithRetry(() => import("./AiExamGeneratorModal"), "ai_exam_gen");
@@ -640,6 +641,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [zeroPiiMode, setZeroPiiMode] = useState<boolean>(false);
   const [zeroPiiRosters, setZeroPiiRosters] = useState<ZeroPiiClassRoster[]>(() => loadZeroPiiSessionCache());
   const [showZeroPiiModal, setShowZeroPiiModal] = useState<boolean>(false);
+  const [zeroPiiModalClassHint, setZeroPiiModalClassHint] = useState<string>("");
   const [previewVoiceName, setPreviewVoiceName] = useState<TtsVoiceName>("Kore");
   const [previewVoiceState, setPreviewVoiceState] = useState<"idle" | "loading" | "playing">("idle");
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -658,6 +660,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
   const [showArchiveModal, setShowArchiveModal] = useState<boolean>(false);
+  const [registerExportScope, setRegisterExportScope] = useState<{
+    submissions: SavedSubmission[];
+    scopeLabel: string;
+    filenameBase: string;
+  } | null>(null);
   const submissionsSectionRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -672,7 +679,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showPreviewModal ||
       showArchiveModal ||
       showPrintModal ||
-      showAccessHelpModal;
+      showAccessHelpModal ||
+      showZeroPiiModal ||
+      Boolean(registerExportScope);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -707,6 +716,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     showArchiveModal,
     showPrintModal,
     showAccessHelpModal,
+    showZeroPiiModal,
+    registerExportScope,
   ]);
 
   // Cumulative ZIP export state
@@ -876,32 +887,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const handleCopyPin = (pinValue: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!pinValue || pinValue === "—") return;
-    const fallbackCopy = () => {
-      let area: HTMLTextAreaElement | null = null;
-      try {
-        area = document.createElement("textarea");
-        area.value = pinValue;
-        area.style.position = "fixed";
-        area.style.opacity = "0";
-        document.body.appendChild(area);
-        area.select();
-        document.execCommand("copy");
-      } catch {
-      } finally {
-        if (area && area.parentNode) area.parentNode.removeChild(area);
-      }
-    };
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(pinValue).catch(fallbackCopy);
-    } else {
-      fallbackCopy();
-    }
-    setCopiedExamPin(pinValue);
-    if (copyPinTimerRef.current) clearTimeout(copyPinTimerRef.current);
-    copyPinTimerRef.current = setTimeout(() => {
-      copyPinTimerRef.current = null;
-      setCopiedExamPin(prev => prev === pinValue ? null : prev);
-    }, 2000);
+    void copyTextToClipboard(pinValue).then((ok) => {
+      if (!ok) return;
+      setCopiedExamPin(pinValue);
+      if (copyPinTimerRef.current) clearTimeout(copyPinTimerRef.current);
+      copyPinTimerRef.current = setTimeout(() => {
+        copyPinTimerRef.current = null;
+        setCopiedExamPin(prev => prev === pinValue ? null : prev);
+      }, 2000);
+    });
   };
 
 
@@ -1215,6 +1209,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       const fileList: File[] = Array.from(files);
       for (const file of fileList) {
         if (quotaStopped) break;
+        if (file.size > 5 * 1024 * 1024) {
+          invalidCount += 1;
+          continue;
+        }
         const text = await file.text().catch(() => "");
         const parsed = parseOfflineSubmissionReceipts(text);
         invalidCount += parsed.invalidCount;
@@ -1240,9 +1238,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 );
                 break;
               }
-              if (String(fsErr?.code || "") === "permission-denied") {
-                existed = true;
-              }
+              // Do not blindly treat permission-denied as "already exists":
+              // fall through to /api/submissions/save which authoritatively distinguishes HTTP 409 (alreadyExists) vs real save/validation error.
             }
           }
 
@@ -4980,6 +4977,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
+  // Honest export identity summary: avoids claiming "con nomi reali" when Zero-PII submissions are undecoded
+  const describeExportIdentityMode = (subs: SavedSubmission[]): string => {
+    if (blindGradingMode) return "Modalità Cieca GDPR: nomi nascosti";
+    const undecoded = subs.filter(
+      (s) => isZeroPiiSubmission(s) && !resolveZeroPiiDisplayName(s, zeroPiiLookupMap).isDecoded
+    ).length;
+    if (undecoded > 0) {
+      return `attenzione: ${undecoded} ${undecoded === 1 ? "consegna Zero-PII con solo codice" : "consegne Zero-PII con solo codice"} — carica .zeropii.json per i nomi reali`;
+    }
+    return "con nomi reali";
+  };
+
   // Cumulative ZIP export: bundles multiple PDF evaluations into a single compressed .zip file
   const handleExportZip = async (subsToExport: SavedSubmission[], zipBaseName = "verifiche_classe") => {
     if (isExportingZip) return;
@@ -5004,8 +5013,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
       showNotify(
         "success",
-        `✅ Archivio ZIP generato (${blindGradingMode ? "Modalità Cieca GDPR" : "con nomi reali"}): scaricati ${subsToExport.length} report PDF.`,
-        5000
+        `✅ Archivio ZIP generato (${describeExportIdentityMode(subsToExport)}): scaricati ${subsToExport.length} report PDF.`,
+        5500
       );
     } catch (err: any) {
       console.error("Errore generazione archivio ZIP:", err);
@@ -5114,8 +5123,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     );
     showNotify(
       "success",
-      `✅ CSV prova esportato (${blindGradingMode ? "Modalità Cieca GDPR: nomi nascosti" : "con nomi reali"}).`,
-      4000
+      `✅ CSV prova esportato (${describeExportIdentityMode(exam.submissions)}).`,
+      4500
     );
   };
 
@@ -5161,8 +5170,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     );
     showNotify(
       "success",
-      `✅ CSV classe "${cls.className}" esportato (${blindGradingMode ? "Modalità Cieca GDPR: nomi nascosti" : "con nomi reali"}).`,
-      4000
+      `✅ CSV classe "${cls.className}" esportato (${describeExportIdentityMode(cls.submissions)}).`,
+      4500
     );
   };
 
@@ -5253,8 +5262,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
       showNotify(
         "success",
-        `✅ CSV riepilogo esportato (${blindGradingMode ? "Modalità Cieca GDPR: nomi nascosti" : "con nomi reali"}).`,
-        4000
+        `✅ CSV riepilogo esportato (${describeExportIdentityMode(filteredStudentSummaries.flatMap((s) => s.submissions))}).`,
+        4500
       );
       return;
     }
@@ -5356,8 +5365,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     );
     showNotify(
       "success",
-      `✅ Registro CSV esportato (${blindGradingMode ? "Modalità Cieca GDPR: nomi nascosti" : "con nomi reali"}).`,
-      4000
+      `✅ Registro CSV esportato (${describeExportIdentityMode(filteredSubmissions)}).`,
+      4500
     );
   };
 
@@ -6587,22 +6596,56 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       </p>
                     </div>
                   </label>
-                  {zeroPiiMode && (
-                    <div className="pl-6 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.07] text-xs">
-                      <span className="text-emerald-300/90">
-                        {zeroPiiDecodedCount > 0
-                          ? `Chiave locale attiva: ${zeroPiiRosters.length} classi (${zeroPiiDecodedCount} codici pronti).`
-                          : "Genera o carica prima i codici della classe per stampare i talloncini."}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowZeroPiiModal(true)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/35 font-semibold text-[11px] cursor-pointer transition-colors"
-                      >
-                        Registri e talloncini Zero-PII
-                      </button>
-                    </div>
-                  )}
+                  {zeroPiiMode && (() => {
+                    const targetClasses = parseAllowedClassList(targetClass);
+                    const rosterByClass = new Map<string, ZeroPiiClassRoster>(
+                      zeroPiiRosters.map((r) => [normalizeClassLabel(r.className), r])
+                    );
+                    const missingClasses = targetClasses.filter((cls) => {
+                      const found = rosterByClass.get(cls);
+                      return !found || (found.entries?.length || 0) === 0;
+                    });
+                    const readyCount = targetClasses.reduce(
+                      (acc, cls) => acc + (rosterByClass.get(cls)?.entries?.length || 0),
+                      0
+                    );
+                    const firstMissingClass = missingClasses[0] || "";
+                    return (
+                      <div className="pl-6 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.07] text-xs">
+                        {targetClasses.length > 0 && missingClasses.length > 0 ? (
+                          <span className="text-amber-300 font-medium">
+                            Manca il registro Zero-PII locale per: <b className="font-mono">{missingClasses.join(", ")}</b> — crea i codici prima di avviare la prova.
+                          </span>
+                        ) : targetClasses.length > 0 ? (
+                          <span className="text-emerald-300/95">
+                            Registro pronto per <b className="font-mono">{targetClasses.join(", ")}</b> ({readyCount} codici pronti in locale).
+                          </span>
+                        ) : zeroPiiDecodedCount > 0 ? (
+                          <span className="text-emerald-300/90">
+                            Chiave locale attiva: {zeroPiiRosters.length} classi ({zeroPiiDecodedCount} codici pronti).
+                          </span>
+                        ) : (
+                          <span className="text-amber-300/90">
+                            Genera o carica prima i codici della classe per stampare i talloncini.
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setZeroPiiModalClassHint(firstMissingClass);
+                            setShowZeroPiiModal(true);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg font-semibold text-[11px] cursor-pointer transition-colors border ${
+                            missingClasses.length > 0
+                              ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
+                              : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35"
+                          }`}
+                        >
+                          {firstMissingClass ? `Crea registro per ${firstMissingClass}` : "Registri e talloncini Zero-PII"}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* BES / DSA Session Inclusivity Controls */}
@@ -7646,6 +7689,25 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     )}
                     <button
                       type="button"
+                      disabled={filteredSubmissions.length === 0}
+                      onClick={() =>
+                        setRegisterExportScope({
+                          submissions: filteredSubmissions,
+                          scopeLabel:
+                            filterClass !== "ALL"
+                              ? `Classe ${filterClass} (consegne filtrate)`
+                              : "Consegne filtrate nel registro",
+                          filenameBase: filterClass !== "ALL" ? `registro_${filterClass}` : "registro_elettronico",
+                        })
+                      }
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#F3F5F8] border border-emerald-500/35 font-semibold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      title="Esporta voti formattati e arrotondati per Argo DidUP, ClasseViva, Axios o Excel"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Registro (Argo/CV)</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleExportCSV}
                       className="flex items-center gap-1.5 py-1.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs transition-colors cursor-pointer whitespace-nowrap"
                       title={
@@ -8318,6 +8380,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        setRegisterExportScope({
+                                          submissions: cls.submissions,
+                                          scopeLabel: `Classe ${cls.className}`,
+                                          filenameBase: `registro_classe_${cls.className}`,
+                                        });
+                                      }}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-[#04140E] border border-emerald-500/35 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      title={`Esporta i voti della classe ${cls.className} formattati per Argo DidUP, ClasseViva o Axios`}
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      <span className="hidden sm:inline">Argo / CV</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
                                         handleExportSingleClassCSV(cls);
                                       }}
                                       className="flex items-center gap-1 px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600 text-teal-300 hover:text-white border border-teal-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
@@ -8408,10 +8486,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           onChange={(e) => setClassRosterSort(e.target.value as any)}
                                           className="bg-slate-950 border border-white/10 text-white text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
                                         >
-                                          <option value="recent">🕒 Consegna recente</option>
-                                          <option value="grade_desc">🏆 Voto IA decrescente (10 ➔ 1)</option>
-                                          <option value="grade_asc">📉 Voto IA crescente (1 ➔ 10)</option>
-                                          <option value="name_asc">🔤 Nome Studente (A-Z)</option>
+                                          <option value="recent">Consegna recente</option>
+                                          <option value="grade_desc">Voto IA decrescente (10 → 1)</option>
+                                          <option value="grade_asc">Voto IA crescente (1 → 10)</option>
+                                          <option value="name_asc">Nome studente (A–Z)</option>
                                         </select>
                                       </div>
                                       <div className="flex items-center gap-2 text-slate-400 border-l border-white/10 pl-3">
@@ -8838,6 +8916,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        setRegisterExportScope({
+                                          submissions: exam.submissions,
+                                          scopeLabel: `${exam.title}${exam.pin !== "—" ? ` · PIN ${exam.pin}` : ""}`,
+                                          filenameBase: exam.pin !== "—" ? `registro_pin_${exam.pin}` : `registro_${exam.title}`,
+                                        });
+                                      }}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-[#04140E] border border-emerald-500/35 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      title="Esporta voti formattati per Argo DidUP, ClasseViva o Axios con arrotondamento personalizzato"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      <span className="hidden sm:inline">Argo / CV</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
                                         handleExportSingleExamCSV(exam);
                                       }}
                                       className="flex items-center gap-1 px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600 text-teal-300 hover:text-white border border-teal-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
@@ -8967,8 +9061,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         <span>Elenco Studenti che hanno svolto questa prova ({exam.submissions.length})</span>
                                       </p>
                                       {examRosterSort === "grade_desc" && (
-                                        <span className="text-[11px] font-semibold text-teal-300 flex items-center gap-1">
-                                          <span>🏆 Ordinati per Voto IA decrescente (10 ➔ 1)</span>
+                                        <span className="text-[11px] font-mono font-semibold text-emerald-400">
+                                          Ordinati per Voto IA decrescente (10 → 1)
                                         </span>
                                       )}
                                     </div>
@@ -8978,12 +9072,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         <select
                                           value={examRosterSort}
                                           onChange={(e) => setExamRosterSort(e.target.value as any)}
-                                          className="bg-slate-950 border border-white/10 text-white text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
+                                          className="bg-[#0B0F17] border border-white/[0.08] text-[#F3F5F8] text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
                                         >
-                                          <option value="grade_desc">🏆 Voto IA decrescente (10 ➔ 1)</option>
-                                          <option value="grade_asc">📉 Voto IA crescente (1 ➔ 10)</option>
-                                          <option value="name_asc">🔤 Nome Studente (A-Z)</option>
-                                          <option value="recent">🕒 Consegna recente</option>
+                                          <option value="grade_desc">Voto IA decrescente (10 → 1)</option>
+                                          <option value="grade_asc">Voto IA crescente (1 → 10)</option>
+                                          <option value="name_asc">Nome studente (A–Z)</option>
+                                          <option value="recent">Consegna recente</option>
                                         </select>
                                       </div>
                                       <div className="flex items-center gap-2 text-slate-400 border-l border-white/10 pl-3">
@@ -9349,7 +9443,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       {/* Zero-PII Local Roster & Encrypted Key Vault Modal */}
       <ZeroPiiRosterModal
         isOpen={showZeroPiiModal}
-        onClose={() => setShowZeroPiiModal(false)}
+        onClose={() => {
+          setShowZeroPiiModal(false);
+          setZeroPiiModalClassHint("");
+        }}
         rosters={zeroPiiRosters}
         onChangeRosters={(next) => {
           setZeroPiiRosters(next);
@@ -9359,7 +9456,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           setZeroPiiRosters([]);
           clearZeroPiiSessionCache();
         }}
-        defaultClassName={targetClass}
+        defaultClassName={zeroPiiModalClassHint || targetClass}
       />
 
       {/* Pre-flight Student / BES Exam Preview Modal */}
@@ -9379,6 +9476,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       <TeacherAccessHelpModal
         isOpen={showAccessHelpModal}
         onClose={() => setShowAccessHelpModal(false)}
+      />
+
+      {/* Electronic Register Export Modal (Argo DidUP / ClasseViva / Axios / Standard) */}
+      <ElectronicRegisterExportModal
+        isOpen={Boolean(registerExportScope)}
+        onClose={() => setRegisterExportScope(null)}
+        submissions={registerExportScope?.submissions || []}
+        scopeLabel={registerExportScope?.scopeLabel || ""}
+        filenameBase={registerExportScope?.filenameBase || "registro_elettronico"}
+        blindMode={blindGradingMode}
+        zeroPiiLookupMap={zeroPiiLookupMap}
+        onOpenZeroPiiModal={() => setShowZeroPiiModal(true)}
+        onExportComplete={(msg) => showNotify("success", msg, 5000)}
       />
 
       {/* Archive & Cleanup Modal */}
@@ -9401,21 +9511,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
       {/* Floating ZIP Export Progress Indicator */}
       {isExportingZip && zipProgress && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 border border-indigo-500/40 shadow-2xl rounded-2xl p-4 flex items-center gap-3 animate-slideUp text-white">
-          <div className="p-2.5 bg-indigo-500/20 rounded-xl text-indigo-400">
+        <div className="fixed bottom-6 right-6 z-50 bg-[#111622] border border-emerald-500/35 shadow-[0_20px_60px_rgba(0,0,0,0.65)] rounded-2xl p-4 flex items-center gap-3 animate-fadeIn text-[#F3F5F8]">
+          <div className="p-2.5 bg-emerald-500/12 border border-emerald-500/25 rounded-xl text-emerald-400">
             <RefreshCw className="w-5 h-5 animate-spin" />
           </div>
           <div className="pr-2">
-            <p className="text-xs font-bold text-white flex items-center gap-1.5">
-              <Archive className="w-3.5 h-3.5 text-indigo-400" />
+            <p className="text-xs font-bold text-[#F3F5F8] flex items-center gap-1.5">
+              <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
               <span>Generazione Archivio ZIP in corso...</span>
             </p>
-            <p className="text-[11px] text-slate-300">
+            <p className="text-[11px] font-mono tabular-nums text-[#8E9AAE]">
               Elaborazione PDF {zipProgress.current} di {zipProgress.total} ({Math.round((zipProgress.current / zipProgress.total) * 100)}%)
             </p>
-            <div className="w-52 bg-slate-800 h-1.5 rounded-full mt-1.5 overflow-hidden">
-              <div 
-                className="bg-indigo-500 h-full transition-all duration-150"
+            <div className="w-52 bg-[#0B0F17] border border-white/[0.06] h-1.5 rounded-full mt-1.5 overflow-hidden">
+              <div
+                className="bg-emerald-500 h-full transition-all duration-150"
                 style={{ width: `${(zipProgress.current / zipProgress.total) * 100}%` }}
               />
             </div>
@@ -9429,19 +9539,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           aria-modal="true"
           aria-label="Avviso applicazione"
           onClick={() => setAppAlert(null)}
-          className="fixed inset-0 bg-slate-950/80 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm"
+          className="fixed inset-0 bg-[#06090F]/85 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-white/10 rounded-2xl p-6 max-w-md w-full shadow-2xl"
+            className="bg-[#111622] border border-white/[0.1] rounded-2xl p-6 max-w-md w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
           >
-            <p className="text-sm text-slate-100 mb-6 whitespace-pre-line text-left">
+            <p className="text-sm text-[#F3F5F8] mb-6 whitespace-pre-line text-left leading-relaxed">
               {appAlert.msg}
             </p>
             <button
               type="button"
               onClick={() => setAppAlert(null)}
-              className="px-8 py-2.5 bg-white text-slate-950 font-bold hover:bg-slate-100 rounded-xl transition-colors shadow-lg cursor-pointer active:scale-95"
+              className="px-8 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl transition-colors cursor-pointer active:scale-95"
             >
               OK
             </button>
