@@ -17,7 +17,9 @@ import { SavedSubmission } from "../types";
 import { getSubmissionBlindCode } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, normalizeClassLabel, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import {
+  formatItalianDateTime,
   formatMarkdown,
+  formatObjectiveScoreLabel,
   extractFibExpected,
   isFibAnswerCorrect,
   getFibSentenceParts,
@@ -35,7 +37,14 @@ import {
 } from "../utils";
 import { getAuthHeaders as defaultGetAuthHeaders } from "../firebase";
 import { restoreExamFromTeacherSources } from "../utils/examSecurity";
+import { fetchWithTimeout } from "../utils/networkResilience";
 import GradeCalculationReport from "./GradeCalculationReport";
+import {
+  extractZeroPiiCodeFromEntity,
+  isValidZeroPiiCode,
+  isZeroPiiSubmission,
+  normalizeZeroPiiCode,
+} from "../utils/zeroPiiRoster";
 
 interface SubmissionDetailModalProps {
   submission: SavedSubmission | null;
@@ -51,6 +60,8 @@ interface SubmissionDetailModalProps {
   onOpenPrintModal: (sub: SavedSubmission) => void;
   onManualGradeSave: (sub: SavedSubmission, newGradeValue: string) => Promise<void>;
   onUpdateClass?: (sub: SavedSubmission, newClass: string) => Promise<void>;
+  onReassignZeroPiiCode?: (sub: SavedSubmission, newCode: string) => Promise<void>;
+  onOpenZeroPiiModal?: () => void;
   availableClassSuggestions?: string[];
   onValidateSubmission?: (sub: SavedSubmission) => Promise<void>;
   validatingId?: string | null;
@@ -82,6 +93,8 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
   onOpenPrintModal,
   onManualGradeSave,
   onUpdateClass,
+  onReassignZeroPiiCode,
+  onOpenZeroPiiModal,
   availableClassSuggestions = [],
   onValidateSubmission,
   validatingId,
@@ -100,6 +113,10 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
   const [classEditValue, setClassEditValue] = useState("");
   const [classEditError, setClassEditError] = useState<string | null>(null);
   const [savingClass, setSavingClass] = useState(false);
+  const [codeEditOpen, setCodeEditOpen] = useState(false);
+  const [codeEditValue, setCodeEditValue] = useState("");
+  const [codeEditError, setCodeEditError] = useState<string | null>(null);
+  const [savingCode, setSavingCode] = useState(false);
   const [editingItemKey, setEditingItemKey] = useState<string | null>(null);
   const [itemScoreInput, setItemScoreInput] = useState("");
   const [itemFeedbackInput, setItemFeedbackInput] = useState("");
@@ -120,7 +137,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
   }, []);
 
   const isBusySaving =
-    savingGradeEdit || savingClass || Boolean(savingItemKey) || validatingId === submission?.id;
+    savingGradeEdit || savingClass || savingCode || Boolean(savingItemKey) || validatingId === submission?.id;
 
   useEffect(() => {
     if (!submission) {
@@ -135,6 +152,10 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     setClassEditValue("");
     setClassEditError(null);
     setSavingClass(false);
+    setCodeEditOpen(false);
+    setCodeEditValue("");
+    setCodeEditError(null);
+    setSavingCode(false);
     setEditingItemKey(null);
     setItemScoreInput("");
     setItemFeedbackInput("");
@@ -156,27 +177,34 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
       try {
         const authHeaders = await resolveAuthHeaders();
         if (cancelled) return;
-        const resp = await fetch("/api/submissions/verify-integrity", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          signal: controller.signal,
-          body: JSON.stringify({
-            submission: {
-              id: submission.id,
-              Tipo: submission.Tipo,
-              Voto_Suggerito: submission.Voto_Suggerito,
-              Voto_Originale_IA: submission.Voto_Originale_IA,
-              Punteggio_MC: submission.Punteggio_MC,
-              Punteggio_FIB: submission.Punteggio_FIB,
-              Pin: submission.Pin,
-              Session_Id: submission.Session_Id,
-              Pseudo_Id: submission.Pseudo_Id,
-              Email: submission.Email,
-              Nome: submission.Nome,
-              Full_Evaluation: submission.Full_Evaluation,
-            },
-          }),
-        });
+        const isZeroPii = isZeroPiiSubmission(submission);
+        const resp = await fetchWithTimeout(
+          "/api/submissions/verify-integrity",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify({
+              submission: {
+                id: submission.id,
+                Tipo: submission.Tipo,
+                Voto_Suggerito: submission.Voto_Suggerito,
+                Voto_Originale_IA: submission.Voto_Originale_IA,
+                Punteggio_MC: submission.Punteggio_MC,
+                Punteggio_FIB: submission.Punteggio_FIB,
+                Pin: submission.Pin,
+                Session_Id: submission.Session_Id,
+                Pseudo_Id: submission.Pseudo_Id,
+                Email: submission.Email,
+                // Zero-PII Two-Domain guarantee: never send locally decoded real names to the server
+                Nome: isZeroPii ? "" : submission.Nome,
+                Zero_PII: isZeroPii,
+                Full_Evaluation: submission.Full_Evaluation,
+              },
+            }),
+          },
+          15_000,
+          controller.signal
+        );
         const data = resp.ok ? await resp.json().catch(() => null) : null;
         if (!cancelled && data?.status) {
           setIntegrityStatus(data.status);
@@ -195,6 +223,8 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     submission?.Voto_Originale_IA,
     submission?.Punteggio_MC,
     submission?.Punteggio_FIB,
+    submission?.Pseudo_Id,
+    submission?.Zero_PII,
     submission?.Full_Evaluation,
     resolveAuthHeaders,
   ]);
@@ -249,25 +279,29 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
         const authHeaders = await resolveAuthHeaders();
         if (cancelled) return;
         const subClass = resolveSubmissionClass(submission);
-        const resp = await fetch("/api/session/unlock-solutions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...authHeaders,
+        const resp = await fetchWithTimeout(
+          "/api/session/unlock-solutions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...authHeaders,
+            },
+            body: JSON.stringify({
+              pin: String(submission.Pin).trim().toUpperCase(),
+              sessionId: String(submission.Session_Id || "").trim(),
+              studentEmail: submission.Email || "",
+              studentClass: subClass === UNSPECIFIED_CLASS_LABEL ? "" : subClass,
+              assignedFila: submission.Assigned_Fila || "",
+              mcOptionOrder: parsedMcOrder,
+              examData: rawDomande,
+              answers: safeParseJson(submission.Risposte_Studente) || {},
+              tipo: submission.Tipo || "Quiz",
+            }),
           },
-          signal: controller.signal,
-          body: JSON.stringify({
-            pin: String(submission.Pin).trim().toUpperCase(),
-            sessionId: String(submission.Session_Id || "").trim(),
-            studentEmail: submission.Email || "",
-            studentClass: subClass === UNSPECIFIED_CLASS_LABEL ? "" : subClass,
-            assignedFila: submission.Assigned_Fila || "",
-            mcOptionOrder: parsedMcOrder,
-            examData: rawDomande,
-            answers: safeParseJson(submission.Risposte_Studente) || {},
-            tipo: submission.Tipo || "Quiz",
-          }),
-        });
+          15_000,
+          controller.signal
+        );
         const data = resp.ok ? await resp.json().catch(() => null) : null;
         if (cancelled) return;
         completed = true;
@@ -292,9 +326,17 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     };
   }, [domandeCacheKey, submission?.id, submission?.Pin, submission?.Soluzioni_Differite, unlockedDomandeMap, resolveAuthHeaders, libraryExams]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
+
   useEffect(() => {
     if (!submission) return;
     const handleKey = (e: KeyboardEvent) => {
+      // Do not intercept keys while the A4 PrintableReportModal is stacked above this dialog
+      if (document.body.classList.contains("printing-report-modal")) return;
+
       if (e.key === "Escape") {
         if (isBusySaving) {
           e.preventDefault();
@@ -317,23 +359,25 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
           return;
         }
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
-      if (!onNavigate || !totalCount || totalCount <= 1 || isBusySaving) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (!onNavigateRef.current || !totalCount || totalCount <= 1 || isBusySaving) return;
+      if (gradeEditOpen || classEditOpen || Boolean(editingItemKey)) return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || targetEl?.isContentEditable) return;
       if (e.key === "ArrowLeft" && (currentIndex ?? 0) > 0) {
         e.preventDefault();
-        onNavigate("prev");
+        onNavigateRef.current("prev");
       } else if (e.key === "ArrowRight" && (currentIndex ?? 0) < totalCount - 1) {
         e.preventDefault();
-        onNavigate("next");
+        onNavigateRef.current("next");
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [submission, onNavigate, onClose, currentIndex, totalCount, editingItemKey, gradeEditOpen, classEditOpen, isBusySaving]);
+  }, [submission, currentIndex, totalCount, editingItemKey, gradeEditOpen, classEditOpen, isBusySaving]);
 
   if (!submission) return null;
 
@@ -467,30 +511,57 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     }
   };
 
+  const isZeroPiiSub = isZeroPiiSubmission(submission);
+  const currentZeroPiiCode = extractZeroPiiCodeFromEntity(submission) || "";
+
+  const handleSaveCodeEdit = async () => {
+    if (!onReassignZeroPiiCode || savingCode) return;
+    const clean = normalizeZeroPiiCode(codeEditValue);
+    if (!isValidZeroPiiCode(clean)) {
+      setCodeEditError("Inserisci un codice valido (es. 3B-02).");
+      return;
+    }
+    const targetSubId = submission.id;
+    setCodeEditError(null);
+    setSavingCode(true);
+    try {
+      await onReassignZeroPiiCode(submission, clean);
+      if (!mountedRef.current || activeSubIdRef.current !== targetSubId) return;
+      setCodeEditOpen(false);
+    } catch (err: any) {
+      if (!mountedRef.current || activeSubIdRef.current !== targetSubId) return;
+      setCodeEditError(err?.message || "Impossibile aggiornare il codice: riprova.");
+    } finally {
+      if (mountedRef.current && activeSubIdRef.current === targetSubId) {
+        setSavingCode(false);
+      }
+    }
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Verbalizzazione Esame Corretto"
       onClick={handleSafeClose}
-      className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-[#06090F]/85 backdrop-blur-sm z-50 flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-slate-900 border border-white/10 w-full max-w-2xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="bg-[#111622] border border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col max-h-[90vh]"
       >
         {/* Modal Header */}
-        <div className="flex justify-between items-center bg-slate-950 p-5 border-b border-white/5">
+        <div className="flex justify-between items-center bg-[#0B0F17] p-5 border-b border-white/[0.08]">
           <div className="text-left">
             <div className="flex items-center gap-2 flex-wrap">
-              <p className="text-[10px] font-bold font-mono uppercase text-teal-400">
+              <p className="text-[10px] font-bold font-mono uppercase tracking-[0.14em] text-emerald-400">
                 Verbalizzazione Esame Corretto
               </p>
               <span
                 className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border inline-flex items-center gap-1 ${
                   isClassUnspecified
                     ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                    : "bg-teal-500/15 text-teal-200 border-teal-500/30"
+                    : "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
                 }`}
               >
                 <GraduationCap className="w-3 h-3" />
@@ -504,7 +575,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     setClassEditError(null);
                     setClassEditOpen(true);
                   }}
-                  className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10 cursor-pointer flex items-center gap-1"
+                  className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] cursor-pointer flex items-center gap-1"
                   title="Assegna o correggi la classe di appartenenza"
                 >
                   <Pencil className="w-2.5 h-2.5" />
@@ -512,9 +583,29 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 </button>
               )}
               {submission.Assigned_Fila && (
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-purple-500/15 text-purple-200 border border-purple-500/30">
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/30">
                   FILA {submission.Assigned_Fila}
                 </span>
+              )}
+              {isZeroPiiSub && (
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-500/12 text-emerald-300 border border-emerald-500/30">
+                  ZERO-PII ({currentZeroPiiCode || blindCode})
+                </span>
+              )}
+              {isZeroPiiSub && onReassignZeroPiiCode && !codeEditOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCodeEditValue(currentZeroPiiCode);
+                    setCodeEditError(null);
+                    setCodeEditOpen(true);
+                  }}
+                  className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 cursor-pointer flex items-center gap-1"
+                  title="Riassegna il codice anonimo se lo studente ha digitato un codice errato"
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                  <span>Correggi Codice</span>
+                </button>
               )}
               {blindGradingMode && (
                 <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
@@ -522,6 +613,47 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 </span>
               )}
             </div>
+            {codeEditOpen && isZeroPiiSub && onReassignZeroPiiCode && (
+              <div className="mt-2 space-y-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <input
+                    type="text"
+                    value={codeEditValue}
+                    onChange={(e) => {
+                      setCodeEditValue(e.target.value.slice(0, 24));
+                      if (codeEditError) setCodeEditError(null);
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && handleSaveCodeEdit()}
+                    placeholder="es. 3B-02"
+                    className="w-32 px-2 py-1 bg-slate-900 border border-emerald-400/50 rounded-lg text-white text-xs font-mono uppercase outline-none"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    disabled={savingCode || !isValidZeroPiiCode(codeEditValue)}
+                    onClick={handleSaveCodeEdit}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer flex items-center gap-1"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>{savingCode ? "Salvo..." : "Salva Codice"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingCode}
+                    onClick={() => {
+                      setCodeEditOpen(false);
+                      setCodeEditError(null);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 text-[10px] cursor-pointer"
+                  >
+                    Annulla
+                  </button>
+                </div>
+                {codeEditError && (
+                  <p className="text-[10px] text-rose-300 font-medium">{codeEditError}</p>
+                )}
+              </div>
+            )}
             {classEditOpen && onUpdateClass && (
               <div className="mt-2 space-y-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -572,8 +704,23 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
             <h3 className="text-base font-semibold text-white mt-0.5">
               {blindGradingMode ? `Studente ${blindCode}` : submission.Nome}
             </h3>
-            <p className="text-[10px] text-slate-400 truncate mt-0.5">
-              {blindGradingMode ? "• Identità anagrafica nascosta per valutazione oggettiva •" : submission.Email}
+            <p className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-2 flex-wrap">
+              <span>
+                {blindGradingMode
+                  ? "• Identità anagrafica nascosta per valutazione oggettiva •"
+                  : isZeroPiiSub
+                  ? "Modalità Zero-PII: nessun nome o email salvato nel cloud"
+                  : submission.Email}
+              </span>
+              {isZeroPiiSub && !blindGradingMode && onOpenZeroPiiModal && (
+                <button
+                  type="button"
+                  onClick={onOpenZeroPiiModal}
+                  className="text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+                >
+                  Gestisci chiave locale
+                </button>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
@@ -679,61 +826,84 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
             </div>
           )}
 
-          {/* Quick grades grid */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="bg-slate-950/60 p-4 rounded-xl border border-white/5 text-center">
-              <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
-                {submission.Voto_Originale_IA
-                  ? "Voto Finale (Ritoccato Docente)"
-                  : submission.Convalida_Docente_At
-                  ? "Voto Convalidato dal Docente"
-                  : "Voto Proposto dall'A.I."}
-              </p>
-              <p className={`text-3xl font-display font-bold mt-1 ${displayGrade === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
-                {displayGrade}
-              </p>
-              {submission.Voto_Originale_IA && (
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Originale IA: {submission.Voto_Originale_IA} (ritoccato dal docente)
-                </p>
-              )}
-            </div>
-            <div className="bg-slate-950/60 p-4 rounded-xl border border-white/5 text-center">
-              <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
-                Autovalutazione Studente
-              </p>
-              <p className="text-3xl font-display font-medium text-indigo-400 mt-1">
-                {submission.Autovalutazione ? `${submission.Autovalutazione}/10` : "—"}
-              </p>
-              {(() => {
-                const gradeNum = parseItalianGrade(displayGrade);
-                const selfNum = parseItalianGrade(submission.Autovalutazione);
-                if (!Number.isFinite(gradeNum) || !Number.isFinite(selfNum)) return null;
-                const diff = Math.round((selfNum - gradeNum) * 10) / 10;
-                if (Math.abs(diff) <= 0.5) {
-                  return (
-                    <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-semibold">
-                      ✓ Stima realistica ({diff === 0 ? "0" : diff > 0 ? `+${diff}` : diff})
-                    </span>
-                  );
-                }
-                if (diff > 0.5) {
-                  return (
-                    <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 font-semibold">
-                      +{diff} rispetto al voto (sovrastima)
-                    </span>
-                  );
-                }
-                return (
-                  <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/25 font-semibold">
-                    {diff} rispetto al voto (severo con sé)
-                  </span>
-                );
-              })()}
-            </div>
-          </div>
+          {(() => {
+            const breakdown = extractBreakdownFromSubmission(effectiveSubmission);
+            const objectiveScoreLabel =
+              breakdown.objectivePart && breakdown.objectivePart.total > 0
+                ? formatObjectiveScoreLabel(breakdown.objectivePart.score, breakdown.objectivePart.total)
+                : "";
+            return (
+              <>
+                {/* Quick grades grid */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="bg-slate-950/60 p-4 rounded-xl border border-white/5 text-center">
+                    <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
+                      {submission.Voto_Originale_IA
+                        ? "Voto Finale (Ritoccato Docente)"
+                        : submission.Convalida_Docente_At
+                        ? "Voto Convalidato dal Docente"
+                        : evalObj?.aiOpenGradingDisabled
+                        ? evalObj?.evaluationMode === "deterministic"
+                          ? "Voto Oggettivo (Senza IA)"
+                          : "In attesa valutazione Docente (Senza IA)"
+                        : "Proposta IA (Bozza — da convalidare)"}
+                    </p>
+                    <p className={`text-3xl font-display font-bold mt-1 ${displayGrade === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
+                      {displayGrade}
+                    </p>
+                    {objectiveScoreLabel && (
+                      <span
+                        className="inline-block mt-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-800/90 text-slate-200 border border-white/10"
+                        title={`Quesiti oggettivi giusti: ${objectiveScoreLabel}`}
+                      >
+                        Quesiti giusti: {objectiveScoreLabel}
+                      </span>
+                    )}
+                    {submission.Voto_Originale_IA && (
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        Originale IA: {submission.Voto_Originale_IA} (ritoccato dal docente)
+                      </p>
+                    )}
+                  </div>
+                  <div className="bg-slate-950/60 p-4 rounded-xl border border-white/5 text-center">
+                    <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
+                      Autovalutazione Studente
+                    </p>
+                    <p className="text-3xl font-display font-medium text-indigo-400 mt-1">
+                      {submission.Autovalutazione ? `${submission.Autovalutazione}/10` : "—"}
+                    </p>
+                    {(() => {
+                      const gradeNum = parseItalianGrade(displayGrade);
+                      const selfNum = parseItalianGrade(submission.Autovalutazione);
+                      if (!Number.isFinite(gradeNum) || !Number.isFinite(selfNum)) return null;
+                      const diff = Math.round((selfNum - gradeNum) * 10) / 10;
+                      if (Math.abs(diff) <= 0.5) {
+                        return (
+                          <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-semibold">
+                            ✓ Stima realistica ({diff === 0 ? "0" : diff > 0 ? `+${diff}` : diff})
+                          </span>
+                        );
+                      }
+                      if (diff > 0.5) {
+                        return (
+                          <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 font-semibold">
+                            +{diff} rispetto al voto (sovrastima)
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/25 font-semibold">
+                          {diff} rispetto al voto (severo con sé)
+                        </span>
+                      );
+                    })()}
+                  </div>
+                </div>
 
-          <GradeCalculationReport breakdown={extractBreakdownFromSubmission(effectiveSubmission)} />
+                <GradeCalculationReport breakdown={breakdown} />
+              </>
+            );
+          })()}
 
           {isBorderline && (
             <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-[11px] text-amber-200 leading-relaxed">
@@ -783,6 +953,14 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   </span>
                 </>
               )}
+              {evalObj?.aiOpenGradingDisabled && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-500/30 font-semibold">
+                    🛡️ Modalità Senza IA (D.M. 215/2026)
+                  </span>
+                </>
+              )}
               {Number(submission.Oral_Answers_Count || 0) > 0 && (
                 <>
                   <span className="text-slate-600">·</span>
@@ -798,20 +976,18 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>
                     {(() => {
-                      const d = new Date(submission.Convalida_Docente_At);
-                      if (Number.isNaN(d.getTime())) return "Convalidato dal docente";
-                      return `Convalidato dal docente il ${d.toLocaleString("it-IT", {
-                        day: "2-digit",
-                        month: "2-digit",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}`;
+                      const formatted = formatItalianDateTime(submission.Convalida_Docente_At, "short", "");
+                      return formatted
+                        ? `Convalidato dal docente il ${formatted}`
+                        : "Convalidato dal docente";
                     })()}
                   </span>
                 </span>
               ) : (
                 <span className="text-amber-300 font-medium">
-                  In attesa di convalida docente (Human-in-the-Loop)
+                  {evalObj?.aiOpenGradingDisabled
+                    ? "Valutazione manuale docente richiesta (Senza IA)"
+                    : "Bozza non vincolante · Convalida docente obbligatoria (D.M. 215/2026)"}
                 </span>
               )}
             </div>
@@ -863,7 +1039,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   disabled={displayGrade === "N.V." || validatingId === submission.id || isBusySaving}
                   onClick={handleValidateAndNext}
                   title="Convalida ufficialmente questo voto e passa automaticamente alla consegna successiva"
-                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   <span>{validatingId === submission.id ? "Convalida..." : "Convalida & Avanti"}</span>
@@ -1544,16 +1720,16 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
             <button
               type="button"
               onClick={() => onOpenPrintModal(effectiveSubmission)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 font-bold rounded-xl transition-colors cursor-pointer text-xs"
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#161D2C] hover:bg-[#1C2538] text-[#F3F5F8] border border-white/[0.08] font-semibold rounded-xl transition-colors cursor-pointer text-xs"
               title="Stampa Scheda Valutazione Didattica Ufficiale"
             >
-              <Printer className="w-4 h-4 text-indigo-400" />
+              <Printer className="w-4 h-4 text-[#D4A55A]" />
               <span>Stampa Scheda A4</span>
             </button>
             <button
               type="button"
               onClick={() => onExportPDF(effectiveSubmission)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl transition-colors cursor-pointer text-xs"
+              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl transition-colors cursor-pointer text-xs"
             >
               <Download className="w-4 h-4" />
               <span>Scarica PDF Report</span>
@@ -1562,7 +1738,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               type="button"
               onClick={handleSafeClose}
               disabled={isBusySaving}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold rounded-xl transition-colors cursor-pointer text-xs"
+              className="px-4 py-2 bg-[#161D2C] hover:bg-[#1C2538] disabled:opacity-40 text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] font-semibold rounded-xl transition-colors cursor-pointer text-xs"
             >
               Chiudi Esame
             </button>

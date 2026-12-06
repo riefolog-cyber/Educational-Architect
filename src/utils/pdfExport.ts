@@ -13,6 +13,7 @@ import {
   collectWorkbookReflections,
   evaluateMcSelection,
   extractFibExpected,
+  formatItalianDateTime,
   formatItalianScholasticGrade,
   isSubmissionPendingGrade,
   isValidNumericScore,
@@ -23,6 +24,7 @@ import { buildExamLedgerSummary } from "./examAnalytics";
 import { getSubmissionBlindCode } from "./privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "./classGrouping";
 import { normalizeQuestionImage } from "./googleFormsLink";
+import { extractZeroPiiCodeFromEntity, isZeroPiiSubmission } from "./zeroPiiRoster";
 
 function resolveSafePdfRasterImage(src: unknown): string {
   const safe = normalizeQuestionImage(src);
@@ -125,10 +127,14 @@ export function createSubmissionPdfDoc(
   const blindMode = Boolean(options?.blindMode);
   const deferredSolutionsLocked = Boolean(options?.deferredSolutionsLocked);
   const blindCode = getSubmissionBlindCode(sub);
+  const isZeroPii = isZeroPiiSubmission(sub);
+  const zeroPiiCode = extractZeroPiiCodeFromEntity(sub) || blindCode;
   const displayStudentName = blindMode ? `Studente ${blindCode}` : (sub.Nome || "Anonimo");
   const displayStudentEmail = blindMode
     ? "Identita anonimizzata (Correzione in Cieco GDPR)"
-    : (sub.Email || "N/D");
+    : isZeroPii
+      ? `Modalita Zero-PII (Codice ${zeroPiiCode})`
+      : (sub.Email || "N/D");
 
   const doc = new jsPDFConstructor();
   let currentY = 20;
@@ -249,14 +255,19 @@ export function createSubmissionPdfDoc(
   const classDisplay = resolvedClass === UNSPECIFIED_CLASS_LABEL ? "Non specificata" : resolvedClass;
 
   doc.text(`Studente: ${sanitizePdfText(displayStudentName)}`, 18, currentY + 6);
-  doc.text(`Email: ${sanitizePdfText(displayStudentEmail)}`, 18, currentY + 12);
+  doc.text(
+    `${isZeroPii && !blindMode ? "Identificativo" : "Email"}: ${sanitizePdfText(displayStudentEmail)}`,
+    18,
+    currentY + 12
+  );
   doc.text(`Classe / Sez.: ${sanitizePdfText(classDisplay)}`, 18, currentY + 18);
   doc.text(`Codice PIN: ${sanitizePdfText(sub.Pin || "N/D")}`, 18, currentY + 24);
 
-  const parsedTs = sub.Timestamp ? Date.parse(sub.Timestamp) : NaN;
-  const dateStr = Number.isFinite(parsedTs)
-    ? new Date(parsedTs).toLocaleString("it-IT")
-    : (sub.Timestamp ? String(sub.Timestamp) : "N/D");
+  const dateStr = formatItalianDateTime(
+    sub.Timestamp,
+    "full",
+    sub.Timestamp ? String(sub.Timestamp) : "N/D"
+  );
   const filaText = sub.Assigned_Fila ? ` (Fila ${sub.Assigned_Fila})` : "";
   doc.text(sanitizePdfText(`Tipologia Prova: ${sub.Tipo || "N/D"}${filaText}`), 110, currentY + 6);
   doc.text(sanitizePdfText(`Data Svolgimento: ${dateStr}`), 110, currentY + 12);
@@ -731,10 +742,7 @@ export function createSubmissionPdfDoc(
   const oralCount = Number(sub.Oral_Answers_Count || 0);
   let convalidaText = "Valutazione in attesa di convalida esplicita del docente";
   if (sub.Convalida_Docente_At) {
-    const convalidaDate = new Date(sub.Convalida_Docente_At);
-    const formattedDate = Number.isNaN(convalidaDate.getTime())
-      ? "data registrata"
-      : convalidaDate.toLocaleString("it-IT");
+    const formattedDate = formatItalianDateTime(sub.Convalida_Docente_At, "full", "data registrata");
     const teacherSuffix =
       !blindMode && sub.Convalida_Docente_Email ? ` (${sub.Convalida_Docente_Email})` : "";
     convalidaText = `Convalida docente: ${formattedDate}${teacherSuffix}`;
@@ -824,14 +832,14 @@ export async function exportSubmissionsZip(
 
   const cleanZipName = sanitizeFilenameSlug(zipBaseName, "verifiche_classe");
   const url = URL.createObjectURL(zipBlob);
+  const link = document.createElement("a");
   try {
-    const link = document.createElement("a");
     link.href = url;
     link.download = `${cleanZipName}.zip`;
     document.body.appendChild(link);
     link.click();
-    link.remove();
   } finally {
+    if (link.parentNode) link.parentNode.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 

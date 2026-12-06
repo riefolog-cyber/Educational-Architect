@@ -21,10 +21,9 @@ import {
   updateDoc,
   writeBatch
 } from "firebase/firestore";
-import { 
-  Sparkles, 
-  FileCode, 
-  AlertCircle, 
+import {
+  FileCode,
+  AlertCircle,
   CheckCircle, 
   Search, 
   Trash2, 
@@ -52,11 +51,11 @@ import {
   Undo2,
   FileUp,
   Archive,
-  Mic,
   Volume2,
   Square,
   GraduationCap,
-  Unlock
+  Unlock,
+  KeyRound
 } from "lucide-react";
 
 import {
@@ -83,7 +82,7 @@ import {
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
 import { exportSubmissionPdf, exportSubmissionsZip, exportBlankExamPaperPdf, exportExamLedgerPdf } from "../utils/pdfExport";
-import { formatItalianScholasticGrade, formatObjectiveScoreLabel, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection } from "../utils";
+import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection } from "../utils";
 import {
   deriveStudentPseudonym,
   getSubmissionBlindCode,
@@ -118,7 +117,6 @@ import GoogleFormsImportModal from "./GoogleFormsImportModal";
 import ExamLibraryPanel from "./ExamLibraryPanel";
 import { TeacherActionSummaryBar } from "./TeacherActionSummaryBar";
 import { TeacherArchiveModal } from "./TeacherArchiveModal";
-import { TeacherGdprMemoCard } from "./TeacherGdprMemoCard";
 import { TeacherAccessHelpModal } from "./TeacherAccessHelpModal";
 import { TeacherSubmissionsFilterBar } from "./TeacherSubmissionsFilterBar";
 import { TeacherChronologicalTable } from "./TeacherChronologicalTable";
@@ -149,6 +147,23 @@ import {
   selectUnsubmittedExpiredLiveStudents,
   type LiveStudentExpirySnapshot,
 } from "../utils/examExpiryGrading";
+import ZeroPiiRosterModal from "./ZeroPiiRosterModal";
+import {
+  ZeroPiiClassRoster,
+  buildZeroPiiLookupMap,
+  clearZeroPiiSessionCache,
+  extractZeroPiiCodeFromEntity,
+  formatSubmissionEmailOrCode,
+  getSubmissionStudentGroupKey,
+  inferClassFromZeroPiiCode,
+  isValidZeroPiiCode,
+  isZeroPiiSubmission,
+  isZeroPiiSyntheticEmail,
+  loadZeroPiiSessionCache,
+  normalizeZeroPiiCode,
+  resolveZeroPiiDisplayName,
+  saveZeroPiiSessionCache,
+} from "../utils/zeroPiiRoster";
 
 interface TeacherDashboardProps {
   user: any;
@@ -196,24 +211,7 @@ function submissionStructuredAccuracy(sub: SavedSubmission): number | null {
 }
 
 function safeTimeMs(value?: string | number | null): number {
-  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
-  if (!value) return 0;
-  const raw = String(value).trim();
-  const parsed = Date.parse(raw);
-  if (Number.isFinite(parsed)) return parsed;
-  // Fallback for legacy Italian locale dates like "02/12/2026, 10:30:00" or "02/12/2026 10:30"
-  const itMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-  if (itMatch) {
-    const day = Number(itMatch[1]);
-    const month = Number(itMatch[2]) - 1;
-    const year = Number(itMatch[3]);
-    const hour = itMatch[4] ? Number(itMatch[4]) : 0;
-    const min = itMatch[5] ? Number(itMatch[5]) : 0;
-    const sec = itMatch[6] ? Number(itMatch[6]) : 0;
-    const d = new Date(year, month, day, hour, min, sec).getTime();
-    return Number.isFinite(d) ? d : 0;
-  }
-  return 0;
+  return parseFlexibleTimestampMs(value);
 }
 
 // Borderline case: math grade in [5.5, 6) but solid structured part (>=70%).
@@ -636,17 +634,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [filaBExamJson, setFilaBExamJson] = useState<string>("");
   const [filaBTitle, setFilaBTitle] = useState<string>("");
   const [generatingFilaB, setGeneratingFilaB] = useState<boolean>(false);
-  const [allowAudioAnswers, setAllowAudioAnswers] = useState<boolean>(false);
   const [allowQuestionReadAloud, setAllowQuestionReadAloud] = useState<boolean>(false);
   const [allowRecoveryPlan, setAllowRecoveryPlan] = useState<boolean>(false);
+  const [disableAiOpenGrading, setDisableAiOpenGrading] = useState<boolean>(false);
+  const [zeroPiiMode, setZeroPiiMode] = useState<boolean>(false);
+  const [zeroPiiRosters, setZeroPiiRosters] = useState<ZeroPiiClassRoster[]>(() => loadZeroPiiSessionCache());
+  const [showZeroPiiModal, setShowZeroPiiModal] = useState<boolean>(false);
   const [previewVoiceName, setPreviewVoiceName] = useState<TtsVoiceName>("Kore");
   const [previewVoiceState, setPreviewVoiceState] = useState<"idle" | "loading" | "playing">("idle");
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewAudioUrlRef = useRef<string | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
   const [togglingReadAloudPin, setTogglingReadAloudPin] = useState<string | null>(null);
-  const [togglingAudioAnswersPin, setTogglingAudioAnswersPin] = useState<string | null>(null);
   const [togglingRecoveryPlanPin, setTogglingRecoveryPlanPin] = useState<string | null>(null);
+  const [togglingDisableAiOpenPin, setTogglingDisableAiOpenPin] = useState<string | null>(null);
   const [togglingSolutionsPin, setTogglingSolutionsPin] = useState<string | null>(null);
   const [togglingAutoReleasePin, setTogglingAutoReleasePin] = useState<string | null>(null);
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
@@ -660,10 +661,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const submissionsSectionRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Productivity shortcuts: Ctrl+K / Cmd+K focuses Registro search; Escape closes topmost open modal
+  // Productivity shortcuts: Ctrl+K / Cmd+K focuses Registro search when no modal is open;
+  // Escape in capture phase closes appAlert alone without bleeding into underlying modals.
   useEffect(() => {
+    const anyModalOpen =
+      Boolean(appAlert) ||
+      Boolean(selectedSub) ||
+      showAiModal ||
+      showFormsModal ||
+      showPreviewModal ||
+      showArchiveModal ||
+      showPrintModal ||
+      showAccessHelpModal;
+
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (anyModalOpen) return;
         e.preventDefault();
         if (dashboardTab === "live_monitor") {
           setDashboardTab("grouped_exams");
@@ -676,39 +689,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         }, 60);
         return;
       }
-      if (e.key === "Escape") {
-        if (appAlert) {
-          setAppAlert(null);
-        } else if (showArchiveModal) {
-          setShowArchiveModal(false);
-        } else if (showAccessHelpModal) {
-          setShowAccessHelpModal(false);
-        } else if (showPrintModal) {
-          setShowPrintModal(false);
-        } else if (showPreviewModal) {
-          setShowPreviewModal(false);
-        } else if (showFormsModal) {
-          setShowFormsModal(false);
-        } else if (showAiModal) {
-          setShowAiModal(false);
-        } else if (selectedSub) {
-          setSelectedSub(null);
-          setSpeedGraderScopeIds(null);
-        }
+      if (e.key === "Escape" && appAlert) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setAppAlert(null);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
     dashboardTab,
     appAlert,
-    showArchiveModal,
-    showAccessHelpModal,
-    showPrintModal,
-    showPreviewModal,
-    showFormsModal,
-    showAiModal,
     selectedSub,
+    showAiModal,
+    showFormsModal,
+    showPreviewModal,
+    showArchiveModal,
+    showPrintModal,
+    showAccessHelpModal,
   ]);
 
   // Cumulative ZIP export state
@@ -787,6 +785,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setPreviewVoiceState("loading");
 
     const playFallback = () => {
+      if (!mountedRef.current) return;
       try {
         if (typeof window === "undefined" || !("speechSynthesis" in window)) {
           setPreviewVoiceState("idle");
@@ -801,17 +800,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           utter.voice = bestVoice;
           utter.lang = bestVoice.lang || "it-IT";
         }
-        utter.onend = () => setPreviewVoiceState("idle");
-        utter.onerror = () => setPreviewVoiceState("idle");
+        utter.onend = () => {
+          if (mountedRef.current) setPreviewVoiceState("idle");
+        };
+        utter.onerror = () => {
+          if (mountedRef.current) setPreviewVoiceState("idle");
+        };
         setPreviewVoiceState("playing");
         window.speechSynthesis.speak(utter);
       } catch {
-        setPreviewVoiceState("idle");
+        if (mountedRef.current) setPreviewVoiceState("idle");
       }
     };
 
     try {
       const authHeaders = await getAuthHeaders();
+      if (!mountedRef.current || controller.signal.aborted || previewAbortRef.current !== controller) return;
       const timeoutId = setTimeout(() => controller.abort(), 14000);
       const resp = await fetch("/api/tts", {
         method: "POST",
@@ -820,34 +824,50 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         signal: controller.signal,
       }).finally(() => clearTimeout(timeoutId));
 
-      if (controller.signal.aborted) return;
+      if (!mountedRef.current || controller.signal.aborted || previewAbortRef.current !== controller) return;
       const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
       if (!resp.ok || !contentType.startsWith("audio/")) {
         playFallback();
         return;
       }
       const blob = await resp.blob();
-      if (controller.signal.aborted) return;
+      if (!mountedRef.current || controller.signal.aborted || previewAbortRef.current !== controller) return;
       const url = URL.createObjectURL(blob);
       previewAudioUrlRef.current = url;
       const audio = new Audio(url);
       previewAudioRef.current = audio;
-      audio.onended = () => stopVoicePreview();
+      audio.onended = () => {
+        if (!mountedRef.current || previewAudioRef.current !== audio) return;
+        stopVoicePreview();
+      };
       audio.onerror = () => {
+        if (!mountedRef.current || previewAbortRef.current !== controller || previewAudioRef.current !== audio) return;
         stopVoicePreview();
         playFallback();
       };
       setPreviewVoiceState("playing");
       await audio.play();
-    } catch (err: any) {
-      if (err?.name === "AbortError" && previewAbortRef.current !== controller) return;
-      if (previewAbortRef.current === controller) previewAbortRef.current = null;
+    } catch {
+      if (!mountedRef.current || previewAbortRef.current !== controller) return;
+      previewAbortRef.current = null;
       playFallback();
     }
   };
 
   useEffect(() => {
+    if (!appAlert) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAppAlert(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [appAlert]);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyPinTimerRef.current) clearTimeout(copyPinTimerRef.current);
       stopVoicePreview();
     };
@@ -944,6 +964,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           resp = await callApi(true);
         }
         if (resp.status === 429) {
+          noteClientFirestoreQuotaExceeded();
           setFirestoreQuotaBanner(
             "Quota giornaliera gratuita Firestore esaurita: le letture Cloud sono sospese fino al reset automatico di domani (puoi comunque usare editor, generatore IA e libreria locale, oppure effettuare l'upgrade del database)."
           );
@@ -1336,9 +1357,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         besOptions: d.besOptions || undefined,
         mixFilaAB: !!d.mixFilaAB,
         filaBTitle: d.filaBTitle || undefined,
-        allowAudioAnswers: !!d.allowAudioAnswers,
         allowQuestionReadAloud: !!d.allowQuestionReadAloud,
         allowRecoveryPlan: !!d.allowRecoveryPlan,
+        disableAiOpenGrading: !!d.disableAiOpenGrading,
+        zeroPiiMode: !!d.zeroPiiMode,
         targetClass: d.targetClass || undefined,
         allowedClasses: Array.isArray(d.allowedClasses) ? d.allowedClasses : undefined,
         restrictToAllowedClasses: !!d.restrictToAllowedClasses,
@@ -1412,7 +1434,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           );
           return;
         }
-        const qSnap = await getDocs(sessionsQuery);
+        const qSnap = await withPromiseTimeout(
+          getDocs(sessionsQuery),
+          12_000,
+          "Timeout lettura sessioni Firestore."
+        );
         const list: LiveSessionSummary[] = [];
         qSnap.forEach((docSnap) => {
           const item = mapSessionRow(docSnap.id, docSnap.data());
@@ -1538,10 +1564,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     } catch {
       // Non-blocking relay clear
     }
-    if (!dbFirestore || options?.skipFirestorePurge) return;
+    if (!dbFirestore || options?.skipFirestorePurge || isClientFirestoreQuotaCoolingDown()) return;
     try {
-      const liveColRef = collection(dbFirestore, "active_sessions", cleanPin, "live_students");
-      const snap = await getDocs(liveColRef);
+      const liveColRef = query(
+        collection(dbFirestore, "active_sessions", cleanPin, "live_students"),
+        limit(150)
+      );
+      const snap = await withPromiseTimeout(
+        getDocs(liveColRef),
+        10_000,
+        "Timeout lettura alunni live."
+      );
       if (snap.empty) return;
       const docs = snap.docs;
       const chunkSize = 400;
@@ -1552,12 +1585,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         await batch.commit();
       }
     } catch (purgeErr) {
+      if (isFirestoreQuotaExceededError(purgeErr)) {
+        noteClientFirestoreQuotaExceeded();
+      }
       console.warn("Pulizia alunni live non riuscita (continuo):", purgeErr);
     }
   };
 
   // Terminates a single active classroom session:
-  // flushes matured auto-release solutions before archiving, purges live students and RTDB,
+  // flushes matured auto-release solutions before archiving, purges live students,
   // and archives deferred-solution sessions with active: false so students can unlock History later.
   const handleTerminateSession = async (targetPin: string) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
@@ -1912,8 +1948,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     return patch;
   };
 
-  // Deferred Solutions Release: publish or re-hide exact solutions live (globally or per-class),
-  // sync RTDB fallback, and persist unlocked/re-stripped solutions directly on matching submissions.
+  // Deferred Solutions Release: publish or re-hide exact solutions live (globally or per-class)
+  // and persist unlocked/re-stripped solutions directly on matching submissions in Firestore.
   const handleToggleSolutionsReleased = async (
     targetPin: string,
     nextReleased: boolean,
@@ -2128,31 +2164,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // Live toggle of oral voice answers (dictation on open questions) during an active exam session
-  const handleToggleAudioAnswers = async (targetPin: string, nextEnabled: boolean) => {
-    const cleanPin = (targetPin || "").trim().toUpperCase();
-    if (!dbFirestore || !cleanPin || togglingAudioAnswersPin === cleanPin) return;
-    setTogglingAudioAnswersPin(cleanPin);
-    try {
-      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-        allowAudioAnswers: nextEnabled,
-      });
-      setActiveSessions((prev) =>
-        prev.map((s) => (s.pin === cleanPin ? { ...s, allowAudioAnswers: nextEnabled } : s))
-      );
-      showNotify(
-        "success",
-        nextEnabled
-          ? `Dettatura vocale risposte attivata in tempo reale per la sessione ${cleanPin}.`
-          : `Dettatura vocale risposte disattivata in tempo reale per la sessione ${cleanPin}.`
-      );
-    } catch (err: any) {
-      showNotify("error", `Impossibile aggiornare la risposta vocale: ${err?.message || "errore"}`);
-    } finally {
-      setTogglingAudioAnswersPin(null);
-    }
-  };
-
   // Live toggle of AI Recovery Plan ("Docenza Tutor") during an active exam session
   const handleToggleRecoveryPlan = async (targetPin: string, nextEnabled: boolean) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
@@ -2178,8 +2189,33 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
+  // Live toggle of D.M. 215/2026 No-AI open-ended grading mode (manual-only teacher grading)
+  const handleToggleDisableAiOpenGrading = async (targetPin: string, nextDisabled: boolean) => {
+    const cleanPin = (targetPin || "").trim().toUpperCase();
+    if (!dbFirestore || !cleanPin || togglingDisableAiOpenPin === cleanPin) return;
+    setTogglingDisableAiOpenPin(cleanPin);
+    try {
+      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+        disableAiOpenGrading: nextDisabled,
+      });
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.pin === cleanPin ? { ...s, disableAiOpenGrading: nextDisabled } : s))
+      );
+      showNotify(
+        "success",
+        nextDisabled
+          ? `Modalità Senza IA (D.M. 215/2026) attivata per ${cleanPin}: le risposte aperte restano interamente al docente.`
+          : `Bozza IA sulle risposte aperte riattivata per la sessione ${cleanPin} (sempre con convalida docente obbligatoria).`
+      );
+    } catch (err: any) {
+      showNotify("error", `Impossibile aggiornare la modalità valutazione IA: ${err?.message || "errore"}`);
+    } finally {
+      setTogglingDisableAiOpenPin(null);
+    }
+  };
+
   // Collective classroom time extension (+5m / +10m): advances session `expiry` & `maxExtendedExpiry`
-  // in Firestore/RTDB and local state, clearing auto-release lock guard so delayed auto-release waits cleanly.
+  // in Firestore and local state, clearing auto-release lock guard so delayed auto-release waits cleanly.
   const handleExtendSessionTime = async (targetPin: string, minutesToAdd: number) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
     if (!cleanPin || !dbFirestore || minutesToAdd <= 0) return;
@@ -2757,15 +2793,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           const res = await saveLibraryExam(entry);
           if (res.syncedToCloud) syncedCount++;
         }
+        if (!mountedRef.current) return;
         setLibrary(readLocalLibraryExams(effectiveEmail));
         setLibraryMsg(
           `📥 Importate ${incoming.length} verifiche dal backup "${file.name}" (${syncedCount}/${incoming.length} sincronizzate nel Cloud).`
         );
       } catch (err: any) {
+        if (!mountedRef.current) return;
         setLibraryMsg(`❌ Import non riuscito: ${err.message || "file non valido"}.`);
       }
     };
-    reader.onerror = () => setLibraryMsg("❌ Lettura del file non riuscita.");
+    reader.onerror = () => {
+      if (mountedRef.current) setLibraryMsg("❌ Lettura del file non riuscita.");
+    };
     reader.readAsText(file);
   };
 
@@ -2777,11 +2817,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     try {
       const fullJson = await loadLibraryExamBody(effectiveEmail, item);
       const authHeaders = await getAuthHeaders();
-      const resp = await fetch("/api/generate-variant", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({ examJson: fullJson, title: item.title }),
-      });
+      const resp = await fetchWithTimeout(
+        "/api/generate-variant",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify({ examJson: fullJson, title: item.title }),
+        },
+        75_000
+      );
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || data?.error || !data?.formattedJson) {
         throw new Error(data?.details || data?.error || "Errore nella generazione della variante Fila B.");
@@ -2801,17 +2845,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Upload file helper
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = ""; // Allow re-uploading the same file even if reading fails
     if (!file) return;
-    const inputEl = e.target;
     if (file.size > 5 * 1024 * 1024) {
       setValidationError("Il file selezionato supera il limite massimo di 5 MB per una singola verifica.");
       setValidationOk(false);
-      inputEl.value = "";
       return;
     }
 
     const reader = new FileReader();
     reader.onload = (event) => {
+      if (!mountedRef.current) return;
       const text = (event.target?.result as string) || "";
       setJsonText(text);
       setLoadedLibraryItemId(null); // Fresh upload: decouple from prior session item
@@ -2838,7 +2882,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         }
       }
-      inputEl.value = ""; // Allow re-uploading the same file
+    };
+    reader.onerror = () => {
+      if (!mountedRef.current) return;
+      setValidationError("Impossibile leggere il file selezionato. Verifica i permessi o riprova.");
+      setValidationOk(false);
     };
     reader.readAsText(file);
   };
@@ -2971,6 +3019,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           pin: targetPin,
           sessionId: newSessionId,
           deferSolutions: Boolean(deferSolutions),
+          disableAiOpenGrading: Boolean(disableAiOpenGrading),
+          zeroPiiMode: Boolean(zeroPiiMode),
         });
         let prepResp: Response | null = null;
         let lastPrepErr: any = null;
@@ -3060,9 +3110,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           solutionsReleased: !deferSolutions,
           autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
           besOptions: besOptionsPayload,
-          allowAudioAnswers,
           allowQuestionReadAloud,
           allowRecoveryPlan,
+          disableAiOpenGrading,
+          zeroPiiMode,
           ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
           ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
           ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
@@ -3099,9 +3150,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           besOptions: besOptionsPayload,
           mixFilaAB: firestoreMetadataPayload.mixFilaAB,
           filaBTitle: (firestoreMetadataPayload as any).filaBTitle,
-          allowAudioAnswers,
           allowQuestionReadAloud,
           allowRecoveryPlan,
+          disableAiOpenGrading,
+          zeroPiiMode,
           targetClass: cleanTargetClass || undefined,
           allowedClasses: effectiveAllowedClasses.length > 0 ? effectiveAllowedClasses : undefined,
           restrictToAllowedClasses: effectiveRestrictClasses,
@@ -3500,21 +3552,25 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     if ((hasMissingMcKey || hasMissingFibKey) && sub.Pin) {
       try {
         const authHeaders = await getAuthHeaders();
-        const unlockResp = await fetch("/api/session/unlock-solutions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify({
-            pin: sub.Pin,
-            sessionId: sub.Session_Id || "",
-            studentEmail: sub.Email || "",
-            studentClass: resolveSubmissionClass(sub),
-            assignedFila: sub.Assigned_Fila || "",
-            mcOptionOrder: safeParseJson(sub.MC_Order) || undefined,
-            examData: effectiveDomandeObj,
-            answers: ansObj,
-            tipo: sub.Tipo || "Quiz",
-          }),
-        });
+        const unlockResp = await fetchWithTimeout(
+          "/api/session/unlock-solutions",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify({
+              pin: sub.Pin,
+              sessionId: sub.Session_Id || "",
+              studentEmail: sub.Email || "",
+              studentClass: resolveSubmissionClass(sub),
+              assignedFila: sub.Assigned_Fila || "",
+              mcOptionOrder: safeParseJson(sub.MC_Order) || undefined,
+              examData: effectiveDomandeObj,
+              answers: ansObj,
+              tipo: sub.Tipo || "Quiz",
+            }),
+          },
+          15_000
+        );
         if (unlockResp.ok) {
           const unlockData = await unlockResp.json();
           if (
@@ -3646,10 +3702,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         });
 
-        const studentPseudoId = deriveStudentPseudonym(
-          sub.Email || sub.id || sub.Nome || "anonimo",
-          sub.Session_Id || sub.Pin || ""
-        );
+        const studentPseudoId =
+          extractZeroPiiCodeFromEntity(sub) ||
+          deriveStudentPseudonym(
+            sub.Email || sub.id || sub.Nome || "anonimo",
+            sub.Session_Id || sub.Pin || ""
+          );
         const { scrubbedAnswers: aiSafeQuizAnswers } = scrubAnswersForAi(sanitizedAnswers, {
           fullName: sub.Nome,
           email: sub.Email,
@@ -3803,10 +3861,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         });
 
-        const studentPseudoId = deriveStudentPseudonym(
-          sub.Email || sub.id || sub.Nome || "anonimo",
-          sub.Session_Id || sub.Pin || ""
-        );
+        const studentPseudoId =
+          extractZeroPiiCodeFromEntity(sub) ||
+          deriveStudentPseudonym(
+            sub.Email || sub.id || sub.Nome || "anonimo",
+            sub.Session_Id || sub.Pin || ""
+          );
         const { scrubbedAnswers: aiSafeWbAnswers } = scrubAnswersForAi(sanitizedAnswers, {
           fullName: sub.Nome,
           email: sub.Email,
@@ -4041,19 +4101,26 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           }
         }
         let queriedFirestore = false;
-        let hitQuotaLimit = false;
-        try {
-          const qPin = query(collection(dbFirestore, "valutazioni"), where("Pin", "==", cleanPin));
-          const pinSnap = await withPromiseTimeout(getDocs(qPin), 12_000, "Timeout lettura consegne PIN.");
-          pinSnap.forEach((d) => {
-            byId.set(d.id, { id: d.id, ...(d.data() as any) } as SavedSubmission);
-          });
-          queriedFirestore = true;
-        } catch (qErr) {
-          if (isFirestoreQuotaExceededError(qErr)) {
-            hitQuotaLimit = true;
+        let hitQuotaLimit = isClientFirestoreQuotaCoolingDown();
+        if (!hitQuotaLimit) {
+          try {
+            const qPin = query(
+              collection(dbFirestore, "valutazioni"),
+              where("Pin", "==", cleanPin),
+              limit(250)
+            );
+            const pinSnap = await withPromiseTimeout(getDocs(qPin), 12_000, "Timeout lettura consegne PIN.");
+            pinSnap.forEach((d) => {
+              byId.set(d.id, { id: d.id, ...(d.data() as any) } as SavedSubmission);
+            });
+            queriedFirestore = true;
+          } catch (qErr) {
+            if (isFirestoreQuotaExceededError(qErr)) {
+              noteClientFirestoreQuotaExceeded();
+              hitQuotaLimit = true;
+            }
+            console.warn("[FinalizeExpired] Impossibile interrogare valutazioni per PIN via SDK:", qErr);
           }
-          console.warn("[FinalizeExpired] Impossibile interrogare valutazioni per PIN via SDK:", qErr);
         }
         if (!queriedFirestore && !hitQuotaLimit) {
           try {
@@ -4067,7 +4134,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             };
             let listResp = await fetchList(false);
             if (listResp.status === 401) listResp = await fetchList(true);
-            if (listResp.ok) {
+            if (listResp.status === 429) {
+              noteClientFirestoreQuotaExceeded();
+            } else if (listResp.ok) {
               const listData = await listResp.json().catch(() => null);
               if (Array.isArray(listData?.submissions)) {
                 for (const s of listData.submissions as SavedSubmission[]) {
@@ -4085,9 +4154,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       };
 
       const loadFirestoreLiveStudents = async (): Promise<LiveStudentExpirySnapshot[]> => {
+        if (isClientFirestoreQuotaCoolingDown()) return [];
         try {
           const liveSnap = await withPromiseTimeout(
-            getDocs(collection(dbFirestore, "active_sessions", cleanPin, "live_students")),
+            getDocs(
+              query(
+                collection(dbFirestore, "active_sessions", cleanPin, "live_students"),
+                limit(150)
+              )
+            ),
             12_000,
             "Timeout lettura aula live Firestore."
           );
@@ -4122,6 +4197,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           });
           return list;
         } catch (fsLiveErr) {
+          if (isFirestoreQuotaExceededError(fsLiveErr)) {
+            noteClientFirestoreQuotaExceeded();
+          }
           console.warn("[FinalizeExpired] Lettura live_students Firestore non riuscita, uso relay server:", fsLiveErr);
           return [];
         }
@@ -4286,7 +4364,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         processed++;
         setFinalizingExpiredProgress({ current: processed, total: totalWork, label: "Calcolo voti" });
 
-        const studentPseudoId = deriveStudentPseudonym(cand.studentEmail, sessionId || cleanPin);
+        const isCandZeroPii = Boolean(sessionData.zeroPiiMode) || isZeroPiiSyntheticEmail(cand.studentEmail);
+        const candZeroPiiCode = isCandZeroPii
+          ? extractZeroPiiCodeFromEntity({
+              Zero_PII: true,
+              Email: cand.studentEmail,
+              Nome: cand.studentName,
+            })
+          : null;
+        const studentPseudoId =
+          candZeroPiiCode || deriveStudentPseudonym(cand.studentEmail, sessionId || cleanPin);
         const deterministicDocId = buildDeterministicSubmissionDocId(sessionId, studentPseudoId);
         const deterministicRef = doc(dbFirestore, "valutazioni", deterministicDocId);
 
@@ -4346,13 +4433,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           tipo: tipoLabel,
           forceReevaluation: true,
           deferSolutions: candDeferLocked,
+          disableAiOpenGrading: Boolean(sessionData.disableAiOpenGrading),
           randomizeQuestions: randomizeQuestionsFlag,
           ...(studentMcOrder && Object.keys(studentMcOrder).length > 0
             ? { mcOptionOrder: studentMcOrder }
             : {}),
           studentPseudoId,
           studentEmail: cand.studentEmail,
-          studentName: cand.studentName,
+          studentName: candZeroPiiCode ? `Studente ${candZeroPiiCode}` : cand.studentName,
           assignedFila: cand.assignedFila || "",
           sessionPin: cleanPin,
           sessionId,
@@ -4420,7 +4508,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           Pin: cleanPin,
           Session_Id: clampStr(sessionId, 128),
           Session_Titolo: sessionTitle,
-          Nome: clampStr(cand.studentName, 200),
+          Nome: clampStr(candZeroPiiCode ? `Studente ${candZeroPiiCode}` : cand.studentName, 200),
           Email: clampStr(cand.studentEmail, 200),
           Classe: clampStr(cand.studentClass.length >= 2 ? cand.studentClass : "NON SPEC.", 40),
           Pseudo_Id: clampStr(studentPseudoId, 64),
@@ -4447,7 +4535,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           Domande_Esame: serializeExamForSubmission(savedDomandeObj),
           Soluzioni_Differite: candDeferLocked,
           Piano_Recupero_Abilitato: allowRecoveryPlan,
-          Oral_Answers_Count: 0,
+          ...(sessionData.zeroPiiMode || isZeroPiiSyntheticEmail(cand.studentEmail) ? { Zero_PII: true } : {}),
         };
         if (studentMcOrder && Object.keys(studentMcOrder).length > 0) {
           submissionDoc.MC_Order = clampStr(JSON.stringify(studentMcOrder), 40_000);
@@ -4676,6 +4764,48 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
+  // Reassign a mistyped anonymous code on a Zero-PII submission (cloud stays Zero-PII: only code + "Studente <CODE>")
+  const handleReassignZeroPiiCode = async (sub: SavedSubmission, newCodeRaw: string) => {
+    const cleanCode = normalizeZeroPiiCode(newCodeRaw);
+    if (!isValidZeroPiiCode(cleanCode)) {
+      setAppAlert({ msg: "⚠️ Inserisci un codice anonimo valido (es. 3B-02)." });
+      throw new Error("Codice anonimo non valido.");
+    }
+    if (!isZeroPiiSubmission(sub)) {
+      setAppAlert({ msg: "⚠️ La riassegnazione del codice è disponibile solo per consegne in Modalità Zero-PII." });
+      throw new Error("Consegna non Zero-PII.");
+    }
+    try {
+      const inferredClass =
+        normalizeClassLabel(zeroPiiLookupMap.get(cleanCode)?.className || "") ||
+        inferClassFromZeroPiiCode(cleanCode);
+      const patch: Record<string, any> = {
+        Pseudo_Id: cleanCode,
+        Nome: `Studente ${cleanCode}`,
+        ...(inferredClass && inferredClass.length >= 2 ? { Classe: inferredClass } : {}),
+      };
+      await persistSubmissionPatch(
+        sub.id,
+        patch,
+        "Timeout durante la riassegnazione del codice anonimo. Riprova."
+      );
+      setSubmissions((prev) =>
+        prev.map((item) => (item.id === sub.id ? { ...item, ...patch } : item))
+      );
+      if (selectedSub?.id === sub.id) {
+        setSelectedSub((prev) => (prev && prev.id === sub.id ? { ...prev, ...patch } : prev));
+      }
+      showNotify(
+        "success",
+        `✅ Codice anonimo aggiornato a ${cleanCode}${inferredClass ? ` (classe ${inferredClass})` : ""}.`,
+        3500
+      );
+    } catch (err: any) {
+      setAppAlert({ msg: `Errore riassegnazione codice: ${err?.message || "errore"}` });
+      throw err;
+    }
+  };
+
   // Bulk assign or normalize scholastic class across multiple submissions (e.g. legacy unspecified rows)
   const handleBulkAssignClass = async (subsToUpdate: SavedSubmission[], nextClassRaw: string) => {
     const normalized = normalizeClassLabel(nextClassRaw);
@@ -4806,10 +4936,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
 
       const updatePayload: any = {
-        Voto_Suggerito: breakdown.finalGradeFormatted,
-        Full_Evaluation: JSON.stringify(evalObj),
+        Voto_Suggerito: String(breakdown.finalGradeFormatted || "N.V.").slice(0, 40),
+        Full_Evaluation: serializeBoundedJson(evalObj, 295_000, {
+          suggestedGrade: String(breakdown.finalGradeFormatted || "N.V.").slice(0, 40),
+        }),
         Convalida_Docente_At: new Date().toISOString(),
-        Convalida_Docente_Email: String(user?.email || ""),
+        Convalida_Docente_Email: String(user?.email || "").slice(0, 200),
       };
       if (!sub.Voto_Originale_IA && sub.Voto_Suggerito && sub.Voto_Suggerito !== "N.V.") {
         updatePayload.Voto_Originale_IA = sub.Voto_Suggerito;
@@ -4850,6 +4982,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   // Cumulative ZIP export: bundles multiple PDF evaluations into a single compressed .zip file
   const handleExportZip = async (subsToExport: SavedSubmission[], zipBaseName = "verifiche_classe") => {
+    if (isExportingZip) return;
     if (!subsToExport || subsToExport.length === 0) {
       setAppAlert({ msg: "Nessuna verifica presente da esportare in ZIP." });
       return;
@@ -4863,10 +4996,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         subsToExport,
         effectiveZipName,
         (current, total) => {
-          setZipProgress({ current, total });
+          if (mountedRef.current) setZipProgress({ current, total });
         },
         { blindMode: blindGradingMode }
       );
+      if (!mountedRef.current) return;
 
       showNotify(
         "success",
@@ -4875,10 +5009,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       );
     } catch (err: any) {
       console.error("Errore generazione archivio ZIP:", err);
-      setAppAlert({ msg: `❌ Errore durante la creazione dello ZIP: ${err?.message || err}` });
+      if (mountedRef.current) {
+        setAppAlert({ msg: `❌ Errore durante la creazione dello ZIP: ${err?.message || err}` });
+      }
     } finally {
-      setIsExportingZip(false);
-      setZipProgress(null);
+      if (mountedRef.current) {
+        setIsExportingZip(false);
+        setZipProgress(null);
+      }
     }
   };
 
@@ -4886,8 +5024,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Groups by calendar day so two classes that reused the same PIN on the same
   // day remain separate instead of collapsing into one card.
   const fallbackRunBucket = (sub: SavedSubmission, examTitle: string): string => {
-    const t = new Date(sub.Timestamp);
-    const day = isNaN(t.getTime())
+    const ms = safeTimeMs(sub.Timestamp);
+    const t = ms > 0 ? new Date(ms) : null;
+    const day = !t
       ? "nodate"
       : `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, "0")}${String(t.getDate()).padStart(2, "0")}`;
     const contentSig = (sub.Domande_Esame || "").toString().length;
@@ -4931,7 +5070,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const handleExportSingleExamCSV = (exam: ExamSummary) => {
     const headers = [
       blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-      blindGradingMode ? "Modalità Privacy" : "Email",
+      blindGradingMode ? "Modalità Privacy" : "Email / Codice",
       "Classe",
       "PIN Sessione",
       "Fila",
@@ -4940,7 +5079,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       "Voto IA Suggerito",
       "Quesiti Giusti",
       "Autovalutazione",
-      "Risposte Orali BES",
       "Uscite Pagina (Tab Switch)",
       "Incolla Bloccati",
       "Errori Principali",
@@ -4951,7 +5089,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     const rows = exam.submissions.map(sub => [
       blindGradingMode ? `Studente ${getSubmissionBlindCode(sub)}` : (sub.Nome || "Anonimo"),
-      blindGradingMode ? "Identità anonimizzata (GDPR)" : (sub.Email || ""),
+      blindGradingMode ? "Identità anonimizzata (GDPR)" : formatSubmissionEmailOrCode(sub),
       submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub),
       sub.Pin || exam.pin,
       sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
@@ -4960,13 +5098,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       displaySubmissionGrade(sub),
       submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
       sub.Autovalutazione || "",
-      sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
       sub.AntiCopia_IncollaBloccato || 0,
       formatPlainRegisterNote(sub.Errori_Principali || "", 500),
       formatPlainRegisterNote(sub.Feedback_Generale || "", 500),
-      sub.Timestamp ? new Date(sub.Timestamp).toLocaleString("it-IT") : "",
-      sub.Convalida_Docente_At ? new Date(sub.Convalida_Docente_At).toLocaleString("it-IT") : "In attesa"
+      formatItalianDateTime(sub.Timestamp, "full", ""),
+      sub.Convalida_Docente_At ? formatItalianDateTime(sub.Convalida_Docente_At, "full", "Convalidato") : "In attesa"
     ]);
 
     const cleanTitle = (exam.pin !== "—" ? `pin_${exam.pin}` : exam.title).toLowerCase().replace(/[^a-z0-9]/g, "_");
@@ -4987,7 +5124,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const headers = [
       "Classe",
       blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-      blindGradingMode ? "Modalità Privacy" : "Email",
+      blindGradingMode ? "Modalità Privacy" : "Email / Codice",
       "Titolo Prova",
       "PIN Sessione",
       "Tipologia",
@@ -5003,7 +5140,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const rows = cls.submissions.map(sub => [
       cls.className,
       blindGradingMode ? `Studente ${getSubmissionBlindCode(sub)}` : (sub.Nome || "Anonimo"),
-      blindGradingMode ? "Identità anonimizzata (GDPR)" : (sub.Email || ""),
+      blindGradingMode ? "Identità anonimizzata (GDPR)" : formatSubmissionEmailOrCode(sub),
       submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub),
       sub.Pin || "",
       sub.Tipo || "",
@@ -5012,8 +5149,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       sub.Autovalutazione || "",
       sub.AntiCopia_TabSwitch || 0,
       sub.AntiCopia_IncollaBloccato || 0,
-      sub.Timestamp ? new Date(sub.Timestamp).toLocaleString("it-IT") : "",
-      sub.Convalida_Docente_At ? new Date(sub.Convalida_Docente_At).toLocaleString("it-IT") : "In attesa"
+      formatItalianDateTime(sub.Timestamp, "full", ""),
+      sub.Convalida_Docente_At ? formatItalianDateTime(sub.Convalida_Docente_At, "full", "Convalidato") : "In attesa"
     ]);
 
     const cleanCls = cls.className.toLowerCase().replace(/[^a-z0-9]/g, "_");
@@ -5080,7 +5217,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
       const headers = [
         blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-        blindGradingMode ? "Modalità Privacy" : "Email",
+        blindGradingMode ? "Modalità Privacy" : "Email / Codice",
         "Classe / Classi",
         "Totale Prove Svolte",
         "Quiz Svolti",
@@ -5101,7 +5238,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         stu.workbookCount,
         stu.averageGradeFormatted,
         stu.latestSubmission ? displaySubmissionGrade(stu.latestSubmission) : "",
-        stu.latestDate ? new Date(stu.latestDate).toLocaleString("it-IT") : "",
+        formatItalianDateTime(stu.latestDate, "full", ""),
         stu.uniquePins.join("; "),
         stu.totalTabSwitches,
         stu.totalPasteAttempts
@@ -5155,8 +5292,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         ex.failedCount,
         `${ex.passRate}%`,
         ex.totalViolations,
-        ex.firstDate ? new Date(ex.firstDate).toLocaleString("it-IT") : "",
-        ex.latestDate ? new Date(ex.latestDate).toLocaleString("it-IT") : ""
+        formatItalianDateTime(ex.firstDate, "full", ""),
+        formatItalianDateTime(ex.latestDate, "full", "")
       ]);
 
       downloadCsvFile(`riepilogo_prove_esami_${dateFormatted}.csv`, headers, rows);
@@ -5172,7 +5309,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     const headers = [
       blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-      blindGradingMode ? "Modalità Privacy" : "Email",
+      blindGradingMode ? "Modalità Privacy" : "Email / Codice",
       "Classe",
       "Titolo Prova",
       "Fila",
@@ -5182,7 +5319,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       "Voto IA Suggerito",
       "Quesiti Giusti",
       "Autovalutazione",
-      "Risposte Orali BES",
       "Uscite Pagina (Tab Switch)",
       "Tentativi Incolla Bloccati",
       "Schermo Diviso",
@@ -5193,23 +5329,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     const rows = filteredSubmissions.map(sub => [
       blindGradingMode ? `Studente ${getSubmissionBlindCode(sub)}` : (sub.Nome || "Anonimo"),
-      blindGradingMode ? "Identità anonimizzata (GDPR)" : (sub.Email || ""),
+      blindGradingMode ? "Identità anonimizzata (GDPR)" : formatSubmissionEmailOrCode(sub),
       submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub),
       submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub),
       sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
       sub.Tipo || "",
       sub.Pin || "",
-      sub.Timestamp ? new Date(sub.Timestamp).toLocaleString("it-IT") : "",
+      formatItalianDateTime(sub.Timestamp, "full", ""),
       displaySubmissionGrade(sub),
       submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
       sub.Autovalutazione || "",
-      sub.Oral_Answers_Count || 0,
       sub.AntiCopia_TabSwitch || 0,
       sub.AntiCopia_IncollaBloccato || 0,
       sub.AntiCopia_SchermoDiviso || 0,
       formatPlainRegisterNote(sub.Errori_Principali || "", 500),
       formatPlainRegisterNote(sub.Feedback_Generale || "", 500),
-      sub.Convalida_Docente_At ? new Date(sub.Convalida_Docente_At).toLocaleString("it-IT") : "In attesa"
+      sub.Convalida_Docente_At ? formatItalianDateTime(sub.Convalida_Docente_At, "full", "Convalidato") : "In attesa"
     ]);
 
     downloadCsvFile(
@@ -5225,6 +5360,27 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       4000
     );
   };
+
+  const zeroPiiLookupMap = React.useMemo(() => buildZeroPiiLookupMap(zeroPiiRosters), [zeroPiiRosters]);
+  const zeroPiiDecodedCount = zeroPiiLookupMap.size;
+  const zeroPiiSubmissionsCount = React.useMemo(
+    () => submissions.filter((s) => isZeroPiiSubmission(s)).length,
+    [submissions]
+  );
+
+  // Domain 1 local-only name decoding: resolves anonymous codes -> real names strictly in browser memory.
+  // Never written back to Firestore or sent to any server.
+  const decodedSubmissions = React.useMemo(() => {
+    if (zeroPiiLookupMap.size === 0) return submissions;
+    return submissions.map((sub) => {
+      const resolved = resolveZeroPiiDisplayName(sub, zeroPiiLookupMap);
+      if (!resolved.isDecoded || !resolved.code) return sub;
+      return {
+        ...sub,
+        Nome: `${resolved.displayName} (${resolved.code})`,
+      };
+    });
+  }, [submissions, zeroPiiLookupMap]);
 
   // Precompute parsed submission metadata once per submissions update instead of re-parsing JSON on every render row
   const submissionMetaMap = React.useMemo(() => {
@@ -5313,12 +5469,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   }, [availableClasses, activeSessions]);
 
   const classScopedSubmissions = React.useMemo(() => {
-    if (filterClass === "All") return submissions;
-    return submissions.filter((sub) => {
+    if (filterClass === "All") return decodedSubmissions;
+    return decodedSubmissions.filter((sub) => {
       const subClass = submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub);
       return subClass === filterClass;
     });
-  }, [submissions, submissionMetaMap, filterClass]);
+  }, [decodedSubmissions, submissionMetaMap, filterClass]);
 
   const matchesStatusFilter = React.useCallback(
     (sub: SavedSubmission): boolean => {
@@ -5360,7 +5516,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Submissions filtered list logic (chronological) with multi-sorting
   const filteredSubmissions = React.useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    const result = submissions.filter(sub => {
+    const result = decodedSubmissions.filter(sub => {
       const blindCode = getSubmissionBlindCode(sub).toLowerCase();
       const meta = submissionMetaMap.get(sub.id);
       const examTitle = (meta?.examTitle || "").toLowerCase();
@@ -5416,16 +5572,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     });
 
     return result;
-  }, [submissions, submissionMetaMap, searchQuery, filterType, filterClass, chronologicalSortBy, blindGradingMode, matchesStatusFilter]);
+  }, [decodedSubmissions, submissionMetaMap, searchQuery, filterType, filterClass, chronologicalSortBy, blindGradingMode, matchesStatusFilter]);
 
   // Aggregated submissions grouped by student (strictly scoped to selected class)
   const studentSummaries: StudentSummary[] = React.useMemo(() => {
     const map = new Map<string, SavedSubmission[]>();
 
     classScopedSubmissions.forEach(sub => {
-      const cleanEmail = (sub.Email || "").trim().toLowerCase();
-      const cleanName = (sub.Nome || "Anonimo").trim();
-      const key = cleanEmail || cleanName;
+      const key = getSubmissionStudentGroupKey(sub);
 
       if (!map.has(key)) {
         map.set(key, []);
@@ -5436,11 +5590,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const list: StudentSummary[] = [];
 
     map.forEach((studentSubs, key) => {
-      studentSubs.sort((a, b) => new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime());
+      studentSubs.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
 
       const latestSub = studentSubs[0];
+      const zeroPiiCode =
+        extractZeroPiiCodeFromEntity(latestSub) ||
+        studentSubs.map((s) => extractZeroPiiCodeFromEntity(s)).find(Boolean) ||
+        null;
+      const isZeroPii = Boolean(zeroPiiCode);
       const name = studentSubs.find(s => s.Nome && s.Nome !== "Anonimo" && s.Nome !== "Studente")?.Nome || latestSub.Nome || "Studente";
-      const email = studentSubs.find(s => s.Email && s.Email.includes("@"))?.Email || latestSub.Email || "";
+      const email = isZeroPii
+        ? zeroPiiCode!
+        : (studentSubs.find(s => s.Email && s.Email.includes("@"))?.Email || latestSub.Email || "");
 
       let quizCount = 0;
       let workbookCount = 0;
@@ -5480,7 +5641,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       let trend: StudentSummary["trend"] = null;
       {
         const chrono = [...studentSubs].sort(
-          (a, b) => new Date(a.Timestamp).getTime() - new Date(b.Timestamp).getTime()
+          (a, b) => safeTimeMs(a.Timestamp) - safeTimeMs(b.Timestamp)
         );
         const valid = chrono
           .map((s) => submissionMetaMap.get(s.id)?.numericGrade ?? -1)
@@ -5510,7 +5671,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         uniquePins: Array.from(pinsSet),
         classes: finalStudentClasses,
         totalTabSwitches,
-        totalPasteAttempts
+        totalPasteAttempts,
+        isZeroPii,
+        zeroPiiCode
       });
     });
 
@@ -5571,7 +5734,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           : a.name.localeCompare(b.name);
       }
       if (studentSortBy === "recent") {
-        return new Date(b.latestDate).getTime() - new Date(a.latestDate).getTime();
+        return safeTimeMs(b.latestDate) - safeTimeMs(a.latestDate);
       }
       return 0;
     });
@@ -5751,7 +5914,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     result.sort((a, b) => {
       if (examSortBy === "recent") {
-        return new Date(b.latestDate).getTime() - new Date(a.latestDate).getTime();
+        return safeTimeMs(b.latestDate) - safeTimeMs(a.latestDate);
       }
       if (examSortBy === "most_students") {
         if (b.totalStudents !== a.totalStudents) return b.totalStudents - a.totalStudents;
@@ -5778,7 +5941,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   // Group submissions by scholastic class (respecting type and class filters for accurate class KPIs)
   const classSummaries: ClassSummary[] = React.useMemo(() => {
-    const scoped = submissions.filter((sub) => {
+    const scoped = decodedSubmissions.filter((sub) => {
       if (filterType !== "All" && sub.Tipo !== filterType) return false;
       if (filterClass !== "All") {
         const subCls = submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub);
@@ -5790,7 +5953,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       getNumericGrade: (sub) => submissionMetaMap.get(sub.id)?.numericGrade ?? -1,
       getExamTitle: (sub) => submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub),
     });
-  }, [submissions, submissionMetaMap, filterType, filterClass]);
+  }, [decodedSubmissions, submissionMetaMap, filterType, filterClass]);
 
   const filteredClassSummaries = React.useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -5859,20 +6022,46 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   return (
     <div className="space-y-6 text-left animate-fadeIn">
       {/* Header banner */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-900/60 p-6 rounded-3xl border border-white/10 backdrop-blur-md">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-[#111622] p-5 sm:p-6 rounded-2xl border border-white/[0.08]">
         <div>
-          <h2 className="text-2xl font-display font-medium text-white flex items-center gap-2">
-            <span>⚙️ Dashboard Docente</span>
+          <h2 className="text-2xl font-display font-bold text-[#F3F5F8] tracking-tight">
+            Dashboard Docente
           </h2>
-          <p className="text-xs text-slate-400 mt-1">Configurazione test, revisione voti e monitoraggio di classe.</p>
+          <p className="text-xs text-[#8E9AAE] mt-1">
+            Configurazione verifiche, convalida voti e monitoraggio di classe.
+          </p>
         </div>
-        <button
-          onClick={onBack}
-          className="flex items-center gap-1.5 px-4 py-2 bg-slate-800 text-slate-300 font-semibold hover:text-white rounded-xl text-xs transition-colors cursor-pointer border border-white/10"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Area Studente</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowZeroPiiModal(true)}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer border whitespace-nowrap shrink-0 ${
+              zeroPiiDecodedCount > 0
+                ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35"
+                : zeroPiiSubmissionsCount > 0
+                ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
+                : "bg-[#161D2C] hover:bg-[#1C2538] text-emerald-300 border-emerald-500/25"
+            }`}
+            title="Gestisci codici anonimi di classe e file chiave cifrato locale (Zero-PII D.M. 215/2026)"
+          >
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {zeroPiiDecodedCount > 0
+                ? `Zero-PII attivo (${zeroPiiDecodedCount})`
+                : zeroPiiSubmissionsCount > 0
+                ? `Carica chiave Zero-PII (${zeroPiiSubmissionsCount})`
+                : "Registri Zero-PII"}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] font-semibold hover:text-white rounded-xl text-xs transition-colors cursor-pointer border border-white/[0.08] whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>Area Studente</span>
+          </button>
+        </div>
       </div>
 
       {firestoreQuotaBanner && (
@@ -5952,212 +6141,239 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         {/* Full-width block: Controls & Setup */}
         <div className="space-y-6">
           
-          {/* Section: Session creation */}
-          <div className="bg-slate-900/40 border border-white/10 p-5 rounded-2xl space-y-4">
-            <h3 className="text-xs font-bold tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
-              <ShieldCheck className="w-5 h-5 text-teal-400" />
-              Attivazione Sessione Live
-            </h3>
-
-            <div className="space-y-3.5 text-xs">
-              <div className="space-y-1">
-                <label className="uppercase font-bold text-slate-500 text-[10px]">Materia / Titolo Esame</label>
-                <input
-                  type="text"
-                  placeholder="es. Verifica di Storia"
-                  value={materia}
-                  onChange={(e) => setMateria(e.target.value)}
-                  className="w-full p-2.5 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none font-bold"
-                />
+          {/* Section: Architectural Drafting Workbench — Session Creation */}
+          <div className="bg-[#111622] border border-white/[0.08] p-5 sm:p-6 rounded-2xl space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono text-xs font-semibold text-[#D4A55A]">01</span>
+                <h3 className="text-base font-display font-bold text-[#F3F5F8] tracking-tight">
+                  Configurazione e attivazione sessione live
+                </h3>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="uppercase font-bold text-slate-500 text-[10px]">PIN Identificativo</label>
-                  <input
-                    type="text"
-                    placeholder="es. 12"
-                    value={pin}
-                    onChange={(e) => setPin(e.target.value)}
-                    className="w-full p-2.5 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none uppercase tracking-wider font-bold"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="uppercase font-bold text-slate-500 text-[10px]">Classi Ammesse / Sezione (opzionale)</label>
-                  <input
-                    type="text"
-                    list="ea-class-suggestions"
-                    placeholder="es. 3A oppure 3A, 3B"
-                    value={targetClass}
-                    onChange={(e) => setTargetClass(e.target.value)}
-                    maxLength={120}
-                    className="w-full p-2.5 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none uppercase tracking-wider font-bold"
-                  />
-                  <datalist id="ea-class-suggestions">
-                    {normalizedClassSuggestions.map((cls) => (
-                      <option key={cls} value={cls} />
-                    ))}
-                  </datalist>
-                  {parseAllowedClassList(targetClass).length > 0 && (
-                    <label className="flex items-center gap-1.5 text-[10px] text-teal-200 cursor-pointer pt-1 select-none">
-                      <input
-                        type="checkbox"
-                        checked={restrictToAllowedClasses}
-                        onChange={(e) => setRestrictToAllowedClasses(e.target.checked)}
-                        className="rounded accent-teal-400 cursor-pointer"
-                      />
-                      <span>
-                        Vincola accesso solo a:{" "}
-                        <b className="font-mono">{parseAllowedClassList(targetClass).join(", ")}</b>
-                      </span>
-                    </label>
-                  )}
-                </div>
+              <div className="flex items-center gap-2 text-xs text-emerald-300 font-medium">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Protezione anti-copia unificata attiva</span>
               </div>
+            </div>
 
-              <div className="p-3 bg-slate-950/60 border border-teal-500/20 rounded-xl flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-teal-400" />
-                    <span className="text-xs font-bold text-teal-300">Protezione Anti-Copia Unificata</span>
-                  </div>
-                  <p className="text-[10px] text-slate-400">
-                    Calibrata per la scuola reale: zero falsi allarmi su iPhone/Android, blocco split-screen e copia/incolla.
-                  </p>
-                </div>
-                <span className="px-2 py-1 rounded text-[10px] font-mono font-bold bg-teal-500/15 text-teal-300 border border-teal-500/30 whitespace-nowrap">
-                  ✓ Attiva
-                </span>
-              </div>
-
-              <div className="space-y-2 bg-slate-900/90 p-3.5 rounded-2xl border border-indigo-500/30 shadow-lg">
-                <div className="flex items-center justify-between">
-                  <label className="uppercase font-bold text-indigo-300 text-[10px] tracking-wider flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                    <span>Ora Scadenza Sessione</span>
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 text-xs items-start">
+              {/* Left Column: Identity, Schedule & Quick Generators */}
+              <div className="xl:col-span-5 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[#A3AFBF]">
+                    Materia o titolo verifica
                   </label>
-                  {expiryTime && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold">
-                      Scadenza: {expiryTime}
-                    </span>
-                  )}
+                  <input
+                    type="text"
+                    placeholder="es. Verifica di Storia — Il Novecento"
+                    value={materia}
+                    onChange={(e) => setMateria(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] outline-none font-semibold transition-colors"
+                  />
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[#A3AFBF]">
+                      PIN identificativo
+                    </label>
                     <input
-                      ref={timeInputRef}
-                      type="time"
-                      value={expiryTime}
-                      onChange={(e) => {
-                        setIsExpiryCustom(true);
-                        setExpiryTime(e.target.value);
-                      }}
-                      className="w-full p-2.5 bg-slate-950 border border-indigo-500/40 focus:border-amber-400 rounded-xl text-amber-300 font-mono text-sm font-bold outline-none focus:ring-2 focus:ring-amber-400/20 transition-all [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:opacity-90 hover:[&::-webkit-calendar-picker-indicator]:opacity-100"
+                      type="text"
+                      placeholder="es. 3A12"
+                      value={pin}
+                      onChange={(e) => setPin(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] outline-none uppercase tracking-wider font-mono font-bold transition-colors"
                     />
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (timeInputRef.current) {
-                        try {
-                          if ('showPicker' in timeInputRef.current) {
-                            (timeInputRef.current as any).showPicker();
-                          } else {
-                            timeInputRef.current.focus();
-                          }
-                        } catch (e) {
-                          timeInputRef.current.focus();
-                        }
-                      }
-                    }}
-                    className="px-3 py-2.5 bg-gradient-to-r from-amber-500/20 via-indigo-500/20 to-teal-500/20 hover:from-amber-500/30 hover:via-indigo-500/30 hover:to-teal-500/30 border border-amber-400/50 hover:border-amber-300 rounded-xl text-amber-200 hover:text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md transition-all shrink-0 active:scale-95"
-                    title="Clicca per aprire il selettore dell'orario"
-                  >
-                    <Clock className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>Mostra Selettore Ora</span>
-                  </button>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[#A3AFBF]">
+                      Classi ammesse (opzionale)
+                    </label>
+                    <input
+                      type="text"
+                      list="ea-class-suggestions"
+                      placeholder="es. 3A oppure 3A, 3B"
+                      value={targetClass}
+                      onChange={(e) => setTargetClass(e.target.value)}
+                      maxLength={120}
+                      className="w-full px-3.5 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] outline-none uppercase tracking-wider font-mono font-bold transition-colors"
+                    />
+                    <datalist id="ea-class-suggestions">
+                      {normalizedClassSuggestions.map((cls) => (
+                        <option key={cls} value={cls} />
+                      ))}
+                    </datalist>
+                    {parseAllowedClassList(targetClass).length > 0 && (
+                      <label className="flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer pt-1 select-none">
+                        <input
+                          type="checkbox"
+                          checked={restrictToAllowedClasses}
+                          onChange={(e) => setRestrictToAllowedClasses(e.target.checked)}
+                          className="rounded accent-emerald-500 cursor-pointer"
+                        />
+                        <span>
+                          Vincola solo a:{" "}
+                          <strong className="font-mono">{parseAllowedClassList(targetClass).join(", ")}</strong>
+                        </span>
+                      </label>
+                    )}
+                  </div>
                 </div>
 
-                {/* Quick Time Presets */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[10px] text-slate-400 font-medium mr-1">Scorciatoie:</span>
-                  {[
-                    { label: "+30m", mins: 30 },
-                    { label: "+1 Ora", mins: 60 },
-                    { label: "+2 Ore", mins: 120 },
-                    { label: "+3 Ore", mins: 180 },
-                  ].map((preset) => (
+                {/* Schedule / Expiry Box */}
+                <div className="space-y-2.5 bg-[#0B0F17] p-4 rounded-xl border border-white/[0.08]">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <span>Orario scadenza sessione</span>
+                    </label>
+                    {expiryTime && (
+                      <span className="text-xs font-mono text-[#D4A55A] font-semibold tabular-nums">
+                        Scade alle {expiryTime}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <input
+                        ref={timeInputRef}
+                        type="time"
+                        value={expiryTime}
+                        onChange={(e) => {
+                          setIsExpiryCustom(true);
+                          setExpiryTime(e.target.value);
+                        }}
+                        className="w-full px-3 py-2 bg-[#111622] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] font-mono text-sm font-bold tabular-nums outline-none transition-colors [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:opacity-85"
+                      />
+                    </div>
+
                     <button
-                      key={preset.label}
                       type="button"
                       onClick={() => {
-                        const now = new Date();
-                        now.setMinutes(now.getMinutes() + preset.mins);
-                        const hours = String(now.getHours()).padStart(2, "0");
-                        const minutes = String(now.getMinutes()).padStart(2, "0");
-                        setIsExpiryCustom(true);
-                        setExpiryTime(`${hours}:${minutes}`);
+                        if (timeInputRef.current) {
+                          try {
+                            if ('showPicker' in timeInputRef.current) {
+                              (timeInputRef.current as any).showPicker();
+                            } else {
+                              timeInputRef.current.focus();
+                            }
+                          } catch (e) {
+                            timeInputRef.current.focus();
+                          }
+                        }
                       }}
-                      className="px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-indigo-600/30 border border-white/10 hover:border-indigo-400/50 text-[10px] font-semibold text-slate-300 hover:text-white transition-all cursor-pointer"
+                      className="px-3 py-2 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] rounded-xl text-[#C6D0DF] hover:text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                      title="Apri selettore orario"
                     >
-                      {preset.label}
+                      <Clock className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                      <span>Seleziona ora</span>
                     </button>
-                  ))}
+                  </div>
+
+                  {/* Quick Time Presets */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[11px] text-[#6F7B91] mr-1">Durata:</span>
+                    {[
+                      { label: "+30m", mins: 30 },
+                      { label: "+1h", mins: 60 },
+                      { label: "+2h", mins: 120 },
+                      { label: "+3h", mins: 180 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          const now = new Date();
+                          now.setMinutes(now.getMinutes() + preset.mins);
+                          const hours = String(now.getHours()).padStart(2, "0");
+                          const minutes = String(now.getMinutes()).padStart(2, "0");
+                          setIsExpiryCustom(true);
+                          setExpiryTime(`${hours}:${minutes}`);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#111622] hover:bg-[#1C2538] border border-white/[0.08] text-[11px] font-mono font-medium text-[#C6D0DF] hover:text-white transition-colors cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsExpiryCustom(false);
+                        setExpiryTime(getCurrentTimeHHMM());
+                      }}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ml-auto ${
+                        !isExpiryCustom
+                          ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                          : "bg-[#111622] hover:bg-[#1C2538] border-white/[0.08] text-[#8E9AAE] hover:text-white"
+                      }`}
+                    >
+                      Ora attuale
+                    </button>
+                  </div>
+                </div>
+
+                {/* Source Creation Strip */}
+                <div className="p-4 bg-[#0B0F17] border border-white/[0.08] rounded-xl space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#F3F5F8]">
+                      Sorgente rapida verifica
+                    </span>
+                    <span className="text-[11px] font-mono text-[#D4A55A]">
+                      Quiz · Workbook
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8E9AAE] leading-relaxed">
+                    Genera una verifica completa da argomento, testo, PDF o trascrizione video, oppure importa direttamente da Google Moduli.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAiModal(true)}
+                      className="py-2.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] border border-emerald-500/35 text-emerald-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Wand2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>Crea con IA</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFormsModal(true)}
+                      className="py-2.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] text-[#C6D0DF] hover:text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <FileUp className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                      <span>Google Moduli</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Primary Session Activation CTA */}
+                <div className="space-y-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsExpiryCustom(false);
-                      setExpiryTime(getCurrentTimeHHMM());
-                    }}
-                    className={`px-2 py-1 rounded-lg border text-[10px] font-semibold transition-all cursor-pointer ml-auto ${
-                      !isExpiryCustom
-                        ? "bg-emerald-600/25 border-emerald-400/50 text-emerald-300"
-                        : "bg-slate-800/80 hover:bg-emerald-600/30 border-white/10 hover:border-emerald-400/50 text-emerald-400 hover:text-emerald-300"
-                    }`}
+                    onClick={handleActivateSession}
+                    className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-sm rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2"
                   >
-                    Ora Attuale
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Avvia sessione live</span>
                   </button>
+
+                  {pinStatus && (
+                    <div className="p-3 rounded-xl bg-[#0B0F17] border border-white/[0.1] text-xs font-medium text-[#C6D0DF]">
+                      {pinStatus}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* AI Exam Generator Fast Action */}
-              <div className="p-3 bg-gradient-to-r from-indigo-950/60 to-purple-950/60 border border-indigo-500/30 rounded-2xl space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400 animate-pulse" />
-                    <span>Creazione Assistita da IA</span>
-                  </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
-                    Modello automatico
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-300 leading-normal">
-                  Non hai pronto il file JSON? Genera una verifica completa (Quiz o Workbook) partendo da qualsiasi argomento, testo o trascrizione video (SRT/TXT).
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowAiModal(true)}
-                  className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-all shadow-md shadow-indigo-600/20 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>✨ Crea Verifica con IA (da Argomento o Video)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowFormsModal(true)}
-                  className="w-full py-2 px-3 bg-slate-950/70 hover:bg-teal-600/25 border border-teal-500/40 text-teal-200 font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  <span>Importa da Google Moduli (testo o CSV)</span>
-                </button>
-              </div>
+              {/* Right Column: JSON Editor, Pedagogical Controls & Extensions */}
+              <div className="xl:col-span-7 space-y-4">
 
-              <div className="space-y-2">
-                <div className="flex justify-between items-center">
-                  <label className="uppercase font-bold text-slate-500 text-[10px]">Carica File JSON Esame</label>
-                  <div className="flex items-center gap-3">
+              <div className="space-y-3">
+                <div className="flex justify-between items-center gap-2 flex-wrap">
+                  <label className="text-xs font-medium text-[#A3AFBF]">
+                    Struttura verifica (JSON)
+                  </label>
+                  <div className="flex items-center gap-3 flex-wrap">
                     {jsonText.trim() && (
                       <>
                         <button
@@ -6171,10 +6387,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             setShowPreviewModal(true);
                           }}
                           title="Simula la visualizzazione dello studente (con toggle soluzioni docente e modalità BES)"
-                          className="text-[10px] text-sky-300 hover:text-sky-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-sky-300 hover:text-sky-200 font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
-                          <Eye className="w-3 h-3" />
-                          <span>Anteprima Traccia</span>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Anteprima</span>
                         </button>
                         <button
                           type="button"
@@ -6196,42 +6412,42 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             }
                           }}
                           title="Esporta traccia cartacea A4 pronta da stampare (con chiave docente separata)"
-                          className="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-[#C6D0DF] hover:text-white font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
-                          <Printer className="w-3 h-3" />
-                          <span>Traccia PDF</span>
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>PDF A4</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => downloadTextFile(libraryFilename(materia || "verifica_esame"), jsonText)}
                           title="Scarica il file JSON aggiornato sul tuo computer"
-                          className="text-[10px] text-teal-400 hover:text-teal-300 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-[#C6D0DF] hover:text-white font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
-                          <Download className="w-3 h-3" />
-                          <span>Scarica JSON</span>
+                          <Download className="w-3.5 h-3.5" />
+                          <span>JSON</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSaveToLibrary("Editor")}
                           disabled={librarySaving}
                           title="Salva questa verifica nella libreria per riusarla con altre classi"
-                          className="text-[10px] text-emerald-400 hover:text-emerald-300 font-semibold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                          className="text-[11px] text-emerald-300 hover:text-emerald-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
                         >
-                          <PlusCircle className="w-3 h-3" />
+                          <PlusCircle className="w-3.5 h-3.5" />
                           <span>{librarySaving ? "Salvataggio..." : "Salva in libreria"}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleAutoCorrect(true)}
                           title="Verifica e correggi automaticamente la struttura del file JSON"
-                          className="text-[10px] text-amber-400 hover:text-amber-300 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-[#D4A55A] hover:text-amber-300 font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
-                          <Wand2 className="w-3 h-3" />
-                          <span>Correggi Struttura</span>
+                          <Wand2 className="w-3.5 h-3.5" />
+                          <span>Correggi</span>
                         </button>
                       </>
                     )}
-                    <label className="cursor-pointer text-[10px] text-teal-400 hover:underline">
+                    <label className="cursor-pointer text-[11px] text-emerald-400 hover:text-emerald-300 font-medium">
                       Sfoglia...
                       <input
                         type="file"
@@ -6243,70 +6459,157 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </div>
                 </div>
                 <textarea
-                  placeholder='Incolla qui la struttura JSON dell&#39;esame o sfoglia il file...'
+                  placeholder="Incolla qui la struttura JSON dell'esame, caricala dalla libreria oppure sfoglia un file..."
                   value={jsonText}
                   onChange={(e) => { setJsonText(e.target.value); validateExamJSON(e.target.value); }}
-                  className="w-full min-h-[140px] p-2.5 bg-slate-950/60 border border-white/10 rounded-xl text-slate-200 text-[11px] font-mono outline-none focus:border-indigo-500"
+                  className="w-full min-h-[150px] p-3 bg-[#0B0F17] border border-white/[0.1] rounded-xl text-[#E6ECF2] placeholder-[#5F6C82] text-[11px] font-mono outline-none focus:border-emerald-400/70 transition-colors"
                 />
 
+                {/* Uniform Architectural Session Controls Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {/* Anti-cheat Question & Option Randomization Toggle */}
-                <label className="flex items-center gap-2.5 p-2.5 bg-slate-950/50 border border-white/10 rounded-xl cursor-pointer hover:bg-slate-950/80 transition-colors">
+                <label className={`flex items-start gap-2.5 p-3 bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
+                  randomizeQuestions ? "border-emerald-500/35" : "border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
                   <input
                     type="checkbox"
                     checked={randomizeQuestions}
                     onChange={(e) => setRandomizeQuestions(e.target.checked)}
-                    className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
+                    className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                   />
                   <div className="text-left">
-                    <span className="text-[11px] font-bold text-white flex items-center gap-1.5">
-                      <Shuffle className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>Randomizza Domande e Opzioni (Anti-Copia)</span>
+                    <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                      <Shuffle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>Randomizza domande e opzioni</span>
                     </span>
-                    <p className="text-[10px] text-slate-400 leading-normal">
-                      Mescola l'ordine dei quesiti per ciascun banco mantenendo intatta la correzione.
+                    <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                      Mescola l&apos;ordine dei quesiti per ogni banco mantenendo intatta la correzione.
                     </p>
                   </div>
                 </label>
 
                 {/* Deferred Solutions Release Toggle */}
-                <div className="p-2.5 bg-amber-950/20 border border-amber-500/20 rounded-xl space-y-2 text-left">
-                  <label className="flex items-center gap-2.5 cursor-pointer hover:opacity-95 transition-opacity">
+                <div className={`p-3 bg-[#0B0F17] border rounded-xl space-y-2 text-left transition-colors ${
+                  deferSolutions ? "border-[#D4A55A]/45" : "border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={deferSolutions}
                       onChange={(e) => setDeferSolutions(e.target.checked)}
-                      className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                      className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
                     />
                     <div className="text-left">
-                      <span className="text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Rilascio Differito delle Soluzioni</span>
+                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                        <span>Rilascio differito soluzioni</span>
                       </span>
-                      <p className="text-[10px] text-slate-300/80 leading-normal">
-                        Chi consegna in anticipo vede il riepilogo ma NON le risposte esatte/spiegazioni finché non le sblocchi con 1 click dal Monitor d'Aula.
+                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                        Nasconde risposte esatte e spiegazioni finché non le sblocchi dal Monitor d&apos;Aula.
                       </p>
                     </div>
                   </label>
                   {deferSolutions && (
-                    <label className="flex items-center gap-2 pl-6 pt-1.5 border-t border-amber-500/15 cursor-pointer text-[10px] text-amber-100/90">
+                    <label className="flex items-start gap-2 pl-6 pt-2 border-t border-white/[0.06] cursor-pointer text-[11px] text-[#C6D0DF]">
                       <input
                         type="checkbox"
                         checked={autoReleaseSolutions}
                         onChange={(e) => setAutoReleaseSolutions(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-amber-400 rounded cursor-pointer"
+                        className="w-3.5 h-3.5 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
                       />
                       <span>
-                        ⏰ Pubblica automaticamente le soluzioni alla classe allo scadere del tempo (attende eventuale tempo extra BES e proroghe)
+                        Pubblica automaticamente allo scadere del tempo (attende eventuali proroghe BES)
                       </span>
                     </label>
                   )}
                 </div>
 
+                {/* D.M. 215/2026 & EU AI Act Control: Disable AI grading on open-ended answers */}
+                <label className={`flex items-start gap-2.5 p-3 bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
+                  disableAiOpenGrading ? "border-[#D4A55A]/45" : "border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={disableAiOpenGrading}
+                    onChange={(e) => setDisableAiOpenGrading(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
+                  />
+                  <div className="text-left">
+                    <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                      <span>Valutazione senza IA (D.M. 215/2026)</span>
+                    </span>
+                    <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                      Valuta solo i quesiti oggettivi e lascia le risposte aperte alla correzione manuale del docente.
+                    </p>
+                  </div>
+                </label>
+
+                {/* Optional AI Recovery Plan Toggle ("Docenza Tutor", default OFF) */}
+                <label className={`flex items-start gap-2.5 p-3 bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
+                  allowRecoveryPlan ? "border-emerald-500/35" : "border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={allowRecoveryPlan}
+                    onChange={(e) => setAllowRecoveryPlan(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
+                  />
+                  <div className="text-left">
+                    <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                      <GraduationCap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>Piano di recupero IA (Docenza Tutor)</span>
+                    </span>
+                    <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                      Consente agli studenti di generare un piano di ripasso personalizzato a fine prova.
+                    </p>
+                  </div>
+                </label>
+
+                {/* D.M. 215/2026 Point 1: Optional per-class Zero-PII Two-Domain Mode */}
+                <div className={`md:col-span-2 p-3 bg-[#0B0F17] border rounded-xl space-y-2 transition-colors ${
+                  zeroPiiMode ? "border-emerald-500/45 bg-emerald-500/[0.04]" : "border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={zeroPiiMode}
+                      onChange={(e) => setZeroPiiMode(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
+                    />
+                    <div className="text-left">
+                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5 flex-wrap">
+                        <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Modalità Zero-PII per questa classe (solo codice anonimo)</span>
+                      </span>
+                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                        Gli studenti entrano solo con PIN e codice assegnato (es. <code className="font-mono text-emerald-300">3B-02</code>): zero nomi ed email sul cloud. La decodifica resta cifrata solo sul tuo PC.
+                      </p>
+                    </div>
+                  </label>
+                  {zeroPiiMode && (
+                    <div className="pl-6 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.07] text-xs">
+                      <span className="text-emerald-300/90">
+                        {zeroPiiDecodedCount > 0
+                          ? `Chiave locale attiva: ${zeroPiiRosters.length} classi (${zeroPiiDecodedCount} codici pronti).`
+                          : "Genera o carica prima i codici della classe per stampare i talloncini."}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowZeroPiiModal(true)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/35 font-semibold text-[11px] cursor-pointer transition-colors"
+                      >
+                        Registri e talloncini Zero-PII
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {/* BES / DSA Session Inclusivity Controls */}
-                <div className="p-3 bg-teal-950/20 border border-teal-500/20 rounded-xl space-y-2.5 text-left">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-teal-200 flex items-center gap-1.5">
-                      <span>♿ Strumenti Didattici BES / DSA (Sessione)</span>
+                <div className="md:col-span-2 p-3 bg-[#0B0F17] border border-white/[0.08] rounded-xl space-y-2.5 text-left">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#F3F5F8]">
+                      Strumenti didattici BES / DSA (sessione)
                     </span>
                     <div className="flex items-center gap-1">
                       {([0, 25, 50] as const).map((pct) => (
@@ -6314,61 +6617,44 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           key={pct}
                           type="button"
                           onClick={() => setBesExtraTimePercent(pct)}
-                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer border transition-colors ${
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold cursor-pointer border transition-colors ${
                             besExtraTimePercent === pct
-                              ? "bg-teal-500/25 border-teal-400 text-teal-200"
-                              : "bg-slate-950/60 border-white/10 text-slate-400 hover:text-white"
+                              ? "bg-[#1C2538] border-emerald-500/40 text-emerald-300"
+                              : "bg-[#111622] border-white/[0.08] text-[#8E9AAE] hover:text-white"
                           }`}
                         >
-                          {pct === 0 ? "Tempo std" : `+${pct}% tempo`}
+                          {pct === 0 ? "Tempo std" : `+${pct}%`}
                         </button>
                       ))}
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
-                    <label className="flex items-center gap-2 p-2 rounded-lg bg-slate-950/50 border border-white/10 cursor-pointer">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <label className="flex items-center gap-2 p-2 rounded-lg bg-[#111622] border border-white/[0.07] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={besReduceDistractors}
                         onChange={(e) => setBesReduceDistractors(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-teal-500 rounded cursor-pointer"
+                        className="w-3.5 h-3.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                       />
-                      <span className="text-slate-200 font-semibold">Riduci distrattori crocette (4 → 3 opzioni)</span>
+                      <span className="text-[#C6D0DF] text-[11px] font-medium">Riduci distrattori crocette (4 → 3)</span>
                     </label>
-                    <label className="flex items-center gap-2 p-2 rounded-lg bg-slate-950/50 border border-white/10 cursor-pointer">
+                    <label className="flex items-center gap-2 p-2 rounded-lg bg-[#111622] border border-white/[0.07] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={besAutoOpenBar}
                         onChange={(e) => setBesAutoOpenBar(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-teal-500 rounded cursor-pointer"
+                        className="w-3.5 h-3.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                       />
-                      <span className="text-slate-200 font-semibold">Apri barra leggibilità BES all'avvio</span>
+                      <span className="text-[#C6D0DF] text-[11px] font-medium">Apri barra leggibilità all&apos;avvio</span>
                     </label>
                   </div>
                 </div>
 
-                {/* Audio Oral Answers Toggle (Gemini Transcribe for DSA/Inclusion) */}
-                <label className="flex items-center gap-2.5 p-2.5 bg-sky-950/20 border border-sky-500/20 rounded-xl cursor-pointer hover:bg-sky-950/35 transition-colors">
-                  <input
-                    type="checkbox"
-                    checked={allowAudioAnswers}
-                    onChange={(e) => setAllowAudioAnswers(e.target.checked)}
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
-                  />
-                  <div className="text-left">
-                    <span className="text-[11px] font-bold text-sky-200 flex items-center gap-1.5">
-                      <Mic className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Abilita Risposta Vocale (Trascrizione Audio su Domande Aperte)</span>
-                    </span>
-                    <p className="text-[10px] text-slate-300/80 leading-normal">
-                      Consente agli studenti (utile per disgrafia/DSA) di dettare la risposta al microfono trascrivendola nel foglio.
-                    </p>
-                  </div>
-                </label>
-
                 {/* Optional Question Read-Aloud Toggle (High-Quality Neural Voice for BES/DSA) */}
-                <div className="p-2.5 bg-emerald-950/20 border border-emerald-500/20 rounded-xl space-y-2 hover:bg-emerald-950/30 transition-colors">
-                  <label className="flex items-center gap-2.5 cursor-pointer">
+                <div className={`md:col-span-2 p-3 bg-[#0B0F17] border rounded-xl space-y-2 transition-colors ${
+                  allowQuestionReadAloud ? "border-emerald-500/35" : "border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={allowQuestionReadAloud}
@@ -6377,22 +6663,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         setAllowQuestionReadAloud(checked);
                         if (!checked && previewVoiceState !== "idle") stopVoicePreview();
                       }}
-                      className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
+                      className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                     />
                     <div className="text-left">
-                      <span className="text-[11px] font-bold text-emerald-200 flex items-center gap-1.5">
-                        <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Abilita Lettura Vocale Domande (Voce Naturale HD)</span>
+                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Lettura vocale domande (voce naturale HD)</span>
                       </span>
-                      <p className="text-[10px] text-slate-300/80 leading-normal">
-                        Opzionale: mostra il pulsante «Ascolta» su domande, sintesi e glossario con voce italiana naturale ad alta qualità (attivabile/disattivabile anche dal vivo durante la prova).
+                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                        Mostra il pulsante «Ascolta» su domande, sintesi e glossario (attivabile anche dal vivo).
                       </p>
                     </div>
                   </label>
                   {allowQuestionReadAloud && (
-                    <div className="pt-1.5 border-t border-emerald-500/15 flex items-center justify-between flex-wrap gap-2 text-[10px]">
+                    <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between flex-wrap gap-2 text-[11px] pl-6">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-slate-400 font-semibold">Anteprima voce:</span>
+                        <span className="text-[#8E9AAE]">Voce:</span>
                         {TTS_VOICE_OPTIONS.map((v) => (
                           <button
                             key={v.id}
@@ -6401,10 +6687,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               setPreviewVoiceName(v.id);
                               if (previewVoiceState !== "idle") stopVoicePreview();
                             }}
-                            className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition-colors ${
+                            className={`px-2 py-0.5 rounded-lg border font-medium cursor-pointer transition-colors ${
                               previewVoiceName === v.id
-                                ? "bg-emerald-500/25 border-emerald-400 text-emerald-200"
-                                : "bg-slate-950/60 border-white/10 text-slate-400 hover:text-white"
+                                ? "bg-[#1C2538] border-emerald-500/40 text-emerald-300"
+                                : "bg-[#111622] border-white/[0.08] text-[#8E9AAE] hover:text-white"
                             }`}
                           >
                             {v.label}
@@ -6414,10 +6700,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       <button
                         type="button"
                         onClick={() => void handlePreviewReadAloudVoice(previewVoiceName)}
-                        className={`px-2.5 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        className={`px-2.5 py-1 rounded-lg border font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                           previewVoiceState !== "idle"
-                            ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                            : "bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30"
+                            ? "bg-amber-500/15 border-amber-400/40 text-amber-200"
+                            : "bg-[#161D2C] border-emerald-500/35 text-emerald-200 hover:bg-[#1C2538]"
                         }`}
                         title="Ascolta un breve esempio della voce naturale ad alta qualità"
                       >
@@ -6433,54 +6719,37 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             ? "Generazione..."
                             : previewVoiceState === "playing"
                             ? "Ferma prova"
-                            : "Prova voce HD"}
+                            : "Prova voce"}
                         </span>
                       </button>
                     </div>
                   )}
                 </div>
 
-                {/* Optional AI Recovery Plan Toggle ("Docenza Tutor", default OFF) */}
-                <label className="flex items-center gap-2.5 p-2.5 bg-indigo-950/20 border border-indigo-500/20 rounded-xl cursor-pointer hover:bg-indigo-950/35 transition-colors">
-                  <input
-                    type="checkbox"
-                    checked={allowRecoveryPlan}
-                    onChange={(e) => setAllowRecoveryPlan(e.target.checked)}
-                    className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
-                  />
-                  <div className="text-left">
-                    <span className="text-[11px] font-bold text-indigo-200 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>Abilita Docenza Tutor: Piano di Recupero IA</span>
-                    </span>
-                    <p className="text-[10px] text-slate-300/80 leading-normal">
-                      Opzionale (disattivato di default): consente agli studenti di generare un piano di ripasso personalizzato con l'IA al termine della prova o dallo storico (attivabile/disattivabile anche dal vivo).
-                    </p>
-                  </div>
-                </label>
-
                 {/* Mixed Fila A / Fila B under Single PIN */}
-                <div className="p-3 bg-purple-950/20 border border-purple-500/25 rounded-xl space-y-2.5 text-left">
-                  <label className="flex items-center gap-2.5 cursor-pointer">
+                <div className={`md:col-span-2 p-3 bg-[#0B0F17] border rounded-xl space-y-2.5 text-left transition-colors ${
+                  mixFilaAB ? "border-[#D4A55A]/45" : "border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={mixFilaAB}
                       onChange={(e) => setMixFilaAB(e.target.checked)}
-                      className="w-4 h-4 accent-purple-500 rounded cursor-pointer"
+                      className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
                     />
                     <div>
-                      <span className="text-[11px] font-bold text-purple-200 flex items-center gap-1.5">
-                        <Shuffle className="w-3.5 h-3.5 text-purple-400" />
-                        <span>Fila A / Fila B Mista sotto un solo PIN</span>
+                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                        <span>Fila A / Fila B mista sotto un solo PIN</span>
                       </span>
-                      <p className="text-[10px] text-slate-300/80 leading-normal">
-                        Assegna automaticamente in modo alternato e deterministico la traccia A e la variante B ai banchi con lo stesso PIN.
+                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                        Assegna automaticamente in modo alternato la traccia A e la variante B ai banchi con lo stesso PIN.
                       </p>
                     </div>
                   </label>
 
                   {mixFilaAB && (
-                    <div className="pt-2 border-t border-purple-500/20 space-y-2 text-[10px]">
+                    <div className="pt-2 border-t border-white/[0.07] space-y-2 text-[11px] pl-6">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
@@ -6490,11 +6759,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             setGeneratingFilaB(true);
                             try {
                               const authHeaders = await getAuthHeaders();
-                              const resp = await fetch("/api/generate-variant", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json", ...authHeaders },
-                                body: JSON.stringify({ examJson: jsonText, title: materia.trim() || undefined }),
-                              });
+                              const resp = await fetchWithTimeout(
+                                "/api/generate-variant",
+                                {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json", ...authHeaders },
+                                  body: JSON.stringify({ examJson: jsonText, title: materia.trim() || undefined }),
+                                },
+                                75_000
+                              );
                               const data = await resp.json().catch(() => ({}));
                               if (!resp.ok || data?.error || !data?.formattedJson) {
                                 throw new Error(data?.details || data?.error || "Errore generazione Fila B.");
@@ -6508,7 +6781,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               setGeneratingFilaB(false);
                             }
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                          className="px-3 py-1.5 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-[#D4A55A]/40 disabled:opacity-40 text-[#D4A55A] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           {generatingFilaB ? (
                             <>
@@ -6517,8 +6790,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             </>
                           ) : (
                             <>
-                              <Sparkles className="w-3 h-3" />
-                              <span>{filaBExamJson ? "Rigenera Fila B con IA" : "Genera Fila B con IA"}</span>
+                              <Wand2 className="w-3 h-3" />
+                              <span>{filaBExamJson ? "Rigenera Fila B" : "Genera Fila B con IA"}</span>
                             </>
                           )}
                         </button>
@@ -6535,7 +6808,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                 setFilaBTitle(picked.title);
                               }
                             }}
-                            className="flex-1 min-w-[160px] p-1.5 bg-slate-950 border border-white/15 rounded-lg text-slate-200 outline-none"
+                            className="flex-1 min-w-[160px] p-1.5 bg-[#111622] border border-white/[0.1] rounded-lg text-[#C6D0DF] outline-none"
                           >
                             <option value="">Oppure scegli Fila B da libreria...</option>
                             {library.map((it) => (
@@ -6549,7 +6822,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                       {filaBExamJson ? (
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-emerald-300 font-semibold flex items-center gap-1.5">
+                          <p className="text-emerald-300 font-medium flex items-center gap-1.5">
                             <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                             <span>Fila B pronta: {filaBTitle || "Variante personalizzata"}</span>
                           </p>
@@ -6572,19 +6845,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                 showNotify("error", err?.message || "Errore esportazione Fila B.");
                               }
                             }}
-                            className="px-2 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/30 text-purple-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                            className="px-2.5 py-1 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] text-[#C6D0DF] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <Printer className="w-3 h-3" />
                             <span>PDF Fila B</span>
                           </button>
                         </div>
                       ) : (
-                        <p className="text-amber-300/90">
-                          Nessuna Fila B ancora collegata: clicca &quot;Genera Fila B con IA&quot; oppure seleziona una traccia dalla libreria.
+                        <p className="text-[#8E9AAE]">
+                          Nessuna Fila B collegata: genera una variante o seleziona una traccia dalla libreria.
                         </p>
                       )}
                     </div>
                   )}
+                </div>
                 </div>
 
                 {/* Validation Error Message */}
@@ -6612,10 +6886,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         <button
                           type="button"
                           onClick={() => handleAutoCorrect(true)}
-                          className="w-full py-2 px-3 bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-md cursor-pointer"
+                          className="w-full py-2 px-3 bg-amber-500 hover:bg-amber-400 text-[#0B0F17] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Wand2 className="w-3.5 h-3.5" />
-                          ✨ Correggi ed Adatta Automaticamente la Struttura (con Avviso)
+                          Correggi e adatta automaticamente la struttura (con avviso)
                         </button>
                       </div>
                     )}
@@ -6834,77 +7108,71 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 {/* OPTION: Add other content not contained in the loaded JSON with AI */}
                 {jsonText.trim() && (
-                  <div className="p-3.5 bg-gradient-to-br from-indigo-950/40 via-purple-950/25 to-slate-950/60 border border-indigo-500/25 rounded-2xl text-left space-y-3 shadow-lg">
-                    <div className="flex items-center justify-between gap-2 border-b border-indigo-500/15 pb-2">
-                      <div className="flex items-center gap-1.5 text-indigo-300 font-bold text-xs">
-                        <PlusCircle className="w-4 h-4 text-indigo-400" />
-                        <span>Aggiungi Altro all'Esame con l'IA</span>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono font-semibold">
-                          Non presente nel JSON
-                        </span>
+                  <div className="p-4 bg-[#0B0F17] border border-white/[0.08] rounded-xl text-left space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+                      <div className="flex items-center gap-2 text-[#F3F5F8] font-semibold text-xs">
+                        <PlusCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>Arricchisci la verifica con l&apos;IA</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => setShowExtendCard(!showExtendCard)}
-                        className="text-[10px] text-indigo-400 hover:text-indigo-200 font-semibold cursor-pointer"
+                        className="text-[11px] text-[#8E9AAE] hover:text-white font-medium cursor-pointer"
                       >
-                        {showExtendCard ? "Riduci ▲" : "Espandi opzioni ▼"}
+                        {showExtendCard ? "Riduci" : "Espandi"}
                       </button>
                     </div>
 
-                    <p className="text-[11px] text-slate-300 leading-relaxed">
-                      Vuoi arricchire l'esame con domande o sezioni non presenti nel file caricato? L'IA genererà i nuovi quesiti e li integrerà direttamente nel tuo JSON mantenendo intatte tutte le domande attuali.
+                    <p className="text-[11px] text-[#8E9AAE] leading-relaxed">
+                      Aggiungi nuovi quesiti o rubriche direttamente nel JSON mantenendo intatte le domande attuali.
                     </p>
 
                     {/* Quick One-Click Chips */}
-                    <div className="space-y-1.5">
-                      <span className="text-[10px] uppercase font-bold text-slate-400">Aggiunte Rapide Consigliate:</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          disabled={isExtending}
-                          onClick={() => handleExtendExam("Aggiungi 1 domanda a risposta aperta stimolante e articolata, con criteri di valutazione analitici (rubrica per la correzione automatica IA).", "open_ended")}
-                          className="px-2.5 py-1 bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 hover:text-white border border-indigo-500/30 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1 shadow-sm"
-                        >
-                          <span>📝 + 1 Domanda Aperta (con Criteri IA)</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isExtending}
-                          onClick={() => handleExtendExam("Aggiungi 2 nuove domande a risposta multipla (4 alternative plausibili ciascuna con una sola corretta ed id progressivo) coerenti con l'argomento dell'esame.", "multiple_choice")}
-                          className="px-2.5 py-1 bg-purple-500/15 hover:bg-purple-500/30 text-purple-300 hover:text-white border border-purple-500/30 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1 shadow-sm"
-                        >
-                          <span>🔘 + 2 Domande a Crocette</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isExtending}
-                          onClick={() => {
-                            const parsedPreview = safeParseJson(jsonText);
-                            const isWorkbook = isWorkbookExamData(parsedPreview);
-                            if (isWorkbook) {
-                              handleExtendExam("Aggiungi una domanda di riflessione critica all'interno delle sezioni del Workbook con criteri di valutazione.", "reflection");
-                            } else {
-                              handleExtendExam("Aggiungi 1 domanda a risposta aperta di riflessione critica e personale collegata all'esperienza o all'attualità per stimolare il giudizio autonomo dello studente, inserendola nell'array 'openEnded' con criteri di correzione.", "open_ended");
-                            }
-                          }}
-                          className="px-2.5 py-1 bg-teal-500/15 hover:bg-teal-500/30 text-teal-300 hover:text-white border border-teal-500/30 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1 shadow-sm"
-                        >
-                          <span>💡 + 1 Domanda di Riflessione Critica</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isExtending}
-                          onClick={() => handleExtendExam("Arricchisci i criteri di valutazione docimologici dell'esame aggiungendo rubriche di valutazione analitiche sia per le domande aperte che per le riflessioni, per guidare con massima equità la correzione automatica dell'IA.", "criteria")}
-                          className="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 hover:text-white border border-amber-500/30 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1 shadow-sm"
-                        >
-                          <span>🎯 + Arricchisci Criteri & Rubriche IA</span>
-                        </button>
-                      </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isExtending}
+                        onClick={() => handleExtendExam("Aggiungi 1 domanda a risposta aperta stimolante e articolata, con criteri di valutazione analitici (rubrica per la correzione automatica IA).", "open_ended")}
+                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        + 1 domanda aperta
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExtending}
+                        onClick={() => handleExtendExam("Aggiungi 2 nuove domande a risposta multipla (4 alternative plausibili ciascuna con una sola corretta ed id progressivo) coerenti con l'argomento dell'esame.", "multiple_choice")}
+                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        + 2 crocette
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExtending}
+                        onClick={() => {
+                          const parsedPreview = safeParseJson(jsonText);
+                          const isWorkbook = isWorkbookExamData(parsedPreview);
+                          if (isWorkbook) {
+                            handleExtendExam("Aggiungi una domanda di riflessione critica all'interno delle sezioni del Workbook con criteri di valutazione.", "reflection");
+                          } else {
+                            handleExtendExam("Aggiungi 1 domanda a risposta aperta di riflessione critica e personale collegata all'esperienza o all'attualità per stimolare il giudizio autonomo dello studente, inserendola nell'array 'openEnded' con criteri di correzione.", "open_ended");
+                          }
+                        }}
+                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        + 1 riflessione critica
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExtending}
+                        onClick={() => handleExtendExam("Arricchisci i criteri di valutazione docimologici dell'esame aggiungendo rubriche di valutazione analitiche sia per le domande aperte che per le riflessioni, per guidare con massima equità la correzione automatica dell'IA.", "criteria")}
+                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#D4A55A] hover:text-amber-200 border border-[#D4A55A]/25 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        + Rubriche e criteri IA
+                      </button>
                     </div>
 
                     {/* Custom prompt input */}
-                    <div className="pt-2 border-t border-indigo-500/15 space-y-2">
+                    <div className="pt-2 border-t border-white/[0.06]">
                       <div className="flex gap-2">
                         <input
                           type="text"
@@ -6916,24 +7184,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               handleExtendExam();
                             }
                           }}
-                          placeholder="Oppure descrivi cosa aggiungere (es: 'Aggiungi una domanda aperta sulle cause storiche e 2 quesiti a scelta multipla')..."
-                          className="flex-1 px-3 py-1.5 bg-slate-950/80 border border-white/10 rounded-xl text-white text-xs placeholder:text-slate-500 outline-none focus:border-indigo-400 font-sans"
+                          placeholder="Descrivi cosa aggiungere (es. 2 quesiti sulle cause storiche)..."
+                          className="flex-1 px-3 py-2 bg-[#111622] border border-white/[0.1] rounded-xl text-[#F3F5F8] text-xs placeholder:text-[#5F6C82] outline-none focus:border-emerald-400/70"
                         />
                         <button
                           type="button"
                           disabled={isExtending || !extendPrompt.trim()}
                           onClick={() => handleExtendExam()}
-                          className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-md shrink-0"
+                          className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-xs rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shrink-0 whitespace-nowrap"
                         >
                           {isExtending ? (
                             <>
                               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              <span>Integrazione in corso...</span>
+                              <span>Integrazione...</span>
                             </>
                           ) : (
                             <>
-                              <Sparkles className="w-3.5 h-3.5" />
-                              <span>Genera & Aggiungi</span>
+                              <PlusCircle className="w-3.5 h-3.5" />
+                              <span>Aggiungi</span>
                             </>
                           )}
                         </button>
@@ -6944,71 +7212,71 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 {validationOk && (
                   <div className="space-y-2.5">
-                    <p className="p-2 rounded-lg bg-emerald-500/5 text-emerald-400 border border-emerald-500/10 text-[11px] flex items-center gap-1.5">
-                      <CheckCircle className="w-3.5 h-3.5" />
-                      <span>Struttura JSON valida rilevata ✓</span>
-                    </p>
-
-                    {/* AI Optimization section */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() => setShowAiCustomInput(!showAiCustomInput)}
-                          className="text-[10px] text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 cursor-pointer"
-                        >
-                          <span>{showAiCustomInput ? "Nascondi indicazioni personalizzate ▲" : "+ Aggiungi indicazioni specifiche per l'ottimizzazione ▼"}</span>
-                        </button>
-                      </div>
-
-                      {showAiCustomInput && (
-                        <input
-                          type="text"
-                          value={aiCustomInstruction}
-                          onChange={(e) => setAiCustomInstruction(e.target.value)}
-                          placeholder="Opzionale: es. 'Proponi e aggiungi una domanda aperta sul capitolo 3', 'Rafforza i criteri per la sufficienza a 6'..."
-                          className="w-full px-3 py-1.5 bg-slate-950/80 border border-indigo-500/30 rounded-xl text-white text-xs placeholder:text-slate-500 outline-none focus:border-indigo-400 font-sans"
-                        />
-                      )}
-
+                    <div className="flex items-center justify-between gap-2 flex-wrap p-2.5 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/25 text-xs text-emerald-300">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Struttura JSON valida</span>
+                      </span>
                       <button
                         type="button"
-                        onClick={handleAIAnalyzeExam}
-                        disabled={isAnalyzing}
-                        className="w-full py-2 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 hover:text-indigo-200 disabled:bg-slate-900 disabled:text-slate-500 font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-lg"
+                        onClick={() => setShowAiCustomInput(!showAiCustomInput)}
+                        className="text-[11px] text-[#C6D0DF] hover:text-white font-medium cursor-pointer"
                       >
-                        <Sparkles className="w-3.5 h-3.5 text-indigo-400 animate-pulse" />
-                        {isAnalyzing ? "Analisi Docimologica & Integrazione Criteri in corso..." : "✨ Analizza & Ottimizza Criteri con l'IA"}
+                        {showAiCustomInput ? "Nascondi note ottimizzazione" : "+ Note ottimizzazione IA"}
                       </button>
                     </div>
+
+                    {showAiCustomInput && (
+                      <input
+                        type="text"
+                        value={aiCustomInstruction}
+                        onChange={(e) => setAiCustomInstruction(e.target.value)}
+                        placeholder="Opzionale: es. 'Rafforza i criteri per la sufficienza a 6'..."
+                        className="w-full px-3 py-2 bg-[#0B0F17] border border-white/[0.1] rounded-xl text-[#F3F5F8] text-xs placeholder:text-[#5F6C82] outline-none focus:border-emerald-400/70"
+                      />
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleAIAnalyzeExam}
+                      disabled={isAnalyzing}
+                      className="w-full py-2.5 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] text-[#F3F5F8] disabled:opacity-50 font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <span>
+                        {isAnalyzing
+                          ? "Analisi docimologica e integrazione criteri in corso..."
+                          : "Analizza e ottimizza criteri docimologici"}
+                      </span>
+                    </button>
                   </div>
                 )}
 
                 {aiAnalysis && (
-                  <div className="p-4 bg-indigo-950/45 border border-indigo-500/20 rounded-2xl text-left space-y-4 shadow-xl">
-                    <div className="flex items-center justify-between border-b border-indigo-500/15 pb-2">
-                      <div className="flex items-center gap-1.5 text-indigo-400 font-bold text-[11px]">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>Resoconto Docimologico & Suggerimenti Criteri</span>
+                  <div className="p-4 bg-[#0B0F17] border border-emerald-500/25 rounded-xl text-left space-y-4">
+                    <div className="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
+                      <div className="flex items-center gap-2 text-[#F3F5F8] font-semibold text-xs">
+                        <Wand2 className="w-3.5 h-3.5 text-[#D4A55A]" />
+                        <span>Resoconto docimologico e suggerimenti criteri</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => setAiAnalysis(null)}
-                        className="text-[10px] text-slate-500 hover:text-slate-300 font-semibold uppercase"
+                        className="text-[11px] text-[#8E9AAE] hover:text-white font-medium cursor-pointer"
                       >
-                        Chiudi [X]
+                        Chiudi
                       </button>
                     </div>
 
-                    <div 
-                      className="text-xs text-slate-300 space-y-2 leading-relaxed"
+                    <div
+                      className="text-xs text-[#C6D0DF] space-y-2 leading-relaxed"
                       dangerouslySetInnerHTML={{ __html: sanitizeAiHtml(aiAnalysis.reviewHtml) }}
                     />
 
                     {aiAnalysis.suggestions && aiAnalysis.suggestions.length > 0 && (
-                      <div className="space-y-1.5 border-t border-indigo-500/10 pt-2.5">
-                        <p className="text-[10px] uppercase font-bold text-slate-400">Consigli Rapidi:</p>
-                        <ul className="list-disc list-inside text-xs text-amber-300 space-y-1">
+                      <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
+                        <p className="text-[11px] font-semibold text-[#A3AFBF]">Consigli rapidi</p>
+                        <ul className="list-disc list-inside text-xs text-[#D4A55A] space-y-1">
                           {aiAnalysis.suggestions.map((s: string, idx: number) => (
                             <li key={idx}>{s}</li>
                           ))}
@@ -7018,18 +7286,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                     {/* Integrated proposals and additions ready to apply */}
                     {aiAnalysis.proposedAdditions && aiAnalysis.proposedAdditions.length > 0 && (
-                      <div className="space-y-2 border-t border-indigo-500/15 pt-2.5">
-                        <div className="flex items-center gap-1.5 text-emerald-400 font-bold text-[11px]">
+                      <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
+                        <div className="flex items-center gap-1.5 text-emerald-300 font-semibold text-xs">
                           <CheckCircle className="w-3.5 h-3.5" />
-                          <span>Modifiche e Quesiti Proposti (Già integrati nell'esame ottimizzato):</span>
+                          <span>Modifiche e quesiti proposti</span>
                         </div>
                         <div className="space-y-1.5">
                           {aiAnalysis.proposedAdditions.map((item, idx) => (
-                            <div key={idx} className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs">
-                              <span className="font-bold text-emerald-300 block">{item.title}</span>
-                              {item.description && <p className="text-[11px] text-slate-300 mt-0.5">{item.description}</p>}
+                            <div key={idx} className="p-2.5 rounded-lg bg-[#111622] border border-white/[0.08] text-xs">
+                              <span className="font-semibold text-emerald-300 block">{item.title}</span>
+                              {item.description && <p className="text-[11px] text-[#A3AFBF] mt-0.5">{item.description}</p>}
                               {item.preview && (
-                                <p className="text-[10px] text-slate-400 font-mono italic mt-1 bg-black/30 p-1.5 rounded">
+                                <p className="text-[10px] text-[#8E9AAE] font-mono mt-1 bg-[#0B0F17] p-1.5 rounded">
                                   &quot;{item.preview}&quot;
                                 </p>
                               )}
@@ -7040,21 +7308,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     )}
 
                     {aiAnalysis.optimizedJson && (
-                      <div className="pt-2.5 border-t border-indigo-500/15 flex flex-col gap-2">
+                      <div className="pt-2.5 border-t border-white/[0.06] flex flex-col gap-2">
                         <div className="flex items-center justify-between flex-wrap gap-2">
-                          <span className="text-[10px] text-indigo-300 uppercase font-bold">
-                            Esame Ottimizzato Raccomandato (con tutte le modifiche):
+                          <span className="text-xs text-[#C6D0DF] font-semibold">
+                            Esame ottimizzato pronto
                           </span>
                           <button
                             type="button"
                             onClick={handleApplyOptimizedCode}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-md flex items-center gap-1"
+                            className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center gap-1"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            <span>Applica Modifiche Ottimizzate ✓</span>
+                            <span>Applica modifiche</span>
                           </button>
                         </div>
-                        <pre className="p-2.5 bg-slate-950/80 border border-white/5 rounded-lg text-[9px] font-mono text-emerald-400 max-h-[160px] overflow-y-auto whitespace-pre-wrap">
+                        <pre className="p-2.5 bg-[#111622] border border-white/[0.07] rounded-lg text-[10px] font-mono text-emerald-300 max-h-[160px] overflow-y-auto whitespace-pre-wrap">
                           {aiAnalysis.optimizedJson}
                         </pre>
                       </div>
@@ -7062,7 +7330,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </div>
                 )}
               </div>
+              </div>
+            </div>
 
+            <div className="pt-2 border-t border-white/[0.07]">
               <ExamLibraryPanel
                 library={library}
                 libraryLoading={libraryLoading}
@@ -7094,19 +7365,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 libraryImportRef={libraryImportRef}
                 onImportBackupFileChange={handleImportLibraryBackup}
               />
-
-              <button
-                onClick={handleActivateSession}
-                className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold rounded-xl scroll-p-2 transition-all cursor-pointer shadow-lg active:scale-95 flex items-center justify-center gap-1.5"
-              >
-                <span>Avvia Sessione Live</span>
-              </button>
-
-              {pinStatus && (
-                <div className="p-2.5 rounded-lg bg-white/5 border border-white/10 text-[11px] font-medium text-slate-300">
-                  {pinStatus}
-                </div>
-              )}
             </div>
 
           </div>
@@ -7115,84 +7373,89 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
         {/* Full-width block: Database Submissions Explorer & Classroom Live Monitor */}
         <div ref={submissionsSectionRef} className="space-y-6">
-          <div className="bg-slate-900/40 border border-white/10 p-5 sm:p-6 rounded-3xl backdrop-blur-md space-y-6">
+          <div className="bg-[#111622] border border-white/[0.08] p-5 sm:p-6 rounded-2xl space-y-6">
             
-            {/* Tab switch between Registro Consegne, Gruppo per Prove and Monitoraggio Live */}
-            <div className="flex items-center gap-2 border-b border-white/10 pb-4 overflow-x-auto scrollbar-none">
-              <button
-                type="button"
-                onClick={() => {
-                  const wasLive = dashboardTab === "live_monitor";
-                  setDashboardTab("submissions");
-                  if (submissionViewMode === "by_exam" || submissionViewMode === "by_class") {
-                    setSubmissionViewMode("chronological");
-                  }
-                  if (wasLive) void handleLoadSubmissions(false);
-                }}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
-                  dashboardTab === "submissions"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                    : "bg-slate-950/60 text-slate-400 hover:text-white border border-white/5"
-                }`}
-              >
-                <FileCode className="w-4 h-4 text-indigo-300" />
-                <span>Registro Consegne ({submissions.length})</span>
-              </button>
+            {/* Architectural Tab Rail: Registro Consegne, Per Prove, Per Classi, Monitoraggio Live */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+              <div className="flex items-center gap-1 p-1 bg-[#0B0F17] border border-white/[0.08] rounded-xl overflow-x-auto scrollbar-none">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wasLive = dashboardTab === "live_monitor";
+                    setDashboardTab("submissions");
+                    if (submissionViewMode === "by_exam" || submissionViewMode === "by_class") {
+                      setSubmissionViewMode("chronological");
+                    }
+                    if (wasLive) void handleLoadSubmissions(false);
+                  }}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
+                    dashboardTab === "submissions"
+                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
+                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                  }`}
+                >
+                  <FileCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Registro consegne</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-75">({submissions.length})</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const wasLive = dashboardTab === "live_monitor";
-                  setDashboardTab("grouped_exams");
-                  setSubmissionViewMode("by_exam");
-                  if (wasLive) void handleLoadSubmissions(false);
-                }}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
-                  dashboardTab === "grouped_exams"
-                    ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
-                    : "bg-slate-950/60 text-slate-400 hover:text-white border border-white/5"
-                }`}
-              >
-                <Layers className="w-4 h-4 text-purple-300" />
-                <span>Gruppo per Prove ({examSummaries.length})</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wasLive = dashboardTab === "live_monitor";
+                    setDashboardTab("grouped_exams");
+                    setSubmissionViewMode("by_exam");
+                    if (wasLive) void handleLoadSubmissions(false);
+                  }}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
+                    dashboardTab === "grouped_exams"
+                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
+                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                  <span>Per prove</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-75">({examSummaries.length})</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const wasLive = dashboardTab === "live_monitor";
-                  setDashboardTab("grouped_classes");
-                  setSubmissionViewMode("by_class");
-                  if (wasLive) void handleLoadSubmissions(false);
-                }}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
-                  dashboardTab === "grouped_classes"
-                    ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
-                    : "bg-slate-950/60 text-slate-400 hover:text-white border border-white/5"
-                }`}
-              >
-                <GraduationCap className="w-4 h-4 text-teal-300" />
-                <span>Gruppo per Classi ({classSummaries.length})</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wasLive = dashboardTab === "live_monitor";
+                    setDashboardTab("grouped_classes");
+                    setSubmissionViewMode("by_class");
+                    if (wasLive) void handleLoadSubmissions(false);
+                  }}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
+                    dashboardTab === "grouped_classes"
+                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
+                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span>Per classi</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-75">({classSummaries.length})</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setDashboardTab("live_monitor");
-                  void handleLoadActiveSessions(false);
-                }}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
-                  dashboardTab === "live_monitor"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                    : "bg-slate-950/60 text-slate-400 hover:text-white border border-white/5"
-                }`}
-              >
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                </span>
-                <span>📡 Monitoraggio Live Aula</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDashboardTab("live_monitor");
+                    void handleLoadActiveSessions(false);
+                  }}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
+                    dashboardTab === "live_monitor"
+                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/40"
+                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
+                  <span>Monitoraggio live aula</span>
+                </button>
+              </div>
+              <span className="font-mono text-[11px] text-[#6F7B91] hidden md:inline">
+                02 · Registro e controllo d&apos;aula
+              </span>
             </div>
 
             {dashboardTab === "live_monitor" ? (
@@ -7222,7 +7485,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   onToggleSolutionsReleased={handleToggleSolutionsReleased}
                   onToggleAutoReleaseSolutions={handleToggleAutoReleaseSolutions}
                   onToggleQuestionReadAloud={handleToggleQuestionReadAloud}
-                  onToggleAudioAnswers={handleToggleAudioAnswers}
                   onExtendSessionTime={handleExtendSessionTime}
                   onSessionMaxExtended={handleSessionMaxExtended}
                   onPurgeArchivedSession={handlePurgeArchivedSession}
@@ -7231,13 +7493,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   togglingSolutionsPin={togglingSolutionsPin}
                   togglingAutoReleasePin={togglingAutoReleasePin}
                   togglingReadAloudPin={togglingReadAloudPin}
-                  togglingAudioAnswersPin={togglingAudioAnswersPin}
                   togglingRecoveryPlanPin={togglingRecoveryPlanPin}
                   onToggleRecoveryPlan={handleToggleRecoveryPlan}
+                  togglingDisableAiOpenPin={togglingDisableAiOpenPin}
+                  onToggleDisableAiOpenGrading={handleToggleDisableAiOpenGrading}
                   extendingSessionPin={extendingSessionPin}
                   onFinalizeExpiredSession={handleFinalizeExpiredSessionGrades}
                   finalizingExpiredPin={finalizingExpiredPin}
                   finalizingExpiredProgress={finalizingExpiredProgress}
+                  zeroPiiLookupMap={zeroPiiLookupMap}
+                  onOpenZeroPiiModal={() => setShowZeroPiiModal(true)}
                 />
               </Suspense>
             ) : (
@@ -7332,11 +7597,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <button
                       type="button"
                       onClick={() => setShowAccessHelpModal(true)}
-                      className="flex items-center gap-1 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/30"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-white/[0.08] whitespace-nowrap"
                       title="Chiarimenti tecnici su accessi Google scolastici e limiti simultanei"
                     >
-                      <HelpCircle className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Info Accesso Account</span>
+                      <HelpCircle className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <span>Info accesso</span>
                     </button>
                     {(() => {
                       const pendingNvCount = filteredSubmissions.filter((s) => {
@@ -7349,7 +7614,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           type="button"
                           disabled={!!bulkRecalculatingProgress || !!recalculatingId}
                           onClick={() => handleBulkRecalculatePending(filteredSubmissions)}
-                          className="flex items-center gap-1.5 py-1.5 px-3 bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 font-bold rounded-xl text-xs transition-colors cursor-pointer border border-rose-500/40 disabled:opacity-45"
+                          className="flex items-center gap-1.5 py-1.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-rose-500/35 disabled:opacity-45 whitespace-nowrap"
                           title="Riprova la correzione IA per tutte le verifiche rimaste in stato N.V."
                         >
                           <Wand2 className={`w-3.5 h-3.5 text-rose-300 ${bulkRecalculatingProgress ? "animate-spin" : ""}`} />
@@ -7366,7 +7631,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         type="button"
                         disabled={bulkUnlockingDeferred}
                         onClick={() => handleBulkUnlockDeferredSubmissions(filteredSubmissions)}
-                        className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 font-bold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/40 disabled:opacity-40"
+                        className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 disabled:opacity-40 whitespace-nowrap"
                         title="Sblocca permanentemente le soluzioni differite per tutte le consegne filtrate"
                       >
                         {bulkUnlockingDeferred ? (
@@ -7375,13 +7640,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           <Unlock className="w-3.5 h-3.5 text-amber-300" />
                         )}
                         <span>
-                          Sblocca Differite ({filteredSubmissions.filter((s) => !!s.Soluzioni_Differite).length})
+                          Sblocca differite ({filteredSubmissions.filter((s) => !!s.Soluzioni_Differite).length})
                         </span>
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={handleExportCSV}
-                      className="flex items-center gap-1 py-1.5 px-3 bg-teal-600 hover:bg-teal-500 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer shadow-md"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs transition-colors cursor-pointer whitespace-nowrap"
                       title={
                         submissionViewMode === "by_student"
                           ? "Esporta elenco studenti aggregato per prove fatte"
@@ -7400,35 +7666,35 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           ? "Esporta Prove CSV"
                           : submissionViewMode === "by_class" || dashboardTab === "grouped_classes"
                           ? "Esporta Classi CSV"
-                          : "Esporta in CSV"}
+                          : "Esporta CSV"}
                       </span>
                     </button>
                     <button
                       type="button"
                       disabled={isExportingZip || filteredSubmissions.length === 0}
                       onClick={() => handleExportZip(filteredSubmissions, "archivio_verifiche_pdf")}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer shadow-md disabled:opacity-40"
-                      title="Scarica tutti i report PDF delle verifiche visibili in un unico archivio compresso ZIP per il registro elettronico"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#F3F5F8] border border-white/[0.1] font-semibold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      title="Scarica tutti i report PDF delle verifiche visibili in un unico archivio ZIP"
                     >
                       {isExportingZip ? (
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                       ) : (
-                        <Archive className="w-3.5 h-3.5" />
+                        <Archive className="w-3.5 h-3.5 text-emerald-400" />
                       )}
                       <span>
                         {isExportingZip && zipProgress
                           ? `ZIP (${zipProgress.current}/${zipProgress.total})...`
-                          : "Scarica ZIP PDF"}
+                          : "ZIP PDF"}
                       </span>
                     </button>
                     <button
                       type="button"
                       disabled={submissions.length === 0 && activeSessions.length === 0}
                       onClick={() => setShowArchiveModal(true)}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border border-purple-400/35 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
-                      title="Esporta in ZIP (JSON + CSV) e pulisci vecchie prove/sessioni dal database attivo per mantenere bassi i consumi Firestore"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      title="Esporta in ZIP (JSON + CSV) e pulisci vecchie prove/sessioni dal database attivo"
                     >
-                      <Archive className="w-3.5 h-3.5 text-purple-300" />
+                      <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
                       <span>Archivia e pulisci</span>
                     </button>
                     <input
@@ -7443,8 +7709,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       type="button"
                       disabled={importingReceipts}
                       onClick={() => offlineReceiptInputRef.current?.click()}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
-                      title="Importa una o più ricevute JSON scaricate dagli studenti in caso di blocco rete o esaurimento quota"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-200 border border-emerald-500/25 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      title="Importa una o più ricevute JSON scaricate dagli studenti in caso di blocco rete"
                     >
                       <FileUp className="w-3.5 h-3.5" />
                       <span>{importingReceipts ? "Importazione..." : "Importa ricevute"}</span>
@@ -7455,8 +7721,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         const clean = cloudPinLookup.trim().toUpperCase();
                         if (clean) void handleLoadSubmissions(true, { pinFilter: clean });
                       }}
-                      className="flex items-center bg-slate-900/90 border border-white/10 rounded-xl overflow-hidden"
-                      title="Carica dal Cloud solo le consegne di un PIN specifico (~20 letture anziché l'intero storico)"
+                      className="flex items-center bg-[#0B0F17] border border-white/[0.1] rounded-xl overflow-hidden"
+                      title="Carica dal Cloud solo le consegne di un PIN specifico"
                     >
                       <input
                         type="text"
@@ -7464,12 +7730,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         onChange={(ev) => setCloudPinLookup(ev.target.value.toUpperCase())}
                         placeholder="PIN Cloud..."
                         maxLength={24}
-                        className="w-24 px-2.5 py-1.5 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none font-mono"
+                        className="w-24 px-2.5 py-1.5 bg-transparent text-xs text-[#F3F5F8] placeholder:text-[#5F6C82] focus:outline-none font-mono"
                       />
                       <button
                         type="submit"
                         disabled={loadingSubmissions || !cloudPinLookup.trim()}
-                        className="px-2 py-1.5 bg-slate-800 hover:bg-indigo-600 text-slate-300 hover:text-white text-xs transition-colors cursor-pointer disabled:opacity-40"
+                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-emerald-500 hover:text-[#04140E] text-[#A3AFBF] text-xs transition-colors cursor-pointer disabled:opacity-40"
                         aria-label="Cerca consegne per PIN nel Cloud"
                       >
                         <Search className="w-3.5 h-3.5" />
@@ -7612,7 +7878,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           return (
                             <div 
                               key={stu.key}
-                              className="bg-slate-950/40 border border-white/10 hover:border-teal-500/30 rounded-2xl transition-all overflow-hidden"
+                              className="bg-[#0B0F17] border border-white/[0.08] hover:border-emerald-500/35 rounded-2xl transition-colors overflow-hidden"
                             >
                               {/* Main Student Summary Row */}
                               <div 
@@ -7621,9 +7887,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               >
                                 <div className="flex items-center gap-3">
                                   {/* Avatar circle with ranking */}
-                                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-500/20 to-indigo-500/20 border border-teal-500/30 text-teal-300 font-bold font-mono text-xs flex items-center justify-center shrink-0">
+                                  <div className="w-9 h-9 rounded-xl bg-[#161D2C] border border-white/[0.08] text-emerald-400 font-bold font-mono text-xs flex items-center justify-center shrink-0 tabular-nums">
                                     {studentSortBy === "highest_avg" ? (
-                                      sIdx === 0 ? "🥇" : sIdx === 1 ? "🥈" : sIdx === 2 ? "🥉" : (blindGradingMode ? `#${sIdx + 1}` : initials)
+                                      sIdx < 3 ? `#${sIdx + 1}` : (blindGradingMode ? `#${sIdx + 1}` : initials)
                                     ) : (
                                       blindGradingMode ? "#" : initials
                                     )}
@@ -7631,18 +7897,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                   <div>
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <p className="font-bold text-white text-xs sm:text-sm">
+                                      <p className="font-bold text-[#F3F5F8] text-xs sm:text-sm">
                                         {blindGradingMode
                                           ? `Studente ${getStudentRosterBlindCode(stu.email || stu.key)}`
                                           : stu.name}
                                       </p>
                                       {studentSortBy === "highest_avg" && sIdx < 3 && (
-                                        <span className="text-[11px] font-semibold text-amber-300">
-                                          {sIdx === 0 ? "🥇 1°" : sIdx === 1 ? "🥈 2°" : "🥉 3°"} per media
+                                        <span className="text-[11px] font-mono font-semibold text-[#D4A55A] tabular-nums">
+                                          {sIdx + 1}° per media
                                         </span>
                                       )}
-                                      <span className="text-slate-600 text-xs" aria-hidden="true">·</span>
-                                      <span className="text-slate-400 text-xs">
+                                      <span className="text-[#6F7B91] text-xs" aria-hidden="true">·</span>
+                                      <span className="text-[#8E9AAE] text-xs tabular-nums">
                                         {stu.totalTests} {stu.totalTests === 1 ? "prova svolta" : "prove svolte"}
                                       </span>
                                       {stu.classes && stu.classes.length > 0 && (
@@ -7650,7 +7916,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           {stu.classes.map((cls) => (
                                             <span
                                               key={cls}
-                                              className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/30 text-[10px] font-bold uppercase"
+                                              className="px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 text-[10px] font-mono font-bold uppercase"
                                             >
                                               {cls}
                                             </span>
@@ -7658,8 +7924,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         </div>
                                       )}
                                     </div>
-                                    <p className="text-[11px] text-slate-400 mt-0.5">
-                                      {blindGradingMode ? "• Identità anonimizzata (GDPR) •" : stu.email}
+                                    <p className="text-[11px] text-[#8E9AAE] mt-0.5 font-mono">
+                                      {blindGradingMode
+                                        ? "Identità anonimizzata (GDPR)"
+                                        : stu.isZeroPii && stu.zeroPiiCode
+                                        ? `Zero-PII · ${stu.zeroPiiCode}`
+                                        : stu.email}
                                     </p>
                                   </div>
                                 </div>
@@ -7720,7 +7990,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
                                         const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
                                         if (gradeB !== gradeA) return gradeB - gradeA;
-                                        return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
+                                        return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
                                       })
                                       .map((sub, idx) => {
                                       const meta = submissionMetaMap.get(sub.id);
@@ -7748,7 +8018,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               </span>
                                             )}
                                             <span className="text-[11px] text-slate-400">
-                                              {new Date(sub.Timestamp).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" })} alle {new Date(sub.Timestamp).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}
+                                              {formatItalianDateTime(sub.Timestamp, "date_alle_time", "N/D")}
                                             </span>
                                           </div>
 
@@ -7795,7 +8065,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   setPrintableSub(sub);
                                                   setShowPrintModal(true);
                                                 }}
-                                                className="p-1.5 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-indigo-500/20"
+                                                className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
                                                 title="Stampa Scheda Valutazione A4 / PDF"
                                               >
                                                 <Printer className="w-3.5 h-3.5" />
@@ -7805,7 +8075,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   e.stopPropagation();
                                                   setSelectedSub(sub);
                                                 }}
-                                                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold rounded-lg cursor-pointer transition-colors shadow-sm"
+                                                className="px-2.5 py-1 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-[10px] font-bold rounded-lg cursor-pointer transition-colors"
                                               >
                                                 Esamina
                                               </button>
@@ -7814,7 +8084,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   e.stopPropagation();
                                                   handleExportPDF(sub);
                                                 }}
-                                                className="p-1.5 bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-teal-500/20"
+                                                className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
                                                 title="Scarica PDF Esito"
                                               >
                                                 <Download className="w-3.5 h-3.5" />
@@ -8016,7 +8286,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                   {cls.latestDate && (
                                     <p className="text-[11px] text-slate-400">
-                                      Ultima consegna: {new Date(cls.latestDate).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" })} alle {new Date(cls.latestDate).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}
+                                      Ultima consegna: {formatItalianDateTime(cls.latestDate, "date_alle_time", "N/D")}
                                     </p>
                                   )}
                                 </div>
@@ -8064,10 +8334,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         e.stopPropagation();
                                         handleExportZip(cls.submissions, `verifiche_classe_${cls.className}`);
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer disabled:opacity-40"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-40"
                                       title={`Scarica tutti i ${cls.submissions.length} PDF di questa classe in un unico archivio ZIP`}
                                     >
-                                      <Archive className="w-3.5 h-3.5" />
+                                      <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
                                       <span className="hidden sm:inline">ZIP ({cls.submissions.length})</span>
                                     </button>
 
@@ -8175,7 +8445,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
                                               const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
                                               if (gradeB !== gradeA) return gradeB - gradeA;
-                                              return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
+                                              return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
                                             }
                                             if (classRosterSort === "grade_asc") {
                                               const rawA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
@@ -8183,7 +8453,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               const gradeA = rawA < 0 ? 99 : rawA;
                                               const gradeB = rawB < 0 ? 99 : rawB;
                                               if (gradeA !== gradeB) return gradeA - gradeB;
-                                              return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
+                                              return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
                                             }
                                             if (classRosterSort === "name_asc") {
                                               if (blindGradingMode) {
@@ -8191,7 +8461,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               }
                                               return (a.Nome || "").localeCompare(b.Nome || "");
                                             }
-                                            return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
+                                            return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
                                           });
                                           const orderedIds = sortedClassSubs.map((s) => s.id);
                                           return sortedClassSubs.map((sub, sIdx) => {
@@ -8210,8 +8480,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     </span>
                                                   ) : (
                                                     <div>
-                                                      <p className="font-semibold text-white">{sub.Nome || "Anonimo"}</p>
-                                                      <p className="text-[10px] text-slate-400 truncate">{sub.Email}</p>
+                                                      <p className="font-semibold text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
+                                                      <p className="text-[10px] text-[#8E9AAE] font-mono truncate">
+                                                        {formatSubmissionEmailOrCode(sub, { prefix: "Zero-PII · " })}
+                                                      </p>
                                                     </div>
                                                   )}
                                                 </td>
@@ -8260,7 +8532,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   )}
                                                 </td>
                                                 <td className="p-2 text-slate-400 text-[10px]">
-                                                  {new Date(sub.Timestamp).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" })} {new Date(sub.Timestamp).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}
+                                                  {formatItalianDateTime(sub.Timestamp, "short", "N/D")}
                                                 </td>
                                                 <td className="p-2 text-right">
                                                   <div className="flex items-center justify-end gap-1.5">
@@ -8269,7 +8541,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                         setPrintableSub(sub);
                                                         setShowPrintModal(true);
                                                       }}
-                                                      className="p-1.5 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-indigo-500/20"
+                                                      className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
                                                       title="Stampa Scheda Valutazione A4 / PDF"
                                                     >
                                                       <Printer className="w-3.5 h-3.5" />
@@ -8279,13 +8551,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                         setSpeedGraderScopeIds(orderedIds);
                                                         setSelectedSub(sub);
                                                       }}
-                                                      className="px-2 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[10px] rounded-lg transition-colors cursor-pointer"
+                                                      className="px-2.5 py-1 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-[10px] rounded-lg transition-colors cursor-pointer"
                                                     >
                                                       Esamina
                                                     </button>
                                                     <button
                                                       onClick={() => handleExportPDF(sub)}
-                                                      className="p-1.5 bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-teal-500/20"
+                                                      className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
                                                       title="Scarica PDF Esito"
                                                     >
                                                       <Download className="w-3.5 h-3.5" />
@@ -8460,7 +8732,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                     })()}
 
                                     <span className="text-[11px] text-slate-400">
-                                      Ultima consegna: {new Date(exam.latestDate).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" })} alle {new Date(exam.latestDate).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}
+                                      Ultima consegna: {formatItalianDateTime(exam.latestDate, "date_alle_time", "N/D")}
                                     </span>
                                   </div>
 
@@ -8468,12 +8740,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                     {exam.title}
                                   </h4>
 
-                                  {exam.firstDate && exam.latestDate &&
-                                    new Date(exam.firstDate).toDateString() !== new Date(exam.latestDate).toDateString() && (
-                                    <span className="text-[10px] text-amber-300/80 font-mono">
+                                  {(() => {
+                                    const firstMs = safeTimeMs(exam.firstDate);
+                                    const latestMs = safeTimeMs(exam.latestDate);
+                                    return firstMs > 0 &&
+                                      latestMs > 0 &&
+                                      new Date(firstMs).toDateString() !== new Date(latestMs).toDateString() ? (
+                                      <span className="text-[10px] text-amber-300/80 font-mono">
                                         Sessione distribuita su più giorni
-                                    </span>
-                                  )}
+                                      </span>
+                                    ) : null;
+                                  })()}
                                 </div>
 
                                 {/* Key Metrics on the card */}
@@ -8532,10 +8809,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           `Traccia "${extracted.title}" caricata nell'editor! Imposta classe e nuovo PIN per riproporla.`
                                         );
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600 text-purple-200 hover:text-white border border-purple-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                                       title="Clona e ricarica questa verifica nell'editor per riproporla a un'altra classe o con un nuovo PIN"
                                     >
-                                      <Copy className="w-3.5 h-3.5" />
+                                      <Copy className="w-3.5 h-3.5 text-[#D4A55A]" />
                                       <span className="hidden sm:inline">Riusa Traccia</span>
                                     </button>
                                     {(() => {
@@ -8600,10 +8877,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         const zipName = `verifiche_${exam.title}_pin_${exam.pin}`;
                                         handleExportZip(exam.submissions, zipName);
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer disabled:opacity-40"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-40"
                                       title={`Scarica tutti i ${exam.submissions.length} PDF individuali di questa prova in un unico archivio compresso ZIP per il registro elettronico`}
                                     >
-                                      <Archive className="w-3.5 h-3.5" />
+                                      <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
                                       <span className="hidden sm:inline">ZIP di Classe ({exam.submissions.length})</span>
                                       <span className="sm:hidden">ZIP ({exam.submissions.length})</span>
                                     </button>
@@ -8759,13 +9036,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-white/5 bg-slate-950/40">
-                                        {[...exam.submissions]
-                                          .sort((a, b) => {
+                                        {(() => {
+                                          const sortedExamSubs = [...exam.submissions].sort((a, b) => {
                                             if (examRosterSort === "grade_desc") {
                                               const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
                                               const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
                                               if (gradeB !== gradeA) return gradeB - gradeA;
-                                              return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
+                                              return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
                                             }
                                             if (examRosterSort === "grade_asc") {
                                               const rawA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
@@ -8773,7 +9050,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               const gradeA = rawA < 0 ? 99 : rawA;
                                               const gradeB = rawB < 0 ? 99 : rawB;
                                               if (gradeA !== gradeB) return gradeA - gradeB;
-                                              return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
+                                              return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
                                             }
                                             if (examRosterSort === "name_asc") {
                                               if (blindGradingMode) {
@@ -8781,33 +9058,36 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               }
                                               return (a.Nome || "").localeCompare(b.Nome || "");
                                             }
-                                            return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
-                                          })
-                                          .map((sub, sIdx) => {
+                                            return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
+                                          });
+                                          const orderedIds = sortedExamSubs.map((s) => s.id);
+                                          return sortedExamSubs.map((sub, sIdx) => {
                                             const meta = submissionMetaMap.get(sub.id);
                                             const violations = meta?.totalViolations ?? ((sub.AntiCopia_TabSwitch || 0) + (sub.AntiCopia_IncollaBloccato || 0) + (sub.AntiCopia_SchermoDiviso || 0));
                                             const subGradeLabel = meta?.displayGrade ?? displaySubmissionGrade(sub);
                                             return (
                                               <tr key={sub.id} className="hover:bg-white/5 transition-colors">
-                                                <td className="p-2 text-center font-mono font-bold text-xs">
+                                                <td className="p-2 text-center font-mono font-bold text-xs tabular-nums">
                                                   {examRosterSort === "grade_desc" ? (
-                                                    sIdx === 0 ? <span className="text-amber-300 font-extrabold" title="1° Posto">🥇 1</span> :
-                                                    sIdx === 1 ? <span className="text-slate-300 font-extrabold" title="2° Posto">🥈 2</span> :
-                                                    sIdx === 2 ? <span className="text-amber-600 font-extrabold" title="3° Posto">🥉 3</span> :
-                                                    <span className="text-slate-500">{sIdx + 1}</span>
+                                                    sIdx === 0 ? <span className="text-[#D4A55A] font-extrabold" title="1° Posto">1°</span> :
+                                                    sIdx === 1 ? <span className="text-[#C6D0DF] font-extrabold" title="2° Posto">2°</span> :
+                                                    sIdx === 2 ? <span className="text-[#D4A55A]/80 font-extrabold" title="3° Posto">3°</span> :
+                                                    <span className="text-[#6F7B91]">{sIdx + 1}</span>
                                                   ) : (
-                                                    <span className="text-slate-500">{sIdx + 1}</span>
+                                                    <span className="text-[#6F7B91]">{sIdx + 1}</span>
                                                   )}
                                                 </td>
                                               <td className="p-2">
                                                 {blindGradingMode ? (
-                                                  <span className="font-mono font-bold text-amber-300">
+                                                  <span className="font-mono font-bold text-[#D4A55A]">
                                                     Studente {getSubmissionBlindCode(sub)}
                                                   </span>
                                                 ) : (
                                                   <div>
-                                                    <p className="font-semibold text-white">{sub.Nome || "Anonimo"}</p>
-                                                    <p className="text-[10px] text-slate-400 truncate">{sub.Email}</p>
+                                                    <p className="font-semibold text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
+                                                    <p className="text-[10px] text-[#8E9AAE] font-mono truncate">
+                                                      {formatSubmissionEmailOrCode(sub, { prefix: "Zero-PII · " })}
+                                                    </p>
                                                   </div>
                                                 )}
                                               </td>
@@ -8837,7 +9117,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                 )}
                                               </td>
                                               <td className="p-2 text-slate-400 text-[10px]">
-                                                {new Date(sub.Timestamp).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" })} {new Date(sub.Timestamp).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}
+                                                {formatItalianDateTime(sub.Timestamp, "short", "N/D")}
                                               </td>
                                               <td className="p-2 text-right">
                                                 <div className="flex items-center justify-end gap-1.5">
@@ -8846,48 +9126,23 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                       setPrintableSub(sub);
                                                       setShowPrintModal(true);
                                                     }}
-                                                    className="p-1.5 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-indigo-500/20"
+                                                    className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
                                                     title="Stampa Scheda Valutazione A4 / PDF"
                                                   >
                                                     <Printer className="w-3.5 h-3.5" />
                                                   </button>
                                                   <button
                                                     onClick={() => {
-                                                      const orderedIds = [...exam.submissions]
-                                                        .sort((a, b) => {
-                                                          if (examRosterSort === "grade_desc") {
-                                                            const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
-                                                            const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
-                                                            if (gradeB !== gradeA) return gradeB - gradeA;
-                                                            return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
-                                                          }
-                                                          if (examRosterSort === "grade_asc") {
-                                                            const rawA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
-                                                            const rawB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
-                                                            const gradeA = rawA < 0 ? 99 : rawA;
-                                                            const gradeB = rawB < 0 ? 99 : rawB;
-                                                            if (gradeA !== gradeB) return gradeA - gradeB;
-                                                            return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
-                                                          }
-                                                          if (examRosterSort === "name_asc") {
-                                                            if (blindGradingMode) {
-                                                              return getSubmissionBlindCode(a).localeCompare(getSubmissionBlindCode(b));
-                                                            }
-                                                            return (a.Nome || "").localeCompare(b.Nome || "");
-                                                          }
-                                                          return new Date(b.Timestamp).getTime() - new Date(a.Timestamp).getTime();
-                                                        })
-                                                        .map((s) => s.id);
                                                       setSpeedGraderScopeIds(orderedIds);
                                                       setSelectedSub(sub);
                                                     }}
-                                                    className="px-2 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[10px] rounded-lg transition-colors cursor-pointer"
+                                                    className="px-2.5 py-1 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-[10px] rounded-lg transition-colors cursor-pointer"
                                                   >
                                                     Esamina
                                                   </button>
                                                   <button
                                                     onClick={() => handleExportPDF(sub)}
-                                                    className="p-1.5 bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-teal-500/20"
+                                                    className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
                                                     title="Scarica PDF Esito"
                                                   >
                                                     <Download className="w-3.5 h-3.5" />
@@ -8923,7 +9178,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               </td>
                                             </tr>
                                           );
-                                        })}
+                                          });
+                                        })()}
                                       </tbody>
                                     </table>
                                   </div>
@@ -8967,26 +9223,25 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           </div>
         </div>
 
-        {/* Collapsible teacher memo for future GDPR pure pseudonymization upgrade (documentation only) */}
-        <TeacherGdprMemoCard />
       </div>
 
       {selectedSub && (() => {
-        const subMap = new Map(submissions.map((s) => [s.id, s]));
+        const subMap = new Map(decodedSubmissions.map((s) => [s.id, s]));
+        const resolvedSelectedSub = selectedSub ? subMap.get(selectedSub.id) || selectedSub : null;
         const speedGraderList: SavedSubmission[] =
           speedGraderScopeIds && speedGraderScopeIds.length > 0
             ? speedGraderScopeIds.map((id) => subMap.get(id)).filter((s): s is SavedSubmission => Boolean(s))
             : filteredSubmissions;
-        const speedIdx = selectedSub ? speedGraderList.findIndex((s) => s.id === selectedSub.id) : -1;
+        const speedIdx = resolvedSelectedSub ? speedGraderList.findIndex((s) => s.id === resolvedSelectedSub.id) : -1;
         return (
           <Suspense fallback={null}>
             <SubmissionDetailModal
-              submission={selectedSub}
+              submission={resolvedSelectedSub}
               blindGradingMode={blindGradingMode}
               recalculatingId={recalculatingId}
-              hasGradeDiscrepancy={selectedSub ? hasGradeDiscrepancy(selectedSub) : false}
-              isBorderline={selectedSub ? isBorderlineSubmission(selectedSub) : false}
-              displayGrade={selectedSub ? displaySubmissionGrade(selectedSub) : ""}
+              hasGradeDiscrepancy={resolvedSelectedSub ? hasGradeDiscrepancy(resolvedSelectedSub) : false}
+              isBorderline={resolvedSelectedSub ? isBorderlineSubmission(resolvedSelectedSub) : false}
+              displayGrade={resolvedSelectedSub ? displaySubmissionGrade(resolvedSelectedSub) : ""}
               clusterInfractionsHint={clusterInfractionsHint}
               onClose={() => {
                 setSelectedSub(null);
@@ -9000,6 +9255,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               }}
               onManualGradeSave={handleManualGrade}
               onUpdateClass={handleUpdateSubmissionClass}
+              onReassignZeroPiiCode={handleReassignZeroPiiCode}
+              onOpenZeroPiiModal={() => setShowZeroPiiModal(true)}
               availableClassSuggestions={normalizedClassSuggestions}
               onValidateSubmission={handleValidateSubmission}
               validatingId={validatingId}
@@ -9063,7 +9320,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       />
 
       {/* Printable Report Modal */}
-      {showPrintModal && (
+      {showPrintModal && (() => {
+        const resolvedPrintableSub = printableSub
+          ? decodedSubmissions.find((s) => s.id === printableSub.id) || printableSub
+          : null;
+        return (
         <Suspense fallback={null}>
           <PrintableReportModal
             isOpen={showPrintModal}
@@ -9071,18 +9332,35 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               setShowPrintModal(false);
               setPrintableSub(null);
             }}
-            submission={printableSub}
+            submission={resolvedPrintableSub}
             blindGradingMode={blindGradingMode}
             examTitle={
-              printableSub?.Session_Titolo ||
-              safeParseJson(printableSub?.Domande_Esame)?.title ||
-              printableSub?.Tipo ||
+              resolvedPrintableSub?.Session_Titolo ||
+              safeParseJson(resolvedPrintableSub?.Domande_Esame)?.title ||
+              resolvedPrintableSub?.Tipo ||
               "Verifica Scolastica"
             }
-            examImages={safeParseJson(printableSub?.Domande_Esame)?.images}
+            examImages={safeParseJson(resolvedPrintableSub?.Domande_Esame)?.images}
           />
         </Suspense>
-      )}
+        );
+      })()}
+
+      {/* Zero-PII Local Roster & Encrypted Key Vault Modal */}
+      <ZeroPiiRosterModal
+        isOpen={showZeroPiiModal}
+        onClose={() => setShowZeroPiiModal(false)}
+        rosters={zeroPiiRosters}
+        onChangeRosters={(next) => {
+          setZeroPiiRosters(next);
+          saveZeroPiiSessionCache(next);
+        }}
+        onClearLocalKey={() => {
+          setZeroPiiRosters([]);
+          clearZeroPiiSessionCache();
+        }}
+        defaultClassName={targetClass}
+      />
 
       {/* Pre-flight Student / BES Exam Preview Modal */}
       {showPreviewModal && (
@@ -9114,7 +9392,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           pin: ex.pin,
           title: ex.title,
           count: ex.submissions.length,
-          latestDate: ex.latestDate,
+          latestDate: formatItalianDateTime(ex.latestDate, "date", "N/D"),
         }))}
         activeSessions={activeSessions}
         getExamKey={getSubmissionExamGroupKey}
@@ -9146,8 +9424,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       )}
 
       {appAlert && (
-        <div className="fixed inset-0 bg-slate-950/80 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm">
-          <div className="bg-slate-900 border border-white/10 rounded-2xl p-6 max-w-md w-full shadow-2xl">
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Avviso applicazione"
+          onClick={() => setAppAlert(null)}
+          className="fixed inset-0 bg-slate-950/80 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-white/10 rounded-2xl p-6 max-w-md w-full shadow-2xl"
+          >
             <p className="text-sm text-slate-100 mb-6 whitespace-pre-line text-left">
               {appAlert.msg}
             </p>

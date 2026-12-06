@@ -1,5 +1,8 @@
 import type { LiveSessionSummary, SavedSubmission } from "../types";
+import { formatItalianDateTime, parseFlexibleTimestampMs } from "../utils";
+import { sanitizeCsvCell } from "./gradebookExport";
 import { OFFLINE_RECEIPT_SCHEMA } from "./offlineReceipt";
+import { parseExamExpiryMs } from "./examTimeGate";
 
 export type ArchiveAgePreset =
   | "30d"
@@ -14,39 +17,7 @@ export type ArchiveAgePreset =
  * Returns 0 when unparseable.
  */
 export function parseSubmissionTimestampMs(sub: Partial<SavedSubmission>): number {
-  const ts: any = (sub as any)?.Timestamp;
-  if (ts) {
-    if (typeof ts.toMillis === "function") {
-      const ms = ts.toMillis();
-      if (Number.isFinite(ms) && ms > 0) return ms;
-    }
-    if (typeof ts.seconds === "number" && Number.isFinite(ts.seconds)) {
-      return ts.seconds * 1000;
-    }
-    if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) {
-      return ts;
-    }
-    if (typeof ts === "string") {
-      const trimmed = ts.trim();
-      const itMatch = trimmed.match(
-        /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/
-      );
-      if (itMatch) {
-        const ms = new Date(
-          Number(itMatch[3]),
-          Number(itMatch[2]) - 1,
-          Number(itMatch[1]),
-          itMatch[4] ? Number(itMatch[4]) : 0,
-          itMatch[5] ? Number(itMatch[5]) : 0,
-          itMatch[6] ? Number(itMatch[6]) : 0
-        ).getTime();
-        if (Number.isFinite(ms) && ms > 0) return ms;
-      }
-      const parsed = Date.parse(trimmed);
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    }
-  }
-  return 0;
+  return parseFlexibleTimestampMs((sub as any)?.Timestamp);
 }
 
 /**
@@ -113,7 +84,10 @@ export function selectArchivableSessions(
     const pin = String(session.pin || "").trim().toUpperCase();
     if (!pin) return false;
 
-    const expMs = session.expiry ? Date.parse(String(session.expiry)) : NaN;
+    const createdMs = session.createdAt ? Date.parse(String(session.createdAt)) : NaN;
+    const expiryAnchorMs = Number.isFinite(createdMs) ? createdMs : nowMs;
+    const parsedExpMs = session.expiry ? parseExamExpiryMs(String(session.expiry), expiryAnchorMs) : null;
+    const expMs = parsedExpMs !== null ? parsedExpMs : NaN;
     const isExpired = Number.isFinite(expMs) && expMs < nowMs;
     const isClosed = session.active === false || Boolean(session.archived) || isExpired;
     // Never auto-delete currently active, unexpired sessions
@@ -124,21 +98,14 @@ export function selectArchivableSessions(
     }
 
     if (cutoffMs === null) return false;
-    const refMs =
-      (session.archivedAt && Date.parse(String(session.archivedAt))) ||
-      (session.expiry && Date.parse(String(session.expiry))) ||
-      (session.createdAt && Date.parse(String(session.createdAt))) ||
-      NaN;
+    const archivedMs = session.archivedAt ? Date.parse(String(session.archivedAt)) : NaN;
+    const refMs = Number.isFinite(archivedMs)
+      ? archivedMs
+      : Number.isFinite(expMs)
+      ? expMs
+      : createdMs;
     return Number.isFinite(refMs) && refMs < cutoffMs;
   });
-}
-
-function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? "").replace(/\r?\n/g, " ");
-  if (str.includes(";") || str.includes('"') || str.includes(",")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
 }
 
 export function buildArchiveSummaryCsv(submissions: SavedSubmission[]): string {
@@ -157,23 +124,34 @@ export function buildArchiveSummaryCsv(submissions: SavedSubmission[]): string {
     "Incolla_Bloccati",
     "Schermo_Diviso",
   ];
-  const rows = submissions.map((s) => [
-    s.id,
-    s.Timestamp || "",
-    s.Pin || "",
-    s.Session_Titolo || "",
-    s.Tipo || "",
-    s.Classe || "",
-    s.Nome || "",
-    s.Email || "",
-    s.Voto_Suggerito || "",
-    s.Convalida_Docente_At ? "Sì" : "No",
-    s.AntiCopia_TabSwitch ?? 0,
-    s.AntiCopia_IncollaBloccato ?? 0,
-    s.AntiCopia_SchermoDiviso ?? 0,
-  ]);
-  const lines = [headers.join(";"), ...rows.map((r) => r.map(escapeCsvCell).join(";"))];
-  return `\uFEFF${lines.join("\n")}`;
+  const rows = submissions.map((s) => {
+    const rawTs = (s as any)?.Timestamp;
+    const formattedTs = formatItalianDateTime(
+      rawTs,
+      "full",
+      typeof rawTs === "string" ? rawTs : ""
+    );
+    return [
+      s.id,
+      formattedTs,
+      s.Pin || "",
+      s.Session_Titolo || "",
+      s.Tipo || "",
+      s.Classe || "",
+      s.Nome || "",
+      s.Email || "",
+      s.Voto_Suggerito || "",
+      s.Convalida_Docente_At ? "Sì" : "No",
+      s.AntiCopia_TabSwitch ?? 0,
+      s.AntiCopia_IncollaBloccato ?? 0,
+      s.AntiCopia_SchermoDiviso ?? 0,
+    ];
+  });
+  const lines = [
+    headers.map(sanitizeCsvCell).join(";"),
+    ...rows.map((r) => r.map(sanitizeCsvCell).join(";")),
+  ];
+  return `\uFEFF${lines.join("\r\n")}`;
 }
 
 /**

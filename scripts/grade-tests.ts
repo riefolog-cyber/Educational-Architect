@@ -49,9 +49,10 @@ import {
   mcWeightedScore,
   snapHalfPointScore,
   extractFibExpected,
-  fetchWithRetry,
   safeCodePoint,
   formatObjectiveScoreLabel,
+  parseFlexibleTimestampMs,
+  formatItalianDateTime,
 } from "../src/utils";
 import {
   isChunkOrModuleFetchError,
@@ -164,6 +165,7 @@ import {
 import {
   isDeferredUnlockedForStudent,
   computeEffectiveDeferredDeadlineMs,
+  getEffectiveAutoReleaseDeadlineMs,
   addMinutesToExpiryIso,
 } from "../src/utils/deferredSolutions";
 import {
@@ -188,8 +190,14 @@ import {
   shouldPushLocalLibraryItem,
   deduplicateAndSort,
   isDeletedByTitleTombstone,
+  formatLibraryDate,
 } from "../src/utils/examLibrary";
 import { SavedSubmission } from "../src/types";
+import {
+  doesSubmissionBelongToZeroPiiCode,
+  formatSubmissionEmailOrCode,
+  getSubmissionStudentGroupKey,
+} from "../src/utils/zeroPiiRoster";
 
 let passed = 0;
 let failed = 0;
@@ -3879,51 +3887,6 @@ test("Round 13 Fix: extractFibExpected resolves bracket-only FIB items without s
   assert.equal(isFibAnswerCorrect("Milano", expected, fibItem.sentence), false);
 });
 
-await testAsync("Round 13 Fix: fetchWithRetry respects pre-aborted signal, skips 4xx retries, and retries 503", async () => {
-  const originalFetch = globalThis.fetch;
-  try {
-    let callCount = 0;
-    globalThis.fetch = (async () => {
-      callCount++;
-      return new Response("ok", { status: 200 });
-    }) as typeof fetch;
-
-    // 1. Pre-aborted signal -> rejects immediately with 0 fetch calls
-    const ac = new AbortController();
-    ac.abort();
-    await assert.rejects(
-      () => fetchWithRetry("https://example.invalid/test", { signal: ac.signal }, 3, 10),
-      (err: any) => err?.name === "AbortError"
-    );
-    assert.equal(callCount, 0);
-
-    // 2. Non-retryable 400 -> fails after 1 attempt
-    callCount = 0;
-    globalThis.fetch = (async () => {
-      callCount++;
-      return new Response("Bad Request", { status: 400 });
-    }) as typeof fetch;
-    await assert.rejects(
-      () => fetchWithRetry("https://example.invalid/bad", {}, 3, 10),
-      /Bad Request/
-    );
-    assert.equal(callCount, 1);
-
-    // 3. Transient 503 -> retries and succeeds on 2nd attempt
-    callCount = 0;
-    globalThis.fetch = (async () => {
-      callCount++;
-      if (callCount === 1) return new Response("Unavailable", { status: 503 });
-      return new Response("Recovered", { status: 200 });
-    }) as typeof fetch;
-    const resp = await fetchWithRetry("https://example.invalid/flaky", {}, 3, 5);
-    assert.equal(resp.status, 200);
-    assert.equal(callCount, 2);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
 test("Round 15 Fix: createSubmissionPdfDoc oscura Piano_Recupero con deferredSolutionsLocked e risolve alias FIB expected", () => {
   const capturedTexts: string[] = [];
   class FakeJsPdf {
@@ -5807,7 +5770,412 @@ test("Cleanup & Polish: safeCodePoint, formatObjectiveScoreLabel e rilevamento e
   assert.equal(isChunkOrModuleFetchError(new Error("Permission denied")), false);
 });
 
+test("Date Parsing & Formatting: parseFlexibleTimestampMs e formatItalianDateTime gestiscono date italiane DD/MM/YYYY senza inversione mese/giorno", () => {
+  // Critical regression: "02/12/2026, 10:30:00" MUST be December 2, 2026 (NOT Feb 12 as US MM/DD/YYYY!)
+  const dec2Ms = parseFlexibleTimestampMs("02/12/2026, 10:30:00");
+  assert.ok(dec2Ms > 0);
+  const dec2Date = new Date(dec2Ms);
+  assert.equal(dec2Date.getFullYear(), 2026);
+  assert.equal(dec2Date.getMonth(), 11); // December = 11
+  assert.equal(dec2Date.getDate(), 2);
+  assert.equal(dec2Date.getHours(), 10);
+  assert.equal(dec2Date.getMinutes(), 30);
+  assert.equal(dec2Date.getSeconds(), 0);
+
+  // Day > 12 (previously caused "Invalid Date" in Date.parse / new Date)
+  const nov15Ms = parseFlexibleTimestampMs("15/11/2026 09:45");
+  assert.ok(nov15Ms > 0);
+  const nov15Date = new Date(nov15Ms);
+  assert.equal(nov15Date.getFullYear(), 2026);
+  assert.equal(nov15Date.getMonth(), 10); // November = 10
+  assert.equal(nov15Date.getDate(), 15);
+  assert.equal(nov15Date.getHours(), 9);
+  assert.equal(nov15Date.getMinutes(), 45);
+
+  // Chronological order: 02/12/2026 must be strictly AFTER 15/11/2026
+  assert.ok(dec2Ms > nov15Ms);
+
+  // Calendar roll-over guard: 31/02/2026 is invalid and must return 0 (not March 3)
+  assert.equal(parseFlexibleTimestampMs("31/02/2026"), 0);
+  assert.equal(parseFlexibleTimestampMs("32/01/2026"), 0);
+  assert.equal(parseFlexibleTimestampMs("15/13/2026"), 0);
+  assert.equal(parseFlexibleTimestampMs(""), 0);
+  assert.equal(parseFlexibleTimestampMs(null), 0);
+  assert.equal(parseFlexibleTimestampMs("not-a-date"), 0);
+
+  // ISO strings, numeric ms, Date instances, and Firestore Timestamps
+  const isoMs = parseFlexibleTimestampMs("2026-12-02T10:30:00.000Z");
+  assert.equal(isoMs, Date.UTC(2026, 11, 2, 10, 30, 0));
+  assert.equal(parseFlexibleTimestampMs(isoMs), isoMs);
+  assert.equal(parseFlexibleTimestampMs(new Date(isoMs)), isoMs);
+  assert.equal(parseFlexibleTimestampMs({ toMillis: () => isoMs }), isoMs);
+  assert.equal(parseFlexibleTimestampMs({ seconds: Math.floor(isoMs / 1000) }), isoMs);
+
+  // Formatting modes never produce "Invalid Date" and preserve Italian DD/MM
+  const shortDec2 = formatItalianDateTime("02/12/2026, 10:30:00", "short", "N/D");
+  assert.ok(!shortDec2.toLowerCase().includes("invalid"));
+  assert.ok(shortDec2.includes("02/12"));
+  assert.ok(shortDec2.includes("10:30"));
+
+  const shortNov15 = formatItalianDateTime("15/11/2026, 09:45:12", "date_short", "N/D");
+  assert.ok(shortNov15.includes("15/11"));
+
+  const alleDec2 = formatItalianDateTime("02/12/2026, 10:30:00", "date_alle_time", "N/D");
+  assert.ok(alleDec2.includes(" alle "));
+  assert.ok(alleDec2.includes("10:30"));
+
+  // Invalid inputs gracefully return fallback
+  assert.equal(formatItalianDateTime("invalid-date", "full", "N/D"), "N/D");
+  assert.equal(formatItalianDateTime("", "short", "—"), "—");
+  assert.equal(formatItalianDateTime(null, "time", "N/D"), "N/D");
+});
+
+test("CSV Security & Date Consistency: gradebookExport, archiveCleanup e formatLibraryDate preservano date italiane e neutralizzano formule", () => {
+  // 1. Electronic register CSV must export Italian "02/12/2026, 10:30:00" as "02/12/2026" (NOT US-inverted "12/02/2026")
+  const subWithItalianDate: SavedSubmission = {
+    id: "sub_it_date",
+    Timestamp: "02/12/2026, 10:30:00",
+    Docente_Email: "prof@scuola.it",
+    Tipo: "Quiz",
+    Pin: "PIN42",
+    Session_Titolo: "Verifica Storia",
+    Nome: "Lucia Verdi",
+    Email: "lucia@scuola.it",
+    Voto_Suggerito: "8.0 (8)",
+    Autovalutazione: "8",
+    AntiCopia_TabSwitch: 0,
+    AntiCopia_IncollaBloccato: 0,
+    AntiCopia_InfractionsLog: "[]",
+    Full_Evaluation: "{}",
+    Risposte_Studente: "{}",
+    Convalida_Docente_At: "02/12/2026, 11:00:00",
+  };
+
+  for (const preset of ["argo_didup", "axios", "classeviva", "standard"] as const) {
+    const csv = buildElectronicRegisterCsv([subWithItalianDate], {
+      preset,
+      roundingMode: "exact",
+      blindMode: false,
+      onlyValidated: false,
+    });
+    assert.ok(csv.includes('"02/12/2026"'), `Preset ${preset} deve contenere 02/12/2026`);
+    assert.ok(!csv.includes('"12/02/2026"'), `Preset ${preset} non deve invertire 02/12 in 12/02`);
+  }
+
+  // 2. Archive CSV must neutralize spreadsheet formula injection and serialize Firestore Timestamp cleanly
+  const maliciousSub: SavedSubmission = {
+    ...subWithItalianDate,
+    id: "sub_formula",
+    Nome: '=HYPERLINK("https://evil.example","Click")',
+    Session_Titolo: "+CMD|'/C calc'!A0",
+    Timestamp: { seconds: Math.floor(Date.UTC(2026, 11, 2, 10, 30, 0) / 1000) } as any,
+  };
+  const archiveCsv = buildArchiveSummaryCsv([maliciousSub]);
+  assert.ok(archiveCsv.startsWith("\uFEFF"));
+  assert.ok(archiveCsv.includes(`"'=HYPERLINK`), "Formula =HYPERLINK deve essere neutralizzata con apice");
+  assert.ok(archiveCsv.includes(`"'+CMD`), "Formula +CMD deve essere neutralizzata con apice");
+  assert.ok(!archiveCsv.includes("[object Object]"), "Firestore Timestamp non deve mai comparire come [object Object]");
+  assert.ok(archiveCsv.includes("02/12/2026"));
+
+  // 3. formatLibraryDate must respect Italian DD/MM/YYYY without month/day inversion
+  const libDate = formatLibraryDate("02/12/2026, 10:30:00");
+  assert.ok(libDate.includes("02/12/2026"));
+  assert.ok(!libDate.includes("12/02/2026"));
+  assert.equal(formatLibraryDate("not-a-date"), "");
+});
+
+test("Expiry Grading Multi-Device Safety: doc stantio non doppia valutazione su self_evaluating, submitted o proroga attiva", () => {
+  const nowMs = Date.parse("2026-12-04T11:00:00.000Z");
+  const expiredIso = "2026-12-04T10:55:00.000Z";
+  const futureIso = "2026-12-04T11:15:00.000Z";
+
+  const liveStudents = [
+    // Student A: stale in_progress doc 1 + actively self_evaluating doc 2
+    {
+      id: "doc_a_stale",
+      studentName: "Alice Rossi",
+      studentEmail: "alice@scuola.it",
+      status: "in_progress" as const,
+      lastHeartbeat: "2026-12-04T10:40:00.000Z",
+    },
+    {
+      id: "doc_a_active",
+      studentName: "Alice Rossi",
+      studentEmail: "ALICE@SCUOLA.IT",
+      status: "self_evaluating" as const,
+      lastHeartbeat: "2026-12-04T10:59:45.000Z",
+      lastHeartbeatServerMs: nowMs - 15_000,
+    },
+    // Student B: stale in_progress doc 1 + submitted doc 2 (before submissions listener refreshes)
+    {
+      id: "doc_b_stale",
+      studentName: "Bruno Bianchi",
+      studentEmail: "bruno@scuola.it",
+      status: "in_progress" as const,
+      lastHeartbeat: "2026-12-04T10:35:00.000Z",
+    },
+    {
+      id: "doc_b_submitted",
+      studentName: "Bruno Bianchi",
+      studentEmail: "bruno@scuola.it",
+      status: "submitted" as const,
+      lastHeartbeat: "2026-12-04T10:54:00.000Z",
+    },
+    // Student C: stale doc 1 without extension + active doc 2 with personal extension
+    {
+      id: "doc_c_stale",
+      studentName: "Chiara Neri",
+      studentEmail: "chiara@scuola.it",
+      status: "in_progress" as const,
+      lastHeartbeat: "2026-12-04T10:30:00.000Z",
+    },
+    {
+      id: "doc_c_extended",
+      studentName: "Chiara Neri",
+      studentEmail: "chiara@scuola.it",
+      status: "in_progress" as const,
+      extendedExpiryIso: futureIso,
+      lastHeartbeat: "2026-12-04T10:59:50.000Z",
+    },
+    // Student D: genuinely expired unsubmitted student (only candidate expected)
+    {
+      id: "doc_d_expired",
+      studentName: "Diego Verdi",
+      studentEmail: "diego@scuola.it",
+      status: "in_progress" as const,
+      lastHeartbeat: "2026-12-04T10:54:00.000Z",
+    },
+  ];
+
+  const selected = selectUnsubmittedExpiredLiveStudents({
+    liveStudents,
+    existingSubmissions: [],
+    sessionPin: "PIN99",
+    sessionId: "sess_99",
+    sessionExpiry: expiredIso,
+    sessionTargetClass: "3A",
+    nowMs,
+    deferActiveSelfEvaluatingMs: 60_000,
+  });
+
+  assert.deepEqual(
+    selected.map((c) => c.studentEmail),
+    ["diego@scuola.it"],
+    "Solo Diego deve essere selezionato: Alice (self_evaluating), Bruno (submitted) e Chiara (proroga attiva) non vanno mai duplicati/anticipati"
+  );
+
+  const deferredCount = countDeferredSelfEvaluatingLiveStudents({
+    liveStudents,
+    existingSubmissions: [],
+    sessionPin: "PIN99",
+    sessionId: "sess_99",
+    sessionExpiry: expiredIso,
+    nowMs,
+    deferActiveSelfEvaluatingMs: 60_000,
+  });
+  assert.equal(deferredCount, 1, "Solo Alice conta come self_evaluating differita");
+});
+
+test("parseExamExpiryMs valida rigorosamente gli orari HH:MM[:SS] e rifiuta valori fuori scala", () => {
+  const refDate = new Date(2026, 4, 15, 9, 0, 0, 0);
+  const refMs = refDate.getTime();
+
+  assert.equal(parseExamExpiryMs("25:99", refMs), null, "Ore/minuti impossibili devono restituire null");
+  assert.equal(parseExamExpiryMs("24:00", refMs), null, "Ora 24 non è valida nel formato 0..23");
+  assert.equal(parseExamExpiryMs("12:60", refMs), null, "Minuti 60 non sono validi");
+  assert.equal(parseExamExpiryMs("12:30:60", refMs), null, "Secondi 60 non sono validi");
+  assert.equal(parseExamExpiryMs("-1:30", refMs), null, "Ore negative devono essere rifiutate");
+  assert.equal(parseExamExpiryMs("Note: 12", refMs), null, "Testo arbitrario con due punti va rifiutato");
+  assert.equal(parseExamExpiryMs("12:30:15:00", refMs), null, "Troppi segmenti vanno rifiutati");
+
+  const validHm = parseExamExpiryMs("10:30", refMs);
+  assert.equal(validHm, new Date(2026, 4, 15, 10, 30, 0, 0).getTime(), "10:30 valido deve risolvere nel giorno di nowMs");
+
+  const validHms = parseExamExpiryMs("10:30:45", refMs);
+  assert.equal(validHms, new Date(2026, 4, 15, 10, 30, 45, 0).getTime(), "10:30:45 valido deve includere i secondi");
+});
+
+test("deferredSolutions risolve scadenze HH:MM usando nowMs deterministico", () => {
+  const beforeMs = new Date(2026, 4, 15, 10, 15, 0, 0).getTime();
+  const atDeadlineMs = new Date(2026, 4, 15, 10, 30, 0, 0).getTime();
+  const afterMs = new Date(2026, 4, 15, 10, 35, 0, 0).getTime();
+
+  assert.equal(
+    computeEffectiveDeferredDeadlineMs({ expiryIso: "10:30", nowMs: beforeMs }),
+    atDeadlineMs,
+    "computeEffectiveDeferredDeadlineMs deve supportare HH:MM rispetto a nowMs"
+  );
+  assert.equal(
+    getEffectiveAutoReleaseDeadlineMs({ expiry: "10:30", nowMs: beforeMs }),
+    atDeadlineMs,
+    "getEffectiveAutoReleaseDeadlineMs deve supportare HH:MM rispetto a nowMs"
+  );
+  assert.equal(
+    isDeferredUnlockedForStudent({
+      deferSolutions: true,
+      autoReleaseSolutions: true,
+      expiry: "10:30",
+      nowMs: beforeMs,
+    }),
+    false,
+    "Prima delle 10:30 le soluzioni differite restano bloccate"
+  );
+  assert.equal(
+    isDeferredUnlockedForStudent({
+      deferSolutions: true,
+      autoReleaseSolutions: true,
+      expiry: "10:30",
+      nowMs: afterMs,
+    }),
+    true,
+    "Dopo le 10:30 le soluzioni differite si sbloccano automaticamente"
+  );
+  assert.equal(
+    getEffectiveAutoReleaseDeadlineMs({ expiry: "25:99", nowMs: beforeMs }),
+    null,
+    "Un orario malformato non produce scadenza fittizia"
+  );
+});
+
+test("archiveCleanup: selectArchivableSessions archivia vecchie sessioni legacy HH:MM ma protegge quelle odierne ancora attive", () => {
+  const nowMs = new Date(2026, 4, 15, 9, 30, 0, 0).getTime();
+  const oldCreatedIso = new Date(2025, 10, 10, 8, 30, 0, 0).toISOString();
+  const todayCreatedIso = new Date(2026, 4, 15, 8, 30, 0, 0).toISOString();
+
+  const archivable = selectArchivableSessions(
+    [
+      {
+        pin: "OLDHM",
+        sessionId: "sess_old_hm",
+        teacherEmail: "docente@scuola.it",
+        title: "Verifica storica con scadenza oraria",
+        active: true,
+        expiry: "10:30",
+        createdAt: oldCreatedIso,
+      },
+      {
+        pin: "LIVEHM",
+        sessionId: "sess_live_hm",
+        teacherEmail: "docente@scuola.it",
+        title: "Verifica di oggi ancora in corso",
+        active: true,
+        expiry: "10:30",
+        createdAt: todayCreatedIso,
+      },
+    ],
+    { preset: "90d", nowMs }
+  );
+
+  assert.deepEqual(
+    archivable.map((s) => s.pin),
+    ["OLDHM"],
+    "Solo la sessione storica HH:MM (creata mesi fa) deve risultare archiviabile; quella odierna attiva fino alle 10:30 va protetta"
+  );
+});
+
+test("gradebookExport: consegne Zero-PII esportano il codice pulito senza dominio sintetico", () => {
+  const zeroPiiSub: SavedSubmission = {
+    id: "sub_zp_csv_1",
+    Timestamp: "2026-11-10T09:15:00Z",
+    Docente_Email: "prof@scuola.it",
+    Tipo: "Quiz",
+    Pin: "ZP3B",
+    Session_Titolo: "Verifica Storia",
+    Nome: "Bianchi Giulia (3B-02)",
+    Email: "3b-02@anonimo.zeropii.local",
+    Classe: "3B",
+    Pseudo_Id: "3B-02",
+    Zero_PII: true,
+    Voto_Suggerito: "8.0 (8)",
+    Autovalutazione: "8",
+    AntiCopia_TabSwitch: 0,
+    AntiCopia_IncollaBloccato: 0,
+    AntiCopia_InfractionsLog: "[]",
+    Full_Evaluation: "{}",
+    Risposte_Studente: "{}",
+    Convalida_Docente_At: "2026-11-10T10:00:00Z",
+  };
+  const csv = buildElectronicRegisterCsv([zeroPiiSub], {
+    preset: "argo_didup",
+    roundingMode: "halves",
+    blindMode: false,
+    onlyValidated: false,
+  });
+  assert.ok(csv.includes("Bianchi Giulia (3B-02)"));
+  assert.ok(csv.includes("3B-02"));
+  assert.ok(!csv.includes("@anonimo.zeropii.local"), "Il CSV non deve contenere email sintetiche .local");
+});
+
+test("zeroPii: raggruppamento classe e studente unisce consegne con codice riassegnato dal docente", () => {
+  const baseSub: SavedSubmission = {
+    id: "sub_zp_reassigned_1",
+    Timestamp: "2026-11-01T09:00:00Z",
+    Docente_Email: "prof@scuola.it",
+    Tipo: "Quiz",
+    Pin: "ZP01",
+    Session_Titolo: "Verifica 1",
+    Nome: "Studente 3B-04",
+    Email: "3b-02@anonimo.zeropii.local",
+    Classe: "3B",
+    Pseudo_Id: "3B-04",
+    Zero_PII: true,
+    Voto_Suggerito: "7.0 (7)",
+    Autovalutazione: "7",
+    AntiCopia_TabSwitch: 0,
+    AntiCopia_IncollaBloccato: 0,
+    AntiCopia_InfractionsLog: "[]",
+    Full_Evaluation: "{}",
+    Risposte_Studente: "{}",
+  };
+  const secondSub: SavedSubmission = {
+    ...baseSub,
+    id: "sub_zp_reassigned_2",
+    Timestamp: "2026-11-15T09:00:00Z",
+    Pin: "ZP02",
+    Session_Titolo: "Verifica 2",
+    Email: "3b-04@anonimo.zeropii.local",
+    Pseudo_Id: "3B-04",
+    Voto_Suggerito: "8.0 (8)",
+  };
+
+  assert.equal(getSubmissionStudentGroupKey(baseSub), "zeropii:3B-04");
+  assert.equal(getSubmissionStudentGroupKey(secondSub), "zeropii:3B-04");
+  assert.equal(formatSubmissionEmailOrCode(baseSub), "3B-04");
+  assert.equal(formatSubmissionEmailOrCode(baseSub, { prefix: "🔐 Zero-PII · " }), "🔐 Zero-PII · 3B-04");
+  assert.equal(
+    formatSubmissionEmailOrCode({ Email: "mario.rossi@scuola.it" }),
+    "mario.rossi@scuola.it"
+  );
+
+  const summaries = buildClassSummaries([baseSub, secondSub]);
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].className, "3B");
+  assert.equal(summaries[0].totalSubmissions, 2);
+  assert.equal(
+    summaries[0].uniqueStudents,
+    1,
+    "Lo stesso alunno Zero-PII con codice corretto dal docente non deve essere contato 2 volte"
+  );
+});
+
+test("zeroPii: doesSubmissionBelongToZeroPiiCode isola lo storico dopo riassegnazione del codice", () => {
+  // Alunno 3B-04 aveva digitato per errore 3B-02; il docente ha riassegnato Pseudo_Id a 3B-04
+  const reassignedSub = {
+    Email: "3b-02@anonimo.zeropii.local",
+    Pseudo_Id: "3B-04",
+    Zero_PII: true,
+  };
+  assert.equal(
+    doesSubmissionBelongToZeroPiiCode(reassignedSub, "3B-04"),
+    true,
+    "L'alunno 3B-04 deve vedere la propria consegna riassegnata"
+  );
+  assert.equal(
+    doesSubmissionBelongToZeroPiiCode(reassignedSub, "3B-02"),
+    false,
+    "L'alunno 3B-02 non deve vedere nello storico la consegna riassegnata ad un compagno"
+  );
+});
+
 console.log(`\n${passed} test superati, ${failed} falliti.`);
 process.exit(failed > 0 ? 1 : 0);
-
-

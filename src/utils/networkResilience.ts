@@ -42,7 +42,11 @@ export async function fetchWithTimeout(
   timeoutMs = 15_000,
   externalSignal?: AbortSignal
 ): Promise<Response> {
-  if (externalSignal?.aborted) {
+  const upstreamSignals: AbortSignal[] = [];
+  if (externalSignal) upstreamSignals.push(externalSignal);
+  if (init.signal && init.signal !== externalSignal) upstreamSignals.push(init.signal);
+
+  if (upstreamSignals.some((s) => s.aborted)) {
     const abortErr = new Error("Richiesta annullata.");
     abortErr.name = "AbortError";
     throw abortErr;
@@ -54,8 +58,8 @@ export async function fetchWithTimeout(
   const onExternalAbort = () => {
     controller.abort();
   };
-  if (externalSignal) {
-    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  for (const sig of upstreamSignals) {
+    sig.addEventListener("abort", onExternalAbort, { once: true });
   }
 
   const timer = setTimeout(() => {
@@ -75,8 +79,8 @@ export async function fetchWithTimeout(
     throw err;
   } finally {
     clearTimeout(timer);
-    if (externalSignal) {
-      externalSignal.removeEventListener("abort", onExternalAbort);
+    for (const sig of upstreamSignals) {
+      sig.removeEventListener("abort", onExternalAbort);
     }
   }
 }

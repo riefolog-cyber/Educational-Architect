@@ -34,20 +34,25 @@ export function parseExamExpiryMs(expiryTime?: string | null, nowMs = Date.now()
   const trimmed = expiryTime.trim();
   if (!trimmed) return null;
 
-  let target = new Date(trimmed).getTime();
-  if (Number.isNaN(target) && trimmed.includes(":")) {
-    const parts = trimmed.split(":");
-    const hours = parseInt(parts[0], 10);
-    const minutes = parseInt(parts[1], 10);
-    if (Number.isFinite(hours) && Number.isFinite(minutes)) {
-      const d = new Date(nowMs);
-      d.setHours(hours, minutes, 0, 0);
-      if (d.getTime() < nowMs - 12 * 60 * 60 * 1000) {
-        d.setDate(d.getDate() + 1);
-      }
-      target = d.getTime();
+  const clockMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (clockMatch) {
+    const hours = Number(clockMatch[1]);
+    const minutes = Number(clockMatch[2]);
+    const seconds = clockMatch[3] !== undefined ? Number(clockMatch[3]) : 0;
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59) {
+      return null;
     }
+    const d = new Date(nowMs);
+    d.setHours(hours, minutes, seconds, 0);
+    if (d.getTime() < nowMs - 12 * 60 * 60 * 1000) {
+      d.setDate(d.getDate() + 1);
+    }
+    const clockTarget = d.getTime();
+    return Number.isFinite(clockTarget) ? clockTarget : null;
   }
+
+  if (!/\b\d{4}\b/.test(trimmed)) return null;
+  const target = new Date(trimmed).getTime();
   return Number.isFinite(target) ? target : null;
 }
 

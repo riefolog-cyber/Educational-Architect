@@ -9,7 +9,7 @@ import {
   Check,
   Pencil,
   Trash2,
-  Sparkles,
+  GitBranch,
 } from "lucide-react";
 import {
   ExamLibraryItem,
@@ -98,17 +98,17 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
   });
 
   return (
-    <div className="bg-slate-900/50 border border-white/10 rounded-2xl p-4 space-y-3">
+    <div className="bg-[#0B0F17] border border-white/[0.08] rounded-2xl p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-xs font-bold text-white flex items-center gap-2">
-            <BookOpen className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+          <h3 className="text-sm font-display font-bold text-[#F3F5F8] flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>Libreria verifiche salvate</span>
-            <span className="text-slate-400 font-mono tabular-nums font-normal">
-              {library.length}
+            <span className="text-[#8E9AAE] font-mono tabular-nums font-normal text-xs">
+              ({library.length})
             </span>
           </h3>
-          <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+          <p className="text-xs text-[#8E9AAE] mt-0.5 leading-snug">
             Sincronizzata nel Cloud · Salva e riapri le tue verifiche su ogni dispositivo.
           </p>
         </div>
@@ -127,7 +127,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
               onClick={onSaveCurrentToLibrary}
               disabled={librarySaving}
               title="Salva la verifica presente nell'editor dentro la tua libreria"
-              className="px-2.5 py-1.5 text-[11px] font-semibold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg cursor-pointer transition-colors disabled:opacity-50 flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 text-xs font-bold text-[#04140E] bg-emerald-500 hover:bg-emerald-400 rounded-lg cursor-pointer transition-colors disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <PlusCircle className="w-3.5 h-3.5" />
               <span>{librarySaving ? "Salvataggio..." : "Salva attuale"}</span>
@@ -138,9 +138,9 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
             onClick={onExportBackup}
             disabled={libraryLoading || library.length === 0}
             title="Esporta tutte le tue verifiche salvate in un file di backup"
-            className="px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg cursor-pointer transition-colors disabled:opacity-40 flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="px-2.5 py-1.5 text-xs font-medium text-[#C6D0DF] hover:text-white bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] rounded-lg cursor-pointer transition-colors disabled:opacity-40 flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Download className="w-3 h-3" />
+            <Download className="w-3.5 h-3.5" />
             <span>Backup</span>
           </button>
           <button
@@ -148,7 +148,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
             onClick={onTriggerImportBackup}
             disabled={libraryLoading}
             title="Importa verifiche da un file di backup"
-            className="px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg cursor-pointer transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="px-2.5 py-1.5 text-xs font-medium text-[#C6D0DF] hover:text-white bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] rounded-lg cursor-pointer transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
           >
             <span>Ripristina</span>
           </button>
@@ -157,7 +157,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
             onClick={onRefreshLibrary}
             disabled={libraryLoading}
             title="Aggiorna elenco verifiche salvate"
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            className="p-1.5 text-[#8E9AAE] hover:text-white rounded-lg hover:bg-white/[0.05] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${libraryLoading ? "animate-spin" : ""}`} />
           </button>
@@ -168,26 +168,26 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
       {library.length > 0 && (
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#6F7B91] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Cerca verifica per titolo..."
               value={librarySearch}
               onChange={(e) => onLibrarySearchChange(e.target.value)}
-              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-950/80 border border-white/10 focus:border-teal-400 rounded-lg text-white placeholder:text-slate-500 outline-none transition-colors"
+              className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#111622] border border-white/[0.1] focus:border-emerald-400 rounded-lg text-[#F3F5F8] placeholder:text-[#5F6C82] outline-none transition-colors"
             />
             {librarySearch && (
               <button
                 type="button"
                 onClick={() => onLibrarySearchChange("")}
                 aria-label="Pulisci ricerca"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E9AAE] hover:text-white cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-          <div className="flex items-center p-0.5 bg-slate-950/80 border border-white/10 rounded-lg text-[11px] shrink-0">
+          <div className="flex items-center p-0.5 bg-[#111622] border border-white/[0.08] rounded-lg text-xs shrink-0">
             {(["all", "Quiz", "Workbook"] as const).map((t) => (
               <button
                 key={t}
@@ -195,8 +195,8 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                 onClick={() => onLibraryTypeFilterChange(t)}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   libraryTypeFilter === t
-                    ? "bg-teal-500/20 text-teal-300"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-[#1C2538] text-[#F3F5F8]"
+                    : "text-[#8E9AAE] hover:text-[#F3F5F8]"
                 }`}
               >
                 {t === "all" ? "Tutte" : t}
@@ -207,13 +207,13 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
       )}
 
       {libraryMsg && (
-        <div className="flex items-center justify-between gap-2 text-[11px] text-teal-200 bg-teal-950/40 border border-teal-500/25 rounded-lg px-3 py-2 leading-snug">
+        <div className="flex items-center justify-between gap-2 text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2 leading-snug">
           <span>{libraryMsg}</span>
           <button
             type="button"
             onClick={onDismissLibraryMsg}
             aria-label="Chiudi avviso libreria"
-            className="text-teal-300/70 hover:text-white cursor-pointer shrink-0"
+            className="text-emerald-300/70 hover:text-white cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -222,21 +222,21 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
 
       {libraryLoading ? (
         <div className="space-y-2 py-1">
-          <div className="h-12 bg-white/5 rounded-lg animate-pulse" />
-          <div className="h-12 bg-white/5 rounded-lg animate-pulse" />
+          <div className="h-12 bg-[#161D2C] rounded-lg" />
+          <div className="h-12 bg-[#161D2C] rounded-lg" />
         </div>
       ) : library.length === 0 ? (
-        <div className="py-5 px-3 text-center border border-dashed border-white/10 rounded-xl space-y-1.5">
-          <p className="text-xs font-medium text-slate-300">
+        <div className="py-5 px-3 text-center border border-dashed border-white/[0.1] rounded-xl space-y-1.5">
+          <p className="text-xs font-medium text-[#C6D0DF]">
             Nessuna verifica salvata al momento
           </p>
-          <p className="text-[11px] text-slate-500 max-w-sm mx-auto leading-relaxed">
+          <p className="text-[11px] text-[#6F7B91] max-w-sm mx-auto leading-relaxed">
             Genera una prova con l&apos;IA, importala da Google Moduli oppure incolla un JSON nell&apos;editor e premi &ldquo;Salva attuale&rdquo;.
           </p>
         </div>
       ) : filteredLibrary.length === 0 ? (
-        <div className="py-4 px-3 text-center border border-white/10 rounded-xl space-y-2">
-          <p className="text-xs text-slate-400">
+        <div className="py-4 px-3 text-center border border-white/[0.08] rounded-xl space-y-2">
+          <p className="text-xs text-[#8E9AAE]">
             Nessuna verifica corrisponde ai filtri attuali.
           </p>
           <button
@@ -245,21 +245,21 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
               onLibrarySearchChange("");
               onLibraryTypeFilterChange("all");
             }}
-            className="text-[11px] font-medium text-teal-300 hover:text-teal-200 underline cursor-pointer"
+            className="text-xs font-medium text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
           >
             Mostra tutte le verifiche
           </button>
         </div>
       ) : (
-        <div className="divide-y divide-white/10 max-h-64 overflow-y-auto border border-white/10 rounded-xl bg-slate-950/60">
+        <div className="divide-y divide-white/[0.06] max-h-64 overflow-y-auto border border-white/[0.08] rounded-xl bg-[#111622]">
           {filteredLibrary.map((item) => {
             const isLoaded = loadedLibraryItemId === item.id;
             const isGenVariant = generatingVariantId === item.id;
             return (
               <div
                 key={item.id}
-                className={`px-3 py-2.5 transition-colors hover:bg-white/[0.03] ${
-                  isLoaded ? "bg-teal-500/[0.06]" : ""
+                className={`px-3.5 py-2.5 transition-colors hover:bg-white/[0.025] ${
+                  isLoaded ? "bg-emerald-500/[0.06]" : ""
                 }`}
               >
                 {renamingLibraryId === item.id ? (
@@ -282,12 +282,12 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                       }}
                       autoFocus
                       placeholder="Nuovo titolo della verifica..."
-                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-slate-900 border border-teal-400 focus:border-teal-300 rounded-lg text-white font-medium outline-none"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-[#0B0F17] border border-emerald-400 rounded-lg text-[#F3F5F8] font-medium outline-none"
                     />
                     <button
                       type="submit"
                       disabled={isSavingRename || !renamingTitle.trim()}
-                      className="px-2.5 py-1.5 bg-teal-500 hover:bg-teal-400 text-teal-950 font-bold text-[11px] rounded-lg transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       {isSavingRename ? (
                         <RefreshCw className="w-3 h-3 animate-spin" />
@@ -301,7 +301,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                       onClick={onCancelRename}
                       disabled={isSavingRename}
                       title="Annulla"
-                      className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer shrink-0"
+                      className="p-1.5 text-[#8E9AAE] hover:text-white hover:bg-white/[0.06] rounded-lg transition-colors cursor-pointer shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -312,19 +312,19 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 min-w-0">
                           <p
-                            className="text-xs font-semibold text-white truncate"
+                            className="text-xs font-semibold text-[#F3F5F8] truncate"
                             title={item.title}
                           >
                             {item.title}
                           </p>
                           {isLoaded && (
-                            <span className="text-[10px] font-medium text-teal-400 whitespace-nowrap shrink-0">
+                            <span className="text-[11px] font-medium text-emerald-400 whitespace-nowrap shrink-0">
                               · In editor
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-400 tabular-nums mt-0.5 truncate">
-                          <span className={item.examType === "Workbook" ? "text-teal-300 font-medium" : "text-indigo-300 font-medium"}>
+                        <p className="text-[11px] text-[#8E9AAE] tabular-nums mt-0.5 truncate">
+                          <span className={item.examType === "Workbook" ? "text-[#D4A55A] font-medium" : "text-emerald-300 font-medium"}>
                             {item.examType}
                           </span>
                           <span aria-hidden="true"> · </span>
@@ -354,7 +354,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => onLoadItem(item)}
-                          className="px-2.5 py-1 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/30 font-semibold text-[11px] rounded-lg flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                          className="px-2.5 py-1 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/30 font-semibold text-[11px] rounded-lg flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                         >
                           <Check className="w-3 h-3" />
                           <span>Carica</span>
@@ -365,12 +365,12 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                             onClick={() => onGenerateVariant(item)}
                             disabled={!!generatingVariantId}
                             title={`Genera una variante parallela (Fila B) equivalente a "${item.title}"`}
-                            className="px-2 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-semibold text-[11px] rounded-lg flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                            className="px-2 py-1 bg-[#161D2C] hover:bg-[#1C2538] text-[#D4A55A] border border-[#D4A55A]/30 font-semibold text-[11px] rounded-lg flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
                           >
                             {isGenVariant ? (
                               <RefreshCw className="w-3 h-3 animate-spin" />
                             ) : (
-                              <Sparkles className="w-3 h-3" />
+                              <GitBranch className="w-3 h-3" />
                             )}
                             <span>{isGenVariant ? "Fila B..." : "Fila B"}</span>
                           </button>
@@ -382,7 +382,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                             onStartRename(item);
                           }}
                           title={`Rinomina "${item.title}"`}
-                          className="p-1.5 text-slate-400 hover:text-teal-300 hover:bg-white/5 rounded-lg cursor-pointer transition-colors shrink-0"
+                          className="p-1.5 text-[#8E9AAE] hover:text-emerald-300 hover:bg-white/[0.05] rounded-lg cursor-pointer transition-colors shrink-0"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -390,7 +390,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                           type="button"
                           onClick={() => onExportItem(item)}
                           title={`Scarica "${item.title}" (.json)`}
-                          className="p-1.5 text-slate-400 hover:text-teal-300 hover:bg-white/5 rounded-lg cursor-pointer transition-colors shrink-0"
+                          className="p-1.5 text-[#8E9AAE] hover:text-emerald-300 hover:bg-white/[0.05] rounded-lg cursor-pointer transition-colors shrink-0"
                         >
                           <Download className="w-3.5 h-3.5" />
                         </button>
@@ -402,14 +402,14 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                                 onDeleteItem(item);
                                 setConfirmDeleteLibraryId(null);
                               }}
-                              className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[10px] rounded-lg cursor-pointer transition-colors whitespace-nowrap"
+                              className="px-2 py-1 bg-rose-500 hover:bg-rose-400 text-[#0B0F17] font-bold text-[10px] rounded-lg cursor-pointer transition-colors whitespace-nowrap"
                             >
                               Elimina
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteLibraryId(null)}
-                              className="px-1.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] rounded-lg cursor-pointer transition-colors"
+                              className="px-1.5 py-1 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] text-[10px] rounded-lg cursor-pointer transition-colors"
                             >
                               Annulla
                             </button>
@@ -419,7 +419,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                             type="button"
                             onClick={() => setConfirmDeleteLibraryId(item.id)}
                             title={`Elimina "${item.title}"`}
-                            className="p-1.5 text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors shrink-0"
+                            className="p-1.5 text-[#8E9AAE] hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

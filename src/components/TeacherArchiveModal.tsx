@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import {
   Archive,
@@ -80,6 +80,36 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
     text: string;
   } | null>(null);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setExportedFingerprint(null);
+      setConfirmSavedZip(false);
+      setStatusMessage(null);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !purging && !exporting) {
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, purging, exporting]);
+
   const matchingSubmissions = useMemo(
     () =>
       selectSubmissionsForArchive(submissions, {
@@ -94,8 +124,15 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
     const pins = new Set<string>();
     if (preset === "custom_exams") {
       for (const opt of examOptions) {
-        if (selectedExamKeys.has(opt.key) && opt.pin && opt.pin !== "Senza PIN") {
-          pins.add(opt.pin.trim().toUpperCase());
+        const cleanPin = String(opt.pin || "").trim();
+        if (
+          selectedExamKeys.has(opt.key) &&
+          cleanPin &&
+          cleanPin !== "Senza PIN" &&
+          cleanPin !== "—" &&
+          cleanPin !== "-"
+        ) {
+          pins.add(cleanPin.toUpperCase());
         }
       }
     }
@@ -146,6 +183,8 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
 
   const handleExportArchiveZip = async () => {
     if (matchingSubmissions.length === 0 && matchingSessions.length === 0) return;
+    const fingerprintAtStart = selectionFingerprint;
+    const subCountAtStart = matchingSubmissions.length;
     setExporting(true);
     setStatusMessage(null);
     try {
@@ -179,27 +218,33 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
       zip.file("README_archivio.txt", readme);
 
       const blob = await zip.generateAsync({ type: "blob" });
+      if (!mountedRef.current) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url;
-      a.download = `educational_architect_archivio_${dateTag}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      try {
+        a.href = url;
+        a.download = `educational_architect_archivio_${dateTag}.zip`;
+        document.body.appendChild(a);
+        a.click();
+      } finally {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
 
-      setExportedFingerprint(selectionFingerprint);
+      setExportedFingerprint(fingerprintAtStart);
       setStatusMessage({
         type: "success",
-        text: `Archivio ZIP scaricato (${matchingSubmissions.length} consegne). Ora puoi procedere alla pulizia del database attivo.`,
+        text: `Archivio ZIP scaricato (${subCountAtStart} consegne). Ora puoi procedere alla pulizia del database attivo.`,
       });
     } catch (err: any) {
-      setStatusMessage({
-        type: "error",
-        text: err?.message || "Errore durante la creazione dell'archivio ZIP.",
-      });
+      if (mountedRef.current) {
+        setStatusMessage({
+          type: "error",
+          text: err?.message || "Errore durante la creazione dell'archivio ZIP.",
+        });
+      }
     } finally {
-      setExporting(false);
+      if (mountedRef.current) setExporting(false);
     }
   };
 
@@ -212,8 +257,11 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
       const result = await onPurgeArchived(
         matchingSubmissions.map((s) => s.id),
         matchingSessions.map((s) => s.pin),
-        (done, total) => setPurgeProgress({ done, total })
+        (done, total) => {
+          if (mountedRef.current) setPurgeProgress({ done, total });
+        }
       );
+      if (!mountedRef.current) return;
       setConfirmSavedZip(false);
       setExportedFingerprint(null);
       setSelectedExamKeys(new Set());
@@ -222,13 +270,17 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
         text: `Pulizia completata: rimosse ${result.deletedSubmissions} consegne e ${result.deletedSessions} sessioni chiuse dal database attivo.`,
       });
     } catch (err: any) {
-      setStatusMessage({
-        type: "error",
-        text: err?.message || "Errore durante la rimozione dal database.",
-      });
+      if (mountedRef.current) {
+        setStatusMessage({
+          type: "error",
+          text: err?.message || "Errore durante la rimozione dal database.",
+        });
+      }
     } finally {
-      setPurging(false);
-      setPurgeProgress(null);
+      if (mountedRef.current) {
+        setPurging(false);
+        setPurgeProgress(null);
+      }
     }
   };
 
@@ -240,23 +292,23 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
       onClick={() => {
         if (!purging && !exporting) onClose();
       }}
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#06090F]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-slate-900 border border-white/10 rounded-3xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-slate-200 shadow-2xl my-8"
+        className="bg-[#111622] border border-white/[0.1] rounded-2xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-[#C6D0DF] shadow-[0_24px_80px_rgba(0,0,0,0.65)] my-8"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-500/15 border border-indigo-400/30 text-indigo-300 rounded-2xl shrink-0">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
+          <div className="flex items-center gap-3.5">
+            <div className="p-2.5 bg-[#161D2C] border border-white/[0.08] text-[#D4A55A] rounded-xl shrink-0">
               <Archive className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base sm:text-lg font-display font-bold text-white">
+              <h3 className="text-base sm:text-lg font-display font-bold text-[#F3F5F8] tracking-tight">
                 Archivia e pulisci vecchie prove
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-[#8E9AAE] mt-0.5">
                 Esporta prima un backup sicuro (JSON + CSV) e poi libera il database attivo per ridurre le letture Firestore.
               </p>
             </div>
@@ -265,37 +317,37 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
             type="button"
             disabled={purging || exporting}
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-40"
+            className="p-2 text-[#8E9AAE] hover:text-[#F3F5F8] bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] rounded-xl transition-colors cursor-pointer disabled:opacity-40"
             aria-label="Chiudi modale archiviazione"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scope Selection */}
         <div className="space-y-2.5">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            1. Scegli cosa archiviare
+          <p className="text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-[#8E9AAE]">
+            01 · Scegli cosa archiviare
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {PRESET_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
-                disabled={purging}
+                disabled={purging || exporting}
                 onClick={() => {
                   setPreset(opt.id);
                   setConfirmSavedZip(false);
                   setStatusMessage(null);
                 }}
-                className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
                   preset === opt.id
-                    ? "bg-indigo-500/20 border-indigo-400/60 text-white"
-                    : "bg-slate-950/60 border-white/5 text-slate-300 hover:border-white/15"
+                    ? "bg-[#161D2C] border-emerald-500/40 text-[#F3F5F8]"
+                    : "bg-[#0B0F17] border-white/[0.06] text-[#C6D0DF] hover:border-white/[0.14]"
                 }`}
               >
                 <div className="text-xs font-bold">{opt.label}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5">{opt.hint}</div>
+                <div className="text-[10px] text-[#8E9AAE] mt-0.5">{opt.hint}</div>
               </button>
             ))}
           </div>
@@ -322,11 +374,12 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={purging || exporting}
                           onChange={() => toggleExamKey(opt.key)}
                           className="accent-indigo-500 rounded cursor-pointer"
                         />
                         <span className="truncate font-semibold">{opt.title}</span>
-                        {opt.pin && (
+                        {opt.pin && opt.pin !== "—" && opt.pin !== "-" && opt.pin !== "Senza PIN" && (
                           <span className="font-mono text-[10px] text-slate-400 shrink-0">
                             PIN {opt.pin}
                           </span>
@@ -346,7 +399,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
             <input
               type="checkbox"
               checked={includeSessions}
-              disabled={purging}
+              disabled={purging || exporting}
               onChange={(e) => {
                 setIncludeSessions(e.target.checked);
                 setConfirmSavedZip(false);
@@ -360,19 +413,19 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
         </div>
 
         {/* Impact Preview */}
-        <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-[#0B0F17] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
-            <p className="text-xs font-bold text-white">
+            <p className="text-xs font-bold text-[#F3F5F8] tabular-nums">
               Elementi pronti per archiviazione:{" "}
-              <span className="text-indigo-300">{matchingSubmissions.length} consegne</span>
+              <span className="text-emerald-400">{matchingSubmissions.length} consegne</span>
               {matchingSessions.length > 0 && (
                 <>
                   {" "}
-                  + <span className="text-teal-300">{matchingSessions.length} sessioni chiuse</span>
+                  + <span className="text-[#D4A55A]">{matchingSessions.length} sessioni chiuse</span>
                 </>
               )}
             </p>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-[#8E9AAE]">
               {matchingSubmissions.length > 0
                 ? `Riduce fino a ~${matchingSubmissions.length} letture Firestore ad ogni sincronizzazione completa.`
                 : "Nessuna consegna corrisponde al criterio selezionato."}
@@ -386,7 +439,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
               (matchingSubmissions.length === 0 && matchingSessions.length === 0)
             }
             onClick={() => void handleExportArchiveZip()}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 shadow-md"
+            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
           >
             {exporting ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />

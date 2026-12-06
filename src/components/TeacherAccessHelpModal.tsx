@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { HelpCircle, X } from "lucide-react";
 
 export interface TeacherAccessHelpModalProps {
@@ -10,6 +10,18 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   return (
@@ -18,111 +30,111 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
       aria-modal="true"
       aria-label="Chiarimenti tecnici accesso studenti"
       onClick={onClose}
-      className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-[#06090F]/85 backdrop-blur-sm z-50 flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-slate-900 border border-white/10 w-full max-w-xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-fadeIn"
+        className="bg-[#111622] border border-white/[0.1] w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-fadeIn"
       >
-        <div className="flex justify-between items-center bg-slate-950 p-5 border-b border-white/5">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-xl">
+        <div className="flex justify-between items-center bg-[#0B0F17] p-5 border-b border-white/[0.08]">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-[#161D2C] border border-white/[0.08] text-[#D4A55A] rounded-xl">
               <HelpCircle className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">Chiarimenti Tecnici Accesso Studenti</h3>
-              <p className="text-[11px] text-slate-400">Guida per il docente sulla gestione delle classi e degli account Google</p>
+              <h3 className="text-base font-display font-bold text-[#F3F5F8]">
+                Chiarimenti tecnici accesso studenti
+              </h3>
+              <p className="text-xs text-[#8E9AAE]">
+                Guida docente sulla gestione delle classi e degli account Google Workspace
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+            aria-label="Chiudi"
+            className="p-1.5 rounded-lg text-[#8E9AAE] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-xs leading-relaxed text-slate-300">
-          <div className="p-3.5 bg-teal-500/10 border border-teal-500/20 rounded-2xl space-y-1">
-            <p className="font-bold text-teal-300 flex items-center gap-1.5 text-sm">
-              <span>✓ 1. Limite di Accessi Simultanei: NON ESISTE</span>
+        <div className="p-5 sm:p-6 overflow-y-auto divide-y divide-white/[0.06] text-xs leading-relaxed text-[#A3AFBF]">
+          <div className="pb-4 space-y-1.5">
+            <p className="font-display font-bold text-[#F3F5F8] text-sm">
+              <span className="font-mono text-emerald-400 mr-2">01.</span>
+              Limite di accessi simultanei: non esiste
             </p>
-            <p className="text-teal-200/90 text-[11px]">
-              La piattaforma e i server Cloud di Firebase supportano <b>centinaia di connessioni simultanee</b> senza alcun rallentamento o quota di utenti concorrenti. Se alcuni studenti entrano e altri no, la causa <b>non è</b> il numero di studenti collegati contemporaneamente.
-            </p>
-          </div>
-
-          <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-2xl space-y-1.5">
-            <p className="font-bold text-amber-300 flex items-center gap-1.5 text-sm">
-              <span>⚠️ 2. La Vera Causa: Policy Google Workspace per Minori (&lt;18 anni)</span>
-            </p>
-            <p className="text-slate-300 text-[11px]">
-              Negli istituti scolastici italiani che usano Google Workspace for Education, Google ha attivato una policy di sicurezza restrittiva: per tutti gli studenti minori di 18 anni, <b>l&apos;accesso con pulsante Google a qualsiasi applicazione web di terze parti viene bloccato</b> con il messaggio <i>&quot;Accesso bloccato: l&apos;amministratore della tua organizzazione non ha verificato questa app&quot;</i> (errore <code>admin_policy_enforced</code>).
-            </p>
-            <p className="text-slate-400 text-[11px]">
-              Gli studenti maggiorenni (es. 5ª superiore) o i docenti invece riescono ad accedere con Google perché i loro account non sono soggetti a questa restrizione.
+            <p>
+              La piattaforma e l&apos;infrastruttura cloud supportano <strong className="text-[#F3F5F8]">centinaia di connessioni simultanee</strong> senza limiti di utenti concorrenti. Se alcuni studenti entrano e altri no, la causa non è mai il numero di dispositivi collegati contemporaneamente.
             </p>
           </div>
 
-          <div className="p-3.5 bg-indigo-500/10 border border-indigo-500/20 rounded-2xl space-y-1.5">
-            <p className="font-bold text-indigo-300 flex items-center gap-1.5 text-sm">
-              <span>📱 3. Cookie di Terze Parti e Pop-up su Smartphone</span>
+          <div className="py-4 space-y-1.5">
+            <p className="font-display font-bold text-[#F3F5F8] text-sm">
+              <span className="font-mono text-[#D4A55A] mr-2">02.</span>
+              Policy Google Workspace per minori (&lt;18 anni)
             </p>
-            <p className="text-slate-300 text-[11px]">
-              Se gli studenti aprono il link dal cellulare su Safari (iPhone) o Chrome mobile, i browser bloccano spesso i pop-up di login o i cookie cross-origin. Inoltre, se il link viene toccato all&apos;interno di WhatsApp o Google Classroom, Google blocca il login OAuth nel browser interno (errore <i>disallowed_useragent</i>).
+            <p>
+              Negli istituti italiani con Google Workspace for Education, Google blocca l&apos;accesso OAuth di terze parti per gli studenti minori di 18 anni con il messaggio <em className="text-[#C6D0DF]">&quot;Accesso bloccato: l&apos;amministratore della tua organizzazione non ha verificato questa app&quot;</em> (errore <code className="font-mono text-[#D4A55A]">admin_policy_enforced</code>).
+            </p>
+            <p className="text-[#8E9AAE]">
+              Gli studenti maggiorenni o i docenti riescono invece ad accedere con Google perché i loro account non rientrano in tale restrizione.
             </p>
           </div>
 
-          <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl space-y-1.5">
-            <p className="font-bold text-emerald-300 flex items-center gap-1.5 text-sm">
-              <span>💡 4. La Soluzione Garantita: Accesso Diretto Studente</span>
+          <div className="py-4 space-y-1.5">
+            <p className="font-display font-bold text-[#F3F5F8] text-sm">
+              <span className="font-mono text-sky-400 mr-2">03.</span>
+              Cookie di terze parti e browser interni su smartphone
             </p>
-            <p className="text-emerald-100 text-[11px] leading-relaxed">
-              Nella schermata di benvenuto dell&apos;app abbiamo reso predefinita la scheda <b>&quot;Accesso Studente&quot;</b>.
-              <br />
-              L&apos;alunno inserisce semplicemente <b>Nome, Cognome, Classe</b> e la sua email <b>@ferrarisfermiclass.it</b>:
+            <p>
+              Su Safari (iPhone) o Chrome mobile i pop-up OAuth o i cookie cross-origin vengono spesso bloccati. Inoltre, aprendo il link dentro WhatsApp o Google Classroom, Google blocca il login nel browser incorporato (<code className="font-mono text-[#C6D0DF]">disallowed_useragent</code>).
             </p>
-            <ul className="list-disc list-inside text-emerald-200/90 text-[11px] space-y-0.5 pt-1">
-              <li>Funziona sempre al 100% su qualsiasi computer, tablet o smartphone.</li>
-              <li>Non richiede approvazioni di Google Workspace né sblocco di pop-up.</li>
-              <li>Tutti i voti, risposte e note anticopia vengono registrati regolarmente a suo nome nel presente registro docente!</li>
+          </div>
+
+          <div className="py-4 space-y-2">
+            <p className="font-display font-bold text-emerald-300 text-sm">
+              <span className="font-mono text-emerald-400 mr-2">04.</span>
+              Soluzione garantita: Accesso Studente o Codice Zero-PII
+            </p>
+            <p>
+              Dalla Home gli studenti possono usare la scheda <strong className="text-[#F3F5F8]">Studente</strong> (Nome, Cognome, Classe ed email scolastica) oppure la scheda <strong className="text-emerald-300">Zero-PII</strong> (solo codice anonimo generato dal docente).
+            </p>
+            <ul className="list-disc list-inside text-[#C6D0DF] space-y-1 pt-1">
+              <li>Funziona su qualsiasi computer, tablet o smartphone senza pop-up Google.</li>
+              <li>Non richiede approvazioni dell&apos;amministratore Google Workspace.</li>
+              <li>Voti, risposte e segnalazioni anti-copia vengono registrati regolarmente nel registro docente.</li>
             </ul>
           </div>
 
-          <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl space-y-2">
-            <p className="font-bold text-rose-300 flex items-center gap-1.5 text-sm">
-              <span>📱 5. Blocco accesso Google / cookie di sessione su iPhone e iPad</span>
+          <div className="pt-4 space-y-2">
+            <p className="font-display font-bold text-rose-300 text-sm">
+              <span className="font-mono text-rose-400 mr-2">05.</span>
+              Blocco cookie di sessione su iPhone e iPad
             </p>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              Se su iPhone/iPad compare una schermata di blocco Google Admin o l&apos;accesso viene interrotto subito dopo la scelta dell&apos;account:
+            <p>
+              Se su iOS lo stesso account che funziona su Android viene interrotto dopo la scelta account, è quasi sempre la protezione ITP di Safari sui cookie tra siti.
             </p>
-            <div className="space-y-1.5 text-[11px] text-slate-200">
-              <p><b>Perché accade su iPhone (anche quando con lo stesso account su Android si entra)?</b></p>
-              <p className="text-slate-400">
-                Se con lo stesso account scolastico su Android l&apos;accesso riesce e su iPhone no, spesso <b>non è un problema di permessi dell&apos;account</b>: è Safari su iOS che blocca i cookie di sessione tra siti (protezione ITP anti-tracciamento) e invia automaticamente la sessione scolastica di Classroom/Drive.
-              </p>
-              <p><b>Come far entrare subito gli studenti da iPhone (3 opzioni):</b></p>
-              <ol className="list-decimal list-inside text-rose-200/90 space-y-1.5 pl-1">
-                <li><b>Aprire con Google Chrome per iOS:</b> Se lo studente ha l&apos;app Chrome su iPhone, il link si apre direttamente senza blocchi.</li>
-                <li><b>Disattivare &quot;Blocca cookie tra siti&quot; in Safari:</b> Su iPhone andare in <i>Impostazioni &rarr; Safari</i> e disattivare la spunta su <i>&quot;Blocca cookie tra siti&quot;</i> (o <i>&quot;Impedisci tracciamento tra siti&quot;</i>), quindi ricaricare il link.</li>
-                <li><b>Scheda Privata (Anonima) in Safari:</b> Aprire Safari, toccare l&apos;icona schede in basso a destra, scegliere <i>&quot;Privata&quot;</i> e incollare il link della prova.</li>
-              </ol>
-              <p className="pt-1"><b>Per sbloccare definitivamente gli account scolastici:</b></p>
-              <p className="text-slate-400">
-                L&apos;amministratore Google Workspace dell&apos;istituto può autorizzare l&apos;applicazione da <code>admin.google.com</code> &rarr; <i>Sicurezza</i> &rarr; <i>Controllo accessi e dati</i> &rarr; <i>Controlli API</i> per l&apos;Unità Organizzativa degli Studenti.
-              </p>
-            </div>
+            <ol className="list-decimal list-inside text-[#C6D0DF] space-y-1.5 pl-1">
+              <li><strong className="text-[#F3F5F8]">Usa Google Chrome per iOS</strong> per aprire direttamente il link.</li>
+              <li><strong className="text-[#F3F5F8]">Disattiva &quot;Blocca cookie tra siti&quot;</strong> in <em>Impostazioni → Safari</em> e ricarica.</li>
+              <li><strong className="text-[#F3F5F8]">Apri una scheda Privata</strong> in Safari e incolla il link della prova.</li>
+            </ol>
+            <p className="text-[#8E9AAE] pt-1">
+              Per sbloccare definitivamente gli account scolastici, l&apos;amministratore può autorizzare l&apos;app in <code className="font-mono text-[#C6D0DF]">admin.google.com</code> → <em>Sicurezza → Controllo accessi e dati → Controlli API</em>.
+            </p>
           </div>
         </div>
 
-        <div className="p-4 bg-slate-950 border-t border-white/5 flex justify-end">
+        <div className="p-4 bg-[#0B0F17] border-t border-white/[0.08] flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
+            className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs cursor-pointer transition-colors"
           >
-            Ho Capito, Chiudi
+            Ho capito, chiudi
           </button>
         </div>
       </div>

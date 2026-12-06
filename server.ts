@@ -6,7 +6,7 @@ import crypto from "crypto";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import dotenv from "dotenv";
 import firebaseConfig from "./firebase-applet-config.json";
-import { computeGradeBreakdown, detectGibberish, evaluateMcSelection, extractFibExpected, isFibAnswerCorrect, fibWeightedScore, mcWeightedScore, auditSubjectiveEvaluation, isValidNumericScore, snapHalfPointScore, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, isWorkbookExamData, sanitizeAiHtml } from "./src/utils";
+import { computeGradeBreakdown, detectGibberish, evaluateMcSelection, extractFibExpected, isFibAnswerCorrect, fibWeightedScore, mcWeightedScore, auditSubjectiveEvaluation, isValidNumericScore, snapHalfPointScore, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, isWorkbookExamData, sanitizeAiHtml, parseFlexibleTimestampMs } from "./src/utils";
 import { stripExamAnswers, restoreExamAnswers, reconstructExamMcOrder, validateExamKeysForLaunch } from "./src/utils/examSecurity";
 import { tolerantJsonParse, normalizeExamStructure } from "./src/utils/examStructureRepair";
 import { buildFormViewUrl, isAllowedFormHost, parseFormHtml, extractFormIdFromUrl, applyFormDataAnswerKey, normalizeAppsScriptExecUrl, normalizeLinkedFormPayload } from "./src/utils/googleFormsLink";
@@ -30,11 +30,11 @@ app.disable("x-powered-by");
 // rather than trusting client-spoofed leading X-Forwarded-For entries.
 app.set("trust proxy", 1);
 // Baseline iframe-safe security headers (no X-Frame-Options so AI Studio preview iframe works;
-// microphone stays allowed for same-origin BES oral answers).
+// microphone is explicitly blocked at browser policy level — zero student voice capture).
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=(self)");
+  res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=()");
   next();
 });
 const PORT = Number(process.env.PORT) || 3000;
@@ -394,6 +394,13 @@ const evalRateLimiter = createRateLimiter({
   message: "Troppe richieste di valutazione dallo stesso indirizzo in un minuto. Attendi qualche secondo e riprova."
 });
 
+// High-capacity school-NAT-safe limit for evaluation/recovery job status polling (protects disk snapshot lookups)
+const evalStatusRateLimiter = createRateLimiter({
+  maxRequests: 600,
+  windowMs: 60 * 1000,
+  message: "Troppe richieste di controllo stato valutazione dallo stesso indirizzo."
+});
+
 // Classroom-NAT-safe rate limit for high-quality question read-aloud TTS
 const ttsRateLimiter = createRateLimiter({
   maxRequests: 180,
@@ -596,17 +603,7 @@ async function verifyTeacherFromRequest(
       emailVerified,
       expiresAt: Date.now() + 5 * 60 * 1000,
     });
-    if (teacherAuthCache.size > 500) {
-      const now = Date.now();
-      for (const [k, v] of teacherAuthCache) {
-        if (v.expiresAt <= now) teacherAuthCache.delete(k);
-      }
-      while (teacherAuthCache.size > 1000) {
-        const oldestKey = teacherAuthCache.keys().next().value;
-        if (oldestKey !== undefined) teacherAuthCache.delete(oldestKey);
-        else break;
-      }
-    }
+    pruneExpiringCache(teacherAuthCache, 500);
 
     if (!isTeacher) {
       return { ok: false, status: 403, error: "Accesso riservato ai docenti autorizzati." };
@@ -677,16 +674,7 @@ async function verifyFirebaseEmailFromRequest(
       emailVerified,
       expiresAt: now + 5 * 60 * 1000,
     });
-    if (firebaseEmailAuthCache.size > 500) {
-      for (const [k, v] of firebaseEmailAuthCache) {
-        if (v.expiresAt <= now) firebaseEmailAuthCache.delete(k);
-      }
-      while (firebaseEmailAuthCache.size > 1000) {
-        const oldestKey = firebaseEmailAuthCache.keys().next().value;
-        if (oldestKey !== undefined) firebaseEmailAuthCache.delete(oldestKey);
-        else break;
-      }
-    }
+    pruneExpiringCache(firebaseEmailAuthCache, 500, now);
     return { ok: true, email, emailVerified };
   } catch {
     return { ok: false };
@@ -829,13 +817,13 @@ function readPersistedJobSnapshot(jobId: string): Omit<EvaluationJob, "reqBody">
 
 function isValidJobToken(job: Pick<EvaluationJob, "jobToken">, provided: unknown): boolean {
   if (!job.jobToken) return true;
-  const candidate = String(provided || "").trim();
-  if (!candidate || candidate.length !== job.jobToken.length) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(candidate, "utf8"), Buffer.from(job.jobToken, "utf8"));
-  } catch {
-    return false;
-  }
+  if (typeof provided !== "string") return false;
+  const candidate = provided.trim();
+  if (!candidate) return false;
+  const candidateBuf = Buffer.from(candidate, "utf8");
+  const expectedBuf = Buffer.from(job.jobToken, "utf8");
+  if (candidateBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(candidateBuf, expectedBuf);
 }
 
 function releaseJobHash(jobId: string) {
@@ -1244,6 +1232,22 @@ export function decryptAnswerKey(token: unknown): any | null {
   }
 }
 
+function pruneExpiringCache<T extends { expiresAt: number }>(
+  cache: Map<string, T>,
+  maxEntries: number,
+  now = Date.now()
+): void {
+  if (cache.size <= maxEntries) return;
+  for (const [k, v] of cache) {
+    if (v.expiresAt <= now) cache.delete(k);
+  }
+  while (cache.size > maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+    else break;
+  }
+}
+
 const activeSessionDocCache = new Map<string, { ok: boolean; status: number; fields: any; expiresAt: number }>();
 
 async function fetchActiveSessionDoc(
@@ -1278,6 +1282,7 @@ async function fetchActiveSessionDoc(
       }
       if (useCache && fsResp.status === 404) {
         activeSessionDocCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 3_000 });
+        pruneExpiringCache(activeSessionDocCache, 200);
       }
       return { ok: false, status: fsResp.status, fields: null };
     }
@@ -1285,12 +1290,7 @@ async function fetchActiveSessionDoc(
     const result = { ok: true, status: 200, fields: fsDoc?.fields || {} };
     if (useCache) {
       activeSessionDocCache.set(cleanPin, { ...result, expiresAt: Date.now() + 15_000 });
-      if (activeSessionDocCache.size > 200) {
-        const now = Date.now();
-        for (const [k, v] of activeSessionDocCache) {
-          if (v.expiresAt <= now) activeSessionDocCache.delete(k);
-        }
-      }
+      pruneExpiringCache(activeSessionDocCache, 200);
     }
     return result;
   } finally {
@@ -1332,6 +1332,7 @@ async function fetchActiveSessionPayloadDoc(
       }
       if (useCache && fsResp.status === 404) {
         activeSessionPayloadCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 10_000 });
+        pruneExpiringCache(activeSessionPayloadCache, 200);
       }
       return { ok: false, status: fsResp.status, fields: null };
     }
@@ -1339,12 +1340,7 @@ async function fetchActiveSessionPayloadDoc(
     const result = { ok: true, status: 200, fields: fsDoc?.fields || {} };
     if (useCache) {
       activeSessionPayloadCache.set(cleanPin, { ...result, expiresAt: Date.now() + 5 * 60_000 });
-      if (activeSessionPayloadCache.size > 200) {
-        const now = Date.now();
-        for (const [k, v] of activeSessionPayloadCache) {
-          if (v.expiresAt <= now) activeSessionPayloadCache.delete(k);
-        }
-      }
+      pruneExpiringCache(activeSessionPayloadCache, 200);
     }
     return result;
   } finally {
@@ -1830,9 +1826,26 @@ async function runEvaluationCore(reqBody: any) {
       : "";
   const { scrubbedAnswers: aiSafeAnswers } = scrubAnswersForAi(report.risposte || {}, piiIdentity);
 
+  // D.M. 215/2026 / EU AI Act control: resolve whether AI grading is disabled for this session.
+  // Priority: live Firestore active_sessions flag for the same run (supports mid-session teacher toggles),
+  // otherwise cryptographically sealed _vaultMeta flag or explicit request flag.
+  const fsSessionIdForAiFlag = String(fsFieldsForSession?.sessionId?.stringValue || "").trim();
+  const sameRunForAiFlag = !reqSessionId || !fsSessionIdForAiFlag || reqSessionId === fsSessionIdForAiFlag;
+  const hasFsDisableAiFlag = Boolean(
+    sameRunForAiFlag &&
+    fsFieldsForSession &&
+    typeof fsFieldsForSession.disableAiOpenGrading?.booleanValue === "boolean"
+  );
+  const disableAiOpenGrading = hasFsDisableAiFlag
+    ? fsFieldsForSession.disableAiOpenGrading.booleanValue === true
+    : Boolean(bodyVaultMeta?.disableAiOpenGrading) || Boolean(reqBody?.disableAiOpenGrading);
+
   const deferredNotice = "Soluzioni e dettagli degli errori nascosti fino al rilascio da parte del docente.";
   const attachAuthoritativeFields = (resObj: any) => {
     if (!resObj || typeof resObj !== "object") return resObj;
+    if (disableAiOpenGrading) {
+      resObj.aiOpenGradingDisabled = true;
+    }
     if (restoredFromVault && report.domande && !deferSolutions) {
       resObj.resolvedDomande = report.domande;
     }
@@ -1938,6 +1951,24 @@ Numero di errori commessi: ${wrongQuestions.length}.
 2. Giudizio complessivo ("openEndedEvaluation"):
    Fornisci un giudizio didattico complessivo equilibrato, positivo e motivante sull'andamento della prova a scelta multipla (${mcScore}/${mcCount}, voto ${mathGrade}).
 3. DIVIETO CRITICO ASSOLUTO: NON menzionare domande aperte, NON accusare lo studente di aver lasciato fogli o domande in bianco, e NON inventare quesiti aperti fittizi. Questa prova conteneva solo domande a scelta multipla.${buildMetacognitionDirective(report.autovalutazione, "openEndedEvaluation", mathGrade)}`;
+
+      if (disableAiOpenGrading) {
+        const wrongSummary = deferSolutions
+          ? deferredNotice
+          : wrongQuestions.length > 0
+            ? `Domande errate: ${wrongQuestions.map(w => `${w.number}) ${w.question} (scelta: ${w.studentChoice} → corretta: ${w.correctChoice})`).join("; ")}.`
+            : "Nessun errore: tutte le risposte a scelta multipla sono corrette.";
+        const selfGradeStr = String(report.autovalutazione || "").trim();
+        return attachAuthoritativeFields({
+          suggestedGrade: mathGrade,
+          mainErrors: wrongSummary,
+          openEndedEvaluation: `Valutazione oggettiva deterministica (modalità Senza IA attiva — D.M. 215/2026): punteggio ${mcScore}/${mcCount}, voto matematico ${mathGrade}. Nessuna risposta è stata inviata a modelli di IA.${deferSolutions ? " Le soluzioni dettagliate saranno pubblicate dal docente a fine prova." : ""}${selfGradeStr ? ` Metacognizione: autovalutazione studente ${selfGradeStr}/10.` : ""}`,
+          openEndedDetails: [],
+          evaluationMode: "deterministic",
+          aiOpenGradingDisabled: true,
+          gradeBreakdown: mathBreakdown
+        });
+      }
 
       try {
         let aiModelUsed = "";
@@ -2069,6 +2100,31 @@ Numero di errori commessi: ${wrongQuestions.length}.
       blankEval.suggestedGrade = blankBreakdown.finalGradeFormatted;
       blankEval.gradeBreakdown = blankBreakdown;
       return attachAuthoritativeFields(blankEval);
+    }
+
+    // D.M. 215/2026 / AI Act manual-only open grading mode: score MC deterministically and reserve
+    // all answered open-ended questions for manual teacher grading without calling Gemini.
+    if (disableAiOpenGrading) {
+      const objPartNote =
+        mcCount > 0
+          ? deferSolutions
+            ? ` I ${mcCount} quesiti a scelta multipla sono stati registrati con calcolo oggettivo (dettagli differiti dal docente).`
+            : ` I quesiti a scelta multipla sono stati calcolati automaticamente (${mcScore}/${mcCount}).`
+          : "";
+      const manualReason =
+        `Modalità Valutazione Senza IA attiva (D.M. 215/2026):${objPartNote} ` +
+        `Le ${answeredOeItems.length} domande a risposta aperta compilate sono riservate interamente alla correzione manuale del docente. ` +
+        `Nessuna risposta è stata inviata all'IA: il voto finale resta "N.V." fino alla valutazione e convalida del docente.`;
+      return attachAuthoritativeFields(
+        buildPendingEvaluation({
+          tipo: "Quiz",
+          examData: report.domande,
+          answers: report.risposte,
+          missing: answeredOeItems.map((it) => ({ id: it.id, question: it.question })),
+          punteggioMC: mcScore,
+          customReason: manualReason,
+        })
+      );
     }
 
     const systemInstruction = `Sei un docente esperto della scuola secondaria di secondo grado italiana (scuola superiore). Valuta le risposte aperte dello studente in base alle domande del test e ai criteri impostati dal docente. Il tuo stile valutativo deve riflettere la docimologia scolastica italiana moderna.
@@ -2335,6 +2391,21 @@ ${deferSolutions ? `\nMODALITÀ SOLUZIONI DIFFERITE ATTIVA: NON rivelare nel fee
 Fornisci un giudizio complessivo equilibrato e motivante.
 NON menzionare riflessioni aperte mancanti poiché la prova non le prevedeva.${buildMetacognitionDirective(report.autovalutazione, "overallFeedback", mathGrade)}`;
 
+      if (disableAiOpenGrading) {
+        const reserveGrade = (fibCount > 0 || wbMcCount > 0) ? mathBreakdown.finalGradeFormatted : "N.V.";
+        const selfGradeStr = String(report.autovalutazione || "").trim();
+        return attachAuthoritativeFields({
+          suggestedGrade: reserveGrade,
+          overallFeedback: `Valutazione oggettiva deterministica (modalità Senza IA attiva — D.M. 215/2026): ${objectiveSummaryStr}, voto matematico ${reserveGrade}. Nessuna risposta è stata inviata a modelli di IA.${selfGradeStr ? ` Autovalutazione studente: ${selfGradeStr}/10.` : ""}`,
+          reflectionDetails: [],
+          fibScore,
+          fibTotal: fibCount,
+          evaluationMode: "deterministic",
+          aiOpenGradingDisabled: true,
+          gradeBreakdown: mathBreakdown,
+        });
+      }
+
       try {
         let aiModelUsed = "";
         const response = await generateWithRetry({
@@ -2447,6 +2518,34 @@ NON menzionare riflessioni aperte mancanti poiché la prova non le prevedeva.${b
       blankEval.suggestedGrade = blankBreakdown.finalGradeFormatted;
       blankEval.gradeBreakdown = blankBreakdown;
       return attachAuthoritativeFields(blankEval);
+    }
+
+    // D.M. 215/2026 / AI Act manual-only reflection grading mode: never send reflections to Gemini.
+    if (disableAiOpenGrading) {
+      const objParts: string[] = [];
+      if (fibCount > 0) objParts.push(`${fibScore}/${fibCount} completamenti`);
+      if (wbMcCount > 0) objParts.push(`${mcScore}/${wbMcCount} crocette`);
+      const objPartNote =
+        objParts.length > 0
+          ? deferSolutions
+            ? ` I quesiti oggettivi sono stati registrati con calcolo automatico (dettagli differiti dal docente).`
+            : ` I quesiti oggettivi sono stati calcolati automaticamente (${objParts.join(" e ")}).`
+          : "";
+      const manualReason =
+        `Modalità Valutazione Senza IA attiva (D.M. 215/2026):${objPartNote} ` +
+        `Le ${answeredRqItems.length} riflessioni critiche compilate sono riservate interamente alla correzione manuale del docente. ` +
+        `Nessuna risposta è stata inviata all'IA: il voto finale resta "N.V." fino alla valutazione e convalida del docente.`;
+      return attachAuthoritativeFields(
+        buildPendingEvaluation({
+          tipo: "Workbook",
+          examData: report.domande,
+          answers: report.risposte,
+          missing: answeredRqItems.map((it) => ({ id: it.id, question: it.question })),
+          punteggioFIB: fibScore,
+          punteggioMC: mcScore,
+          customReason: manualReason,
+        })
+      );
     }
 
     const systemInstruction = `Sei un docente esperto della scuola secondaria di secondo grado italiana. Valuta le riflessioni critiche e personali contenute nel Workbook/Quaderno dello studente sottoforma di risposte aperte.
@@ -3344,17 +3443,7 @@ async function verifyLiveSessionPin(cleanPin: string): Promise<{ valid: boolean;
     teacherEmail,
     expiresAt: Date.now() + (valid ? 120_000 : 3_000),
   });
-  if (livePinValidationCache.size > 500) {
-    const now = Date.now();
-    for (const [k, v] of livePinValidationCache) {
-      if (v.expiresAt <= now) livePinValidationCache.delete(k);
-    }
-    while (livePinValidationCache.size > 1000) {
-      const oldestPin = livePinValidationCache.keys().next().value;
-      if (oldestPin !== undefined) livePinValidationCache.delete(oldestPin);
-      else break;
-    }
-  }
+  pruneExpiringCache(livePinValidationCache, 500);
   return { valid, exists, teacherEmail };
 }
 
@@ -3378,6 +3467,7 @@ if (typeof liveRelayPruneTimer.unref === "function") liveRelayPruneTimer.unref()
 const VALID_LIVE_PIN_RE = /^[A-Z0-9_-]{1,40}$/;
 const VALID_LIVE_DOC_ID_RE = /^[A-Za-z0-9_.\-@]{1,128}$/;
 const ALLOWED_LIVE_STATUSES = new Set(["waiting", "in_progress", "self_evaluating", "submitted", "offline"]);
+const lastLiveFirestoreMirrorMs = new Map<string, number>();
 
 app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
   try {
@@ -3597,6 +3687,11 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
           for (const [k, ts] of lastLiveFirestoreMirrorMs) {
             if (ts < cutoff) lastLiveFirestoreMirrorMs.delete(k);
           }
+          while (lastLiveFirestoreMirrorMs.size > 4000) {
+            const oldestKey = lastLiveFirestoreMirrorMs.keys().next().value;
+            if (oldestKey !== undefined) lastLiveFirestoreMirrorMs.delete(oldestKey);
+            else break;
+          }
         }
         nextRecord = {
           ...mergeTwoLiveStudents(nextRecord, fsMirror.synced),
@@ -3643,7 +3738,6 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
   }
 });
 
-const lastLiveFirestoreMirrorMs = new Map<string, number>();
 const liveSessionsListCache = new Map<string, { sessions: any[]; expiresAt: number }>();
 const firestoreLiveStudentsCache = new Map<string, { students: LiveRelayStudent[]; status: number; expiresAt: number }>();
 
@@ -3724,9 +3818,10 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
           besOptions,
           mixFilaAB: parseFsBool(f.mixFilaAB),
           filaBTitle: parseFsString(f.filaBTitle) || undefined,
-          allowAudioAnswers: parseFsBool(f.allowAudioAnswers),
           allowQuestionReadAloud: parseFsBool(f.allowQuestionReadAloud),
           allowRecoveryPlan: parseFsBool(f.allowRecoveryPlan),
+          disableAiOpenGrading: parseFsBool(f.disableAiOpenGrading),
+          zeroPiiMode: parseFsBool(f.zeroPiiMode),
           targetClass: parseFsString(f.targetClass) || undefined,
           allowedClasses: parseStrArray(f.allowedClasses),
           restrictToAllowedClasses: parseFsBool(f.restrictToAllowedClasses),
@@ -3740,12 +3835,7 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
         : allSessions.filter((s: any) => String(s.teacherEmail || "").trim().toLowerCase() === teacherEmail);
       if (useCache) {
         liveSessionsListCache.set(cacheKey, { sessions, expiresAt: Date.now() + 15_000 });
-        if (liveSessionsListCache.size > 100) {
-          const now = Date.now();
-          for (const [k, v] of liveSessionsListCache) {
-            if (v.expiresAt <= now) liveSessionsListCache.delete(k);
-          }
-        }
+        pruneExpiringCache(liveSessionsListCache, 100);
       }
       return res.json({ ok: true, serverTimeMs: Date.now(), sessions });
     } finally {
@@ -3793,12 +3883,7 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
             status: fsRes.status,
             expiresAt: Date.now() + 20_000,
           });
-          if (firestoreLiveStudentsCache.size > 100) {
-            const now = Date.now();
-            for (const [k, v] of firestoreLiveStudentsCache) {
-              if (v.expiresAt <= now) firestoreLiveStudentsCache.delete(k);
-            }
-          }
+          pruneExpiringCache(firestoreLiveStudentsCache, 100);
         }
       }
     }
@@ -4229,7 +4314,7 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
   return respondWithJobState(job);
 });
 
-app.get("/api/evaluate/status/:jobId", (req, res) => {
+app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const { jobId } = req.params;
   const job = jobStore.get(jobId) || readPersistedJobSnapshot(jobId);
@@ -4298,7 +4383,7 @@ const ALLOWED_SUBMISSION_CREATE_FIELDS = new Set([
   "AntiCopia_TabSwitch", "AntiCopia_IncollaBloccato", "AntiCopia_SchermoDiviso", "AntiCopia_InfractionsLog",
   "Errori_Principali", "Feedback_Generale", "Full_Evaluation",
   "Risposte_Studente", "Domande_Esame", "Soluzioni_Differite",
-  "Assigned_Fila", "MC_Order", "Oral_Answers_Count", "Piano_Recupero_Abilitato",
+  "Assigned_Fila", "MC_Order", "Oral_Answers_Count", "Piano_Recupero_Abilitato", "Zero_PII",
 ]);
 
 const INT_SUBMISSION_FIELDS = new Set([
@@ -4310,7 +4395,7 @@ const INT_SUBMISSION_FIELDS = new Set([
 ]);
 
 const NUMBER_SUBMISSION_FIELDS = new Set(["Punteggio_MC", "Punteggio_FIB"]);
-const BOOL_SUBMISSION_FIELDS = new Set(["Soluzioni_Differite", "Piano_Recupero_Abilitato"]);
+const BOOL_SUBMISSION_FIELDS = new Set(["Soluzioni_Differite", "Piano_Recupero_Abilitato", "Zero_PII"]);
 
 function isStudentSessionTokenEnforced(cleanPin: string, studentEmail: string): boolean {
   if (!cleanPin || !studentEmail) return false;
@@ -4367,13 +4452,24 @@ function evaluateSubmissionIntegrity(sub: any): {
   const pin = String(sub.Pin || "").trim().toUpperCase();
   const sessionId = String(sub.Session_Id || "").trim();
   const tipo = String(sub.Tipo || "Quiz").toLowerCase();
+  const rawEmailLower = String(sub.Email || "").trim().toLowerCase();
+  const zeroPiiEmailCode = rawEmailLower.endsWith("@anonimo.zeropii.local")
+    ? rawEmailLower
+        .split("@")[0]
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, "")
+        .slice(0, 24)
+    : "";
   const pseudoCandidates = Array.from(
-    new Set([
-      String(sub.Pseudo_Id || "").trim(),
-      deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", sessionId || pin),
-      deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", pin || ""),
-      "",
-    ])
+    new Set(
+      [
+        String(sub.Pseudo_Id || "").trim(),
+        zeroPiiEmailCode,
+        deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", sessionId || pin),
+        deriveStudentPseudonym(sub.Email || sub.id || sub.Nome || "anonimo", pin || ""),
+        "",
+      ].filter((v, idx, arr) => idx === arr.indexOf(v))
+    )
   );
   const sessionIdCandidates = Array.from(new Set([sessionId, ""]));
 
@@ -4471,6 +4567,8 @@ const ALLOWED_TEACHER_SUBMISSION_UPDATE_FIELDS = new Set([
   "Convalida_Docente_At",
   "Convalida_Docente_Email",
   "Soluzioni_Differite",
+  "Pseudo_Id",
+  "Nome",
 ]);
 
 function encodeSubmissionFieldsWithAllowlist(
@@ -4599,7 +4697,7 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
     }
 
     const errText = await resp.text().catch(() => "");
-    console.warn(`[submissions/save] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
+    console.warn(`[submissions/save] Firestore REST HTTP ${resp.status}:`, errText.replace(/\s+/g, " ").trim().slice(0, 220));
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "submissions_save");
       return res.status(429).json({
@@ -4674,7 +4772,7 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
     }
 
     const errText = await resp.text().catch(() => "");
-    console.warn(`[submissions/update] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
+    console.warn(`[submissions/update] Firestore REST HTTP ${resp.status}:`, errText.replace(/\s+/g, " ").trim().slice(0, 220));
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "submissions_update");
       return res.status(429).json({
@@ -4770,7 +4868,7 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
       return res.json({ ok: true, docId });
     }
     const errText = await resp.text().catch(() => "");
-    console.warn(`[submissions/recovery-plan] Firestore REST HTTP ${resp.status}:`, errText.slice(0, 300));
+    console.warn(`[submissions/recovery-plan] Firestore REST HTTP ${resp.status}:`, errText.replace(/\s+/g, " ").trim().slice(0, 220));
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "submissions_recovery_plan");
       return res.status(429).json({
@@ -4911,26 +5009,7 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
         if (parsed) rows.push(parsed);
       }
     }
-    const parseSubmissionTimestampMs = (raw: unknown): number => {
-      const s = String(raw || "").trim();
-      if (!s) return 0;
-      const direct = Date.parse(s);
-      if (Number.isFinite(direct)) return direct;
-      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-      if (m) {
-        const parsed = new Date(
-          Number(m[3]),
-          Number(m[2]) - 1,
-          Number(m[1]),
-          Number(m[4] || 0),
-          Number(m[5] || 0),
-          Number(m[6] || 0)
-        ).getTime();
-        if (Number.isFinite(parsed)) return parsed;
-      }
-      return 0;
-    };
-    rows.sort((a, b) => parseSubmissionTimestampMs(b?.Timestamp) - parseSubmissionTimestampMs(a?.Timestamp));
+    rows.sort((a, b) => parseFlexibleTimestampMs(b?.Timestamp) - parseFlexibleTimestampMs(a?.Timestamp));
 
     return res.json({ submissions: rows });
   } catch (err: any) {
@@ -6117,12 +6196,16 @@ app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req,
     const vaultPin = String(req.body?.pin || "").trim().toUpperCase();
     const vaultSessionId = String(req.body?.sessionId || "").trim();
     const vaultDefer = Boolean(req.body?.deferSolutions);
+    const vaultDisableAiOpen = Boolean(req.body?.disableAiOpenGrading);
+    const vaultZeroPii = Boolean(req.body?.zeroPiiMode);
     const vaultMeta =
-      vaultPin || vaultSessionId || vaultDefer
+      vaultPin || vaultSessionId || vaultDefer || vaultDisableAiOpen || vaultZeroPii
         ? {
             ...(vaultPin ? { pin: vaultPin } : {}),
             ...(vaultSessionId ? { sessionId: vaultSessionId } : {}),
             deferSolutions: vaultDefer,
+            ...(vaultDisableAiOpen ? { disableAiOpenGrading: true } : {}),
+            ...(vaultZeroPii ? { zeroPiiMode: true } : {}),
           }
         : undefined;
 
@@ -6389,104 +6472,6 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
   }
 });
 
-// Student oral answer transcription via Gemini Audio (gemini-3.5-transcribe with multimodal fallback)
-app.post("/api/transcribe-audio", evalRateLimiter, async (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  if (!getApiKey()) {
-    return res.status(500).json({ error: "La chiave API di Gemini non è configurata." });
-  }
-  const rawAudio = typeof req.body?.audioBase64 === "string" ? req.body.audioBase64.trim() : "";
-  const rawMime = typeof req.body?.mimeType === "string" ? req.body.mimeType.trim() : "audio/webm";
-  const baseMime = rawMime.split(";")[0].trim().toLowerCase();
-  const allowedAudioMimes = new Set(["audio/webm", "audio/mp4", "audio/mpeg", "audio/mp3", "audio/ogg", "audio/wav", "audio/aac"]);
-
-  if (!rawAudio) {
-    return res.status(400).json({ error: "Registrazione audio mancante." });
-  }
-  if (!allowedAudioMimes.has(baseMime)) {
-    return res.status(400).json({ error: `Formato audio non supportato (${baseMime}).` });
-  }
-  const cleanBase64 = rawAudio.replace(/^data:audio\/[a-z0-9.+-]+(?:;[^;,]+)*;base64,/i, "").replace(/\s+/g, "");
-  if (!cleanBase64 || cleanBase64.length < 16 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanBase64)) {
-    return res.status(400).json({ error: "Dati audio vuoti o non validi." });
-  }
-  if (cleanBase64.length > 6_000_000) {
-    return res.status(413).json({ error: "La registrazione audio supera il limite massimo consentito (circa 4 MB)." });
-  }
-
-  // Authorize caller: either an authenticated teacher OR a student in an active session with allowAudioAnswers enabled
-  const hasAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
-  let authorized = false;
-  if (hasAuthHeader) {
-    const teacherCheck = await verifyTeacherFromRequest(req);
-    if (teacherCheck.ok) {
-      authorized = true;
-    }
-  }
-  if (!authorized) {
-    const rawPin = typeof req.body?.pin === "string" ? req.body.pin : "";
-    if (rawPin.trim()) {
-      authorized = await isSessionAudioFeatureAllowed(rawPin, "allowAudioAnswers");
-    }
-  }
-  if (!authorized) {
-    return res.status(403).json({ error: "Risposta vocale non abilitata per questa sessione d'esame." });
-  }
-
-  const normalizedMime = baseMime === "audio/mp3" ? "audio/mpeg" : baseMime;
-  const transcribeModels = ["gemini-3.5-transcribe", "gemini-4-hydrogen", "gemini-2.5-flash"];
-  if (process.env.DISABLE_AI_CALLS === "1") {
-    return res.status(503).json({ error: "Servizio di trascrizione vocale temporaneamente disabilitato." });
-  }
-
-  const candidateKeys = getCandidateApiKeys();
-  const keysToTry = candidateKeys.length > 0 ? candidateKeys : [""];
-  let lastError: any = null;
-
-  for (let keyIdx = 0; keyIdx < keysToTry.length; keyIdx++) {
-    const ai = getAiClient(keysToTry[keyIdx] || undefined);
-    let keyRejected = false;
-    for (const modelName of transcribeModels) {
-      try {
-        const response = await withAttemptTimeout(
-          ai.models.generateContent({
-            model: modelName,
-            contents: {
-              parts: [
-                { inlineData: { mimeType: normalizedMime, data: cleanBase64 } },
-                { text: "Trascrivi fedelmente questo audio parlato da uno studente in lingua italiana scolastica con punteggiatura corretta. Restituisci esclusivamente la trascrizione, senza commenti aggiuntivi o prefissi." },
-              ],
-            },
-          }),
-          30000
-        );
-        const rawText = String(extractResponseText(response) || "").trim();
-        if (!rawText) {
-          return res.status(422).json({ error: "Audio non comprensibile o silenzioso: riprova a registrare più vicino al microfono." });
-        }
-        const { scrubbedText } = scrubPromptPii(rawText, {
-          fullName: typeof req.body?.studentName === "string" ? req.body.studentName : undefined,
-          email: typeof req.body?.studentEmail === "string" ? req.body.studentEmail : undefined,
-        });
-        return res.json({ status: "success", transcript: scrubbedText, modelUsed: modelName });
-      } catch (err: any) {
-        lastError = err;
-        const msg = String(err?.message || "");
-        if (/API_KEY_INVALID|API key not valid|leaked|PERMISSION_DENIED/i.test(msg)) {
-          console.warn(`[transcribe-audio] API key #${keyIdx + 1} rejected, trying fallback key if available.`);
-          keyRejected = true;
-          break;
-        }
-        console.warn(`[transcribe-audio] Model ${modelName} failed, trying fallback:`, msg || err);
-      }
-    }
-    if (!keyRejected) break;
-  }
-
-  console.error("[transcribe-audio] All models failed:", lastError);
-  return res.status(500).json({ error: humanAiError(lastError?.message || "Errore durante la trascrizione audio.") });
-});
-
 // Bounded LRU/TTL cache for neural TTS audio clips so a classroom of 25-30 students
 // listening to the same exam questions only synthesizes each clip once.
 interface CachedTtsClip {
@@ -6512,7 +6497,7 @@ const sessionAudioAuthCache = new Map<string, { allowed: boolean; expiresAt: num
 
 async function isSessionAudioFeatureAllowed(
   rawPin: string,
-  featureField: "allowQuestionReadAloud" | "allowAudioAnswers"
+  featureField: "allowQuestionReadAloud"
 ): Promise<boolean> {
   const cleanPin = String(rawPin || "").trim().toUpperCase();
   if (!cleanPin || cleanPin.length > 40 || !/^[A-Z0-9_-]+$/.test(cleanPin)) {

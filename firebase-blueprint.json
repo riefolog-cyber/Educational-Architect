@@ -33,7 +33,8 @@
         "Assigned_Fila": { "type": "string", "enum": ["A", "B"] },
         "MC_Order": { "type": "string" },
         "Oral_Answers_Count": { "type": "integer" },
-        "Piano_Recupero_Abilitato": { "type": "boolean" }
+        "Piano_Recupero_Abilitato": { "type": "boolean" },
+        "Zero_PII": { "type": "boolean" }
       },
       "required": ["Timestamp", "Tipo", "Email", "Classe", "Voto_Suggerito"]
     },
@@ -76,6 +77,8 @@
         "allowAudioAnswers": { "type": "boolean" },
         "allowQuestionReadAloud": { "type": "boolean" },
         "allowRecoveryPlan": { "type": "boolean" },
+        "disableAiOpenGrading": { "type": "boolean" },
+        "zeroPiiMode": { "type": "boolean" },
         "classNotice": { "type": "string" },
         "classNoticeAt": { "type": "string" },
         "classNoticeTargetClass": { "type": "string" },

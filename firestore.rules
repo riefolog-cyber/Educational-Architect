@@ -132,7 +132,7 @@ service cloud.firestore {
           'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions',
           'solutionsReleased', 'releasedClasses', 'autoReleaseSolutions', 'solutionsReleasedAt', 'besOptions',
           'mixFilaAB', 'filaBData', 'encryptedFilaBAnswerKey', 'filaBTitle',
-          'allowAudioAnswers', 'allowQuestionReadAloud', 'allowRecoveryPlan', 'severityPreset', 'unlockCode', 'active',
+          'allowAudioAnswers', 'allowQuestionReadAloud', 'allowRecoveryPlan', 'disableAiOpenGrading', 'zeroPiiMode', 'severityPreset', 'unlockCode', 'active',
           'classNotice', 'classNoticeAt', 'classNoticeTargetClass',
           'archived', 'archivedAt',
           'createdAt', 'sessionId', 'backendUrl'
@@ -168,6 +168,8 @@ service cloud.firestore {
         (!('allowAudioAnswers' in data) || data.allowAudioAnswers is bool) &&
         (!('allowQuestionReadAloud' in data) || data.allowQuestionReadAloud is bool) &&
         (!('allowRecoveryPlan' in data) || data.allowRecoveryPlan is bool) &&
+        (!('disableAiOpenGrading' in data) || data.disableAiOpenGrading is bool) &&
+        (!('zeroPiiMode' in data) || data.zeroPiiMode is bool) &&
         (!('besOptions' in data) || data.besOptions is map) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
         (!('unlockCode' in data) || (data.unlockCode is string && data.unlockCode.size() <= 64)) &&
@@ -205,7 +207,7 @@ service cloud.firestore {
           'Errori_Principali', 'Feedback_Generale', 'Full_Evaluation',
           'Risposte_Studente', 'Domande_Esame', 'Piano_Recupero',
           'Convalida_Docente_At', 'Convalida_Docente_Email', 'Soluzioni_Differite',
-          'Assigned_Fila', 'MC_Order', 'Oral_Answers_Count', 'Piano_Recupero_Abilitato'
+          'Assigned_Fila', 'MC_Order', 'Oral_Answers_Count', 'Piano_Recupero_Abilitato', 'Zero_PII'
         ]) &&
         data.Timestamp is string && data.Timestamp.size() > 0 && data.Timestamp.size() <= 64 &&
         data.Tipo in ['Quiz', 'Workbook'] &&
@@ -239,7 +241,8 @@ service cloud.firestore {
         (!('Assigned_Fila' in data) || data.Assigned_Fila in ['A', 'B']) &&
         (!('MC_Order' in data) || (data.MC_Order is string && data.MC_Order.size() <= 40000)) &&
         (!('Oral_Answers_Count' in data) || (data.Oral_Answers_Count is int && data.Oral_Answers_Count >= 0 && data.Oral_Answers_Count <= 100)) &&
-        (!('Piano_Recupero_Abilitato' in data) || data.Piano_Recupero_Abilitato is bool);
+        (!('Piano_Recupero_Abilitato' in data) || data.Piano_Recupero_Abilitato is bool) &&
+        (!('Zero_PII' in data) || data.Zero_PII is bool);
     }
 
     function isValidSubmissionCreate(data) {
@@ -248,6 +251,35 @@ service cloud.firestore {
         !('Convalida_Docente_At' in data) &&
         !('Convalida_Docente_Email' in data) &&
         !('Voto_Originale_IA' in data);
+    }
+
+    function isValidSubmissionTeacherUpdate() {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return incoming() is map &&
+        changed.hasOnly([
+          'Classe', 'Voto_Suggerito', 'Voto_Originale_IA', 'Full_Evaluation',
+          'Errori_Principali', 'Feedback_Generale', 'Domande_Esame',
+          'Piano_Recupero', 'Piano_Recupero_Abilitato', 'Punteggio_MC', 'Punteggio_FIB',
+          'Convalida_Docente_At', 'Convalida_Docente_Email', 'Soluzioni_Differite',
+          'Pseudo_Id', 'Nome'
+        ]) &&
+        (!changed.hasAny(['Pseudo_Id', 'Nome']) || existing().get('Zero_PII', false) == true) &&
+        (!changed.hasAny(['Classe']) || (incoming().Classe is string && incoming().Classe.size() >= 1 && incoming().Classe.size() <= 40)) &&
+        (!changed.hasAny(['Voto_Suggerito']) || (incoming().Voto_Suggerito is string && incoming().Voto_Suggerito.size() <= 40)) &&
+        (!changed.hasAny(['Voto_Originale_IA']) || (incoming().Voto_Originale_IA is string && incoming().Voto_Originale_IA.size() <= 40)) &&
+        (!changed.hasAny(['Full_Evaluation']) || (incoming().Full_Evaluation is string && incoming().Full_Evaluation.size() <= 300000)) &&
+        (!changed.hasAny(['Errori_Principali']) || (incoming().Errori_Principali is string && incoming().Errori_Principali.size() <= 100000)) &&
+        (!changed.hasAny(['Feedback_Generale']) || (incoming().Feedback_Generale is string && incoming().Feedback_Generale.size() <= 100000)) &&
+        (!changed.hasAny(['Domande_Esame']) || (incoming().Domande_Esame is string && incoming().Domande_Esame.size() <= 600000)) &&
+        (!changed.hasAny(['Piano_Recupero']) || (incoming().Piano_Recupero is string && incoming().Piano_Recupero.size() <= 40000)) &&
+        (!changed.hasAny(['Piano_Recupero_Abilitato']) || incoming().Piano_Recupero_Abilitato is bool) &&
+        (!changed.hasAny(['Punteggio_MC']) || (isNum(incoming().Punteggio_MC) && incoming().Punteggio_MC >= 0 && incoming().Punteggio_MC <= 1000)) &&
+        (!changed.hasAny(['Punteggio_FIB']) || (isNum(incoming().Punteggio_FIB) && incoming().Punteggio_FIB >= 0 && incoming().Punteggio_FIB <= 1000)) &&
+        (!changed.hasAny(['Convalida_Docente_At']) || (incoming().Convalida_Docente_At is string && incoming().Convalida_Docente_At.size() <= 64)) &&
+        (!changed.hasAny(['Convalida_Docente_Email']) || (incoming().Convalida_Docente_Email is string && incoming().Convalida_Docente_Email.size() <= 200)) &&
+        (!changed.hasAny(['Soluzioni_Differite']) || incoming().Soluzioni_Differite is bool) &&
+        (!changed.hasAny(['Pseudo_Id']) || (incoming().Pseudo_Id is string && incoming().Pseudo_Id.size() >= 2 && incoming().Pseudo_Id.size() <= 64)) &&
+        (!changed.hasAny(['Nome']) || (incoming().Nome is string && incoming().Nome.size() >= 2 && incoming().Nome.size() <= 200));
     }
 
     function isStudentRecoveryPlanUpdate() {
@@ -417,8 +449,8 @@ service cloud.firestore {
         isValidSubmissionCreate(incoming()) &&
         (!isSignedIn() || incoming().Email.lower() == request.auth.token.email.lower() || isTeacher());
       allow update: if isValidId(valId) && (
-        (isValidSubmissionPayload(incoming()) && isStudentRecoveryPlanUpdate()) ||
-        (isTeacher() && isValidSubmissionPayload(incoming()) && isOwnerOrPrimaryTeacher(existing().get('Docente_Email', '')))
+        isStudentRecoveryPlanUpdate() ||
+        (isTeacher() && isValidSubmissionTeacherUpdate() && isOwnerOrPrimaryTeacher(existing().get('Docente_Email', '')))
       );
       allow delete: if isTeacher() && isValidId(valId) && isOwnerOrPrimaryTeacher(existing().get('Docente_Email', ''));
     }

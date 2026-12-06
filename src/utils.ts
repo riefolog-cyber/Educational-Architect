@@ -33,6 +33,134 @@ export function formatObjectiveScoreLabel(score: number, total: number): string 
   return `${formatNum(Math.max(0, score))} su ${formatNum(total)}`;
 }
 
+/**
+ * Parses a timestamp from Firestore Timestamp ({ toMillis } / { seconds }), numeric ms,
+ * Italian locale strings ("dd/mm/yyyy, hh:mm:ss" or "dd/mm/yyyy hh:mm"), or ISO 8601 strings.
+ * Checks Italian DD/MM/YYYY BEFORE Date.parse so dates like "02/12/2026" are never
+ * misinterpreted by V8 as US MM/DD/YYYY (Feb 12 instead of Dec 2).
+ * Returns 0 when unparseable.
+ */
+export function parseFlexibleTimestampMs(value: unknown): number {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
+  if (typeof value === "object") {
+    const obj = value as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === "function") {
+      try {
+        const ms = obj.toMillis();
+        if (Number.isFinite(ms) && ms > 0) return ms;
+      } catch {
+        // Ignore broken toMillis implementation
+      }
+    }
+    if (typeof obj.seconds === "number" && Number.isFinite(obj.seconds) && obj.seconds > 0) {
+      return obj.seconds * 1000;
+    }
+    return 0;
+  }
+  if (typeof value !== "string") return 0;
+  const raw = value.trim();
+  if (!raw) return 0;
+
+  // Check Italian DD/MM/YYYY[, HH:MM[:SS]] first to avoid V8 US-locale month/day inversion
+  const itMatch = raw.match(
+    /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+  if (itMatch) {
+    const day = Number(itMatch[1]);
+    const month = Number(itMatch[2]);
+    const year = Number(itMatch[3]);
+    const hour = itMatch[4] ? Number(itMatch[4]) : 0;
+    const min = itMatch[5] ? Number(itMatch[5]) : 0;
+    const sec = itMatch[6] ? Number(itMatch[6]) : 0;
+    if (
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= 31 &&
+      hour >= 0 &&
+      hour <= 23 &&
+      min >= 0 &&
+      min <= 59 &&
+      sec >= 0 &&
+      sec <= 59
+    ) {
+      const d = new Date(year, month - 1, day, hour, min, sec);
+      if (
+        d.getFullYear() === year &&
+        d.getMonth() === month - 1 &&
+        d.getDate() === day
+      ) {
+        const ms = d.getTime();
+        if (Number.isFinite(ms) && ms > 0) return ms;
+      }
+    }
+  }
+
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export type ItalianDateFormatMode =
+  | "full"
+  | "full_no_sec"
+  | "short"
+  | "date"
+  | "date_short"
+  | "date_month_short"
+  | "time"
+  | "date_alle_time";
+
+/**
+ * Formats any supported timestamp (ISO, Firestore Timestamp, legacy Italian string, ms)
+ * in Italian locale without ever rendering "Invalid Date" or flipping day/month.
+ */
+export function formatItalianDateTime(
+  value: unknown,
+  mode: ItalianDateFormatMode = "full",
+  fallback = "N/D"
+): string {
+  const ms = parseFlexibleTimestampMs(value);
+  if (!ms) return fallback;
+  const d = new Date(ms);
+  switch (mode) {
+    case "short":
+      return `${d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}`;
+    case "date":
+      return d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" });
+    case "date_short":
+      return d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
+    case "date_month_short":
+      return d.toLocaleDateString("it-IT", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    case "time":
+      return d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    case "date_alle_time":
+      return `${d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" })} alle ${d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}`;
+    case "full_no_sec":
+      return d.toLocaleString("it-IT", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    case "full":
+    default:
+      return d.toLocaleString("it-IT");
+  }
+}
+
 // Simple markup formatter supporting bold (**text**), italics (*text*), backticks (`code`), line breaks, headings, and list bullets
 export function formatMarkdown(text: unknown, variant: "dark" | "print" = "dark"): string {
   if (text === null || text === undefined) return "";
@@ -175,72 +303,6 @@ export function detectGibberish(str: string | undefined): boolean {
   }
 
   return false;
-}
-
-// Fetch helper with automatic retry for transient network/server-warmup issues
-export async function fetchWithRetry(url: string, options: RequestInit = {}, retries = 2, delayMs = 1000): Promise<Response> {
-  const createAbortError = () => {
-    try {
-      return new DOMException("Richiesta annullata.", "AbortError");
-    } catch {
-      const err = new Error("Richiesta annullata.");
-      err.name = "AbortError";
-      return err;
-    }
-  };
-  const isNonRetryableClientStatus = (status: number) =>
-    status >= 400 && status < 500 && status !== 408 && status !== 429;
-
-  if (options.signal?.aborted) {
-    throw createAbortError();
-  }
-
-  let lastError: any;
-  const maxAttempts = Math.max(1, Math.floor(retries));
-  for (let i = 0; i < maxAttempts; i++) {
-    if (options.signal?.aborted) {
-      throw createAbortError();
-    }
-    try {
-      const response = await fetch(url, options);
-      if (response.ok) return response;
-      const text = await response.text().catch(() => '');
-      const httpError: any = new Error(text || `Richiesta fallita con codice di stato HTTP ${response.status}`);
-      httpError.status = response.status;
-      if (isNonRetryableClientStatus(response.status)) {
-        throw httpError;
-      }
-      lastError = httpError;
-    } catch (err: any) {
-      if (
-        err?.name === "AbortError" ||
-        options.signal?.aborted ||
-        (typeof err?.status === "number" && isNonRetryableClientStatus(err.status))
-      ) {
-        throw err;
-      }
-      lastError = err;
-    }
-    if (i < maxAttempts - 1) {
-      await new Promise<void>((resolve, reject) => {
-        const signal = options.signal;
-        if (signal?.aborted) {
-          reject(createAbortError());
-          return;
-        }
-        const onAbort = () => {
-          clearTimeout(timer);
-          reject(createAbortError());
-        };
-        const timer = setTimeout(() => {
-          signal?.removeEventListener("abort", onAbort);
-          resolve();
-        }, delayMs);
-        signal?.addEventListener("abort", onAbort, { once: true });
-      });
-    }
-  }
-  throw lastError || new Error("Richiesta fallita dopo diversi tentativi.");
 }
 
 // Helper to format grades in traditional Italian scholastic notations (e.g. 6-, 6½, 7+, 10 (Eccellente))

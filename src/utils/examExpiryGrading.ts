@@ -36,7 +36,6 @@ export interface ExpiredUnsubmittedCandidate {
   effectiveExpiryMs: number;
 }
 
-const EMPTY_ANSWERS: Answers = { mc: {}, oe: {}, wbFib: {}, wbRq: {} };
 
 /**
  * Builds the exact same Firestore-rules-compliant deterministic document ID
@@ -86,7 +85,7 @@ export function parseLiveDraftAnswers(rawJson?: string | null): Answers {
       wbRq: source.wbRq && typeof source.wbRq === "object" && !Array.isArray(source.wbRq) ? { ...source.wbRq } : {},
     };
   } catch {
-    return { ...EMPTY_ANSWERS, mc: {}, oe: {}, wbFib: {}, wbRq: {} };
+    return { mc: {}, oe: {}, wbFib: {}, wbRq: {} };
   }
 }
 
@@ -336,21 +335,25 @@ export function countDeferredSelfEvaluatingLiveStudents(params: {
     const emailKey = normalizeEmailKey(sub.Email);
     if (emailKey) submittedEmails.add(emailKey);
   }
+  for (const st of params.liveStudents) {
+    if (st?.status === "submitted") {
+      const emailKey = normalizeEmailKey(st.studentEmail);
+      if (emailKey) submittedEmails.add(emailKey);
+    }
+  }
 
-  const seenEmails = new Set<string>();
-  let deferred = 0;
+  const deferredEmails = new Set<string>();
   for (const st of params.liveStudents) {
     if (!st || st.status === "submitted") continue;
     const emailKey = normalizeEmailKey(st.studentEmail);
-    if (!emailKey || submittedEmails.has(emailKey) || seenEmails.has(emailKey)) continue;
+    if (!emailKey || submittedEmails.has(emailKey)) continue;
     const effectiveExpiryMs = getEffectiveStudentExpiryMs(st, params.sessionExpiry, nowMs);
     if (effectiveExpiryMs === null || effectiveExpiryMs > nowMs) continue;
-    seenEmails.add(emailKey);
     if (isActivelySelfEvaluating(st, nowMs, deferWindowMs)) {
-      deferred++;
+      deferredEmails.add(emailKey);
     }
   }
-  return deferred;
+  return deferredEmails.size;
 }
 
 /**
@@ -382,6 +385,24 @@ export function selectUnsubmittedExpiredLiveStudents(params: {
     const emailKey = normalizeEmailKey(sub.Email);
     if (emailKey) submittedEmails.add(emailKey);
   }
+  const activelySelfEvaluatingEmails = new Set<string>();
+  const stillActiveEmails = new Set<string>();
+  for (const st of params.liveStudents) {
+    if (!st) continue;
+    const emailKey = normalizeEmailKey(st.studentEmail);
+    if (!emailKey) continue;
+    if (st.status === "submitted") {
+      submittedEmails.add(emailKey);
+    } else {
+      if (isActivelySelfEvaluating(st, nowMs, deferWindowMs)) {
+        activelySelfEvaluatingEmails.add(emailKey);
+      }
+      const docExpiryMs = getEffectiveStudentExpiryMs(st, params.sessionExpiry, nowMs);
+      if (docExpiryMs !== null && docExpiryMs > nowMs) {
+        stillActiveEmails.add(emailKey);
+      }
+    }
+  }
 
   const seenEmails = new Set<string>();
   const candidates: ExpiredUnsubmittedCandidate[] = [];
@@ -390,11 +411,18 @@ export function selectUnsubmittedExpiredLiveStudents(params: {
     if (!st || st.status === "submitted") continue;
     const email = String(st.studentEmail || "").trim();
     const emailKey = normalizeEmailKey(email);
-    if (!emailKey || submittedEmails.has(emailKey) || seenEmails.has(emailKey)) continue;
+    if (
+      !emailKey ||
+      submittedEmails.has(emailKey) ||
+      activelySelfEvaluatingEmails.has(emailKey) ||
+      stillActiveEmails.has(emailKey) ||
+      seenEmails.has(emailKey)
+    ) {
+      continue;
+    }
 
     const effectiveExpiryMs = getEffectiveStudentExpiryMs(st, params.sessionExpiry, nowMs);
     if (effectiveExpiryMs === null || effectiveExpiryMs > nowMs) continue;
-    if (isActivelySelfEvaluating(st, nowMs, deferWindowMs)) continue;
 
     seenEmails.add(emailKey);
     const assignedFila = st.assignedFila === "A" || st.assignedFila === "B" ? st.assignedFila : undefined;

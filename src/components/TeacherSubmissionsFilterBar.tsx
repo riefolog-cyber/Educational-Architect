@@ -104,24 +104,24 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
 }) => {
   return (
     <>
-      {/* View Mode Switcher: Cronologico vs Per Studente vs Gruppo per Prove */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-1.5 bg-slate-950/70 border border-white/10 rounded-2xl">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      {/* View Mode Switcher: Cronologico vs Per Studente vs Gruppo per Prove vs Classi */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-1.5 bg-[#111622] border border-white/[0.08] rounded-2xl">
+        <div className="flex items-center gap-1 flex-wrap">
           <button
             type="button"
             onClick={() => {
               setDashboardTab("submissions");
               setSubmissionViewMode("chronological");
             }}
-            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
               submissionViewMode === "chronological" && dashboardTab === "submissions"
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                : "text-slate-400 hover:text-white"
+                ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
+                : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
-            <span>Tutte le Consegne</span>
-            <span className="text-[11px] font-mono opacity-80">
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>Tutte le consegne</span>
+            <span className="text-[11px] font-mono tabular-nums opacity-75">
               ({filteredSubmissionsCount})
             </span>
           </button>
@@ -131,15 +131,15 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               setDashboardTab("submissions");
               setSubmissionViewMode("by_student");
             }}
-            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
               submissionViewMode === "by_student" && dashboardTab === "submissions"
-                ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
-                : "text-slate-400 hover:text-white"
+                ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
+                : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
             }`}
           >
-            <Users className="w-3.5 h-3.5" />
-            <span>Per Studente</span>
-            <span className="text-[11px] font-mono opacity-80">
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span>Per studente</span>
+            <span className="text-[11px] font-mono tabular-nums opacity-75">
               ({filteredStudentsCount})
             </span>
           </button>
@@ -149,15 +149,15 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               setDashboardTab("grouped_exams");
               setSubmissionViewMode("by_exam");
             }}
-            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
               submissionViewMode === "by_exam" || dashboardTab === "grouped_exams"
-                ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
-                : "text-slate-400 hover:text-white"
+                ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
+                : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Gruppo per Prove</span>
-            <span className="text-[11px] font-mono opacity-80">
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span>Per prove</span>
+            <span className="text-[11px] font-mono tabular-nums opacity-75">
               ({filteredExamsCount})
             </span>
           </button>
@@ -167,15 +167,15 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               setDashboardTab("grouped_classes");
               setSubmissionViewMode("by_class");
             }}
-            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
               submissionViewMode === "by_class" || dashboardTab === "grouped_classes"
-                ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
-                : "text-slate-400 hover:text-white"
+                ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
+                : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
             }`}
           >
-            <GraduationCap className="w-3.5 h-3.5" />
-            <span>Gruppo per Classi</span>
-            <span className="text-[11px] font-mono opacity-80">
+            <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+            <span>Per classi</span>
+            <span className="text-[11px] font-mono tabular-nums opacity-75">
               ({filteredClassesCount})
             </span>
           </button>
@@ -183,80 +183,80 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
 
         {submissionViewMode === "chronological" && (
           <div className="flex items-center gap-2 justify-end px-2">
-            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-              <ListOrdered className="w-3 h-3 text-indigo-400" />
-              <span>Ordina per:</span>
+            <span className="text-xs text-[#8E9AAE] shrink-0 flex items-center gap-1.5">
+              <ListOrdered className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Ordina:</span>
             </span>
             <select
               value={chronologicalSortBy}
               onChange={(e) => setChronologicalSortBy(e.target.value as ChronologicalSortMode)}
-              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+              className="bg-[#0B0F17] border border-white/[0.1] text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-emerald-400/70 font-medium cursor-pointer"
             >
-              <option value="grade_desc">🏆 Voto IA decrescente (10 ➔ 1)</option>
-              <option value="grade_asc">📉 Voto IA crescente (1 ➔ 10)</option>
-              <option value="recent">🕒 Consegna più recente</option>
-              <option value="name_asc">🔤 Nome Studente (A-Z)</option>
-              <option value="violations_desc">⚠️ Più segnalazioni anticopia</option>
+              <option value="grade_desc">Voto IA decrescente (10 → 1)</option>
+              <option value="grade_asc">Voto IA crescente (1 → 10)</option>
+              <option value="recent">Consegna più recente</option>
+              <option value="name_asc">Nome studente (A–Z)</option>
+              <option value="violations_desc">Più segnalazioni anticopia</option>
             </select>
           </div>
         )}
 
         {submissionViewMode === "by_student" && (
           <div className="flex items-center gap-2 justify-end px-2">
-            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-              <ListOrdered className="w-3 h-3 text-teal-400" />
+            <span className="text-xs text-[#8E9AAE] shrink-0 flex items-center gap-1.5">
+              <ListOrdered className="w-3.5 h-3.5 text-emerald-400" />
               <span>Ordina:</span>
             </span>
             <select
               value={studentSortBy}
               onChange={(e) => setStudentSortBy(e.target.value as StudentSortMode)}
-              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+              className="bg-[#0B0F17] border border-white/[0.1] text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-emerald-400/70 font-medium cursor-pointer"
             >
-              <option value="highest_avg">🏆 Voto IA decrescente (Media 10 ➔ 1)</option>
-              <option value="lowest_avg">📉 Voto IA crescente (Media 1 ➔ 10)</option>
-              <option value="most_tests">📚 Più prove fatte (decrescente)</option>
-              <option value="name_asc">🔤 Nome Studente (A-Z)</option>
-              <option value="recent">🕒 Ultima prova recente</option>
+              <option value="highest_avg">Media voti decrescente (10 → 1)</option>
+              <option value="lowest_avg">Media voti crescente (1 → 10)</option>
+              <option value="most_tests">Più prove svolte</option>
+              <option value="name_asc">Nome studente (A–Z)</option>
+              <option value="recent">Ultima prova recente</option>
             </select>
           </div>
         )}
 
         {submissionViewMode === "by_exam" && (
           <div className="flex items-center gap-2 justify-end px-2">
-            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-              <ListOrdered className="w-3 h-3 text-purple-400" />
+            <span className="text-xs text-[#8E9AAE] shrink-0 flex items-center gap-1.5">
+              <ListOrdered className="w-3.5 h-3.5 text-emerald-400" />
               <span>Ordina:</span>
             </span>
             <select
               value={examSortBy}
               onChange={(e) => setExamSortBy(e.target.value as ExamSortMode)}
-              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+              className="bg-[#0B0F17] border border-white/[0.1] text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-emerald-400/70 font-medium cursor-pointer"
             >
-              <option value="highest_avg">🏆 Media Voti IA decrescente (più alta)</option>
-              <option value="recent">🕒 Ultima somministrazione recente</option>
-              <option value="most_students">👥 Più studenti partecipanti</option>
-              <option value="pin_asc">🔢 PIN sessione (crescente)</option>
-              <option value="highest_pass_rate">📈 Sufficienze più alte</option>
+              <option value="highest_avg">Media voti decrescente</option>
+              <option value="recent">Ultima somministrazione</option>
+              <option value="most_students">Più partecipanti</option>
+              <option value="pin_asc">PIN sessione (crescente)</option>
+              <option value="highest_pass_rate">Sufficienze più alte</option>
             </select>
           </div>
         )}
 
         {submissionViewMode === "by_class" && (
           <div className="flex items-center gap-2 justify-end px-2">
-            <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-              <ListOrdered className="w-3 h-3 text-teal-400" />
-              <span>Ordina Classi:</span>
+            <span className="text-xs text-[#8E9AAE] shrink-0 flex items-center gap-1.5">
+              <ListOrdered className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Ordina classi:</span>
             </span>
             <select
               value={classSortBy}
               onChange={(e) => setClassSortBy(e.target.value as ClassSortMode)}
-              className="bg-slate-900 border border-white/10 text-white text-xs rounded-xl px-2.5 py-1.5 outline-none font-medium cursor-pointer"
+              className="bg-[#0B0F17] border border-white/[0.1] text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-emerald-400/70 font-medium cursor-pointer"
             >
-              <option value="name_asc">🎓 Ordine naturale classe (1A ➔ 5Z)</option>
-              <option value="highest_avg">🏆 Media Voti decrescente</option>
-              <option value="lowest_avg">📉 Media Voti crescente</option>
-              <option value="most_students">👥 Più studenti</option>
-              <option value="most_submissions">📝 Più consegne</option>
+              <option value="name_asc">Ordine naturale (1A → 5Z)</option>
+              <option value="highest_avg">Media voti decrescente</option>
+              <option value="lowest_avg">Media voti crescente</option>
+              <option value="most_students">Più studenti</option>
+              <option value="most_submissions">Più consegne</option>
             </select>
           </div>
         )}
@@ -265,7 +265,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
       {/* Filter bar */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="flex-1 relative">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#6F7B91] absolute left-3 top-2.5 pointer-events-none" />
           <input
             ref={searchInputRef}
             type="text"
@@ -296,7 +296,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
                 }
               }
             }}
-            className="w-full pl-9 pr-14 py-2 bg-slate-950/60 border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500 text-xs"
+            className="w-full pl-9 pr-14 py-2 bg-[#0B0F17] border border-white/[0.1] rounded-xl text-[#F3F5F8] placeholder-[#6F7B91] outline-none focus:border-emerald-400/70 text-xs transition-colors"
           />
           {searchQuery ? (
             <button
@@ -305,7 +305,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
                 setSearchQuery("");
                 searchInputRef?.current?.focus();
               }}
-              className="absolute right-2 top-1.5 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              className="absolute right-2 top-1.5 p-1 rounded-lg text-[#8E9AAE] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
               title="Pulisci ricerca (Esc)"
               aria-label="Pulisci ricerca"
             >
@@ -313,7 +313,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
             </button>
           ) : (
             <kbd
-              className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-slate-500 bg-slate-900/90 border border-white/10 rounded-md absolute right-2.5 top-2 pointer-events-none select-none"
+              className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-[#6F7B91] bg-[#111622] border border-white/[0.08] rounded-md absolute right-2.5 top-2 pointer-events-none select-none"
               title="Premi Ctrl+K (o ⌘K) per cercare rapidamente nel registro"
             >
               Ctrl+K
@@ -326,10 +326,10 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
             <select
               value={filterClass}
               onChange={(e) => setFilterClass(e.target.value)}
-              className="px-3 py-2 text-xs font-semibold rounded-xl bg-slate-950/80 border border-teal-500/30 text-teal-200 outline-none cursor-pointer"
-              title="Filtra le consegne per classe / sezione"
+              className="px-3 py-2 text-xs font-semibold rounded-xl bg-[#0B0F17] border border-emerald-500/30 text-emerald-200 outline-none focus:border-emerald-400 cursor-pointer"
+              title="Filtra le consegne per classe o sezione"
             >
-              <option value="All">🎓 Tutte le classi ({totalSubmissionsCount})</option>
+              <option value="All">Tutte le classi ({totalSubmissionsCount})</option>
               {availableClasses.map((clsName) => (
                 <option key={clsName} value={clsName}>
                   {clsName}
@@ -346,18 +346,18 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               setExamSortBy("recent");
               setClassRosterSort("recent");
             }}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               (submissionViewMode === "chronological" && chronologicalSortBy === "recent") ||
               (submissionViewMode === "by_student" && studentSortBy === "recent") ||
               (submissionViewMode === "by_exam" && examRosterSort === "recent") ||
               (submissionViewMode === "by_class" && classRosterSort === "recent")
-                ? "bg-indigo-600/30 border-indigo-500/50 text-indigo-200 shadow-sm font-bold"
-                : "bg-slate-950/50 border-white/10 text-slate-400 hover:text-white"
+                ? "bg-[#1C2538] border-emerald-500/35 text-[#F3F5F8]"
+                : "bg-[#111622] border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8]"
             }`}
-            title="Ordina l'elenco per data e ora di consegna più recente (predefinito)"
+            title="Ordina l'elenco per data e ora di consegna più recente"
           >
-            <Clock className="w-3.5 h-3.5 text-indigo-400" />
-            <span>🕒 Più Recenti</span>
+            <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Più recenti</span>
           </button>
           <button
             type="button"
@@ -369,81 +369,65 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               setClassRosterSort("grade_desc");
               setClassSortBy("highest_avg");
             }}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               (submissionViewMode === "chronological" && chronologicalSortBy === "grade_desc") ||
               (submissionViewMode === "by_student" && studentSortBy === "highest_avg") ||
               (submissionViewMode === "by_exam" && examRosterSort === "grade_desc") ||
               (submissionViewMode === "by_class" && classRosterSort === "grade_desc")
-                ? "bg-teal-500/20 border-teal-500/40 text-teal-300 shadow-sm font-bold"
-                : "bg-slate-950/50 border-white/10 text-slate-400 hover:text-white"
+                ? "bg-[#1C2538] border-emerald-500/35 text-[#F3F5F8]"
+                : "bg-[#111622] border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8]"
             }`}
-            title="Ordina l'elenco studenti per Voto IA decrescente (10 ➔ 1)"
+            title="Ordina l'elenco studenti per voto IA decrescente (10 → 1)"
           >
-            <Award className="w-3.5 h-3.5 text-teal-400" />
-            <span>🏆 Voto IA Decrescente</span>
+            <Award className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+            <span>Voto decrescente</span>
           </button>
           <button
             type="button"
             onClick={() => setBlindGradingMode(!blindGradingMode)}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               blindGradingMode
-                ? "bg-amber-500/15 border-amber-500/30 text-amber-300 shadow-sm"
-                : "bg-slate-950/50 border-white/5 text-slate-400 hover:text-white"
+                ? "bg-amber-500/15 border-amber-400/40 text-amber-200"
+                : "bg-[#111622] border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8]"
             }`}
-            title="Attiva la modalità di correzione in cieco anonimizzando i nomi degli studenti (conforme a GDPR e Regolamento d'Istituto)"
+            title="Attiva la correzione in cieco anonimizzando i nomi degli studenti"
           >
-            {blindGradingMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span>{blindGradingMode ? "Cieco: ATTIVO (Mostra Nomi)" : "Correzione in Cieco"}</span>
+            {blindGradingMode ? <EyeOff className="w-3.5 h-3.5 shrink-0" /> : <Eye className="w-3.5 h-3.5 shrink-0" />}
+            <span>{blindGradingMode ? "Cieco attivo" : "Correzione in cieco"}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setFilterType("All")}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer ${
-              filterType === "All"
-                ? "bg-white text-slate-950 font-bold"
-                : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
-            }`}
-          >
-            Tutti
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterType("Quiz")}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer ${
-              filterType === "Quiz"
-                ? "bg-white text-slate-950 font-bold"
-                : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
-            }`}
-          >
-            Quiz
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterType("Workbook")}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer ${
-              filterType === "Workbook"
-                ? "bg-white text-slate-950 font-bold"
-                : "bg-slate-950/50 border border-white/5 text-slate-400 hover:text-white"
-            }`}
-          >
-            Workbook
-          </button>
+
+          <div className="inline-flex items-center p-0.5 rounded-xl bg-[#0B0F17] border border-white/[0.08]">
+            {(["All", "Quiz", "Workbook"] as const).map((typeOption) => (
+              <button
+                key={typeOption}
+                type="button"
+                onClick={() => setFilterType(typeOption)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
+                  filterType === typeOption
+                    ? "bg-[#1C2538] text-[#F3F5F8]"
+                    : "text-[#8E9AAE] hover:text-[#F3F5F8]"
+                }`}
+              >
+                {typeOption === "All" ? "Tutti" : typeOption}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Quick-filter status pills */}
+      {/* Quick-filter status controls */}
       {totalSubmissionsCount > 0 && (
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500 mr-1">
-            Stato rapido:
+          <span className="text-xs font-medium text-[#8E9AAE] mr-1">
+            Stato:
           </span>
           <button
             type="button"
             onClick={() => setFilterStatus("all")}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
               filterStatus === "all"
-                ? "bg-white text-slate-950 border-white font-bold shadow-sm"
-                : "bg-slate-950/50 text-slate-400 border-white/10 hover:text-white"
+                ? "bg-[#1C2538] text-[#F3F5F8] border-white/20"
+                : "bg-[#111622] text-[#8E9AAE] border-white/[0.08] hover:text-[#F3F5F8]"
             }`}
           >
             Tutte ({statusCounts.total})
@@ -451,10 +435,10 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           <button
             type="button"
             onClick={() => setFilterStatus((prev) => (prev === "unvalidated" ? "all" : "unvalidated"))}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
               filterStatus === "unvalidated"
-                ? "bg-indigo-500/25 text-indigo-200 border-indigo-400/60 font-bold shadow-sm"
-                : "bg-slate-950/50 text-slate-400 border-white/10 hover:text-indigo-200"
+                ? "bg-sky-500/20 text-sky-200 border-sky-400/50"
+                : "bg-[#111622] text-[#8E9AAE] border-white/[0.08] hover:text-sky-200"
             }`}
           >
             Da convalidare ({statusCounts.unvalidated})
@@ -462,12 +446,12 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           <button
             type="button"
             onClick={() => setFilterStatus((prev) => (prev === "pending_nv" ? "all" : "pending_nv"))}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
               filterStatus === "pending_nv"
-                ? "bg-rose-500/25 text-rose-200 border-rose-400/60 font-bold shadow-sm"
+                ? "bg-rose-500/20 text-rose-200 border-rose-400/50"
                 : statusCounts.pendingNv > 0
-                ? "bg-rose-500/10 text-rose-300 border-rose-500/25 hover:bg-rose-500/20"
-                : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
+                ? "bg-rose-500/10 text-rose-300 border-rose-500/25 hover:bg-rose-500/15"
+                : "bg-[#111622] text-[#5F6C82] border-white/[0.06] hover:text-[#A3AFBF]"
             }`}
           >
             Sospese N.V. ({statusCounts.pendingNv})
@@ -475,12 +459,12 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           <button
             type="button"
             onClick={() => setFilterStatus((prev) => (prev === "violations" ? "all" : "violations"))}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
               filterStatus === "violations"
-                ? "bg-amber-500/25 text-amber-200 border-amber-400/60 font-bold shadow-sm"
+                ? "bg-amber-500/20 text-amber-200 border-amber-400/50"
                 : statusCounts.violations > 0
-                ? "bg-amber-500/10 text-amber-300 border-amber-500/25 hover:bg-amber-500/20"
-                : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
+                ? "bg-amber-500/10 text-amber-300 border-amber-500/25 hover:bg-amber-500/15"
+                : "bg-[#111622] text-[#5F6C82] border-white/[0.06] hover:text-[#A3AFBF]"
             }`}
           >
             Con segnalazioni ({statusCounts.violations})
@@ -488,12 +472,12 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           <button
             type="button"
             onClick={() => setFilterStatus((prev) => (prev === "attention" ? "all" : "attention"))}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
               filterStatus === "attention"
-                ? "bg-orange-500/25 text-orange-200 border-orange-400/60 font-bold shadow-sm"
+                ? "bg-orange-500/20 text-orange-200 border-orange-400/50"
                 : statusCounts.attention > 0
-                ? "bg-orange-500/10 text-orange-300 border-orange-500/25 hover:bg-orange-500/20"
-                : "bg-slate-950/50 text-slate-500 border-white/5 hover:text-slate-300"
+                ? "bg-orange-500/10 text-orange-300 border-orange-500/25 hover:bg-orange-500/15"
+                : "bg-[#111622] text-[#5F6C82] border-white/[0.06] hover:text-[#A3AFBF]"
             }`}
           >
             Da attenzionare &lt;6 ({statusCounts.attention})
@@ -502,7 +486,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
             <button
               type="button"
               onClick={() => setFilterStatus("all")}
-              className="px-2 py-1 text-[10px] font-semibold text-slate-400 hover:text-white underline cursor-pointer"
+              className="px-2 py-1 text-xs font-medium text-[#8E9AAE] hover:text-white underline cursor-pointer"
             >
               Ripristina
             </button>
@@ -512,10 +496,10 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
 
       {deleteNotify && (
         <div
-          className={`p-3.5 rounded-2xl mb-4 text-xs font-semibold border ${
+          className={`p-3.5 rounded-xl mb-4 text-xs font-semibold border ${
             deleteNotify.type === "success"
-              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/15"
-              : "bg-red-500/10 text-red-400 border-red-500/15"
+              ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
+              : "bg-rose-500/10 text-rose-300 border-rose-500/25"
           } animate-fadeIn`}
         >
           {deleteNotify.message}

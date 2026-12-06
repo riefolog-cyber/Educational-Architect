@@ -1,58 +1,100 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-atelier-canvas: #0B0F17;
+  --color-atelier-surface: #111622;
+  --color-atelier-elevated: #161D2C;
+  --color-atelier-brass: #D4A55A;
+  --color-atelier-emerald: #10B981;
 }
 
 html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  scroll-behavior: smooth;
+  background-color: #0B0F17;
 }
 
 body {
   font-family: var(--font-sans);
-  background-color: #080c16;
-  background-image: 
-    radial-gradient(at 10% 0%, rgba(67, 56, 202, 0.35) 0px, transparent 50%), 
-    radial-gradient(at 50% 0%, rgba(30, 27, 75, 0.45) 0px, transparent 55%), 
-    radial-gradient(at 90% 10%, rgba(14, 165, 233, 0.35) 0px, transparent 50%), 
-    radial-gradient(at 50% 100%, rgba(112, 26, 117, 0.3) 0px, transparent 50%);
+  background-color: #0B0F17;
+  /* Architectural drafting blueprint grid: ultra-subtle, domain-authentic, zero neon blobs */
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(16, 185, 129, 0.07) 0%, transparent 70%);
+  background-size: 48px 48px, 48px 48px, 100% 100%;
   background-attachment: fixed;
-  color: #f8fafc;
+  color: #ECEFF4;
+  letter-spacing: 0.005em;
   min-height: 100vh;
 }
 
-/* Custom subtle animation overlays */
-@keyframes pulseGlow {
-  0%, 100% { opacity: 0.15; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(1.02); }
+/* Balanced display headlines (prevent orphan trailing words) */
+h1, h2, h3 {
+  text-wrap: balance;
 }
 
-.glowing-mesh {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(circle at 50% 25%, rgba(99, 102, 241, 0.08) 0%, transparent 65%);
-  animation: pulseGlow 12s ease-in-out infinite;
+/* Tabular numeral enforcement for data, grades, timers, and codes */
+.font-mono,
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Consistent accessible focus rings across interactive controls */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(16, 185, 129, 0.75);
+  outline-offset: 2px;
+}
+
+/* Subtle settling fade animation for modals and tabs */
+@keyframes atelierFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fadeIn {
+  animation: atelierFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Safe selections for dark inputs */
 select option {
-  background-color: #0f172a !important;
-  color: #f8fafc !important;
+  background-color: #111622 !important;
+  color: #ECEFF4 !important;
 }
 
 /* BES / DSA text scaling applied on the exam workspace root */
 .dsa-scale-115 { font-size: 115%; }
 .dsa-scale-130 { font-size: 130%; }
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 
 /* Custom refined scrollbars */
 ::-webkit-scrollbar {
@@ -63,11 +105,11 @@ select option {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 /* Crisp multi-page A4 printing for official evaluation reports */
@@ -87,10 +129,6 @@ select option {
     overflow: visible !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
-  }
-
-  .glowing-mesh {
-    display: none !important;
   }
 
   body.printing-report-modal > #root {

@@ -1653,24 +1653,12 @@ async function main() {
       assert.ok(!JSON.stringify(crossEv).includes("Dante Alighieri"));
     });
 
-    await runTest("Round 17 Fix: /api/transcribe-audio rifiuta con 400 payload audio vuoti o base64 non validi", async () => {
-      const emptyPrefixRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
-        audioBase64: "data:audio/webm;base64,",
+    await runTest("D.M. 215/2026 Compliance: /api/transcribe-audio è stato rimosso e restituisce 404 (zero acquisizione voce studenti)", async () => {
+      const removedRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
+        audioBase64: Buffer.from("RIFF0000WAVEfmt mock-audio-payload-bytes").toString("base64"),
         mimeType: "audio/webm",
       });
-      assert.equal(emptyPrefixRes.status, 400);
-
-      const badCharsRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
-        audioBase64: "data:audio/webm;base64,not-valid!base64?payload@@@",
-        mimeType: "audio/webm",
-      });
-      assert.equal(badCharsRes.status, 400);
-
-      const tooShortRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
-        audioBase64: "AAAA",
-        mimeType: "audio/webm",
-      });
-      assert.equal(tooShortRes.status, 400);
+      assert.equal(removedRes.status, 404);
     });
 
     await runTest("Round 20 Fix: rate limiter attivo anche su GET API (/api/google/oauth/result) preservando i probe GET su /api/analyze-exam", async () => {
@@ -1774,42 +1762,6 @@ async function main() {
       assert.notEqual(teacherPreviewRes.status, 403);
     });
 
-    await runTest("Transcribe Audio Auth Gate: /api/transcribe-audio blocca (403) richieste senza PIN abilitato o token docente e consente sessioni con allowAudioAnswers=true", async () => {
-      const dummyValidB64 = Buffer.from("RIFF0000WAVEfmt mock-audio-payload-bytes").toString("base64");
-
-      // 1. No PIN, no auth -> 403
-      const noAuthRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
-        audioBase64: dummyValidB64,
-        mimeType: "audio/webm",
-      });
-      assert.equal(noAuthRes.status, 403);
-
-      // 2. Active session PIN with allowAudioAnswers=false -> 403
-      mockSessionDocFields = {
-        active: { booleanValue: true },
-        allowAudioAnswers: { booleanValue: false },
-      };
-      const disabledPinRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
-        audioBase64: dummyValidB64,
-        mimeType: "audio/webm",
-        pin: "AUDIO_OFF_1",
-      });
-      assert.equal(disabledPinRes.status, 403);
-
-      // 3. Active session PIN with allowAudioAnswers=true -> passes auth gate (NOT 401/403)
-      mockSessionDocFields = {
-        active: { booleanValue: true },
-        allowAudioAnswers: { booleanValue: true },
-      };
-      const enabledPinRes = await httpJsonRequest(port, "POST", "/api/transcribe-audio", {
-        audioBase64: dummyValidB64,
-        mimeType: "audio/webm",
-        pin: "AUDIO_ON_1",
-      });
-      assert.notEqual(enabledPinRes.status, 401);
-      assert.notEqual(enabledPinRes.status, 403);
-    });
-
     await runTest("Recovery Plan Validation: /api/generate-recovery-plan rifiuta payload vuoti (400) o enormi (413) e rimuove images base64 prima del limite", async () => {
       // 1. Empty payload -> 400
       const emptyRes = await httpJsonRequest(port, "POST", "/api/generate-recovery-plan", {});
@@ -1891,6 +1843,20 @@ async function main() {
       }
       assert.equal(extErrName, "AbortError");
       assert.equal(extWasTimeout, false);
+
+      // Signal passed inside init.signal is also honored (never silently overwritten)
+      const initCtrl = new AbortController();
+      initCtrl.abort();
+      let initErrName = "";
+      let initWasTimeout = false;
+      try {
+        await fetchWithTimeout(`http://127.0.0.1:${port}/api/evaluate/warmup`, { signal: initCtrl.signal }, 5000);
+      } catch (err: any) {
+        initErrName = String(err?.name || "");
+        initWasTimeout = isRequestTimeoutError(err);
+      }
+      assert.equal(initErrName, "AbortError");
+      assert.equal(initWasTimeout, false);
 
       // Fast real request succeeds through fetchWithTimeout
       const warmResp = await fetchWithTimeout(`http://127.0.0.1:${port}/api/evaluate/warmup`, {}, 5000);
@@ -3772,8 +3738,374 @@ async function main() {
       assert.equal(healthResp.headers["x-frame-options"], undefined);
       assert.equal(healthResp.headers["x-content-type-options"], "nosniff");
       assert.equal(healthResp.headers["referrer-policy"], "strict-origin-when-cross-origin");
-      assert.ok(String(healthResp.headers["permissions-policy"] || "").includes("microphone=(self)"));
+      assert.ok(String(healthResp.headers["permissions-policy"] || "").includes("microphone=()"));
       assert.equal(healthResp.headers["cache-control"], "no-store");
+    });
+
+    await runTest("D.M. 215/2026 Modalità Senza IA: /api/session/prepare sigilla disableAiOpenGrading nel vault e /api/evaluate/enqueue valuta solo oggettive senza chiamare l'IA (anti-tamper)", async () => {
+      const mixedQuiz = {
+        title: "Verifica Storia D.M. 215",
+        multipleChoice: [
+          { id: "mc1", question: "Anno Unità d'Italia?", options: ["1861", "1848"], correctIndex: 0 },
+          { id: "mc2", question: "Capitale nel 1861?", options: ["Roma", "Torino"], correctIndex: 1 },
+        ],
+        openEnded: [
+          { id: "oe1", question: "Spiega le cause principali del Risorgimento.", criteria: "Chiarezza storica" },
+        ],
+      };
+
+      const prepRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/session/prepare",
+        {
+          examData: mixedQuiz,
+          pin: "NOAI215",
+          sessionId: "run_noai_1",
+          deferSolutions: false,
+          disableAiOpenGrading: true,
+        },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(prepRes.status, 200);
+      assert.ok(prepRes.data?.encryptedAnswerKey);
+
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        sessionId: { stringValue: "run_noai_1" },
+        disableAiOpenGrading: { booleanValue: true },
+      };
+
+      // Even if a student tampers with disableAiOpenGrading: false in the request body,
+      // the server enforces No-AI mode from Firestore/vault and returns pending manual review with exact MC score.
+      const enqQuiz = await httpJsonRequest(port, "POST", "/api/evaluate/enqueue", {
+        tipo: "Quiz",
+        preferInline: true,
+        sessionPin: "NOAI215",
+        sessionId: "run_noai_1",
+        studentPseudoId: "STU-NOAI01",
+        encryptedAnswerKey: prepRes.data.encryptedAnswerKey,
+        disableAiOpenGrading: false,
+        report: {
+          domande: prepRes.data.sanitizedExam,
+          risposte: {
+            mc: { mc1: 0, mc2: 1 },
+            oe: { oe1: "Il Risorgimento nacque dalla spinta verso l'indipendenza nazionale e la libertà costituzionale." },
+          },
+          autovalutazione: "8",
+        },
+      });
+      assert.equal(enqQuiz.status, 200);
+      assert.equal(enqQuiz.data?.status, "completed");
+      const qEv = enqQuiz.data?.evaluation;
+      assert.equal(qEv?.aiOpenGradingDisabled, true);
+      assert.equal(qEv?.evaluationMode, "pending");
+      assert.equal(qEv?.requiresManualReview, true);
+      assert.equal(qEv?.suggestedGrade, "N.V.");
+      assert.equal(qEv?.calculatedMCScore, 2);
+      assert.ok(String(qEv?.manualReviewReason || "").includes("D.M. 215/2026"));
+
+      // Objective-only Quiz with disableAiOpenGrading=true -> deterministic grade, zero AI calls
+      const mcOnlyQuiz = {
+        title: "Quiz Solo Crocette No-IA",
+        multipleChoice: [
+          { id: "q1", question: "2+2?", options: ["3", "4"], correctIndex: 1 },
+          { id: "q2", question: "3+3?", options: ["6", "7"], correctIndex: 0 },
+        ],
+      };
+      const enqObjOnly = await httpJsonRequest(port, "POST", "/api/evaluate/enqueue", {
+        tipo: "Quiz",
+        preferInline: true,
+        disableAiOpenGrading: true,
+        studentPseudoId: "STU-NOAI02",
+        report: {
+          domande: mcOnlyQuiz,
+          risposte: { mc: { q1: 1, q2: 0 }, oe: {} },
+          autovalutazione: "10",
+        },
+      });
+      assert.equal(enqObjOnly.status, 200);
+      const objEv = enqObjOnly.data?.evaluation;
+      assert.equal(objEv?.aiOpenGradingDisabled, true);
+      assert.equal(objEv?.evaluationMode, "deterministic");
+      assert.ok(String(objEv?.suggestedGrade || "").startsWith("10"), `Expected grade starting with 10, got ${objEv?.suggestedGrade}`);
+      assert.equal(objEv?.calculatedMCScore, 2);
+
+      // Workbook with FIB + answered reflection & disableAiOpenGrading=true -> pending manual review, exact FIB score
+      const wbExam = {
+        title: "Workbook No-IA",
+        sections: [
+          {
+            title: "Sezione 1",
+            fillInTheBlank: [{ id: "f1", sentence: "La capitale è ___.", answer: "Roma" }],
+            reflectionQuestions: [{ id: "r1", question: " Rifletti sull'importanza della Costituzione." }],
+          },
+        ],
+      };
+      const enqWb = await httpJsonRequest(port, "POST", "/api/evaluate/enqueue", {
+        tipo: "Workbook",
+        preferInline: true,
+        disableAiOpenGrading: true,
+        studentPseudoId: "STU-NOAI03",
+        report: {
+          domande: wbExam,
+          risposte: {
+            wbFib: { f1: "Roma" },
+            wbRq: { r1: "La Costituzione garantisce i diritti fondamentali e la separazione dei poteri." },
+          },
+          autovalutazione: "7.5",
+        },
+      });
+      assert.equal(enqWb.status, 200);
+      const wbEv = enqWb.data?.evaluation;
+      assert.equal(wbEv?.aiOpenGradingDisabled, true);
+      assert.equal(wbEv?.evaluationMode, "pending");
+      assert.equal(wbEv?.suggestedGrade, "N.V.");
+      assert.equal(wbEv?.calculatedFIBScore, 1);
+      assert.equal(wbEv?.totalFIB, 1);
+    });
+
+    await runTest("Zero-PII Due Domini (D.M. 215/2026): generatore codici, cifratura AES-256-GCM, relay server e guardia firestore.rules anti-403", async () => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const {
+        normalizeZeroPiiCode,
+        isValidZeroPiiCode,
+        inferClassFromZeroPiiCode,
+        buildZeroPiiSyntheticEmail,
+        isZeroPiiSyntheticEmail,
+        parseStudentNamesList,
+        generateClassRoster,
+        encryptZeroPiiVault,
+        decryptZeroPiiVault,
+        buildZeroPiiLookupMap,
+        resolveZeroPiiDisplayName,
+        buildPrintableCodeSlipsHtml,
+      } = await import("../src/utils/zeroPiiRoster");
+      const { decryptAnswerKey } = await import("../server");
+
+      // 1. Code normalization, class inference, synthetic email
+      assert.equal(normalizeZeroPiiCode(" 3b-02 "), "3B-02");
+      assert.equal(isValidZeroPiiCode("3B-02"), true);
+      assert.equal(isValidZeroPiiCode("A"), false);
+      assert.equal(inferClassFromZeroPiiCode("3B-02"), "3B");
+      assert.equal(inferClassFromZeroPiiCode("5AS-14"), "5AS");
+      assert.equal(inferClassFromZeroPiiCode("ALUNNO1"), "");
+      const synthEmail = buildZeroPiiSyntheticEmail("3B-02");
+      assert.equal(synthEmail, "3b-02@anonimo.zeropii.local");
+      assert.equal(isZeroPiiSyntheticEmail(synthEmail), true);
+      assert.equal(isZeroPiiSyntheticEmail("mario.rossi@scuola.it"), false);
+
+      // 2. Roster generation deduplicates names and preserves existing codes when adding new students
+      const names = parseStudentNamesList("1. Rossi Mario\n2) Bianchi Giulia\nRossi Mario\nVerdi Luca");
+      assert.deepEqual(names, ["Rossi Mario", "Bianchi Giulia", "Rossi Mario", "Verdi Luca"]);
+      const roster1 = generateClassRoster("3B", names);
+      assert.equal(roster1.className, "3B");
+      assert.deepEqual(
+        roster1.entries.map((e) => [e.code, e.fullName]),
+        [
+          ["3B-01", "Rossi Mario"],
+          ["3B-02", "Bianchi Giulia"],
+          ["3B-03", "Verdi Luca"],
+        ]
+      );
+      const roster2 = generateClassRoster("3B", ["Bianchi Giulia", "Neri Sara", "Rossi Mario"], roster1);
+      assert.equal(roster2.entries.find((e) => e.fullName === "Rossi Mario")?.code, "3B-01");
+      assert.equal(roster2.entries.find((e) => e.fullName === "Bianchi Giulia")?.code, "3B-02");
+      assert.equal(roster2.entries.find((e) => e.fullName === "Neri Sara")?.code, "3B-04");
+
+      // 3. AES-256-GCM PBKDF2 vault round-trip & wrong-password rejection
+      const vaultJson = await encryptZeroPiiVault([roster2], "PassphraseScuola2026!");
+      const vaultEnvelope = JSON.parse(vaultJson);
+      assert.equal(vaultEnvelope.format, "ea-zeropii-vault-v1");
+      assert.equal(vaultEnvelope.kdf, "PBKDF2-SHA256");
+      assert.equal(vaultEnvelope.classesCount, 1);
+      assert.equal(vaultEnvelope.studentsCount, 3);
+      assert.ok(!vaultJson.includes("Rossi Mario"), "Il file cifrato non deve mai contenere nomi in chiaro");
+      const decrypted = await decryptZeroPiiVault(vaultJson, "PassphraseScuola2026!");
+      assert.equal(decrypted.rosters.length, 1);
+      assert.equal(decrypted.rosters[0].entries.length, 3);
+      await assert.rejects(
+        () => decryptZeroPiiVault(vaultJson, "PasswordSbagliata!"),
+        /Password errata/i
+      );
+
+      // 4. Local decoding + printable slips HTML
+      const lookup = buildZeroPiiLookupMap(decrypted.rosters);
+      const resolved = resolveZeroPiiDisplayName(
+        { Pseudo_Id: "3B-02", Email: synthEmail, Nome: "Studente 3B-02", Zero_PII: true },
+        lookup
+      );
+      assert.equal(resolved.isZeroPii, true);
+      assert.equal(resolved.isDecoded, true);
+      assert.equal(resolved.displayName, "Bianchi Giulia");
+      assert.equal(resolved.code, "3B-02");
+
+      const slipsHtml = buildPrintableCodeSlipsHtml(roster2);
+      assert.ok(slipsHtml.includes("3B-01") && slipsHtml.includes("Rossi Mario") && slipsHtml.includes("MODALITÀ ZERO-PII"));
+
+      // 5. Server /api/session/prepare seals zeroPiiMode in vault metadata
+      const prepZero = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/session/prepare",
+        {
+          examData: sampleRawExam,
+          zeroPiiMode: true,
+        },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(prepZero.status, 200);
+      const decryptedKey: any = decryptAnswerKey(prepZero.data.encryptedAnswerKey);
+      assert.equal(decryptedKey?._vaultMeta?.zeroPiiMode, true);
+
+      // 6. Server /api/submissions/save accepts Zero_PII=true and /api/submissions/update accepts Pseudo_Id + Nome
+      let lastFirestoreWriteUrl = "";
+      let lastFirestoreWriteBody: any = null;
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("firestore.googleapis.com") && url.includes("/documents/valutazioni")) {
+          lastFirestoreWriteUrl = url;
+          lastFirestoreWriteBody = init?.body ? JSON.parse(String(init.body)) : null;
+          return new Response(
+            JSON.stringify({ name: "projects/test/databases/(default)/documents/valutazioni/sub_zeropii_1" }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const saveRes = await httpJsonRequest(port, "POST", "/api/submissions/save", {
+          docId: "sub_zeropii_1",
+          submissionData: {
+            Timestamp: new Date().toISOString(),
+            Docente_Email: "riefolog@gmail.com",
+            Tipo: "Quiz",
+            Pin: "ZP3B",
+            Session_Id: "run_zp_1",
+            Session_Titolo: "Verifica Storia 3B",
+            Nome: "Studente 3B-02",
+            Email: synthEmail,
+            Classe: "3B",
+            Pseudo_Id: "3B-02",
+            Zero_PII: true,
+            Voto_Suggerito: "N.V.",
+            Full_Evaluation: JSON.stringify({ evaluationMode: "pending", requiresManualReview: true, suggestedGrade: "N.V." }),
+            Risposte_Studente: JSON.stringify({ mc: { mc1: 1 } }),
+          },
+        });
+        assert.equal(saveRes.status, 200);
+        assert.equal(lastFirestoreWriteBody?.fields?.Zero_PII?.booleanValue, true);
+        assert.equal(lastFirestoreWriteBody?.fields?.Pseudo_Id?.stringValue, "3B-02");
+
+        const patchRes = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/update/sub_zeropii_1",
+          {
+            updatePayload: {
+              Pseudo_Id: "3B-04",
+              Nome: "Studente 3B-04",
+              Classe: "3B",
+            },
+          },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(patchRes.status, 200);
+        assert.ok(lastFirestoreWriteUrl.includes("updateMask.fieldPaths=Pseudo_Id"));
+        assert.ok(lastFirestoreWriteUrl.includes("updateMask.fieldPaths=Nome"));
+        assert.equal(lastFirestoreWriteBody?.fields?.Pseudo_Id?.stringValue, "3B-04");
+        assert.equal(lastFirestoreWriteBody?.fields?.Nome?.stringValue, "Studente 3B-04");
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+
+      // 7. Firestore rules static guard: teacher updates use isValidSubmissionTeacherUpdate (anti-403 on legacy docs)
+      const rulesSrc = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"), "utf8");
+      assert.ok(rulesSrc.includes("function isValidSubmissionTeacherUpdate()"), "firestore.rules deve definire isValidSubmissionTeacherUpdate()");
+      assert.ok(rulesSrc.includes("isValidSubmissionTeacherUpdate()"), "allow update su /valutazioni deve usare isValidSubmissionTeacherUpdate()");
+      assert.ok(rulesSrc.includes("'Zero_PII'"), "firestore.rules deve consentire il campo Zero_PII");
+      assert.ok(rulesSrc.includes("'zeroPiiMode'"), "firestore.rules deve consentire il campo zeroPiiMode su active_sessions");
+    });
+
+    await runTest("Zero-PII Follow-up: appendStudentsToClassRoster non distruttivo e verify-integrity valido dopo riassegnazione codice", async () => {
+      const { appendStudentsToClassRoster, generateClassRoster, buildZeroPiiSyntheticEmail } = await import("../src/utils/zeroPiiRoster");
+
+      // 1. Non-destructive mid-year append preserves all existing students & skips duplicates
+      const baseRoster = generateClassRoster("3B", ["Rossi Mario", "Bianchi Giulia"]);
+      const { roster: merged, addedCount } = appendStudentsToClassRoster(baseRoster, [
+        "bianchi giulia",
+        "Verdi Marco",
+        "Conti Elena",
+      ]);
+      assert.equal(addedCount, 2);
+      assert.equal(merged.entries.length, 4);
+      assert.equal(merged.entries.find((e) => e.fullName === "Rossi Mario")?.code, "3B-01");
+      assert.equal(merged.entries.find((e) => e.fullName === "Bianchi Giulia")?.code, "3B-02");
+      assert.equal(merged.entries.find((e) => e.fullName === "Verdi Marco")?.code, "3B-03");
+      assert.equal(merged.entries.find((e) => e.fullName === "Conti Elena")?.code, "3B-04");
+
+      // 2. End-to-end HMAC verification stays "verified" after teacher corrects a mistyped Zero-PII code (3B-02 -> 3B-04)
+      mockSessionDocFields = {
+        sessionId: { stringValue: "run_zp_hmac" },
+        deferSolutions: { booleanValue: false },
+        zeroPiiMode: { booleanValue: true },
+      };
+      const originalEmail = buildZeroPiiSyntheticEmail("3B-02");
+      const enq = await httpJsonRequest(port, "POST", "/api/evaluate/enqueue", {
+        tipo: "Quiz",
+        preferInline: true,
+        sessionPin: "ZP3B",
+        sessionId: "run_zp_hmac",
+        studentPseudoId: "3B-02",
+        encryptedAnswerKey: encryptedKey,
+        report: {
+          domande: sanitizedExam,
+          risposte: { mc: { mc1: 0 }, oe: {}, wbFib: {}, wbRq: {} },
+          autovalutazione: "6",
+        },
+      });
+      assert.equal(enq.status, 200);
+      assert.equal(enq.data?.status, "completed");
+      const signedEv = enq.data?.evaluation;
+      assert.ok(signedEv?.serverIntegrity?.sig);
+
+      const reassignedSub = {
+        id: "sub_zp_hmac_1",
+        Tipo: "Quiz",
+        Voto_Suggerito: signedEv.suggestedGrade,
+        Punteggio_MC: signedEv.calculatedMCScore,
+        Pin: "ZP3B",
+        Session_Id: "run_zp_hmac",
+        Pseudo_Id: "3B-04",
+        Email: originalEmail,
+        Nome: "",
+        Zero_PII: true,
+        Full_Evaluation: JSON.stringify(signedEv),
+      };
+
+      const okVerify = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/submissions/verify-integrity",
+        { submission: reassignedSub },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(okVerify.status, 200);
+      assert.equal(okVerify.data?.status, "verified");
+
+      // Tampering with Voto_Suggerito still gets flagged as "tampered"
+      const tamperedVerify = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/submissions/verify-integrity",
+        { submission: { ...reassignedSub, Voto_Suggerito: "10.0 (10)" } },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(tamperedVerify.status, 200);
+      assert.equal(tamperedVerify.data?.status, "tampered");
     });
   } finally {
     globalThis.fetch = originalFetch;

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Sparkles, X, BookOpen, Layers, CheckCircle2, AlertCircle, ArrowRight, Loader2, Clapperboard, FileUp, FileText, Trash2, ShieldCheck, CopyPlus, Link2, Youtube } from "lucide-react";
+import { X, BookOpen, Layers, CheckCircle2, AlertCircle, ArrowRight, Loader2, Clapperboard, FileUp, FileText, Trash2, ShieldCheck, CopyPlus, Link2, Youtube } from "lucide-react";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS, type TranscriptFormat } from "../utils/transcriptParser";
 import { parseYoutubeUrl, formatYoutubeTimestamp } from "../utils/youtubeLink";
 import { fetchWithTimeout } from "../utils/networkResilience";
@@ -203,16 +203,19 @@ export default function AiExamGeneratorModal({
     };
   }, []);
 
+  const handleCloseModalRef = useRef(handleCloseModal);
+  handleCloseModalRef.current = handleCloseModal;
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !isLoading) {
-        handleCloseModal();
+        handleCloseModalRef.current();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, isLoading, onClose]);
+  }, [isOpen, isLoading]);
 
   if (!isOpen) return null;
 
@@ -490,6 +493,7 @@ export default function AiExamGeneratorModal({
         setLoadingStatus("Generazione variante parallela (Fila B) per prevenzione copie...");
         try {
           const freshAuthHeaders = await getAuthHeaders();
+          if (signal.aborted) return;
           const varResp = await fetchWithTimeout(
             "/api/generate-variant",
             {
@@ -570,24 +574,24 @@ export default function AiExamGeneratorModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !isLoading) handleCloseModal();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#06090F]/85 backdrop-blur-sm animate-fadeIn"
     >
-      <div className="bg-slate-900 border border-white/15 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-left">
+      <div className="bg-[#111622] border border-white/[0.1] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-left">
         {/* Header */}
-        <div className="p-5 border-b border-white/10 flex items-center justify-between bg-slate-950/50">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-              <Sparkles className="w-5 h-5 animate-pulse" />
+        <div className="p-5 border-b border-white/[0.08] flex items-center justify-between bg-[#0B0F17]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#161D2C] border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Layers className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <span>Generatore Verifiche Assistito da IA</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  Selezione automatica
+              <h3 className="text-base font-display font-bold text-[#F3F5F8] flex items-center gap-2 flex-wrap">
+                <span>Generatore verifiche assistito da IA</span>
+                <span className="text-xs font-mono font-medium text-[#D4A55A]">
+                  · Modello automatico
                 </span>
               </h3>
-              <p className="text-xs text-slate-400">
-                Crea all'istante quiz o workbook didattici completi pronti per l'aula.
+              <p className="text-xs text-[#8E9AAE]">
+                Crea quiz o workbook didattici completi partendo da testi, PDF o video.
               </p>
             </div>
           </div>
@@ -595,7 +599,7 @@ export default function AiExamGeneratorModal({
             type="button"
             onClick={handleCloseModal}
             title={isLoading ? "Interrompi generazione e chiudi" : "Chiudi"}
-            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-white/5 transition-colors cursor-pointer"
+            className="p-2 text-[#8E9AAE] hover:text-white rounded-xl hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -622,7 +626,7 @@ export default function AiExamGeneratorModal({
                   }}
                   className={`py-2 px-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                     sourceTab === "topic"
-                      ? "bg-indigo-600 text-white shadow-md font-bold"
+                      ? "bg-[#161D2C] text-[#F3F5F8] border border-emerald-500/40 font-bold"
                       : "text-slate-400 hover:text-white"
                   }`}
                 >
@@ -1233,17 +1237,17 @@ export default function AiExamGeneratorModal({
                     ? !parsedYoutube && !topic.trim()
                     : !topic.trim())
                 }
-                className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/20 cursor-pointer transition-all active:scale-[0.98]"
+                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-[#1C2538] disabled:text-[#6F7B91] text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-colors"
               >
                 {isLoading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{loadingStatus || (topic.trim().length > 15000 ? "Testo lungo: elaborazione in corso, può richiedere qualche minuto..." : "Elaborazione didattica in corso...")}</span>
+                    <span>{loadingStatus || (topic.trim().length > 15000 ? "Testo lungo: elaborazione in corso..." : "Elaborazione didattica in corso...")}</span>
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4" />
-                    <span>Genera Verifica con IA</span>
+                    <Layers className="w-4 h-4" />
+                    <span>Genera verifica</span>
                   </>
                 )}
               </button>
@@ -1253,16 +1257,16 @@ export default function AiExamGeneratorModal({
               <button
                 type="button"
                 onClick={() => setGeneratedResult(null)}
-                className="px-4 py-2 rounded-xl border border-white/10 text-slate-300 hover:text-white text-xs font-semibold cursor-pointer transition-colors"
+                className="px-4 py-2 rounded-xl border border-white/[0.1] bg-[#161D2C] text-[#C6D0DF] hover:text-white text-xs font-semibold cursor-pointer transition-colors"
               >
-                ← Modifica Parametri
+                ← Modifica parametri
               </button>
               <button
                 type="button"
                 onClick={handleConfirmAndApply}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/20 cursor-pointer transition-all active:scale-[0.98]"
+                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <span>Carica nell'Editor Docente</span>
+                <span>Carica nell&apos;editor docente</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </>

@@ -22,11 +22,12 @@ export function computeEffectiveDeferredDeadlineMs(params: {
   expiryIso?: string | null;
   createdAtIso?: string | null;
   extraTimePercent?: number;
+  nowMs?: number;
 }): number | null {
-  const { expiryIso, createdAtIso, extraTimePercent = 0 } = params;
+  const { expiryIso, createdAtIso, extraTimePercent = 0, nowMs = Date.now() } = params;
   if (!expiryIso) return null;
-  const baseMs = Date.parse(String(expiryIso));
-  if (!Number.isFinite(baseMs)) return null;
+  const baseMs = parseExamExpiryMs(String(expiryIso), nowMs);
+  if (baseMs === null || !Number.isFinite(baseMs)) return null;
 
   const pct = extraTimePercent === 50 ? 50 : extraTimePercent === 25 ? 25 : 0;
   if (pct <= 0) return baseMs;
@@ -50,18 +51,20 @@ export function getEffectiveAutoReleaseDeadlineMs(params: {
   createdAt?: string | null;
   maxExtendedExpiry?: string | null;
   besExtraTimePercent?: number;
+  nowMs?: number;
 }): number | null {
-  const { expiry, createdAt, maxExtendedExpiry, besExtraTimePercent } = params;
+  const { expiry, createdAt, maxExtendedExpiry, besExtraTimePercent, nowMs = Date.now() } = params;
   if (!expiry && !maxExtendedExpiry) return null;
   const baseDeadline = computeEffectiveDeferredDeadlineMs({
     expiryIso: expiry,
     createdAtIso: createdAt,
     extraTimePercent: besExtraTimePercent,
+    nowMs,
   });
-  const maxExtMs = maxExtendedExpiry ? Date.parse(String(maxExtendedExpiry)) : NaN;
+  const maxExtMs = maxExtendedExpiry ? parseExamExpiryMs(String(maxExtendedExpiry), nowMs) : null;
   const effectiveDeadline = Math.max(
     baseDeadline !== null ? baseDeadline : 0,
-    Number.isFinite(maxExtMs) ? maxExtMs : 0
+    maxExtMs !== null && Number.isFinite(maxExtMs) ? maxExtMs : 0
   );
   return effectiveDeadline > 0 ? effectiveDeadline : null;
 }
@@ -106,6 +109,7 @@ export function isDeferredUnlockedForStudent(params: DeferredUnlockParams): bool
       createdAt,
       maxExtendedExpiry,
       besExtraTimePercent,
+      nowMs: safeNowMs,
     });
     if (effectiveDeadline !== null && safeNowMs >= effectiveDeadline) {
       return true;

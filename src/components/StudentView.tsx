@@ -20,8 +20,7 @@ import {
   AlertTriangle, 
   CheckCircle, 
   LogOut, 
-  RefreshCw, 
-  Sparkles, 
+  RefreshCw,
   ArrowLeft,
   Lock,
   ChevronRight,
@@ -39,7 +38,6 @@ import {
   ArrowRight,
   Volume2,
   Square,
-  Mic,
   Loader2,
   Megaphone,
   Bell,
@@ -57,10 +55,16 @@ import {
   getAuthHeaders,
   isClientFirestoreQuotaCoolingDown,
   isFirestoreQuotaExceededError,
+  noteClientFirestoreQuotaExceeded,
   reportFirestoreError,
   OperationType,
 } from "../firebase";
 import { Answers, Behavior, Evaluation, Infraction, BesOptions } from "../types";
+import {
+  doesSubmissionBelongToZeroPiiCode,
+  isZeroPiiSyntheticEmail,
+  normalizeZeroPiiCode,
+} from "../utils/zeroPiiRoster";
 import {
   prepareTextForSpeech,
   pickBestItalianSpeechVoice,
@@ -78,6 +82,7 @@ import {
 import { buildDeterministicSubmissionDocId } from "../utils/examExpiryGrading";
 import { downloadOfflineSubmissionReceipt } from "../utils/offlineReceipt";
 import {
+  formatItalianDateTime,
   formatMarkdown,
   detectGibberish,
   detectSplitScreenStatus,
@@ -107,6 +112,7 @@ import {
   isEvaluationPending,
   isSubmissionPendingGrade,
   isValidNumericScore,
+  parseFlexibleTimestampMs,
   safeParseJson
 } from "../utils";
 import { normalizeExamStructure } from "../utils/examStructureRepair";
@@ -459,43 +465,43 @@ const ExamTimerBanner: React.FC<{
   const { remainingTimeText, timerUrgent } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return (
     <div
-      className={`fixed top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-2xl border shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs sm:text-sm tracking-wide z-50 transition-all ${
+      className={`fixed top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl border shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center gap-3 text-xs sm:text-sm tracking-wide z-50 transition-colors ${
         timerUrgent
-          ? "bg-red-950/90 border-red-500/40 text-red-100 animate-pulse"
-          : "bg-slate-900/90 border-white/10 text-white"
+          ? "bg-rose-950/95 border-rose-500/45 text-rose-100"
+          : "bg-[#111622]/95 border-white/[0.1] text-[#F3F5F8]"
       }`}
     >
-      <div className="flex items-center gap-1.5 font-bold font-mono">
-        <Timer className={`w-4 h-4 ${timerUrgent ? "text-red-400" : "text-emerald-400"}`} />
+      <div className="flex items-center gap-1.5 font-bold font-mono tabular-nums">
+        <Timer className={`w-4 h-4 ${timerUrgent ? "text-rose-400" : "text-emerald-400"}`} />
         <span>{remainingTimeText}</span>
         {besExtraTimePercent > 0 && (
-          <span className="ml-1 px-1.5 py-0.5 rounded bg-teal-500/20 border border-teal-500/35 text-[10px] font-bold text-teal-200">
-            ♿ +{besExtraTimePercent}%
+          <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
+            BES +{besExtraTimePercent}%
           </span>
         )}
       </div>
-      <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+      <span className="text-[#6F7B91] hidden sm:inline" aria-hidden="true">·</span>
       <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
         <span>Bozza salvata</span>
         <span>✓</span>
       </span>
-      <span className="text-slate-600" aria-hidden="true">·</span>
+      <span className="text-[#6F7B91]" aria-hidden="true">·</span>
       <div
         className="flex items-center gap-1.5 text-[11px] font-mono"
         title={isOnline ? "Connesso al server d'istituto" : "Connessione scolastica momentaneamente assente: risposte salvate in locale"}
       >
-        <span className={`w-2 h-2 rounded-full ${isOnline ? "bg-emerald-400" : "bg-amber-400 animate-ping"}`} />
-        <span className={isOnline ? "text-slate-300" : "text-amber-300 font-semibold"}>
-          {isOnline ? "Online" : "Offline (salvato locale)"}
+        <span className={`w-2 h-2 rounded-full ${isOnline ? "bg-emerald-400" : "bg-amber-400"}`} />
+        <span className={isOnline ? "text-[#C6D0DF]" : "text-amber-300 font-semibold"}>
+          {isOnline ? "Online" : "Offline (locale)"}
         </span>
       </div>
       {noticeCount > 0 && (
         <>
-          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className="text-[#6F7B91]" aria-hidden="true">·</span>
           <button
             type="button"
             onClick={onOpenNotices}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 border border-[#D4A55A]/35 text-[#D4A55A] text-[11px] font-bold cursor-pointer transition-colors"
             title="Rileggi gli avvisi ricevuti dal docente durante la prova"
           >
             <Bell className="w-3 h-3" />
@@ -585,8 +591,10 @@ const SelfAssessmentSubmitButton: React.FC<{
 
 export default function StudentView({ user, onLogout, onBack, initialStudentClass, isSharedPc }: StudentViewProps) {
   const sharedPcActive = Boolean(isSharedPc || user?.isSharedPc || isSharedPcSessionActive());
+  const isZeroPiiUser = Boolean(user?.isZeroPii || isZeroPiiSyntheticEmail(user?.email));
+  const zeroPiiCode = normalizeZeroPiiCode(String(user?.zeroPiiCode || ""));
   // State
-  const [pin, setPin] = useState("");
+  const [pin, setPin] = useState(() => String(user?.initialPin || "").trim().toUpperCase());
   const [pinError, setPinError] = useState("");
   const [pinLoading, setPinLoading] = useState(false);
   
@@ -605,7 +613,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [recoveryProgress, setRecoveryProgress] = useState<RecoveryProgress | null>(null);
   const mountedRef = useRef<boolean>(true);
   const recoveryAbortRef = useRef<AbortController | null>(null);
-  const audioAbortRef = useRef<AbortController | null>(null);
   const evalPollAbortRef = useRef<AbortController | null>(null);
   const submittingEvalRef = useRef<boolean>(false);
 
@@ -615,8 +622,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       mountedRef.current = false;
       recoveryAbortRef.current?.abort();
       recoveryAbortRef.current = null;
-      audioAbortRef.current?.abort();
-      audioAbortRef.current = null;
       evalPollAbortRef.current?.abort();
       evalPollAbortRef.current = null;
     };
@@ -659,11 +664,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [assignedFila, setAssignedFila] = useState<"A" | "B" | undefined>(undefined);
   const assignedFilaRef = useRef<"A" | "B" | undefined>(undefined);
   const besExpiryIsoRef = useRef<string | null>(null);
-  const [allowAudioAnswersSession, setAllowAudioAnswersSession] = useState<boolean>(false);
   const [allowQuestionReadAloudSession, setAllowQuestionReadAloudSession] = useState<boolean>(false);
   const [allowRecoveryPlanSession, setAllowRecoveryPlanSession] = useState<boolean>(false);
   const allowRecoveryPlanSessionRef = useRef<boolean>(false);
   allowRecoveryPlanSessionRef.current = allowRecoveryPlanSession;
+  const [disableAiOpenGradingSession, setDisableAiOpenGradingSession] = useState<boolean>(false);
+  const disableAiOpenGradingSessionRef = useRef<boolean>(false);
+  disableAiOpenGradingSessionRef.current = disableAiOpenGradingSession;
+  const [zeroPiiSession, setZeroPiiSession] = useState<boolean>(false);
+  const zeroPiiSessionRef = useRef<boolean>(false);
+  zeroPiiSessionRef.current = zeroPiiSession;
   const [speechRate, setSpeechRate] = useState<TtsSpeedRate>(1);
   const [speechVoice, setSpeechVoice] = useState<TtsVoiceName>("Kore");
   const speechRateRef = useRef<TtsSpeedRate>(1);
@@ -672,13 +682,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const ttsAbortRef = useRef<AbortController | null>(null);
   const ttsBlobCacheRef = useRef<Map<string, string>>(new Map());
   const speechVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
-  const [recordingAudioForId, setRecordingAudioForId] = useState<string | null>(null);
-  const [transcribingAudioForId, setTranscribingAudioForId] = useState<string | null>(null);
-  const [audioRecordSeconds, setAudioRecordSeconds] = useState<number>(0);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const audioTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const oralQuestionIdsRef = useRef<Set<string>>(new Set());
   const [pastSessionSolutionsReleased, setPastSessionSolutionsReleased] = useState<Record<string, boolean>>({});
   const [unlockedPastSubmissions, setUnlockedPastSubmissions] = useState<Record<string, { examData?: any; mainErrors?: string }>>({});
   const [pastUnlockingId, setPastUnlockingId] = useState<string | null>(null);
@@ -762,6 +765,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [classNoticeBanner, setClassNoticeBanner] = useState<{ text: string; at: string; targetClass?: string } | null>(null);
   const [noticeHistory, setNoticeHistory] = useState<Array<{ id: string; kind: "teacher" | "class"; text: string; at: string; targetClass?: string }>>([]);
   const [showNoticeHistory, setShowNoticeHistory] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!showNoticeHistory) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowNoticeHistory(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showNoticeHistory]);
   const lastTeacherNoticeAtRef = useRef<string | null>(null);
   const lastClassNoticeAtRef = useRef<string | null>(null);
   const dismissedTeacherNoticeAtRef = useRef<string | null>(null);
@@ -769,6 +781,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const lastTeacherNoticeAckAtRef = useRef<string | null>(null);
   const lastClassNoticeAckAtRef = useRef<string | null>(null);
   const firestoreLiveQuotaCooldownUntilRef = useRef<number>(0);
+  const isFirestoreLiveQuotaCoolingDown = () =>
+    Date.now() < firestoreLiveQuotaCooldownUntilRef.current || isClientFirestoreQuotaCoolingDown();
+  const markFirestoreLiveQuotaExceeded = () => {
+    firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+    noteClientFirestoreQuotaExceeded();
+  };
   const [sessionTargetClass, setSessionTargetClass] = useState<string>("");
   const [sessionAllowedClasses, setSessionAllowedClasses] = useState<string[]>([]);
   const [sessionRestrictClasses, setSessionRestrictClasses] = useState<boolean>(false);
@@ -931,6 +949,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   }, [speechRate]);
 
   const playBrowserSpeechFallback = useCallback((cleanText: string, id: string) => {
+    if (!mountedRef.current) return;
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
       setLoadingSpeechId(null);
       setSpeakingId(null);
@@ -951,29 +970,37 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         utter.voice = bestVoice;
         utter.lang = bestVoice.lang || "it-IT";
       }
-      utter.onend = () => setSpeakingId((curr) => (curr === id ? null : curr));
-      utter.onerror = () => setSpeakingId((curr) => (curr === id ? null : curr));
+      utter.onend = () => {
+        if (mountedRef.current) setSpeakingId((curr) => (curr === id ? null : curr));
+      };
+      utter.onerror = () => {
+        if (mountedRef.current) setSpeakingId((curr) => (curr === id ? null : curr));
+      };
       setLoadingSpeechId(null);
       setSpeakingId(id);
       window.speechSynthesis.speak(utter);
     } catch {
-      setLoadingSpeechId(null);
-      setSpeakingId(null);
+      if (mountedRef.current) {
+        setLoadingSpeechId(null);
+        setSpeakingId(null);
+      }
     }
   }, []);
 
   const playCachedOrBlobAudio = useCallback(
     (objectUrl: string, id: string, fallbackText: string) => {
+      if (!mountedRef.current) return;
       try {
         const audio = new Audio(objectUrl);
         audio.playbackRate = speechRateRef.current;
         ttsAudioRef.current = audio;
         audio.onended = () => {
           if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-          setSpeakingId((curr) => (curr === id ? null : curr));
+          if (mountedRef.current) setSpeakingId((curr) => (curr === id ? null : curr));
         };
         audio.onerror = () => {
-          if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+          if (!mountedRef.current || ttsAudioRef.current !== audio) return;
+          ttsAudioRef.current = null;
           playBrowserSpeechFallback(fallbackText, id);
         };
         setLoadingSpeechId(null);
@@ -981,7 +1008,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         const playPromise = audio.play();
         if (playPromise && typeof playPromise.catch === "function") {
           playPromise.catch(() => {
-            if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+            if (!mountedRef.current || ttsAudioRef.current !== audio) return;
+            ttsAudioRef.current = null;
             playBrowserSpeechFallback(fallbackText, id);
           });
         }
@@ -1007,6 +1035,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       // Instant replay from client-side ObjectURL cache if already synthesized for this voice
       const cachedUrl = ttsBlobCacheRef.current.get(cacheKey);
       if (cachedUrl && canUseAudioPlayback) {
+        ttsBlobCacheRef.current.delete(cacheKey);
+        ttsBlobCacheRef.current.set(cacheKey, cachedUrl);
         playCachedOrBlobAudio(cachedUrl, id, cleanText);
         return;
       }
@@ -1037,17 +1067,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           signal: controller.signal,
         }).finally(() => clearTimeout(timeoutId));
 
-        if (controller.signal.aborted && !timedOut) return;
+        if (!mountedRef.current || (controller.signal.aborted && !timedOut) || ttsAbortRef.current !== controller) return;
 
         const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
         if (!resp.ok || !contentType.startsWith("audio/")) {
+          if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
           playBrowserSpeechFallback(cleanText, id);
           return;
         }
 
         const audioBlob = await resp.blob();
-        if (controller.signal.aborted && !timedOut) return;
+        if (!mountedRef.current || (controller.signal.aborted && !timedOut) || ttsAbortRef.current !== controller) return;
         if (!audioBlob || audioBlob.size < 44) {
+          if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
           playBrowserSpeechFallback(cleanText, id);
           return;
         }
@@ -1070,8 +1102,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
         playCachedOrBlobAudio(objectUrl, id, cleanText);
       } catch (err: any) {
-        if (err?.name === "AbortError" && !timedOut) {
-          // Aborted intentionally by user clicking Stop or another question
+        if (!mountedRef.current || (err?.name === "AbortError" && !timedOut)) {
+          // Aborted intentionally by unmount, Stop, or switching question
           return;
         }
         if (ttsAbortRef.current === controller) {
@@ -1100,51 +1132,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   }, [allowQuestionReadAloudSession, examLocked, stopSpeech]);
 
   useEffect(() => {
-    if (!allowAudioAnswersSession) {
-      if (audioTimerRef.current) {
-        clearInterval(audioTimerRef.current);
-        audioTimerRef.current = null;
-      }
-      try {
-        audioAbortRef.current?.abort();
-        audioAbortRef.current = null;
-      } catch {}
-      try {
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.onstop = null;
-          mediaRecorderRef.current.stop();
-          mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
-        }
-      } catch {}
-      setRecordingAudioForId(null);
-      setTranscribingAudioForId(null);
-    }
-  }, [allowAudioAnswersSession]);
-
-  useEffect(() => {
     if (activeScreen !== "exam-space") {
       stopSpeech();
-      if (audioTimerRef.current) {
-        clearInterval(audioTimerRef.current);
-        audioTimerRef.current = null;
-      }
-      try {
-        audioAbortRef.current?.abort();
-        audioAbortRef.current = null;
-      } catch {}
-      try {
-        if (mediaRecorderRef.current) {
-          mediaRecorderRef.current.onstop = null;
-          if (mediaRecorderRef.current.state !== "inactive") {
-            mediaRecorderRef.current.stop();
-          }
-          mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
-          mediaRecorderRef.current = null;
-        }
-      } catch {}
-      setRecordingAudioForId(null);
-      setTranscribingAudioForId(null);
-      setAudioRecordSeconds(0);
     }
   }, [activeScreen, stopSpeech]);
 
@@ -1204,282 +1193,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           <Volume2 className="w-3 h-3" />
         )}
         <span>{isLoading ? "Caricamento..." : isSpeaking ? "Stop" : "Ascolta"}</span>
-      </button>
-    );
-  };
-
-  useEffect(() => {
-    return () => {
-      if (audioTimerRef.current) clearInterval(audioTimerRef.current);
-      try {
-        audioAbortRef.current?.abort();
-        audioAbortRef.current = null;
-      } catch {}
-      try {
-        if (mediaRecorderRef.current) {
-          mediaRecorderRef.current.onstop = null;
-          if (mediaRecorderRef.current.state !== "inactive") {
-            mediaRecorderRef.current.stop();
-          }
-          mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
-          mediaRecorderRef.current = null;
-        }
-      } catch {}
-    };
-  }, []);
-
-  const appendAudioTranscript = useCallback(
-    (targetType: "oe" | "wbRq" | "both", qId: string, transcript: string) => {
-      const clean = transcript.trim();
-      if (!clean) return;
-      setAnswers((prev) => {
-        const nextOe = { ...prev.oe };
-        const nextWbRq = { ...prev.wbRq };
-        if (targetType === "oe" || targetType === "both") {
-          const cur = (nextOe[qId] || "").trimEnd();
-          nextOe[qId] = cur ? `${cur}\n${clean}` : clean;
-        }
-        if (targetType === "wbRq" || targetType === "both") {
-          const cur = (nextWbRq[qId] || "").trimEnd();
-          nextWbRq[qId] = cur ? `${cur}\n${clean}` : clean;
-        }
-        const next: Answers = { ...prev, oe: nextOe, wbRq: nextWbRq };
-        saveDraft(sessionPin, next);
-        return next;
-      });
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessionPin]
-  );
-
-  const handleToggleAudioRecording = async (
-    fieldKey: string,
-    targetType: "oe" | "wbRq" | "both",
-    qId: string
-  ) => {
-    if (!isExamActive || isTimeCurrentlyExpired()) {
-      setAppAlert({ msg: "⚠️ Il tempo d'esame è scaduto: non è più possibile registrare risposte." });
-      return;
-    }
-    if (recordingAudioForId === fieldKey) {
-      try {
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.stop();
-        }
-      } catch {}
-      if (audioTimerRef.current) {
-        clearInterval(audioTimerRef.current);
-        audioTimerRef.current = null;
-      }
-      setRecordingAudioForId(null);
-      return;
-    }
-
-    if (recordingAudioForId || transcribingAudioForId) {
-      setInfractionToastMsg("Completa prima la registrazione o trascrizione attualmente in corso.");
-      return;
-    }
-
-    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setAppAlert({ msg: "⚠️ Questo browser o dispositivo non supporta la registrazione vocale dal microfono." });
-      return;
-    }
-
-    // Ensure question read-aloud stops before opening the microphone so TTS audio isn't recorded
-    stopSpeech();
-
-    isInteractingWithInAppDialogRef.current = true;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!mountedRef.current || activeScreenRef.current !== "exam-space") {
-        stream.getTracks().forEach((t) => t.stop());
-        scheduleDialogInteractionEnd(0);
-        return;
-      }
-      if (!isAppleMobile() && !isAppFullScreen()) {
-        setIsFullscreenBlocked(false);
-        closeFullscreenExit();
-        await requestAppFullScreen().catch(() => {});
-      }
-      scheduleDialogInteractionEnd(2200);
-
-      const mimeCandidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
-      const chosenMime = mimeCandidates.find((m) => {
-        try {
-          return MediaRecorder.isTypeSupported(m);
-        } catch {
-          return false;
-        }
-      });
-
-      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      mediaRecorderRef.current = recorder;
-      setRecordingAudioForId(fieldKey);
-      setAudioRecordSeconds(0);
-
-      if (audioTimerRef.current) clearInterval(audioTimerRef.current);
-      audioTimerRef.current = setInterval(() => {
-        setAudioRecordSeconds((prev) => {
-          const next = prev + 1;
-          if (next >= 90) {
-            try {
-              if (recorder.state !== "inactive") recorder.stop();
-            } catch {}
-          }
-          return next;
-        });
-      }, 1000);
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          audioChunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        if (audioTimerRef.current) {
-          clearInterval(audioTimerRef.current);
-          audioTimerRef.current = null;
-        }
-        stream.getTracks().forEach((t) => t.stop());
-        if (mountedRef.current) {
-          setRecordingAudioForId(null);
-        }
-
-        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || chosenMime || "audio/webm" });
-        audioChunksRef.current = [];
-        if (blob.size < 400) {
-          if (mountedRef.current && activeScreenRef.current === "exam-space") {
-            setInfractionToastMsg("Registrazione troppo breve: tieni premuto o parla più vicino al microfono.");
-          }
-          return;
-        }
-
-        if (!mountedRef.current || activeScreenRef.current !== "exam-space") return;
-        audioAbortRef.current?.abort();
-        const audioController = new AbortController();
-        audioAbortRef.current = audioController;
-        setTranscribingAudioForId(fieldKey);
-        try {
-          const dataUrl: string = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(String(reader.result || ""));
-            reader.onerror = () => reject(new Error("Errore lettura audio"));
-            reader.readAsDataURL(blob);
-          });
-          if (audioController.signal.aborted || !mountedRef.current || activeScreenRef.current !== "exam-space") {
-            return;
-          }
-          let resp: Response | null = null;
-          let lastAudioErr: any = null;
-          const audioBody = JSON.stringify({
-            audioBase64: dataUrl,
-            mimeType: blob.type || "audio/webm",
-            pin: sessionPin,
-            studentName: user?.displayName || "",
-            studentEmail: user?.email || "",
-          });
-          for (let tryIdx = 0; tryIdx < 2; tryIdx++) {
-            if (audioController.signal.aborted || !mountedRef.current || activeScreenRef.current !== "exam-space") {
-              return;
-            }
-            if (tryIdx > 0) {
-              await sleepAbortable(1200, audioController.signal);
-            }
-            try {
-              const candidate = await fetchWithTimeout(
-                "/api/transcribe-audio",
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: audioBody,
-                },
-                45_000,
-                audioController.signal
-              );
-              if (isTransientProxyStatus(candidate.status) && tryIdx === 0) {
-                lastAudioErr = new Error(`Servizio temporaneamente occupato (HTTP ${candidate.status}).`);
-                continue;
-              }
-              resp = candidate;
-              break;
-            } catch (netErr: any) {
-              if (netErr?.name === "AbortError" || audioController.signal.aborted) throw netErr;
-              lastAudioErr = netErr;
-              if (tryIdx === 1) throw netErr;
-            }
-          }
-          if (!resp) {
-            throw lastAudioErr || new Error("Trascrizione audio non riuscita.");
-          }
-          const data = await resp.json().catch(() => ({}));
-          if (audioController.signal.aborted || !mountedRef.current || activeScreenRef.current !== "exam-space") {
-            return;
-          }
-          if (!resp.ok || !data?.transcript) {
-            throw new Error(data?.error || "Trascrizione audio non riuscita.");
-          }
-          appendAudioTranscript(targetType, qId, String(data.transcript));
-          oralQuestionIdsRef.current.add(fieldKey);
-          setInfractionToastMsg("🎙️ Risposta vocale trascritta nel campo di testo!");
-        } catch (err: any) {
-          if (err?.name === "AbortError" || audioController.signal.aborted || !mountedRef.current) return;
-          setAppAlert({ msg: `⚠️ ${err?.message || "Impossibile trascrivere la registrazione vocale."}` });
-        } finally {
-          if (audioAbortRef.current === audioController) {
-            audioAbortRef.current = null;
-          }
-          if (mountedRef.current) {
-            setTranscribingAudioForId(null);
-          }
-        }
-      };
-
-      recorder.start(250);
-    } catch (permErr: any) {
-      scheduleDialogInteractionEnd(2200);
-      setRecordingAudioForId(null);
-      setAppAlert({
-        msg: `⚠️ Accesso al microfono non consentito o non disponibile (${permErr?.message || "permesso negato"}). Puoi comunque scrivere la risposta manualmente.`,
-      });
-    }
-  };
-
-  const renderAudioAnswerButton = (fieldKey: string, targetType: "oe" | "wbRq" | "both", qId: string) => {
-    if (!allowAudioAnswersSession) return null;
-    const isRec = recordingAudioForId === fieldKey;
-    const isTrans = transcribingAudioForId === fieldKey;
-    return (
-      <button
-        type="button"
-        disabled={isTrans || (!!recordingAudioForId && !isRec)}
-        onClick={() => handleToggleAudioRecording(fieldKey, targetType, qId)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 ${
-          isRec
-            ? "bg-rose-600/25 border-rose-400 text-rose-200 animate-pulse"
-            : isTrans
-            ? "bg-sky-500/20 border-sky-400/50 text-sky-200"
-            : "bg-sky-500/15 border-sky-500/35 text-sky-200 hover:bg-sky-500/25"
-        }`}
-        title="Registra una risposta vocale e trascrivila automaticamente"
-      >
-        {isTrans ? (
-          <>
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Trascrizione audio...</span>
-          </>
-        ) : isRec ? (
-          <>
-            <Square className="w-3 h-3 fill-current" />
-            <span>Ferma ({audioRecordSeconds}s / 90s)</span>
-          </>
-        ) : (
-          <>
-            <Mic className="w-3.5 h-3.5" />
-            <span>🎙️ Risposta Vocale</span>
-          </>
-        )}
       </button>
     );
   };
@@ -1908,12 +1621,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     })();
 
     const relayMirroredToFirestore = await relayPromise;
-    if (docRef && !relayMirroredToFirestore && Date.now() >= firestoreLiveQuotaCooldownUntilRef.current) {
+    if (docRef && !relayMirroredToFirestore && !isFirestoreLiveQuotaCoolingDown()) {
       try {
         await setDoc(docRef, initialPayload, { merge: true });
       } catch (err: any) {
         if (isFirestoreQuotaExceededError(err)) {
-          firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          markFirestoreLiveQuotaExceeded();
           return;
         }
         // Self-heal once on permission-denied (e.g. student switched tab/device and local
@@ -1943,7 +1656,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             }
           } catch (retryErr) {
             if (isFirestoreQuotaExceededError(retryErr)) {
-              firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+              markFirestoreLiveQuotaExceeded();
               return;
             }
             console.warn("Live progress sync reconciliation failed:", retryErr);
@@ -2152,12 +1865,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     });
     const sendLockRelay = async () => {
       const relayHeaders = await getStudentRelayHeaders(false, pinToUse);
-      return fetch("/api/live/heartbeat", {
-        method: "POST",
-        headers: relayHeaders,
-        keepalive: true,
-        body: lockBody,
-      });
+      return fetchWithTimeout(
+        "/api/live/heartbeat",
+        {
+          method: "POST",
+          headers: relayHeaders,
+          keepalive: true,
+          body: lockBody,
+        },
+        8_000
+      );
     };
     let lockRelaySyncedToFirestore = false;
     try {
@@ -2175,7 +1892,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       }
     } catch {}
 
-    if (!dbFirestore || lockRelaySyncedToFirestore || Date.now() < firestoreLiveQuotaCooldownUntilRef.current) return;
+    if (!dbFirestore || lockRelaySyncedToFirestore || isFirestoreLiveQuotaCoolingDown()) return;
     try {
       await setDoc(
         doc(dbFirestore, "active_sessions", pinToUse, "live_students", liveDocId),
@@ -2193,7 +1910,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       );
     } catch (err) {
       if (isFirestoreQuotaExceededError(err)) {
-        firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+        markFirestoreLiveQuotaExceeded();
         return;
       }
       console.warn("Stato blocco prova non sincronizzato:", err);
@@ -2275,7 +1992,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   useEffect(() => {
     if (!dbFirestore || !sessionPin || !user?.email) return;
     if (!examLocked || activeScreen === "results" || activeScreen === "enter-pin") return;
-    if (Date.now() < firestoreLiveQuotaCooldownUntilRef.current) return;
+    if (Date.now() < firestoreLiveQuotaCooldownUntilRef.current || isClientFirestoreQuotaCoolingDown()) return;
     const cleanPin = sessionPin.trim().toUpperCase();
     if (!cleanPin) return;
     const liveDocId = getLiveStudentDocId(user.email, cleanPin);
@@ -2368,7 +2085,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       },
       (err) => {
         if (isFirestoreQuotaExceededError(err)) {
-          firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          markFirestoreLiveQuotaExceeded();
           return;
         }
         console.warn("Ascolto sblocco docente non disponibile:", err);
@@ -2701,9 +2418,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         });
         setSolutionsReleased(restoredUnlocked);
         setRemoteSolutionsReady(restoredUnlocked);
-        setAllowAudioAnswersSession(!!sessionData.allowAudioAnswers);
         setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
         setAllowRecoveryPlanSession(!!sessionData.allowRecoveryPlan);
+        setDisableAiOpenGradingSession(!!sessionData.disableAiOpenGrading);
         setTeacherEmail(sessionData.teacherEmail || "sconosciuto");
         setSeverityPreset(normalizeSeverityPreset(sessionData.severityPreset));
         setSessionRunId(restoredRunId);
@@ -2826,6 +2543,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   // Optimization 2 & 3: Load history of submissions and generate personalized support plans
   const loadHistory = async () => {
     if (!dbFirestore || !user?.email) return;
+    if (isClientFirestoreQuotaCoolingDown()) {
+      setHistoryError("Quota giornaliera del database temporaneamente esaurita: lo storico tornerà disponibile dopo il reset giornaliero.");
+      return;
+    }
     setHistoryLoading(true);
     setHistoryError("");
     try {
@@ -2835,19 +2556,45 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         limit(30)
       );
       const querySnapshot = await getDocs(q);
-      const list: any[] = [];
+      const byId = new Map<string, any>();
       querySnapshot.forEach((docSnap) => {
-        list.push({ id: docSnap.id, ...docSnap.data() });
+        byId.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
       });
-      // Sort in-memory safely to protect against missing composite indexes
-      list.sort((a, b) => {
-        const tA = a.Timestamp ? new Date(a.Timestamp).getTime() : 0;
-        const tB = b.Timestamp ? new Date(b.Timestamp).getTime() : 0;
-        return tB - tA;
+
+      // For Zero-PII students, also include submissions whose code was corrected by the teacher
+      // (Pseudo_Id reassigned to this student's real code while original synthetic Email stayed immutable).
+      if (isZeroPiiUser && zeroPiiCode) {
+        try {
+          const pseudoQ = query(
+            collection(dbFirestore, "valutazioni"),
+            where("Pseudo_Id", "==", zeroPiiCode),
+            limit(30)
+          );
+          const pseudoSnap = await getDocs(pseudoQ);
+          pseudoSnap.forEach((docSnap) => {
+            byId.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
+          });
+        } catch (pseudoErr) {
+          if (isFirestoreQuotaExceededError(pseudoErr)) {
+            noteClientFirestoreQuotaExceeded();
+          }
+        }
+      }
+
+      const list: any[] = Array.from(byId.values()).filter((item) => {
+        // Prevent a Zero-PII student from seeing a classmate's mistyped submission that the teacher
+        // has already reassigned to a different Zero-PII code.
+        if (isZeroPiiUser && zeroPiiCode) {
+          return doesSubmissionBelongToZeroPiiCode(item, zeroPiiCode);
+        }
+        return true;
       });
+      // Sort in-memory safely to protect against missing composite indexes and legacy Italian dates
+      list.sort((a, b) => parseFlexibleTimestampMs(b.Timestamp) - parseFlexibleTimestampMs(a.Timestamp));
       setHistoryList(list);
     } catch (err: any) {
       if (isFirestoreQuotaExceededError(err)) {
+        noteClientFirestoreQuotaExceeded();
         setHistoryError("Quota giornaliera del database temporaneamente esaurita: lo storico tornerà disponibile dopo il reset giornaliero.");
       } else {
         console.error("Errore caricamento storico:", err);
@@ -2995,7 +2742,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     if (!dbFirestore || !sessionPin) return;
     if (activeScreen === "enter-pin") return;
     if (activeScreen === "results" && (!deferSolutionsSession || solutionsReleased)) return;
-    if (Date.now() < firestoreLiveQuotaCooldownUntilRef.current) return;
+    if (Date.now() < firestoreLiveQuotaCooldownUntilRef.current || isClientFirestoreQuotaCoolingDown()) return;
     const cleanPin = sessionPin.trim().toUpperCase();
     if (!cleanPin) return;
     const unsub = onSnapshot(
@@ -3018,9 +2765,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             : allowedArr
         );
         setSessionRestrictClasses(!!d?.restrictToAllowedClasses);
-        setAllowAudioAnswersSession(!!d?.allowAudioAnswers);
         setAllowQuestionReadAloudSession(!!d?.allowQuestionReadAloud);
         setAllowRecoveryPlanSession(!!d?.allowRecoveryPlan);
+        setDisableAiOpenGradingSession(!!d?.disableAiOpenGrading);
 
         const cNoticeAt = d?.classNoticeAt ? String(d.classNoticeAt) : "";
         const cNoticeText = d?.classNotice ? String(d.classNotice).trim() : "";
@@ -3039,25 +2786,26 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setSessionAutoRelease(!!d?.autoReleaseSolutions);
         const nextMaxExt = d?.maxExtendedExpiry ? String(d.maxExtendedExpiry) : null;
         setSessionMaxExtendedExpiry(nextMaxExt);
-        if (d?.expiry && !isNaN(new Date(String(d.expiry)).getTime())) {
+        const parsedNextClassMs = d?.expiry ? parseExamExpiryMs(String(d.expiry)) : null;
+        if (parsedNextClassMs !== null) {
           const nextClassExpiry = String(d.expiry);
-          const nextClassMs = new Date(nextClassExpiry).getTime();
+          const nextClassMs = parsedNextClassMs;
           const prevBaseMs = lastBaseSessionExpiryMsRef.current;
           if (prevBaseMs > 0 && nextClassMs > prevBaseMs + 30_000) {
             const deltaMs = nextClassMs - prevBaseMs;
             lastBaseSessionExpiryMsRef.current = nextClassMs;
             setExpiryTime((prevExpiry) => {
-              const prevMs = prevExpiry ? new Date(prevExpiry).getTime() : prevBaseMs;
+              const prevMs = (prevExpiry ? parseExamExpiryMs(prevExpiry) : null) ?? prevBaseMs;
               const extendedMs = Math.max(nextClassMs, prevMs + deltaMs);
               const extendedIso = new Date(extendedMs).toISOString();
               if (besExpiryIsoRef.current) {
-                const oldBesMs = Date.parse(besExpiryIsoRef.current);
-                if (Number.isFinite(oldBesMs)) {
+                const oldBesMs = parseExamExpiryMs(besExpiryIsoRef.current);
+                if (oldBesMs !== null) {
                   besExpiryIsoRef.current = new Date(oldBesMs + deltaMs).toISOString();
                 }
               }
               if (activeScreenRef.current === "exam-space") {
-                const endStr = new Date(extendedMs).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+                const endStr = formatItalianDateTime(extendedMs, "time", "");
                 setInfractionToastMsg(`⏱️ Il docente ha prorogato la scadenza della prova alle ${endStr}.`);
               }
               return extendedIso;
@@ -3067,7 +2815,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               lastBaseSessionExpiryMsRef.current = nextClassMs;
             }
             setExpiryTime((prevExpiry) => {
-              const prevMs = prevExpiry ? new Date(prevExpiry).getTime() : 0;
+              const prevMs = (prevExpiry ? parseExamExpiryMs(prevExpiry) : null) ?? 0;
               return nextClassMs > prevMs ? nextClassExpiry : prevExpiry;
             });
           }
@@ -3114,7 +2862,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       },
       (err) => {
         if (isFirestoreQuotaExceededError(err)) {
-          firestoreLiveQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          markFirestoreLiveQuotaExceeded();
           return;
         }
         console.warn("Ascolto sessione live:", err);
@@ -3457,6 +3205,22 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             return;
           }
 
+          if (sessionData.zeroPiiMode && !isZeroPiiUser) {
+            setPinError(
+              "Questa verifica è attiva in Modalità Zero-PII (nessun nome/email sul cloud). Torna alla Home, scegli la scheda \"Codice Anonimo (Zero-PII)\" ed entra inserendo solo il codice consegnato dal docente (es. 3B-02) e questo PIN."
+            );
+            setPinLoading(false);
+            return;
+          }
+
+          if (!sessionData.zeroPiiMode && isZeroPiiUser) {
+            setPinError(
+              "Questa verifica usa la modalità standard (Nome, Cognome ed Email). Torna alla Home, scegli la scheda \"Studente\" ed entra con i tuoi dati e questo PIN."
+            );
+            setPinLoading(false);
+            return;
+          }
+
           const currentRunIdForInit = String(sessionData.sessionId || sessionData.sessionRunId || "");
 
           // Fetch live_students telemetry BEFORE checking expiry & selecting track, so anchored BES expiry
@@ -3498,8 +3262,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 anchoredBesIso = savedBesExpiry;
                 effectiveExpiry = savedBesExpiry;
               } else {
-                const baseMs = new Date(effectiveExpiry).getTime();
-                if (!isNaN(baseMs)) {
+                const baseMs = parseExamExpiryMs(effectiveExpiry);
+                if (baseMs !== null) {
                   const createdMs = sessionData.createdAt ? new Date(sessionData.createdAt).getTime() : NaN;
                   const refDurationMs = !isNaN(createdMs) && baseMs > createdMs
                     ? baseMs - createdMs
@@ -3516,19 +3280,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
           if (cloudStudentData?.extendedExpiryIso) {
             const extIso = String(cloudStudentData.extendedExpiryIso);
-            const extMs = new Date(extIso).getTime();
-            const curMs = effectiveExpiry ? new Date(effectiveExpiry).getTime() : 0;
-            if (!isNaN(extMs) && extMs > curMs) {
+            const extMs = parseExamExpiryMs(extIso);
+            const curMs = (effectiveExpiry ? parseExamExpiryMs(effectiveExpiry) : null) ?? 0;
+            if (extMs !== null && extMs > curMs) {
               effectiveExpiry = extIso;
               lastExtendedExpiryIsoRef.current = extIso;
             }
           }
 
           if (effectiveExpiry) {
-            const now = new Date();
-            const target = new Date(effectiveExpiry);
-            if (now > target) {
-              setPinError(`Il tempo massimo è scaduto alle ${target.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}.`);
+            const nowMs = Date.now();
+            const targetMs = parseExamExpiryMs(effectiveExpiry, nowMs);
+            if (targetMs !== null && nowMs > targetMs) {
+              setPinError(`Il tempo massimo è scaduto alle ${formatItalianDateTime(targetMs, "time", "")}.`);
               setPinLoading(false);
               return;
             }
@@ -3538,35 +3302,42 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           // re-entry (and a second attempt) is not allowed.
           // Use an O(1) deterministic doc lookup (1 read) when sessionId is known to avoid
           // scanning multiple historical submissions in `valutazioni`.
-          try {
-            const currentRunId = String(sessionData.sessionId || sessionData.sessionRunId || "");
-            let alreadySubmitted = false;
-            if (currentRunId) {
-              const detPseudoId = deriveStudentPseudonym(
-                user?.email || user?.displayName || "anonimo",
-                currentRunId
-              );
-              const detDocId = buildDeterministicSubmissionDocId(currentRunId, detPseudoId);
-              const detSnap = await getDoc(doc(dbFirestore, "valutazioni", detDocId));
-              alreadySubmitted = detSnap.exists();
-            } else {
-              const attemptsQuery = query(
-                collection(dbFirestore, "valutazioni"),
-                where("Pin", "==", formattedPin),
-                where("Email", "==", user?.email || ""),
-                limit(5)
-              );
-              const attemptsSnap = await getDocs(attemptsQuery);
-              alreadySubmitted = !attemptsSnap.empty;
-            }
-            if (alreadySubmitted) {
-              setPinError("⛔ Hai già consegnato questa prova: la consegna è una sola. Se il docente vuole concedere un nuovo tentativo, cancella la consegna dal registro e comunica il PIN.");
-              setPinLoading(false);
-              return;
-            }
-          } catch (dupErr) {
-            if (!isFirestoreQuotaExceededError(dupErr)) {
-              console.warn("Verifica consegne precedente non riuscita, prosigo:", dupErr);
+          if (!isClientFirestoreQuotaCoolingDown()) {
+            try {
+              const currentRunId = String(sessionData.sessionId || sessionData.sessionRunId || "");
+              let alreadySubmitted = false;
+              if (currentRunId) {
+                const detPseudoId =
+                  isZeroPiiUser && zeroPiiCode
+                    ? zeroPiiCode
+                    : deriveStudentPseudonym(
+                        user?.email || user?.displayName || "anonimo",
+                        currentRunId
+                      );
+                const detDocId = buildDeterministicSubmissionDocId(currentRunId, detPseudoId);
+                const detSnap = await getDoc(doc(dbFirestore, "valutazioni", detDocId));
+                alreadySubmitted = detSnap.exists();
+              } else {
+                const attemptsQuery = query(
+                  collection(dbFirestore, "valutazioni"),
+                  where("Pin", "==", formattedPin),
+                  where("Email", "==", user?.email || ""),
+                  limit(5)
+                );
+                const attemptsSnap = await getDocs(attemptsQuery);
+                alreadySubmitted = !attemptsSnap.empty;
+              }
+              if (alreadySubmitted) {
+                setPinError("⛔ Hai già consegnato questa prova: la consegna è una sola. Se il docente vuole concedere un nuovo tentativo, cancella la consegna dal registro e comunica il PIN.");
+                setPinLoading(false);
+                return;
+              }
+            } catch (dupErr) {
+              if (isFirestoreQuotaExceededError(dupErr)) {
+                noteClientFirestoreQuotaExceeded();
+              } else {
+                console.warn("Verifica consegne precedente non riuscita, prosigo:", dupErr);
+              }
             }
           }
 
@@ -3581,9 +3352,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             setShowAccessibilityBar(true);
           }
           setExpiryTime(effectiveExpiry);
-          setAllowAudioAnswersSession(!!sessionData.allowAudioAnswers);
           setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
           setAllowRecoveryPlanSession(!!sessionData.allowRecoveryPlan);
+          setDisableAiOpenGradingSession(!!sessionData.disableAiOpenGrading);
+          setZeroPiiSession(!!sessionData.zeroPiiMode || isZeroPiiUser);
 
           // Mixed Fila A / Fila B deterministic selection under a single PIN
           const hasMixFila = !!(sessionData.mixFilaAB && sessionData.filaBData);
@@ -4893,18 +4665,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   };
 
   const handleSubmitQuizPrompt = () => {
-    if (recordingAudioForId) {
-      setAppAlert({
-        msg: "🎙️ Hai una registrazione vocale ancora attiva: premi 'Stop' per completare la trascrizione della risposta prima di consegnare.",
-      });
-      return;
-    }
-    if (transcribingAudioForId) {
-      setAppAlert({
-        msg: "⏳ Trascrizione vocale in corso: attendi qualche secondo che il testo appaia nella risposta prima di consegnare.",
-      });
-      return;
-    }
     const gate = getCurrentEarlySubmitGate();
     timerUiStore.update({ earlySubmitGate: gate });
     if (gate.locked) {
@@ -4976,12 +4736,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       };
 
       const resolvedPseudoId = cleanStr(
-        upgradedRescue.studentPseudoId ||
-        upgradedRescue.payload?.studentPseudoId ||
-        deriveStudentPseudonym(
-          user?.email || user?.displayName || "anonimo",
-          upgradedRescue.sessionRunId || upgradedRescue.sessionPin || ""
-        ),
+        (isZeroPiiUser && zeroPiiCode)
+          ? zeroPiiCode
+          : upgradedRescue.studentPseudoId ||
+            upgradedRescue.payload?.studentPseudoId ||
+            deriveStudentPseudonym(
+              user?.email || user?.displayName || "anonimo",
+              upgradedRescue.sessionRunId || upgradedRescue.sessionPin || ""
+            ),
         64
       );
 
@@ -5004,10 +4766,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         upgradedRescue.mcOptionOrder && Object.keys(upgradedRescue.mcOptionOrder).length > 0
           ? upgradedRescue.mcOptionOrder
           : (mcOptionOrderRef.current || {});
-      const oralAnswersCount = cleanInt(
-        upgradedRescue.oralAnswersCount ?? oralQuestionIdsRef.current.size ?? 0,
-        100
-      );
       const effectiveDeferredLock =
         Boolean(finalEval.deferredSolutionsLocked) ||
         ((Boolean(upgradedRescue.deferSolutions) || deferSolutionsSessionRef.current) && !solutionsReleasedRef.current);
@@ -5053,11 +4811,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         Domande_Esame: serializeExamForSubmission(upgradedRescue.examData),
         Soluzioni_Differite: effectiveDeferredLock,
         Piano_Recupero_Abilitato: Boolean(upgradedRescue.allowRecoveryPlan ?? allowRecoveryPlanSessionRef.current),
+        ...(isZeroPiiUser || zeroPiiSessionRef.current ? { Zero_PII: true } : {}),
         ...(resolvedFila ? { Assigned_Fila: resolvedFila } : {}),
         ...(Object.keys(mcOrderObj).length > 0
           ? { MC_Order: serializeBoundedJson(mcOrderObj, 39_000, {}) }
           : {}),
-        ...(oralAnswersCount > 0 ? { Oral_Answers_Count: oralAnswersCount } : {}),
       };
 
       if (upgradedRescue.examType === "quiz") {
@@ -5715,27 +5473,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     submittingEvalRef.current = true;
     stopSpeech();
-    if (audioTimerRef.current) {
-      clearInterval(audioTimerRef.current);
-      audioTimerRef.current = null;
-    }
-    try {
-      audioAbortRef.current?.abort();
-      audioAbortRef.current = null;
-    } catch {}
-    try {
-      if (mediaRecorderRef.current) {
-        mediaRecorderRef.current.onstop = null;
-        if (mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.stop();
-        }
-        mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
-        mediaRecorderRef.current = null;
-      }
-    } catch {}
-    setRecordingAudioForId(null);
-    setTranscribingAudioForId(null);
-    setAudioRecordSeconds(0);
     if (isAutoExpired) {
       setShowMissingQuestionsModal(false);
       setAppAlert(null);
@@ -5746,7 +5483,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setSavingStatus(
       isAutoExpired
         ? "🔔 Tempo scaduto! Consegna automatica e calcolo del voto in corso..."
-        : "Generazione della valutazione tramite IA e registrazione sessione..."
+        : disableAiOpenGradingSessionRef.current
+        ? "Calcolo dei punteggi oggettivi e invio al docente (modalità Senza IA)..."
+        : "Generazione della bozza di valutazione e registrazione sessione..."
     );
 
     if (fullscreenLockTimerRef.current) {
@@ -5878,10 +5617,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       IMPORTANTE: Fornisci per ogni risposta un feedback SINTETICO E CONCISO (massimo 2-3 frasi) in un italiano colloquiale ma corretto, parlando direttamente al discente ("Hai riflettuto bene su questo..."). Questo è essenziale per ragioni tecniche del sistema.`;
     }
 
-    const studentPseudoId = deriveStudentPseudonym(
-      user?.email || user?.displayName || "anonimo",
-      sessionRunId || sessionPin || ""
-    );
+    const studentPseudoId =
+      isZeroPiiUser && zeroPiiCode
+        ? zeroPiiCode
+        : deriveStudentPseudonym(
+            user?.email || user?.displayName || "anonimo",
+            sessionRunId || sessionPin || ""
+          );
     const piiScrubResult = scrubAnswersForAi(sanitizedAnswers, {
       fullName: user?.displayName,
       email: user?.email,
@@ -5921,6 +5663,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       encryptedAnswerKey: encryptedAnswerKey || "",
       mcOptionOrder: mcOptionOrderRef.current || {},
       deferSolutions: shouldDeferOnSubmit,
+      disableAiOpenGrading: disableAiOpenGradingSessionRef.current,
       report: {
         domande: examPayload,
         risposte: piiScrubResult.scrubbedAnswers,
@@ -6036,7 +5779,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         examData,
         encryptedAnswerKey: encryptedAnswerKey || "",
         mcOptionOrder: mcOptionOrderRef.current || {},
-        oralAnswersCount: oralQuestionIdsRef.current.size,
         expiryTime,
         sessionCreatedAt,
         autoReleaseSolutions: sessionAutoRelease,
@@ -6084,32 +5826,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const handleRestart = () => {
     recoveryAbortRef.current?.abort();
     recoveryAbortRef.current = null;
-    audioAbortRef.current?.abort();
-    audioAbortRef.current = null;
     evalPollAbortRef.current?.abort();
     evalPollAbortRef.current = null;
     submittingEvalRef.current = false;
     setGeneratingPlan(false);
     setRecoveryProgress(null);
     stopSpeech();
-    if (audioTimerRef.current) {
-      clearInterval(audioTimerRef.current);
-      audioTimerRef.current = null;
-    }
-    try {
-      if (mediaRecorderRef.current) {
-        mediaRecorderRef.current.onstop = null;
-        if (mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.stop();
-        }
-        mediaRecorderRef.current.stream?.getTracks?.().forEach((t) => t.stop());
-        mediaRecorderRef.current = null;
-      }
-    } catch {}
-    setRecordingAudioForId(null);
-    setTranscribingAudioForId(null);
-    setAudioRecordSeconds(0);
-    oralQuestionIdsRef.current.clear();
     persistExamLock(false);
     try {
       removeStudentScopedStorageItem("active_student_session", sharedPcActive);
@@ -6147,9 +5869,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     assignedFilaRef.current = undefined;
     setAssignedFila(undefined);
     besExpiryIsoRef.current = null;
-    setAllowAudioAnswersSession(false);
     setAllowQuestionReadAloudSession(false);
     setAllowRecoveryPlanSession(false);
+    setDisableAiOpenGradingSession(false);
+    setZeroPiiSession(false);
     stopSpeech();
     setDeferSolutionsSession(false);
     setSolutionsReleased(false);
@@ -6193,7 +5916,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {/* Offline Alert Banner */}
       {isExamActive && !isOnline && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-lg w-[calc(100%-2rem)] p-3 bg-amber-950/95 border-2 border-amber-500/60 rounded-2xl text-amber-100 text-xs shadow-2xl flex items-center gap-2.5 animate-fadeIn">
-          <Wifi className="w-5 h-5 text-amber-400 shrink-0 animate-pulse" />
+          <Wifi className="w-5 h-5 text-amber-400 shrink-0" />
           <span>
             <b>Rete scolastica momentaneamente assente:</b> Niente panico! Le tue risposte continuano ad essere salvate in locale sul computer e verranno sincronizzate non appena la rete torna disponibile.
           </span>
@@ -6202,21 +5925,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen 1: Enter PIN / View history */}
       {activeScreen === "enter-pin" && (
-        <div className="text-center py-8">
-          <div className="max-w-xl mx-auto bg-slate-900/40 backdrop-blur-xl border border-white/10 p-6 sm:p-8 rounded-3xl shadow-xl">
-            <div className="flex justify-between items-center mb-6 pb-4 border-b border-white/5 text-left text-xs">
-              <div>
-                <p className="text-[10px] text-slate-400 font-mono">BENVENUTO/A</p>
-                <p className="text-sm font-semibold text-white truncate max-w-[150px] sm:max-w-xs">{user?.displayName || "Studente"}</p>
+        <div className="text-center py-6 sm:py-8">
+          <div className="max-w-xl mx-auto bg-[#111622] border border-white/[0.08] p-6 sm:p-8 rounded-2xl">
+            <div className="flex justify-between items-center gap-3 mb-6 pb-4 border-b border-white/[0.07] text-left text-xs">
+              <div className="min-w-0">
+                <p className="text-[11px] text-[#8E9AAE]">Studente attivo</p>
+                <p className="text-sm font-semibold text-[#F3F5F8] truncate max-w-[160px] sm:max-w-xs">
+                  {user?.displayName || "Studente"}
+                </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap justify-end">
                 {onBack && (
                   <button
+                    type="button"
                     onClick={onBack}
-                    className="flex items-center gap-1.5 text-xs text-indigo-300 hover:text-indigo-200 transition-colors bg-white/5 hover:bg-white/10 px-3 py-1.5 rounded-xl border border-white/10 cursor-pointer"
+                    className="flex items-center gap-1.5 text-xs text-[#C6D0DF] hover:text-white transition-colors bg-[#161D2C] hover:bg-[#1C2538] px-3 py-1.5 rounded-xl border border-white/[0.08] cursor-pointer whitespace-nowrap"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    Home App
+                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                    Home
                   </button>
                 )}
                 <button
@@ -6226,57 +5952,59 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     onLogout();
                   }}
                   title="Pulisce i dati salvati su questo PC scolastico e cambia studente"
-                  className="flex items-center gap-1.5 text-xs text-red-400 hover:text-red-300 transition-colors bg-red-500/5 px-3 py-1.5 rounded-xl border border-red-500/10 cursor-pointer"
+                  className="flex items-center gap-1.5 text-xs text-rose-300 hover:text-rose-200 transition-colors bg-rose-500/10 hover:bg-rose-500/15 px-3 py-1.5 rounded-xl border border-rose-500/20 cursor-pointer whitespace-nowrap"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Cambia Alunno / Esci
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  Cambia alunno
                 </button>
               </div>
             </div>
 
             {/* Navigation sub-tabs inside the student terminal page */}
-            <div className="flex gap-2 p-1 bg-slate-950/60 rounded-xl mb-6 border border-white/5">
+            <div className="flex gap-1 p-1 bg-[#0B0F17] rounded-xl mb-6 border border-white/[0.08]">
               <button
+                type="button"
                 onClick={() => { setActiveSubTab("enter-pin"); setSelectedPastSub(null); }}
-                className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   activeSubTab === "enter-pin"
-                    ? "bg-slate-800 text-white shadow-sm border border-white/5"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-[#1C2538] text-[#F3F5F8] border border-emerald-500/30"
+                    : "text-[#8E9AAE] hover:text-[#F3F5F8] border border-transparent"
                 }`}
               >
-                <Lock className="w-3.5 h-3.5" />
-                Svolgi Esame
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                Svolgi esame
               </button>
               <button
+                type="button"
                 onClick={() => { setActiveSubTab("view-history"); setSelectedPastSub(null); }}
-                className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                   activeSubTab === "view-history"
-                    ? "bg-slate-800 text-white shadow-sm border border-white/5"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-[#1C2538] text-[#F3F5F8] border border-emerald-500/30"
+                    : "text-[#8E9AAE] hover:text-[#F3F5F8] border border-transparent"
                 }`}
               >
-                <History className="w-3.5 h-3.5" />
-                I Tuoi Esiti ({historyList.length})
+                <History className="w-3.5 h-3.5 shrink-0" />
+                I tuoi esiti ({historyList.length})
               </button>
             </div>
 
             {activeSubTab === "enter-pin" && (
               <>
-                <h2 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-white mb-2">
-                  Inserisci PIN Sessione
+                <h2 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-[#F3F5F8] mb-2">
+                  Inserisci PIN sessione
                 </h2>
-                <p className="text-sm text-slate-400 mb-6">
-                  Dichiara la tua classe di appartenenza e inserisci il codice d'esame fornito dal docente.
+                <p className="text-sm text-[#A3AFBF] mb-6">
+                  Indica la tua classe e inserisci il codice d'esame fornito dal docente.
                 </p>
 
                 <div className="space-y-4">
-                  <div className="text-left p-4 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2">
+                  <div className="text-left p-4 rounded-xl bg-[#0B0F17] border border-white/[0.08] space-y-2.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <label htmlFor="pin-entry-class" className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                        <GraduationCap className="w-4 h-4 text-teal-400 shrink-0" />
-                        <span>La tua Classe / Sezione *</span>
+                      <label htmlFor="pin-entry-class" className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
+                        <GraduationCap className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>La tua classe o sezione *</span>
                       </label>
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-teal-500/15 text-teal-300 border border-teal-500/30">
+                      <span className="text-xs text-[#D4A55A] font-medium">
                         Obbligatoria
                       </span>
                     </div>
@@ -6307,13 +6035,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const norm = normalizeClassLabel(studentClassInput);
                         if (norm) setStudentClassInput(norm);
                       }}
-                      className={`w-full text-center py-3 px-4 text-base font-display font-bold tracking-widest uppercase bg-slate-900/90 border rounded-xl text-white placeholder-slate-600 focus:outline-none transition-colors ${
+                      className={`w-full text-center py-3 px-4 text-base font-mono font-bold tracking-widest uppercase bg-[#111622] border rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] focus:outline-none transition-colors ${
                         normalizeClassLabel(studentClassInput)
-                          ? "border-teal-500/40 focus:border-teal-400"
-                          : "border-amber-500/50 focus:border-amber-400"
+                          ? "border-emerald-500/40 focus:border-emerald-400"
+                          : "border-amber-500/45 focus:border-amber-400"
                       }`}
                     />
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-[11px] text-[#8E9AAE]">
                       Dichiaro di appartenere alla classe indicata sopra ai fini del raggruppamento nel registro docente.
                     </p>
                   </div>
@@ -6330,26 +6058,36 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       if (pinError) setPinError("");
                     }}
                     onKeyDown={(e) => e.key === "Enter" && handleCheckPin()}
-                    className="w-full text-center py-4 px-5 text-xl font-display font-bold tracking-widest uppercase bg-slate-950/60 border border-white/10 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-colors"
+                    className="w-full text-center py-4 px-5 text-xl font-mono font-bold tracking-widest uppercase bg-[#0B0F17] border border-white/[0.1] rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] focus:outline-none focus:border-emerald-400 transition-colors"
                   />
 
+                  {isZeroPiiUser && (
+                    <div className="p-3.5 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/25 text-left text-xs text-emerald-100/90 leading-relaxed">
+                      <strong className="text-emerald-300 font-semibold">Modalità Zero-PII attiva:</strong>{" "}
+                      stai operando solo con il codice anonimo{" "}
+                      <code className="font-mono font-bold text-emerald-300">{zeroPiiCode || user?.displayName}</code>{" "}
+                      (nessun nome o email salvato nel cloud).
+                    </div>
+                  )}
+
                   {pinError && (
-                    <p className="text-sm text-red-400 bg-red-500/5 p-3 rounded-xl border border-red-500/10 text-left flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                    <p className="text-sm text-rose-300 bg-rose-500/10 p-3 rounded-xl border border-rose-500/25 text-left flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                       <span>{pinError}</span>
                     </p>
                   )}
 
                   <button
+                    type="button"
                     onClick={handleCheckPin}
                     disabled={pinLoading}
-                    className="w-full py-4 bg-white text-slate-900 font-bold hover:bg-slate-100 disabled:bg-slate-800 disabled:text-slate-600 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
+                    className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold disabled:bg-[#1C2538] disabled:text-[#6F7B91] rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     {pinLoading ? (
                       <RefreshCw className="w-5 h-5 animate-spin" />
                     ) : (
                       <>
-                        <span>Accedi alla Prova</span>
+                        <span>Accedi alla prova</span>
                         <Play className="w-4 h-4 fill-current" />
                       </>
                     )}
@@ -6391,20 +6129,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           <button
                             type="button"
                             onClick={() => setPrintPastSub(selectedPastSub)}
-                            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md shadow-indigo-600/20 cursor-pointer transition-all"
+                            className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
                           >
                             <Printer className="w-3.5 h-3.5" />
                             <span>Stampa o Salva Scheda PDF</span>
                           </button>
                         </div>
 
-                        <div className="p-4 bg-slate-950/60 border border-white/5 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div className="p-4 bg-[#0B0F17] border border-white/[0.08] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                           <div>
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border ${
+                              <span className={`text-[10px] font-mono uppercase font-bold px-2 py-0.5 rounded-md border ${
                                 selectedPastSub.Tipo === "Quiz"
-                                  ? "bg-purple-500/10 text-purple-400 border-purple-500/20"
-                                  : "bg-teal-500/10 text-teal-400 border-teal-500/20"
+                                  ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
+                                  : "bg-[#D4A55A]/12 text-[#D4A55A] border-[#D4A55A]/30"
                               }`}>
                                 {selectedPastSub.Tipo || "Verifica"}
                               </span>
@@ -6415,7 +6153,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-slate-400 mt-1.5">Svolto il: {selectedPastSub.Timestamp ? new Date(selectedPastSub.Timestamp).toLocaleString("it-IT") : "N/D"}</p>
+                            <p className="text-xs text-slate-400 mt-1.5">Svolto il: {formatItalianDateTime(selectedPastSub.Timestamp, "full", "N/D")}</p>
                           </div>
                           <div className="text-left sm:text-right">
                             <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">
@@ -6466,27 +6204,28 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                         {/* AI Personalized Study & Recovery Plan Section */}
                         {(Boolean(selectedPastSub.Piano_Recupero) || selectedPastSub.Piano_Recupero_Abilitato === true) && (
-                        <div className="bg-gradient-to-br from-indigo-950/30 to-slate-950/60 border border-indigo-500/25 p-5 rounded-2xl space-y-4">
-                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-indigo-500/10 pb-3">
-                            <div className="flex items-center gap-2 text-indigo-300">
-                              <Sparkles className="w-5 h-5 text-indigo-400 animate-pulse" />
-                              <h4 className="text-xs font-bold uppercase tracking-wider">Docenza Tutor: Piano di Recupero IA</h4>
+                        <div className="bg-[#0B0F17] border border-white/[0.08] p-5 rounded-2xl space-y-4">
+                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+                            <div className="flex items-center gap-2 text-emerald-300">
+                              <GraduationCap className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <h4 className="text-xs font-semibold text-[#F3F5F8]">Docenza Tutor: Piano di recupero IA</h4>
                             </div>
                             {!selectedPastSub.Piano_Recupero && !isEvaluationPending(parsedEval) && !pastSolutionsMasked && (
                               <button
+                                type="button"
                                 onClick={() => handleGenerateRecoveryPlan(selectedPastSub.id, selectedPastSub)}
                                 disabled={generatingPlan}
-                                className="text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white disabled:bg-slate-800 disabled:text-slate-500 px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                                className="text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-[#04140E] disabled:bg-[#1C2538] disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                               >
                                 {generatingPlan ? (
                                   <>
-                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                                     <span>{recoveryProgressLabel(recoveryProgress)}</span>
                                   </>
                                 ) : (
                                   <>
-                                    <Sparkles className="w-3 h-3" />
-                                    <span>Genera Ora</span>
+                                    <BookOpen className="w-3.5 h-3.5" />
+                                    <span>Genera ora</span>
                                   </>
                                 )}
                               </button>
@@ -7042,13 +6781,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         ) : (
                           <div className="space-y-2 max-h-[350px] overflow-y-auto pr-1">
                             {visibleHistory.map((sub) => {
-                              const dateObj = sub.Timestamp ? new Date(sub.Timestamp) : null;
-                              const dateStr = dateObj ? dateObj.toLocaleDateString("it-IT", {
-                                day: "2-digit",
-                                month: "short",
-                                hour: "2-digit",
-                                minute: "2-digit"
-                              }) : "N/D";
+                              const dateStr = formatItalianDateTime(sub.Timestamp, "date_month_short", "N/D");
                               const listIsPending = isSubmissionPendingGrade(sub);
                               const subClass = resolveSubmissionClass(sub);
                               const listDeferredLocked =
@@ -7090,9 +6823,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       {sub.Session_Titolo ? `${sub.Session_Titolo} · ` : ""}Svolto il: {dateStr}
                                     </p>
                                     {sub.Piano_Recupero && (
-                                      <span className="inline-flex items-center gap-1 text-[9px] text-emerald-400 font-bold">
-                                        <Sparkles className="w-2.5 h-2.5 fill-current" />
-                                        Piano di recupero attivo ✓
+                                      <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-medium">
+                                        <BookOpen className="w-3 h-3" />
+                                        Piano di recupero attivo
                                       </span>
                                     )}
                                   </div>
@@ -7125,31 +6858,31 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen 2: Pre-exam Monitoring setup warning */}
       {activeScreen === "warning" && (
-        <div className="bg-slate-900/40 backdrop-blur-xl border border-white/10 p-6 sm:p-10 rounded-3xl shadow-xl">
-          <div className="flex justify-between items-center mb-6 pb-4 border-b border-white/5">
+        <div className="bg-[#111622] border border-white/[0.08] p-6 sm:p-10 rounded-2xl">
+          <div className="flex justify-between items-center mb-6 pb-4 border-b border-white/[0.08]">
             <button 
               onClick={() => setActiveScreen("enter-pin")}
-              className="flex items-center gap-1 text-xs text-slate-400 hover:text-white transition-colors"
+              className="flex items-center gap-1.5 text-xs text-[#8E9AAE] hover:text-[#F3F5F8] transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Indietro
             </button>
-            <span className="text-xs bg-slate-800 text-slate-300 font-mono px-3 py-1 rounded-full border border-white/5">
+            <span className="text-xs bg-[#0B0F17] text-[#D4A55A] font-mono font-bold px-3 py-1 rounded-lg border border-white/[0.08] tabular-nums">
               PIN: {sessionPin}
             </span>
           </div>
 
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-2xl text-yellow-500">
-              <AlertTriangle className="w-6 h-6" />
+          <div className="flex items-center gap-3.5 mb-6">
+            <div className="p-2.5 bg-amber-500/12 border border-amber-500/25 rounded-xl text-amber-400">
+              <AlertTriangle className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-xl sm:text-2xl font-display font-medium text-white">Modalità Integrità Esame Attiva</h3>
-              <p className="text-sm text-slate-400">Educational Architect rileva violazioni di condotta in tempo reale.</p>
+              <h3 className="text-xl sm:text-2xl font-display font-bold text-[#F3F5F8] tracking-tight">Modalità Integrità Esame Attiva</h3>
+              <p className="text-sm text-[#8E9AAE]">Educational Architect rileva violazioni di condotta in tempo reale.</p>
             </div>
           </div>
 
-          <div className="space-y-4 bg-slate-950/50 p-6 rounded-2xl border border-white/5 text-sm leading-relaxed mb-6">
+          <div className="space-y-4 bg-[#0B0F17] p-6 rounded-xl border border-white/[0.08] text-sm leading-relaxed mb-6">
             <p className="font-semibold text-yellow-500 flex items-center gap-2">
               <Info className="w-4 h-4 shrink-0" />
               Comportamenti monitorati e registrati nel log d'esame del docente:
@@ -7356,20 +7089,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             />
           )}
 
-          <div className={`${accessibilityClasses} p-6 sm:p-8 rounded-3xl border transition-all select-none ${
+          <div className={`${accessibilityClasses} p-5 sm:p-8 rounded-2xl border transition-colors select-none ${
             contrastTheme === "sepia"
               ? "bg-[#faf6eb] text-[#2b251a] border-amber-900/20"
               : contrastTheme === "light"
               ? "bg-[#ffffff] text-[#0f172a] border-slate-300"
-              : "bg-slate-900/40 backdrop-blur-xl border-white/10 text-white"
+              : "bg-[#111622] border-white/[0.08] text-[#F3F5F8]"
           }`}>
             {/* Accessibility and Inclusive Tools Bar (BES / DSA) */}
-            <div className={`mb-6 p-3 rounded-2xl border transition-all ${
+            <div className={`mb-6 p-3 rounded-xl border transition-colors ${
               contrastTheme === "sepia"
                 ? "bg-amber-100/60 border-amber-300 text-amber-950"
                 : contrastTheme === "light"
                 ? "bg-slate-100 border-slate-200 text-slate-900"
-                : "bg-slate-950/60 border-white/10 text-white"
+                : "bg-[#0B0F17] border-white/[0.08] text-[#F3F5F8]"
             }`}>
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <button
@@ -7427,10 +7160,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           key={sz}
                           type="button"
                           onClick={() => setFontSize(sz)}
-                          className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all ${
+                          className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-colors border ${
                             fontSize === sz
-                              ? "bg-indigo-600 text-white shadow-sm"
-                              : "bg-slate-900 text-slate-400 border border-white/5 hover:text-white"
+                              ? "bg-[#161D2C] text-[#F3F5F8] border-emerald-500/40"
+                              : "bg-[#0B0F17] text-[#8E9AAE] border-white/[0.08] hover:text-[#F3F5F8]"
                           }`}
                         >
                           {sz === "normal" && "Normale"}
@@ -7443,15 +7176,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                   {/* Contrast Theme */}
                   <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Contrasto Visivo</span>
+                    <span className="text-[10px] uppercase font-bold text-[#8E9AAE] block">Contrasto Visivo</span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => setContrastTheme("dark")}
-                        className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all ${
+                        className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-colors border ${
                           contrastTheme === "dark"
-                            ? "bg-indigo-600 text-white"
-                            : "bg-slate-900 text-slate-400 border border-white/5 hover:text-white"
+                            ? "bg-[#161D2C] text-[#F3F5F8] border-emerald-500/40"
+                            : "bg-[#0B0F17] text-[#8E9AAE] border-white/[0.08] hover:text-[#F3F5F8]"
                         }`}
                       >
                         Notte
@@ -7796,7 +7529,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               </span>
                               {q.question}
                               {renderSpeakButton(String(q.question || ""), `quiz_oe_${q.id || qIdx}`)}
-                              {renderAudioAnswerButton(`quiz_oe_${q.id || qIdx}`, "oe", q.id)}
                               <QuestionMeta q={q} />
                             </p>
                             <QuestionFigure src={examData?.images?.[q.id]} />
@@ -7840,7 +7572,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               </span>
                               {q.question}
                               {renderSpeakButton(String(q.question || ""), `quiz_rq_${q.id || qIdx}`)}
-                              {renderAudioAnswerButton(`quiz_rq_${q.id || qIdx}`, "both", q.id)}
                               <QuestionMeta q={q} tone="teal" />
                             </p>
                             <div className="space-y-1.5">
@@ -8096,7 +7827,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 <p className="text-xs font-semibold text-slate-300">
                                   {rIdx + 1}. {rq.question}
                                   {renderSpeakButton(String(rq.question || ""), `wb_sec_${sIdx}_rq_${rq.id || rIdx}`)}
-                                  {renderAudioAnswerButton(`wb_sec_${sIdx}_rq_${rq.id || rIdx}`, "wbRq", rq.id)}
                                   <QuestionMeta q={rq} tone="teal" />
                                 </p>
                                 <textarea
@@ -8161,7 +7891,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             <p className="text-xs font-semibold text-slate-300">
                               {rIdx + 1}. {rq.question}
                               {renderSpeakButton(String(rq.question || ""), `wb_root_rq_${rq.id || rIdx}`)}
-                              {renderAudioAnswerButton(`wb_root_rq_${rq.id || rIdx}`, "wbRq", rq.id)}
                               <QuestionMeta q={rq} tone="teal" />
                             </p>
                             <textarea
@@ -8192,23 +7921,23 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen 4: Metacognitive self-assessment dialogue window */}
       {activeScreen === "self-assessment" && (
-        <div className="bg-slate-900/40 backdrop-blur-xl border border-white/10 p-6 sm:p-10 rounded-3xl shadow-xl max-w-lg mx-auto text-center">
-          <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl flex items-center justify-center text-emerald-400 mx-auto mb-6">
-            <CheckCircle className="w-7 h-7" />
+        <div className="bg-[#111622] border border-white/[0.08] p-6 sm:p-10 rounded-2xl max-w-lg mx-auto text-center">
+          <div className="w-12 h-12 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-center text-emerald-400 mx-auto mb-5">
+            <CheckCircle className="w-6 h-6" />
           </div>
 
-          <h2 className="text-2xl font-display font-medium text-white mb-3">
-            Autovalutazione Metacognitiva
+          <h2 className="text-2xl font-display font-bold text-[#F3F5F8] mb-3 tracking-tight">
+            Autovalutazione metacognitiva
           </h2>
-          <p className="text-sm text-slate-400 leading-relaxed mb-8">
-            Prima di far correggere il compito all'Intelligenza Artificiale, prenditi un istante per riflettere onestamente sul tuo operato. Che voto (da 2 a 10) ritieni di meritare per il lavoro svolto?
+          <p className="text-sm text-[#A3AFBF] leading-relaxed mb-8">
+            Prima della correzione, rifletti brevemente sul tuo lavoro: che voto complessivo (da 2 a 10) ritieni di meritare?
           </p>
 
           <div className="space-y-6">
             <select
               value={studentSelfGrade}
               onChange={(e) => setStudentSelfGrade(e.target.value)}
-              className="w-full max-w-xs mx-auto py-3.5 px-4 bg-slate-950/60 border border-white/15 rounded-xl text-white font-semibold text-center focus:outline-none focus:border-indigo-500 transition-colors"
+              className="w-full max-w-xs mx-auto py-3 px-4 bg-[#0B0F17] border border-white/[0.12] rounded-xl text-[#F3F5F8] font-semibold text-center focus:outline-none focus:border-emerald-400 transition-colors"
             >
               <option value="">Seleziona un voto complessivo...</option>
               <option value="10">10 (Eccellente, approfondito, privo di errori)</option>
@@ -8225,14 +7954,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             <div className="pt-4 flex flex-col sm:flex-row justify-center items-center gap-3">
               {!isTimeCurrentlyExpired() ? (
                 <button
+                  type="button"
                   onClick={() => setActiveScreen("exam-space")}
-                  className="w-full sm:w-auto px-6 py-3 bg-slate-800 text-slate-300 hover:text-white rounded-xl transition-all cursor-pointer"
+                  className="w-full sm:w-auto px-5 py-3 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#C6D0DF] hover:text-white rounded-xl font-semibold text-xs transition-colors cursor-pointer"
                 >
-                  Torna al Foglio
+                  Torna al foglio
                 </button>
               ) : (
-                <div className="text-xs text-red-400 font-medium py-2.5 px-4 bg-red-950/20 border border-red-500/15 rounded-xl">
-                  ⏱️ Tempo scaduto: modifiche disabilitate.
+                <div className="text-xs text-rose-300 font-medium py-2.5 px-4 bg-rose-500/10 border border-rose-500/25 rounded-xl">
+                  Tempo scaduto: modifiche disabilitate.
                 </div>
               )}
               <SelfAssessmentSubmitButton
@@ -8246,18 +7976,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen 5: Evaluating screen loading animation */}
       {activeScreen === "evaluating" && (
-        <div className="bg-slate-900/40 backdrop-blur-xl border border-white/10 p-12 rounded-3xl text-center flex flex-col items-center justify-center min-h-[350px]">
+        <div className="bg-[#111622] border border-white/[0.08] p-10 sm:p-12 rounded-2xl text-center flex flex-col items-center justify-center min-h-[340px]">
           <div className="relative mb-6">
-            <div className="w-16 h-16 rounded-full border-4 border-slate-800 border-t-teal-400 animate-spin" />
-            <Sparkles className="w-6 h-6 text-indigo-400 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 animate-pulse" />
+            <div className="w-14 h-14 rounded-full border-4 border-[#1C2538] border-t-emerald-400 animate-spin" />
+            <GraduationCap className="w-5 h-5 text-[#D4A55A] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
           </div>
-          <h3 className="text-xl sm:text-2xl font-display font-medium text-white mb-2">
-            Valutazione IA in corso...
+          <h3 className="text-xl sm:text-2xl font-display font-bold text-[#F3F5F8] mb-2">
+            Valutazione in corso...
           </h3>
-          <p className="text-sm text-slate-400 max-w-sm mb-4">
-            L'Intelligenza Artificiale didattica sta analizzando nessi argomentativi, terminologia e rigore sintetico per generare il feedback.
+          <p className="text-sm text-[#A3AFBF] max-w-sm mb-4">
+            Analisi delle risposte, dei nessi argomentativi e calcolo del prospetto finale.
           </p>
-          <div className="text-[11px] bg-white/5 py-1.5 px-4 rounded-full border border-white/5 font-mono text-teal-400 max-w-md animate-pulse">
+          <div className="text-xs bg-[#0B0F17] py-1.5 px-4 rounded-xl border border-white/[0.08] font-mono text-emerald-300 max-w-md">
             {savingStatus}
           </div>
         </div>
@@ -8266,67 +7996,91 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {/* Screen 6: Final Results with detailed layout */}
       {activeScreen === "results" && (
         <div className="space-y-6 text-left animate-fadeIn">
-          <div className="bg-slate-900/40 backdrop-blur-xl border border-white/10 p-6 sm:p-8 rounded-3xl space-y-6">
-            <div className="text-center pb-6 border-b border-white/5">
-              <div className="w-16 h-16 bg-teal-500/10 border border-teal-500/20 rounded-2xl flex items-center justify-center text-teal-400 mx-auto mb-4">
-                <CheckCircle className="w-8 h-8" />
+          <div className="bg-[#111622] border border-white/[0.08] p-6 sm:p-8 rounded-2xl space-y-6">
+            <div className="text-center pb-6 border-b border-white/[0.07]">
+              <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-center text-emerald-400 mx-auto mb-4">
+                <CheckCircle className="w-7 h-7" />
               </div>
-              <p className="text-xs font-semibold tracking-widest text-slate-500 uppercase">
-                Scheda corretta ricevuta ✓
+              <p className="text-xs font-mono text-[#D4A55A]">
+                Consegna registrata
               </p>
-              <h2 className="text-2xl font-display font-bold text-white mt-1 flex items-center justify-center gap-2 flex-wrap">
-                <span>Risultati della Valutazione</span>
+              <h2 className="text-2xl font-display font-bold text-[#F3F5F8] mt-1 flex items-center justify-center gap-2.5 flex-wrap">
+                <span>Risultati della valutazione</span>
                 {assignedFila && (
-                  <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-xs font-bold uppercase tracking-wider">
-                    Fila {assignedFila}
+                  <span className="font-mono text-xs text-emerald-300 font-semibold">
+                    · Fila {assignedFila}
                   </span>
                 )}
               </h2>
             </div>
 
             {/* Action Bar: Print / Export Official Report */}
-            <div className="flex items-center justify-between flex-wrap gap-3 bg-slate-950/60 p-3.5 rounded-2xl border border-white/10">
-              <div className="flex items-center gap-2">
-                <GraduationCap className="w-5 h-5 text-indigo-400" />
-                <span className="text-xs text-slate-300 font-medium">
-                  Scheda di valutazione didattica pronta per la visualizzazione o la stampa.
+            <div className="flex items-center justify-between flex-wrap gap-3 bg-[#0B0F17] p-4 rounded-xl border border-white/[0.08]">
+              <div className="flex items-center gap-2.5">
+                <GraduationCap className="w-5 h-5 text-emerald-400 shrink-0" />
+                <span className="text-xs text-[#C6D0DF] font-medium">
+                  Scheda di valutazione didattica pronta per la consultazione o la stampa.
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowPrintModal(true)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md shadow-indigo-600/20 cursor-pointer transition-all"
+                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
               >
                 <Printer className="w-4 h-4" />
-                <span>Stampa o Salva Scheda PDF</span>
+                <span>Stampa o salva PDF</span>
               </button>
             </div>
 
-            {/* Evaluation suspended: the automatic correction could not score
-                every written answer. No grade is published. */}
+            {/* Evaluation pending: distinguish intentional No-AI manual teacher mode (D.M. 215/2026)
+                from a transient automatic evaluation suspension. */}
             {isEvaluationPending(evaluation) && (
-              <div className="bg-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-5 space-y-2">
-                <div className="flex items-center gap-2 text-amber-300">
-                  <AlertTriangle className="w-5 h-5 shrink-0" />
-                  <h4 className="text-sm font-bold uppercase tracking-wider">Valutazione sospesa — prova non ancora valutata</h4>
+              evaluation?.aiOpenGradingDisabled ? (
+                <div className="bg-indigo-950/45 border border-indigo-400/35 rounded-2xl p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-indigo-200">
+                    <GraduationCap className="w-5 h-5 shrink-0 text-indigo-300" />
+                    <h4 className="text-sm font-bold uppercase tracking-wider">
+                      Consegna completata — Correzione manuale del docente (Senza IA · D.M. 215/2026)
+                    </h4>
+                  </div>
+                  <p className="text-sm text-indigo-100/90 leading-relaxed">
+                    {evaluation?.manualReviewReason ||
+                      "Le risposte oggettive sono state calcolate automaticamente e le risposte aperte sono state consegnate direttamente al docente per la valutazione manuale, senza alcun invio all'IA."}
+                  </p>
+                  <p className="text-xs text-indigo-200/80">
+                    La prova è stata salvata regolarmente nel registro: non è necessario ripetere l&apos;invio.
+                  </p>
                 </div>
-                <p className="text-sm text-amber-100/90 leading-relaxed">
-                  {evaluation?.manualReviewReason ||
-                    "La correzione automatica non è riuscita a valutare tutte le domande aperte. Per non assegnarti un voto errato, la prova resta N.V. e verrà corretta dal docente."}
-                </p>
-                <p className="text-xs text-amber-200/80">
-                  Le risposte sono state consegnate e salvate correttamente. Non è necessario rifare la prova.
-                </p>
-              </div>
+              ) : (
+                <div className="bg-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-amber-300">
+                    <AlertTriangle className="w-5 h-5 shrink-0" />
+                    <h4 className="text-sm font-bold uppercase tracking-wider">Valutazione sospesa — prova non ancora valutata</h4>
+                  </div>
+                  <p className="text-sm text-amber-100/90 leading-relaxed">
+                    {evaluation?.manualReviewReason ||
+                      "La correzione automatica non è riuscita a valutare tutte le domande aperte. Per non assegnarti un voto errato, la prova resta N.V. e verrà corretta dal docente."}
+                  </p>
+                  <p className="text-xs text-amber-200/80">
+                    Le risposte sono state consegnate e salvate correttamente. Non è necessario rifare la prova.
+                  </p>
+                </div>
+              )
             )}
 
             {/* Score box and self-assessment matching */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-slate-950/60 p-5 rounded-2xl border border-white/5 text-center flex flex-col justify-center">
                 <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
-                  {isEvaluationPending(evaluation) ? "Voto della Prova" : "Voto IA Consigliato"}
+                  {isEvaluationPending(evaluation)
+                    ? evaluation?.aiOpenGradingDisabled
+                      ? "Valutazione Solo Docente"
+                      : "Voto della Prova"
+                    : evaluation?.aiOpenGradingDisabled
+                    ? "Voto Oggettivo (Senza IA)"
+                    : "Proposta IA (da convalidare)"}
                 </p>
-                <p className={`text-4xl font-display font-bold mt-2 ${isEvaluationPending(evaluation) ? "text-amber-300" : "text-teal-400"}`}>
+                <p className={`text-4xl font-display font-bold mt-2 ${isEvaluationPending(evaluation) ? (evaluation?.aiOpenGradingDisabled ? "text-indigo-300" : "text-amber-300") : "text-teal-400"}`}>
                   {evaluation?.suggestedGrade || "—"}
                 </p>
               </div>
@@ -8490,11 +8244,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* Real-time AI Personalized Study & Recovery Plan Section directly on the report card */}
             {(allowRecoveryPlanSession || Boolean(activePlanHtml)) && (
-            <div className="bg-gradient-to-br from-indigo-950/40 via-indigo-950/20 to-slate-950/60 border border-indigo-500/20 p-5 rounded-2xl space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-indigo-500/10 pb-3">
-                <div className="flex items-center gap-2 text-indigo-300">
-                  <Sparkles className="w-5 h-5 text-indigo-400 animate-pulse" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider">Docenza Tutor: Piano di Recupero Personalizzato</h4>
+            <div className="bg-[#0B0F17] border border-white/[0.08] p-5 rounded-2xl space-y-4">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+                <div className="flex items-center gap-2 text-emerald-300">
+                  <GraduationCap className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <h4 className="text-xs font-semibold text-[#F3F5F8]">Docenza Tutor: Piano di recupero personalizzato</h4>
                 </div>
                 {!activePlanHtml && !isEvaluationPending(evaluation) && (!deferSolutionsSession || solutionsReleased) && (
                   <button
@@ -8566,7 +8320,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       }
                     }}
                     disabled={generatingPlan}
-                    className="text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white disabled:bg-slate-800 disabled:text-slate-500 px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-[#04140E] disabled:bg-[#1C2538] disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
                     {generatingPlan ? (
                       <>
@@ -8575,8 +8329,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       </>
                     ) : (
                       <>
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>Genera Piano di Recupero</span>
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Genera piano di recupero</span>
                       </>
                     )}
                   </button>
@@ -9006,21 +8760,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Dedicated Desktop Fullscreen Enforcement Modal */}
       {isFullscreenBlocked && isExamActive && !isAppleMobile() && (
-        <div className="fixed inset-0 bg-slate-950/98 z-[99998] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-md animate-fadeIn">
-          <div className="p-4 bg-amber-500/15 border-2 border-amber-500/40 text-amber-400 rounded-3xl mb-5 animate-bounce">
-            <Maximize2 className="w-12 h-12" />
+        <div className="fixed inset-0 bg-[#06090F]/95 z-[99998] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm animate-fadeIn">
+          <div className="p-4 bg-amber-500/12 border border-amber-500/35 text-amber-400 rounded-2xl mb-5">
+            <Maximize2 className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-white mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
             Schermo Intero Obbligatorio
           </h2>
           <p className="text-sm text-amber-200/90 max-w-lg mb-4 leading-relaxed">
             Sui computer fissi e postazioni PC scolastiche la prova deve svolgersi esclusivamente a <b>Schermo Intero</b> per garantire la regolarità del test ed impedire l'accesso ad altre finestre o applicazioni.
             <br />
             <span className="text-rose-300 font-semibold mt-1.5 inline-block">
-              ⚠️ Attenzione: hai 10 secondi per rientrare a schermo intero. Oltre i 10 secondi la prova si bloccherà e richiederà lo sblocco del docente.
+              Attenzione: hai 10 secondi per rientrare a schermo intero. Oltre i 10 secondi la prova si bloccherà e richiederà lo sblocco del docente.
             </span>
           </p>
-          <div className="p-3 bg-slate-900 border border-white/10 rounded-xl text-xs text-slate-300 font-mono mb-6 max-w-md">
+          <div className="p-3 bg-[#111622] border border-white/[0.08] rounded-xl text-xs text-[#C6D0DF] font-mono mb-6 max-w-md">
             Clicca sul pulsante qui sotto per riattivare immediatamente la modalità a Schermo Intero e continuare il test.
           </div>
           <button
@@ -9031,7 +8785,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 closeFullscreenExit();
               }
             }}
-            className="px-6 py-3.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 text-sm"
+            className="px-6 py-3.5 bg-amber-500 hover:bg-amber-400 text-[#0B0F17] font-bold rounded-xl transition-colors flex items-center gap-2 cursor-pointer text-sm"
           >
             <Maximize2 className="w-4 h-4" />
             <span>Ripristina Schermo Intero e Continua</span>
@@ -9041,18 +8795,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Active Exam Split-Screen Blocking Overlay */}
       {isSplitScreenBlocked && isExamActive && (
-        <div className="fixed inset-0 bg-slate-950/95 z-[99999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-md">
-          <div className="p-4 bg-red-500/15 border-2 border-red-500/40 text-red-500 rounded-3xl mb-6 animate-pulse">
-            <AlertTriangle className="w-12 h-12" />
+        <div className="fixed inset-0 bg-[#06090F]/95 z-[99999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm">
+          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-400 rounded-2xl mb-6">
+            <AlertTriangle className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-white mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
             SCHERMO CONDIVISO RILEVATO
           </h2>
-          <p className="text-sm text-red-200 max-w-lg mb-4 leading-relaxed">
+          <p className="text-sm text-rose-200 max-w-lg mb-4 leading-relaxed">
             È stata rilevata la modalità split-screen o un'altra applicazione (es. WhatsApp, chat, browser) affiancata al test d'esame.
             La prova è stata <b>temporaneamente sospesa</b> e la violazione è stata annotata nel registro ufficiale del docente.
           </p>
-          <div className="p-3 bg-red-900/30 border border-red-500/30 rounded-xl text-xs text-red-300 font-mono mb-6 max-w-md">
+          <div className="p-3 bg-rose-950/50 border border-rose-500/30 rounded-xl text-xs text-rose-300 font-mono mb-6 max-w-md">
             Chiudi l'altra applicazione oppure trascina il separatore per espandere il test a tutto schermo.
           </div>
           <button
@@ -9064,7 +8818,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 setIsSplitScreenBlocked(false);
               }
             }}
-            className="px-6 py-3 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold rounded-xl transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
+            className="px-6 py-3 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
           >
             <Maximize2 className="w-4 h-4" />
             <span>{isAppleMobile() ? "Ho sistemato: ricontrolla" : "Espandi a Tutto Schermo"}</span>
@@ -9074,38 +8828,35 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Hard exam lock: leaving the page freezes the exam until the teacher unlocks it directly from the live monitor */}
       {examLocked && activeScreen !== "evaluating" && activeScreen !== "results" && (
-        <div className="fixed inset-0 bg-slate-950/95 z-[100000] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-xl animate-fadeIn">
-          <div className="p-4 bg-red-500/15 border-2 border-red-500/40 text-red-400 rounded-3xl mb-5 animate-pulse">
-            <Lock className="w-12 h-12" />
+        <div className="fixed inset-0 bg-[#06090F]/95 z-[100000] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm animate-fadeIn">
+          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-400 rounded-2xl mb-5">
+            <Lock className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-white mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
             Prova Bloccata
           </h2>
-          <p className="text-sm text-red-100/90 max-w-lg mb-2 leading-relaxed">
+          <p className="text-sm text-rose-100/90 max-w-lg mb-2 leading-relaxed">
             La pagina o la modalità a schermo intero è stata abbandonata durante lo svolgimento della prova
             {lockReason ? ` (${lockReason})` : ""}. Le risposte salvate finora sono al sicuro.
           </p>
 
-          <div className="w-full max-w-md bg-slate-900/90 border border-white/10 rounded-2xl p-5 my-3 space-y-3 text-left shadow-2xl">
+          <div className="w-full max-w-md bg-[#111622] border border-white/[0.1] rounded-2xl p-5 my-3 space-y-3 text-left shadow-[0_24px_64px_rgba(0,0,0,0.6)]">
             <div className="flex items-center gap-3">
-              <span className="relative flex h-3.5 w-3.5 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500"></span>
-              </span>
+              <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shrink-0" />
               <p className="text-xs font-bold text-emerald-300">
                 In attesa dello sblocco da parte del docente...
               </p>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs text-[#C6D0DF] leading-relaxed">
               Avvisa il docente: sbloccherà la tua prova <b>con 1 click direttamente dal Monitor d'Aula</b> della sua postazione, senza bisogno di codici.
             </p>
-            <div className="flex items-center gap-2 pt-2 border-t border-white/5 text-[11px] text-slate-400 font-mono">
+            <div className="flex items-center gap-2 pt-2 border-t border-white/[0.06] text-[11px] text-[#8E9AAE] font-mono">
               <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>Sincronizzazione real-time attiva: la schermata ripartirà automaticamente.</span>
             </div>
           </div>
 
-          <p className="text-[11px] text-slate-500 max-w-sm leading-relaxed">
+          <p className="text-[11px] text-[#6F7B91] max-w-sm leading-relaxed">
             Non chiudere o ricaricare la pagina: appena il docente preme "Sblocca", riprenderai subito da dove eri rimasto.
           </p>
         </div>
@@ -9113,19 +8864,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen infraction alerts overlay */}
       {infractionModalMsg && (
-        <div className="fixed inset-0 bg-red-950/95 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed">
-          <div className="p-4 bg-red-500/10 border border-red-500/30 text-red-500 rounded-3xl mb-6 animate-bounce">
+        <div className="fixed inset-0 bg-[#1A080C]/95 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed">
+          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-400 rounded-2xl mb-6">
             <AlertTriangle className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-medium text-white mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
             NOTIFICA DI VIOLAZIONE
           </h2>
-          <p className="text-base text-red-200 max-w-md mb-8">
+          <p className="text-base text-rose-200 max-w-md mb-8">
             {infractionModalMsg}
           </p>
           <button
             onClick={() => { setInfractionModalMsg(null); }}
-            className="px-8 py-3 bg-white text-slate-950 font-bold hover:bg-slate-100 rounded-xl max-w-xs transition-colors shadow-lg active:scale-95"
+            className="px-8 py-3 bg-[#F3F5F8] text-[#0B0F17] font-bold hover:bg-white rounded-xl max-w-xs transition-colors cursor-pointer"
           >
             Ho Capito, riprendo il test
           </button>
@@ -9134,8 +8885,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Didactic guidance for incomplete questions - in-app, completely isolated from anti-cheat flags */}
       {showMissingQuestionsModal && (
-        <div className="fixed inset-0 bg-slate-950/85 z-[9999] flex flex-col justify-center items-center p-4 sm:p-6 backdrop-blur-md animate-fadeIn text-left">
-          <div className="bg-slate-900 border border-amber-500/50 rounded-3xl p-6 sm:p-8 max-w-xl w-full shadow-2xl flex flex-col max-h-[90vh]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quesiti ancora senza risposta"
+          onClick={handleCloseMissingModal}
+          className="fixed inset-0 bg-[#06090F]/85 z-[9999] flex flex-col justify-center items-center p-4 sm:p-6 backdrop-blur-sm animate-fadeIn text-left"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#111622] border border-amber-500/35 rounded-2xl p-6 sm:p-8 max-w-xl w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col max-h-[90vh]"
+          >
             {/* Modal Header */}
             <div className="flex items-start gap-4 mb-4 pb-4 border-b border-white/10">
               <div className="p-3 bg-amber-500/15 border border-amber-500/30 text-amber-400 rounded-2xl shrink-0">
@@ -9218,14 +8978,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         </div>
       )}
       {appAlert && (
-        <div className="fixed inset-0 bg-slate-950/80 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed">
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Avviso applicazione"
+          className="fixed inset-0 bg-slate-950/80 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed"
+        >
           <div className="bg-slate-900 border border-white/10 rounded-2xl p-6 max-w-md w-full shadow-2xl">
             <p className="text-sm text-slate-100 max-w-md mb-6 whitespace-pre-line text-left">
               {appAlert.msg}
             </p>
             <button
+              type="button"
               onClick={() => { appAlert.onOk?.(); setAppAlert(null); }}
-              className="px-8 py-3 bg-white text-slate-950 font-bold hover:bg-slate-100 rounded-xl max-w-xs transition-colors shadow-lg active:scale-95"
+              className="px-8 py-3 bg-white text-slate-950 font-bold hover:bg-slate-100 rounded-xl max-w-xs transition-colors shadow-lg active:scale-95 cursor-pointer"
             >
               OK
             </button>
@@ -9236,14 +9002,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {(teacherNoticeBanner || classNoticeBanner) && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100010] w-[calc(100%-2rem)] max-w-xl space-y-2 pointer-events-none">
           {teacherNoticeBanner && (
-            <div className="pointer-events-auto p-3.5 rounded-2xl bg-indigo-950/95 border border-indigo-400/60 text-indigo-100 flex items-start justify-between gap-3 shadow-2xl backdrop-blur-md animate-fadeIn">
+            <div className="pointer-events-auto p-3.5 rounded-xl bg-[#111622] border border-[#D4A55A]/50 text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
               <div className="flex items-start gap-2.5 text-left">
-                <Info className="w-5 h-5 text-indigo-300 shrink-0 mt-0.5" />
+                <Info className="w-5 h-5 text-[#D4A55A] shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                  <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#D4A55A]">
                     Avviso Personale del Docente
                   </p>
-                  <p className="text-sm text-white leading-relaxed mt-0.5">
+                  <p className="text-sm text-[#F3F5F8] leading-relaxed mt-0.5">
                     {teacherNoticeBanner.text}
                   </p>
                 </div>
@@ -9262,7 +9028,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       : "waiting";
                   void syncLiveProgressRef.current(currentStatus);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-100 text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
+                className="px-2.5 py-1 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#F3F5F8] text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
                 title="Chiudi e conferma lettura avviso"
               >
                 <X className="w-3.5 h-3.5" />
@@ -9272,16 +9038,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           )}
 
           {classNoticeBanner && (
-            <div className="pointer-events-auto p-3.5 rounded-2xl bg-teal-950/95 border border-teal-400/60 text-teal-100 flex items-start justify-between gap-3 shadow-2xl backdrop-blur-md animate-fadeIn">
+            <div className="pointer-events-auto p-3.5 rounded-xl bg-[#111622] border border-emerald-500/45 text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
               <div className="flex items-start gap-2.5 text-left">
-                <Megaphone className="w-5 h-5 text-teal-300 shrink-0 mt-0.5" />
+                <Megaphone className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-teal-300">
+                  <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400">
                     {classNoticeBanner.targetClass
                       ? `Avviso alla Classe ${classNoticeBanner.targetClass}`
                       : "Avviso a Tutta la Classe"}
                   </p>
-                  <p className="text-sm text-white leading-relaxed mt-0.5">
+                  <p className="text-sm text-[#F3F5F8] leading-relaxed mt-0.5">
                     {classNoticeBanner.text}
                   </p>
                 </div>
@@ -9300,7 +9066,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       : "waiting";
                   void syncLiveProgressRef.current(currentStatus);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/35 text-teal-100 text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
+                className="px-2.5 py-1 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#F3F5F8] text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
                 title="Chiudi e conferma lettura avviso di classe"
               >
                 <X className="w-3.5 h-3.5" />
@@ -9313,19 +9079,29 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Persistent Notice History Modal / Drawer during Exam */}
       {showNoticeHistory && (
-        <div className="fixed inset-0 z-[100012] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-indigo-500/30 rounded-3xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl text-left">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Centro avvisi del docente"
+          onClick={() => setShowNoticeHistory(false)}
+          className="fixed inset-0 z-[100012] bg-[#06090F]/85 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#111622] border border-white/[0.1] rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.65)] text-left"
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                <Bell className="w-4 h-4 text-[#D4A55A]" />
+                <h3 className="text-sm font-display font-bold text-[#F3F5F8] uppercase tracking-wider">
                   Centro Avvisi del Docente ({noticeHistory.length})
                 </h3>
               </div>
               <button
                 type="button"
+                aria-label="Chiudi centro avvisi"
                 onClick={() => setShowNoticeHistory(false)}
-                className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer"
+                className="p-1.5 rounded-xl bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -9349,7 +9125,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         : "📢 Avviso alla Classe"}
                     </span>
                     <span className="font-mono text-slate-400">
-                      {new Date(item.at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                      {formatItalianDateTime(item.at, "time", "")}
                     </span>
                   </div>
                   <p className="text-sm text-white leading-relaxed">{item.text}</p>
@@ -9398,7 +9174,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           ...(activePlanHtml ? { Piano_Recupero: activePlanHtml } : {}),
           Soluzioni_Differite: deferSolutionsSession && !solutionsReleased,
           ...(assignedFilaRef.current ? { Assigned_Fila: assignedFilaRef.current } : {}),
-          ...(oralQuestionIdsRef.current.size > 0 ? { Oral_Answers_Count: oralQuestionIdsRef.current.size } : {}),
         }}
         examTitle={examData?.title}
         examImages={examData?.images}

@@ -4,7 +4,6 @@
  * (avoiding brutal string truncation that would corrupt stored exam or evaluation data).
  */
 
-const MAX_STORED_EXAM_CHARS = 500_000;
 const HARD_MAX_STORED_EXAM_CHARS = 580_000;
 
 function stripInlineBase64ImagesDeep(val: any): any {
@@ -34,7 +33,6 @@ export function serializeExamForSubmission(examData: any): string {
     const { images: _images, ...withoutImages } = examData || {};
     const stripped = stripInlineBase64ImagesDeep(withoutImages);
     const compact = JSON.stringify(stripped ?? {});
-    if (compact.length <= MAX_STORED_EXAM_CHARS) return compact;
     if (compact.length <= HARD_MAX_STORED_EXAM_CHARS) return compact;
 
     // Last-resort safety cap so firestore.rules (<= 600KB) never rejects the submission

@@ -115,6 +115,8 @@ export interface Evaluation {
   evaluationMode?: 'ai' | 'deterministic' | 'pending'; // AI, deterministic fallback, or suspended for manual review
   /** True when the automatic evaluation was suspended to avoid a wrong grade. */
   requiresManualReview?: boolean;
+  /** True when the teacher disabled AI open-ended grading for this session (D.M. 215/2026 manual-only mode). */
+  aiOpenGradingDisabled?: boolean;
   /** Human-readable reason shown to the student and to the teacher. */
   manualReviewReason?: string;
   mainErrors?: string; // Summary of errors
@@ -174,6 +176,8 @@ export interface SavedSubmission {
   Oral_Answers_Count?: number;
   /** True when the teacher enabled AI Recovery Plan generation for this exam session. */
   Piano_Recupero_Abilitato?: boolean;
+  /** True when this submission was collected in Zero-PII Two-Domain mode (no student name/email stored in cloud). */
+  Zero_PII?: boolean;
 }
 
 export interface BesOptions {
@@ -225,12 +229,14 @@ export interface LiveSessionSummary {
   mixFilaAB?: boolean;
   /** Title of the Fila B variant when mixFilaAB is enabled. */
   filaBTitle?: string;
-  /** When true, students can dictate/record voice answers for open questions via Gemini Audio. */
-  allowAudioAnswers?: boolean;
   /** When true, students see the high-quality Read Aloud button on questions and passages. */
   allowQuestionReadAloud?: boolean;
   /** When true, students can generate an AI personalized recovery plan ("Docenza Tutor"). Default false. */
   allowRecoveryPlan?: boolean;
+  /** When true, open-ended/reflection answers are never sent to AI and remain for manual teacher grading (D.M. 215/2026). */
+  disableAiOpenGrading?: boolean;
+  /** When true, students join with an anonymous teacher-assigned code only (Zero-PII two-domain mode, D.M. 215/2026). */
+  zeroPiiMode?: boolean;
 }
 
 export interface ExamSummary {
@@ -269,6 +275,8 @@ export interface StudentSummary {
   classes: string[];
   totalTabSwitches: number;
   totalPasteAttempts: number;
+  isZeroPii?: boolean;
+  zeroPiiCode?: string | null;
 }
 
 export interface ClassSummary {

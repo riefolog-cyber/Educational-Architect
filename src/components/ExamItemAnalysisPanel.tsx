@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BarChart2, AlertTriangle, ChevronDown, ChevronUp, Sparkles, BookOpenCheck, RefreshCw, X, FileText, Copy, Check, Download, Table } from "lucide-react";
+import { BarChart2, AlertTriangle, ChevronDown, ChevronUp, BookOpenCheck, RefreshCw, X, FileText, Copy, Check, Download, Table } from "lucide-react";
 import { SavedSubmission, AiModalPrefill } from "../types";
 import {
   buildExamItemAnalysisCsv,
@@ -28,6 +28,7 @@ import { scrubPromptPii } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import { restoreExamFromTeacherSources } from "../utils/examSecurity";
 import { exportReviewSheetPdf } from "../utils/pdfExport";
+import { fetchWithTimeout } from "../utils/networkResilience";
 
 interface ExamItemAnalysisPanelProps {
   submissions: SavedSubmission[];
@@ -199,25 +200,29 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
             let completedVaultRequest = false;
             try {
               const subClass = resolveSubmissionClass(sub);
-              const resp = await fetch("/api/session/unlock-solutions", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  ...authHeaders,
+              const resp = await fetchWithTimeout(
+                "/api/session/unlock-solutions",
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...authHeaders,
+                  },
+                  body: JSON.stringify({
+                    pin: String(sub.Pin).trim().toUpperCase(),
+                    sessionId: String(sub.Session_Id || "").trim(),
+                    studentEmail: sub.Email || "",
+                    studentClass: subClass === UNSPECIFIED_CLASS_LABEL ? "" : subClass,
+                    assignedFila: sub.Assigned_Fila || "",
+                    mcOptionOrder: parsedMcOrder,
+                    examData: rawDomande,
+                    answers: safeParseJson(sub.Risposte_Studente) || {},
+                    tipo: sub.Tipo || "Quiz",
+                  }),
                 },
-                body: JSON.stringify({
-                  pin: String(sub.Pin).trim().toUpperCase(),
-                  sessionId: String(sub.Session_Id || "").trim(),
-                  studentEmail: sub.Email || "",
-                  studentClass: subClass === UNSPECIFIED_CLASS_LABEL ? "" : subClass,
-                  assignedFila: sub.Assigned_Fila || "",
-                  mcOptionOrder: parsedMcOrder,
-                  examData: rawDomande,
-                  answers: safeParseJson(sub.Risposte_Studente) || {},
-                  tipo: sub.Tipo || "Quiz",
-                }),
-                signal,
-              });
+                15_000,
+                signal
+              );
               if (signal.aborted) {
                 attemptedVaultIdsRef.current.delete(cacheKey);
                 return null;
@@ -461,22 +466,27 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
 
       const authHeaders = await resolveAuthHeaders();
       if (controller.signal.aborted) return;
-      const resp = await fetch("/api/class-error-summary", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          ...authHeaders,
+      const resp = await fetchWithTimeout(
+        "/api/class-error-summary",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            examTitle: resolvedTitle,
+            totalSubmissions: analysis.totalSubmissions,
+            weakItems: weakItemsPayload,
+          }),
         },
-        body: JSON.stringify({
-          examTitle: resolvedTitle,
-          totalSubmissions: analysis.totalSubmissions,
-          weakItems: weakItemsPayload,
-        }),
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
+        60_000,
+        controller.signal
+      );
+      if (controller.signal.aborted || !mountedRef.current) return;
       const data = await resp.json().catch(() => ({}));
+      if (controller.signal.aborted || !mountedRef.current) return;
       if (!resp.ok || data.error || !data.summary) {
         throw new Error(data.details || data.error || "Sintesi errori non disponibile.");
       }
@@ -490,13 +500,13 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
           : [],
       });
     } catch (err: any) {
-      if (err?.name === "AbortError" || controller.signal.aborted) return;
+      if (err?.name === "AbortError" || controller.signal.aborted || !mountedRef.current) return;
       setSynthesisError(err?.message || "Impossibile generare la sintesi errori della classe.");
     } finally {
       if (synthesisAbortRef.current === controller) {
         synthesisAbortRef.current = null;
       }
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && mountedRef.current) {
         setSynthesizingErrors(false);
       }
     }
@@ -543,22 +553,27 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
 
       const authHeaders = await resolveAuthHeaders();
       if (controller.signal.aborted) return;
-      const resp = await fetch("/api/teacher/generate-review-sheet", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          ...authHeaders,
+      const resp = await fetchWithTimeout(
+        "/api/teacher/generate-review-sheet",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            examTitle: resolvedTitle,
+            filaLabel: effectiveFila !== "all" ? `Fila ${effectiveFila}` : "",
+            weakItems: weakItemsPayload,
+          }),
         },
-        body: JSON.stringify({
-          examTitle: resolvedTitle,
-          filaLabel: effectiveFila !== "all" ? `Fila ${effectiveFila}` : "",
-          weakItems: weakItemsPayload,
-        }),
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
+        60_000,
+        controller.signal
+      );
+      if (controller.signal.aborted || !mountedRef.current) return;
       const data = await resp.json().catch(() => ({}));
+      if (controller.signal.aborted || !mountedRef.current) return;
       if (!resp.ok || !data?.sheet) {
         throw new Error(data?.details || data?.error || "Generazione scheda di ripasso non riuscita.");
       }
@@ -569,13 +584,13 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
         quickExercises: Array.isArray(data.sheet.quickExercises) ? data.sheet.quickExercises : [],
       });
     } catch (err: any) {
-      if (err?.name === "AbortError" || controller.signal.aborted) return;
+      if (err?.name === "AbortError" || controller.signal.aborted || !mountedRef.current) return;
       setSynthesisError(err?.message || "Impossibile generare la mini-scheda di ripasso.");
     } finally {
       if (sheetAbortRef.current === controller) {
         sheetAbortRef.current = null;
       }
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && mountedRef.current) {
         setGeneratingSheet(false);
       }
     }
@@ -988,18 +1003,18 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     <button
                       type="button"
                       onClick={handleGenerateRecoveryClick}
-                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                     >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Genera prova di recupero sugli errori</span>
+                      <BookOpenCheck className="w-3.5 h-3.5" />
+                      <span>Genera prova di recupero</span>
                     </button>
                   )}
                 </div>
               </div>
 
               {synthesisError && (
-                <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-200 text-[11px]">
-                  ⚠️ {synthesisError}
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs">
+                  {synthesisError}
                 </div>
               )}
 
@@ -1141,29 +1156,29 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
 
           {/* Sub-view mode switch & Export CSV Analisi */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-white/5">
-            <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-white/10">
+            <div className="flex items-center gap-1 bg-[#0B0F17] p-1 rounded-xl border border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => setViewMode("stats")}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer border ${
                   viewMode === "stats"
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-[#161D2C] text-[#F3F5F8] border-emerald-500/35"
+                    : "text-[#8E9AAE] hover:text-[#F3F5F8] border-transparent"
                 }`}
               >
-                <BarChart2 className="w-3.5 h-3.5" />
+                <BarChart2 className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Statistiche Quesiti</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode("matrix")}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer border ${
                   viewMode === "matrix"
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-[#161D2C] text-[#F3F5F8] border-emerald-500/35"
+                    : "text-[#8E9AAE] hover:text-[#F3F5F8] border-transparent"
                 }`}
               >
-                <Table className="w-3.5 h-3.5" />
+                <Table className="w-3.5 h-3.5 text-[#D4A55A]" />
                 <span>Matrice Classe ({outcomeMatrix.rows.length})</span>
               </button>
             </div>

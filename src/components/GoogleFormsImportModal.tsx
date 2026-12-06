@@ -22,6 +22,7 @@ import {
 import { compressImageSource, fileToExamImage } from "../utils/imageData";
 import { validateExamKeysForLaunch } from "../utils/examSecurity";
 import { safeParseJson } from "../utils";
+import { fetchWithTimeout } from "../utils/networkResilience";
 import { getAuthHeaders } from "../firebase";
 
 interface GoogleFormsImportModalProps {
@@ -81,7 +82,6 @@ export default function GoogleFormsImportModal({
   const [uploadingImageId, setUploadingImageId] = useState<string | null>(null);
   const imageBusy = uploadingImageId !== null;
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
   const csvReaderRef = useRef<FileReader | null>(null);
@@ -96,6 +96,9 @@ export default function GoogleFormsImportModal({
       csvReaderRef.current = null;
     }
   };
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     isOpenRef.current = isOpen;
@@ -112,14 +115,14 @@ export default function GoogleFormsImportModal({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   useEffect(() => {
     return () => {
@@ -219,6 +222,10 @@ export default function GoogleFormsImportModal({
   const resetAll = () => {
     linkedSeqRef.current++;
     abortCsvReader();
+    fetchAbortRef.current?.abort();
+    fetchAbortRef.current = null;
+    setLoadingLink(false);
+    setLoadingScript(false);
     setUploadingImageId(null);
     setRawText("");
     setFileName(null);
@@ -295,10 +302,14 @@ export default function GoogleFormsImportModal({
     try {
       const authHeaders = await getAuthHeaders();
       if (controller.signal.aborted) return;
-      const response = await fetch(`/api/forms-import?url=${encodeURIComponent(value)}`, {
-        headers: { Accept: "application/json", ...authHeaders },
-        signal: controller.signal
-      });
+      const response = await fetchWithTimeout(
+        `/api/forms-import?url=${encodeURIComponent(value)}`,
+        {
+          headers: { Accept: "application/json", ...authHeaders },
+        },
+        35_000,
+        controller.signal
+      );
       const data = await response.json().catch(() => null);
       if (controller.signal.aborted) return;
       if (!response.ok) {
@@ -309,16 +320,16 @@ export default function GoogleFormsImportModal({
         throw new Error("Il modulo non contiene domande importabili.");
       }
       const compressed = await withCompressedImages(form);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !isOpenRef.current) return;
       setLinked(compressed);
       setAnswers(answersFromForm(form));
     } catch (e: any) {
-      if (e?.name === "AbortError" || controller.signal.aborted) return;
+      if (e?.name === "AbortError" || controller.signal.aborted || !isOpenRef.current) return;
       setError(e?.message || "Lettura del modulo non riuscita.");
     } finally {
       if (fetchAbortRef.current === controller) {
         fetchAbortRef.current = null;
-        setLoadingLink(false);
+        if (isOpenRef.current) setLoadingLink(false);
       }
     }
   };
@@ -351,10 +362,14 @@ export default function GoogleFormsImportModal({
       // l'app lo inoltra allo script (?form=ID) così uno standalone legge quel modulo.
       const formParam = link.trim();
       const suffix = formParam ? `&form=${encodeURIComponent(formParam)}` : "";
-      const response = await fetch(`/api/forms-script?app=${encodeURIComponent(app)}${suffix}`, {
-        headers: { Accept: "application/json", ...authHeaders },
-        signal: controller.signal
-      });
+      const response = await fetchWithTimeout(
+        `/api/forms-script?app=${encodeURIComponent(app)}${suffix}`,
+        {
+          headers: { Accept: "application/json", ...authHeaders },
+        },
+        35_000,
+        controller.signal
+      );
       const data = await response.json().catch(() => null);
       if (controller.signal.aborted) return;
       if (!response.ok) {
@@ -371,16 +386,16 @@ export default function GoogleFormsImportModal({
         // Navigazione privata senza storage: funziona comunque, solo non memorizza.
       }
       const compressed = await withCompressedImages(form);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !isOpenRef.current) return;
       setLinked(compressed);
       setAnswers(answersFromForm(form));
     } catch (e: any) {
-      if (e?.name === "AbortError" || controller.signal.aborted) return;
+      if (e?.name === "AbortError" || controller.signal.aborted || !isOpenRef.current) return;
       setError(e?.message || "Lettura dallo script non riuscita.");
     } finally {
       if (fetchAbortRef.current === controller) {
         fetchAbortRef.current = null;
-        setLoadingScript(false);
+        if (isOpenRef.current) setLoadingScript(false);
       }
     }
   };
@@ -445,20 +460,20 @@ export default function GoogleFormsImportModal({
       aria-modal="true"
       aria-label="Importa da Google Moduli"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#06090F]/85 backdrop-blur-sm animate-fadeIn"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-slate-900 border border-white/10 rounded-3xl shadow-2xl"
+        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-[#111622] border border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
       >
         {/* Header */}
-        <div className="p-5 border-b border-white/5 flex items-start justify-between gap-3">
+        <div className="p-5 bg-[#0B0F17] border-b border-white/[0.08] flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-display font-bold text-white flex items-center gap-2">
-              <FileUp className="w-5 h-5 text-teal-400" />
+            <h2 className="text-lg font-display font-bold text-[#F3F5F8] flex items-center gap-2 tracking-tight">
+              <FileUp className="w-5 h-5 text-emerald-400" />
               Importa da Google Moduli
             </h2>
-            <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+            <p className="text-xs text-[#8E9AAE] mt-1 leading-relaxed">
               Incolla il link del modulo: l'app legge domande e opzioni da sola. Le crocette diventano
               domande a scelta multipla, le risposte libere diventano domande aperte.
             </p>
@@ -466,7 +481,7 @@ export default function GoogleFormsImportModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-slate-950/60 border border-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8] transition-colors cursor-pointer"
             title="Chiudi"
           >
             <X className="w-4 h-4" />
@@ -806,7 +821,6 @@ export default function GoogleFormsImportModal({
                     <FileText className="w-3.5 h-3.5" />
                     Carica CSV / TXT
                     <input
-                      ref={fileInputRef}
                       type="file"
                       accept=".csv,.tsv,.txt,text/plain,text/csv"
                       onChange={handleFile}

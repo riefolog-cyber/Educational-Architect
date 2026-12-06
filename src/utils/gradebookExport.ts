@@ -1,6 +1,7 @@
 import type { SavedSubmission } from "../types";
 import {
   parseItalianGrade,
+  formatItalianDateTime,
   formatItalianScholasticGrade,
   isEvaluationPending,
   isSubmissionPendingGrade,
@@ -9,6 +10,7 @@ import {
 } from "../utils";
 import { getSubmissionBlindCode } from "./privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "./classGrouping";
+import { extractZeroPiiCodeFromEntity, isZeroPiiSubmission } from "./zeroPiiRoster";
 
 export type RoundingMode = "exact" | "quarters" | "halves" | "integers";
 export type GradebookExportPreset = "argo_didup" | "axios" | "classeviva" | "standard";
@@ -71,11 +73,10 @@ export interface ElectronicRegisterExportOptions {
   gradeOverrides?: Record<string, string>;
 }
 
-function formatDateIt(iso: string | undefined): string {
+function formatDateIt(iso: unknown): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return String(iso);
-  return d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const fallback = typeof iso === "string" ? iso : "";
+  return formatItalianDateTime(iso, "date", fallback);
 }
 
 /**
@@ -179,8 +180,10 @@ export function buildElectronicRegisterCsv(
     const rawGrade = hasExplicitOverride ? overrideRaw : isPending ? "N.V." : sub.Voto_Suggerito;
     const formatted = formatGradeForRegister(rawGrade, roundingMode);
     const blindCode = getSubmissionBlindCode(sub);
+    const isZeroPii = isZeroPiiSubmission(sub);
+    const zeroPiiCode = isZeroPii ? (extractZeroPiiCodeFromEntity(sub) || blindCode) : "";
     const displayName = blindMode ? `Studente ${blindCode}` : (sub.Nome || "Studente");
-    const displayId = blindMode ? blindCode : (sub.Email || blindCode);
+    const displayId = blindMode ? blindCode : isZeroPii ? zeroPiiCode : (sub.Email || blindCode);
     const classLabel = resolveSubmissionClass(sub);
     const filaSuffix = sub.Assigned_Fila ? ` [Fila ${sub.Assigned_Fila}]` : "";
     const examTitle = `${sub.Session_Titolo || sub.Tipo || "Verifica"}${filaSuffix}`;

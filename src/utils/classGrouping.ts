@@ -1,5 +1,6 @@
 import type { ClassSummary, SavedSubmission } from "../types";
-import { formatItalianScholasticGrade, parseItalianGrade, isSubmissionPendingGrade, safeParseJson } from "../utils";
+import { formatItalianScholasticGrade, parseFlexibleTimestampMs, parseItalianGrade, isSubmissionPendingGrade, safeParseJson } from "../utils";
+import { getSubmissionStudentGroupKey } from "./zeroPiiRoster";
 
 export const UNSPECIFIED_CLASS_LABEL = "Classe non specificata";
 
@@ -132,9 +133,7 @@ function defaultExamTitle(sub: SavedSubmission): string {
 }
 
 function safeTimestampMs(ts: unknown): number {
-  if (!ts) return 0;
-  const ms = new Date(String(ts)).getTime();
-  return Number.isFinite(ms) ? ms : 0;
+  return parseFlexibleTimestampMs(ts);
 }
 
 /**
@@ -186,10 +185,7 @@ export function buildClassSummaries(
     let totalViolations = 0;
 
     classSubs.forEach((sub) => {
-      const stuKey =
-        (sub.Email || "").trim().toLowerCase() ||
-        (sub.Nome || "").trim().toLowerCase() ||
-        sub.id;
+      const stuKey = getSubmissionStudentGroupKey(sub);
       studentKeys.add(stuKey);
 
       if (sub.Pin && sub.Pin.trim()) pinSet.add(sub.Pin.trim().toUpperCase());

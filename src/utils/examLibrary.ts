@@ -16,7 +16,7 @@ import {
 } from "../firebase";
 import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, query, limit } from "firebase/firestore";
 import { sanitizeFibQuestion } from "./examStructureRepair";
-import { isWorkbookExamData } from "../utils";
+import { formatItalianDateTime, isWorkbookExamData } from "../utils";
 
 export type LibraryExamType = "Quiz" | "Workbook";
 
@@ -823,7 +823,7 @@ export async function saveLibraryExam(
   let syncedToCloud = false;
   let cloudError: string | undefined;
 
-  if (dbFirestore) {
+  if (dbFirestore && !isClientFirestoreQuotaCoolingDown()) {
     try {
       await setDoc(
         doc(dbFirestore, "exam_library", finalId, "body", "content"),
@@ -838,12 +838,16 @@ export async function saveLibraryExam(
       fullItem.hasExternalBody = true;
       fullItem.syncedToCloud = true;
     } catch (cloudErr: any) {
-      if (isPermissionDeniedError(cloudErr)) {
+      if (isFirestoreQuotaExceededError(cloudErr)) {
+        noteClientFirestoreQuotaExceeded();
+      } else if (isPermissionDeniedError(cloudErr)) {
         handleFirestoreError(cloudErr, OperationType.WRITE, `exam_library/${finalId}`);
       }
       cloudError = cloudErr?.message || "connessione Cloud non disponibile";
       console.warn("[examLibrary] Salvataggio Firestore non riuscito:", cloudErr);
     }
+  } else if (dbFirestore) {
+    cloudError = "quota giornaliera Firestore temporaneamente esaurita (salvata in locale)";
   } else {
     cloudError = "database Cloud non configurato";
   }
@@ -964,6 +968,12 @@ export async function deleteLibraryExam(
   }
 
   if (dbFirestore) {
+    if (isClientFirestoreQuotaCoolingDown()) {
+      return {
+        deletedFromCloud: false,
+        cloudError: "quota giornaliera Firestore temporaneamente esaurita (eliminata in locale)",
+      };
+    }
     let allDeletedFromCloud = true;
     let lastCloudError: string | undefined;
     for (const targetId of Array.from(idsToDelete)) {
@@ -1033,7 +1043,7 @@ export async function renameLibraryExam(
     writeLocalAll(normEmail, arr);
   }
 
-  if (dbFirestore) {
+  if (dbFirestore && !isClientFirestoreQuotaCoolingDown()) {
     try {
       const docRef = doc(dbFirestore, "exam_library", id);
       const snap = await getDoc(docRef);
@@ -1112,7 +1122,9 @@ export async function renameLibraryExam(
         writeLocalAll(normEmail, arr.map((it) => (it.id === id ? { ...it, syncedToCloud: true } : it)));
       }
     } catch (cloudErr) {
-      if (isPermissionDeniedError(cloudErr)) {
+      if (isFirestoreQuotaExceededError(cloudErr)) {
+        noteClientFirestoreQuotaExceeded();
+      } else if (isPermissionDeniedError(cloudErr)) {
         handleFirestoreError(cloudErr, OperationType.WRITE, `exam_library/${id}`);
       }
       console.warn("[examLibrary] Aggiornamento Firestore fallito per rinomina:", cloudErr);
@@ -1123,19 +1135,7 @@ export async function renameLibraryExam(
 }
 
 export function formatLibraryDate(iso: string): string {
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    return d.toLocaleString("it-IT", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return "";
-  }
+  return formatItalianDateTime(iso, "full_no_sec", "");
 }
 
 /** Safe filename from an exam title. */
@@ -1155,14 +1155,14 @@ export function libraryFilename(title: string, ext = "json"): string {
 export function downloadTextFile(filename: string, text: string, mime = "application/json"): void {
   const blob = new Blob([text], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
   try {
-    const a = document.createElement("a");
     a.href = url;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
-    a.remove();
   } finally {
+    if (a.parentNode) a.parentNode.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 }

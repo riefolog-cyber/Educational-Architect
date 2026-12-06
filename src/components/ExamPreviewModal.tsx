@@ -7,7 +7,6 @@ import {
   Layers,
   BookOpen,
   FileText,
-  Sparkles,
   KeyRound,
   Accessibility,
   CheckSquare,
@@ -64,6 +63,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [loadingTtsId, setLoadingTtsId] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const ttsBlobCacheRef = useRef<Map<string, string>>(new Map());
@@ -79,6 +79,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
     } catch {}
     try {
       if (ttsAudioRef.current) {
+        ttsAudioRef.current.onended = null;
+        ttsAudioRef.current.onerror = null;
         ttsAudioRef.current.pause();
         ttsAudioRef.current.currentTime = 0;
         ttsAudioRef.current = null;
@@ -89,8 +91,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         window.speechSynthesis.cancel();
       }
     } catch {}
-    setSpeakingId(null);
-    setLoadingTtsId(null);
+    if (mountedRef.current) {
+      setSpeakingId(null);
+      setLoadingTtsId(null);
+    }
   }, []);
 
   const clearPreviewAudioCache = useCallback(() => {
@@ -104,8 +108,9 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
 
   const speakPreviewBrowserFallback = useCallback(
     (id: string, cleanText: string, reqSeq: number) => {
+      if (!mountedRef.current || ttsReqSeqRef.current !== reqSeq) return;
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        if (ttsReqSeqRef.current === reqSeq) {
+        if (mountedRef.current && ttsReqSeqRef.current === reqSeq) {
           setSpeakingId(null);
           setLoadingTtsId(null);
         }
@@ -120,24 +125,24 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         const bestVoice = pickBestItalianSpeechVoice<SpeechSynthesisVoice>(voices);
         if (bestVoice) utter.voice = bestVoice;
         utter.onend = () => {
-          if (ttsReqSeqRef.current === reqSeq) {
+          if (mountedRef.current && ttsReqSeqRef.current === reqSeq) {
             setSpeakingId(null);
             setLoadingTtsId(null);
           }
         };
         utter.onerror = () => {
-          if (ttsReqSeqRef.current === reqSeq) {
+          if (mountedRef.current && ttsReqSeqRef.current === reqSeq) {
             setSpeakingId(null);
             setLoadingTtsId(null);
           }
         };
-        if (ttsReqSeqRef.current === reqSeq) {
+        if (mountedRef.current && ttsReqSeqRef.current === reqSeq) {
           setLoadingTtsId(null);
           setSpeakingId(id);
           window.speechSynthesis.speak(utter);
         }
       } catch {
-        if (ttsReqSeqRef.current === reqSeq) {
+        if (mountedRef.current && ttsReqSeqRef.current === reqSeq) {
           setSpeakingId(null);
           setLoadingTtsId(null);
         }
@@ -160,18 +165,18 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
       const cacheKey = `${previewVoice}|${cleanText}`;
 
       const playBlobUrl = (blobUrl: string) => {
-        if (ttsReqSeqRef.current !== reqSeq) return;
+        if (!mountedRef.current || ttsReqSeqRef.current !== reqSeq) return;
         const audio = new Audio(blobUrl);
         ttsAudioRef.current = audio;
         audio.onended = () => {
-          if (ttsReqSeqRef.current === reqSeq) {
+          if (mountedRef.current && ttsReqSeqRef.current === reqSeq && ttsAudioRef.current === audio) {
             ttsAudioRef.current = null;
             setSpeakingId(null);
             setLoadingTtsId(null);
           }
         };
         audio.onerror = () => {
-          if (ttsReqSeqRef.current === reqSeq) {
+          if (mountedRef.current && ttsReqSeqRef.current === reqSeq && ttsAudioRef.current === audio) {
             ttsAudioRef.current = null;
             speakPreviewBrowserFallback(id, cleanText, reqSeq);
           }
@@ -179,7 +184,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         setLoadingTtsId(null);
         setSpeakingId(id);
         audio.play().catch(() => {
-          if (ttsReqSeqRef.current === reqSeq) {
+          if (mountedRef.current && ttsReqSeqRef.current === reqSeq && ttsAudioRef.current === audio) {
             ttsAudioRef.current = null;
             speakPreviewBrowserFallback(id, cleanText, reqSeq);
           }
@@ -201,6 +206,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
 
       try {
         const headers = await getAuthHeaders();
+        if (!mountedRef.current || ttsReqSeqRef.current !== reqSeq) {
+          clearTimeout(timeoutId);
+          return;
+        }
         const res = await fetch("/api/tts", {
           method: "POST",
           headers: {
@@ -214,13 +223,14 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
-        if (ttsReqSeqRef.current !== reqSeq) return;
-        if (!res.ok) {
+        if (!mountedRef.current || ttsReqSeqRef.current !== reqSeq) return;
+        const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+        if (!res.ok || !contentType.startsWith("audio/")) {
           speakPreviewBrowserFallback(id, cleanText, reqSeq);
           return;
         }
         const audioBlob = await res.blob();
-        if (ttsReqSeqRef.current !== reqSeq) return;
+        if (!mountedRef.current || ttsReqSeqRef.current !== reqSeq) return;
         if (!audioBlob || audioBlob.size < 128) {
           speakPreviewBrowserFallback(id, cleanText, reqSeq);
           return;
@@ -238,13 +248,16 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         playBlobUrl(blobUrl);
       } catch {
         clearTimeout(timeoutId);
-        if (ttsReqSeqRef.current === reqSeq) {
+        if (mountedRef.current && ttsReqSeqRef.current === reqSeq) {
           speakPreviewBrowserFallback(id, cleanText, reqSeq);
         }
       }
     },
     [loadingTtsId, previewVoice, speakingId, speakPreviewBrowserFallback, stopPreviewSpeech]
   );
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) {
@@ -255,15 +268,21 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
       return;
     }
     setTestReadAloud(defaultReadAloudEnabled);
+  }, [isOpen, defaultReadAloudEnabled, stopPreviewSpeech, clearPreviewAudioCache]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose, defaultReadAloudEnabled, stopPreviewSpeech, clearPreviewAudioCache]);
+  }, [isOpen]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       stopPreviewSpeech();
       clearPreviewAudioCache();
     };
@@ -426,7 +445,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         </div>
         {renderImageBlock(q?.id)}
         <div className="h-14 rounded-xl bg-slate-900/70 border border-dashed border-white/10 px-3 py-2 text-[11px] text-slate-500 italic">
-          Area di risposta scritta (o dettatura vocale BES se abilitata)...
+          Area di risposta scritta...
         </div>
         {showTeacherKey && typeof q?.criteria === "string" && q.criteria.trim() && (
           <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200">
@@ -479,13 +498,13 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 bg-[#06090F]/85 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-5"
     >
-      <div className="bg-slate-900 border border-white/10 w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-fadeIn">
+      <div className="bg-[#111622] border border-white/[0.1] w-full max-w-4xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col max-h-[92vh] animate-fadeIn">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950 px-5 py-4 border-b border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B0F17] px-5 py-4 border-b border-white/[0.08]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2 bg-teal-500/15 border border-teal-500/30 text-teal-300 rounded-xl shrink-0">
+            <div className="p-2 bg-emerald-500/12 border border-emerald-500/25 text-emerald-400 rounded-xl shrink-0">
               <Eye className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -493,23 +512,23 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold ${
                     summary.examType === "Quiz"
-                      ? "bg-teal-500/15 text-teal-300 border border-teal-500/30"
-                      : "bg-purple-500/15 text-purple-300 border border-purple-500/30"
+                      ? "bg-emerald-500/12 text-emerald-300 border border-emerald-500/25"
+                      : "bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/30"
                   }`}
                 >
                   {summary.examType}
                 </span>
-                <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-amber-400" />
+                <span className="text-[11px] text-[#8E9AAE] flex items-center gap-1 tabular-nums">
+                  <Clock className="w-3 h-3 text-[#D4A55A]" />
                   Durata stimata ~{summary.estimatedMinutes} min
                 </span>
                 {simulateBes && (
-                  <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/40 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-200 border border-sky-400/35 text-[10px] font-bold">
                     Vista BES attiva (4→3 opzioni)
                   </span>
                 )}
               </div>
-              <h3 className="text-base sm:text-lg font-bold text-white truncate mt-0.5">
+              <h3 className="text-base sm:text-lg font-display font-bold text-[#F3F5F8] truncate mt-0.5 tracking-tight">
                 Anteprima Studente: {effectiveTitle}
               </h3>
             </div>
@@ -518,10 +537,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8] transition-colors cursor-pointer"
             title="Chiudi anteprima"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -664,9 +683,9 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           )}
           {rootMc.length > 0 && (
             <div className="space-y-2.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Scelta Multipla ({rootMc.length})</span>
+              <p className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                <CheckSquare className="w-3.5 h-3.5" />
+                <span>Scelta multipla ({rootMc.length})</span>
               </p>
               <div className="space-y-2.5">
                 {rootMc.map((q, idx) => renderMcCard(q, idx, "D"))}
@@ -818,14 +837,14 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 bg-slate-950 border-t border-white/10 flex items-center justify-between gap-3">
-          <p className="text-[11px] text-slate-400">
+        <div className="px-5 py-3.5 bg-[#0B0F17] border-t border-white/[0.08] flex items-center justify-between gap-3">
+          <p className="text-[11px] text-[#8E9AAE]">
             Simulazione in sola lettura: le risposte inserite non vengono salvate.
           </p>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
+            className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs cursor-pointer transition-colors"
           >
             Chiudi Anteprima
           </button>

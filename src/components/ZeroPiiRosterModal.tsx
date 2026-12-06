@@ -1,0 +1,737 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  X,
+  KeyRound,
+  ShieldCheck,
+  Users,
+  Download,
+  Upload,
+  Lock,
+  Unlock,
+  Printer,
+  Trash2,
+  Plus,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
+import {
+  ZeroPiiClassRoster,
+  appendStudentsToClassRoster,
+  buildPrintableCodeSlipsHtml,
+  decryptZeroPiiVault,
+  encryptZeroPiiVault,
+  generateClassRoster,
+  getDefaultSchoolYear,
+  parseStudentNamesList,
+} from "../utils/zeroPiiRoster";
+import { normalizeClassLabel } from "../utils/classGrouping";
+
+interface ZeroPiiRosterModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  rosters: ZeroPiiClassRoster[];
+  onChangeRosters: (next: ZeroPiiClassRoster[]) => void;
+  onClearLocalKey: () => void;
+  defaultClassName?: string;
+}
+
+export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
+  isOpen,
+  onClose,
+  rosters,
+  onChangeRosters,
+  onClearLocalKey,
+  defaultClassName = "",
+}) => {
+  const [activeTab, setActiveTab] = useState<"rosters" | "vault">("rosters");
+  const [selectedRosterId, setSelectedRosterId] = useState<string>("");
+  const [classNameInput, setClassNameInput] = useState<string>(defaultClassName || "");
+  const [schoolYearInput, setSchoolYearInput] = useState<string>(() => getDefaultSchoolYear());
+  const [namesText, setNamesText] = useState<string>("");
+  const [existingClassMode, setExistingClassMode] = useState<"merge" | "replace">("merge");
+  const [singleStudentName, setSingleStudentName] = useState<string>("");
+  const [hasUnsavedVaultChanges, setHasUnsavedVaultChanges] = useState<boolean>(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Vault export state
+  const [exportPass, setExportPass] = useState("");
+  const [exportPassConfirm, setExportPassConfirm] = useState("");
+  const [exporting, setExporting] = useState(false);
+
+  // Vault import state
+  const [importFileText, setImportFileText] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [importPass, setImportPass] = useState("");
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (defaultClassName && !classNameInput) {
+      setClassNameInput(normalizeClassLabel(defaultClassName));
+    }
+    if (rosters.length > 0 && !selectedRosterId) {
+      setSelectedRosterId(rosters[0].id);
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, defaultClassName, classNameInput, rosters, selectedRosterId, onClose]);
+
+  const selectedRoster = useMemo(
+    () => rosters.find((r) => r.id === selectedRosterId) || rosters[0] || null,
+    [rosters, selectedRosterId]
+  );
+
+  const totalStudents = useMemo(
+    () => rosters.reduce((acc, r) => acc + (r.entries?.length || 0), 0),
+    [rosters]
+  );
+
+  const matchingExistingRoster = useMemo(() => {
+    const norm = normalizeClassLabel(classNameInput);
+    if (!norm) return null;
+    return rosters.find((r) => normalizeClassLabel(r.className) === norm) || null;
+  }, [rosters, classNameInput]);
+
+  if (!isOpen) return null;
+
+  const triggerDownload = (content: string, filename: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleGenerateRoster = (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    const normClass = normalizeClassLabel(classNameInput);
+    if (!normClass || normClass.length < 2) {
+      setStatusMsg({ type: "err", text: "Inserisci una classe valida (es. 3B, 4A INF)." });
+      return;
+    }
+    const names = parseStudentNamesList(namesText);
+    if (names.length === 0) {
+      setStatusMsg({
+        type: "err",
+        text: "Incolla almeno uno studente (un nominativo per riga, es. Bianchi Luca).",
+      });
+      return;
+    }
+    const existing = rosters.find((r) => normalizeClassLabel(r.className) === normClass) || null;
+    let generated: ZeroPiiClassRoster;
+    let feedbackText: string;
+    if (existing && existingClassMode === "merge") {
+      const merged = appendStudentsToClassRoster(
+        existing,
+        names,
+        schoolYearInput || existing.schoolYear || getDefaultSchoolYear()
+      );
+      generated = merged.roster;
+      if (merged.addedCount === 0) {
+        setStatusMsg({
+          type: "ok",
+          text: `Tutti i nominativi inseriti erano già presenti in ${existing.className} (nessuna modifica).`,
+        });
+        setNamesText("");
+        return;
+      }
+      feedbackText = `Aggiunti ${merged.addedCount} nuovi alunni alla classe ${generated.className} (totale ${generated.entries.length}, codici esistenti invariati). Ricorda di salvare il file chiave cifrato!`;
+    } else {
+      generated = generateClassRoster(normClass, names, existing, schoolYearInput || getDefaultSchoolYear());
+      feedbackText = `Generati ${generated.entries.length} codici anonimi per la classe ${generated.className} (solo sul tuo browser). Ricorda di esportare il file chiave cifrato!`;
+    }
+    const next = existing
+      ? rosters.map((r) => (r.id === existing.id ? generated : r))
+      : [generated, ...rosters];
+    onChangeRosters(next);
+    setSelectedRosterId(generated.id);
+    setNamesText("");
+    setExistingClassMode("merge");
+    setHasUnsavedVaultChanges(true);
+    setStatusMsg({ type: "ok", text: feedbackText });
+  };
+
+  const handleAddSingleStudent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRoster) return;
+    setStatusMsg(null);
+    const parsed = parseStudentNamesList(singleStudentName);
+    if (parsed.length === 0) {
+      setStatusMsg({ type: "err", text: "Inserisci almeno Cognome e Nome (min. 2 caratteri)." });
+      return;
+    }
+    const { roster: updated, addedCount } = appendStudentsToClassRoster(selectedRoster, parsed);
+    if (addedCount === 0) {
+      setStatusMsg({ type: "err", text: `Nominativo già presente nella classe ${selectedRoster.className}.` });
+      return;
+    }
+    onChangeRosters(rosters.map((r) => (r.id === selectedRoster.id ? updated : r)));
+    setSingleStudentName("");
+    setHasUnsavedVaultChanges(true);
+    const lastAdded = updated.entries[updated.entries.length - 1];
+    setStatusMsg({
+      type: "ok",
+      text: `Aggiunto ${lastAdded?.fullName || "alunno"} con codice ${lastAdded?.code || ""}. Esporta il file chiave aggiornato!`,
+    });
+  };
+
+  const handleDeleteRoster = (id: string) => {
+    const next = rosters.filter((r) => r.id !== id);
+    onChangeRosters(next);
+    if (selectedRosterId === id) {
+      setSelectedRosterId(next[0]?.id || "");
+    }
+    setHasUnsavedVaultChanges(next.length > 0);
+    setStatusMsg({ type: "ok", text: "Classe rimossa dalla sessione locale." });
+  };
+
+  const handleRemoveEntry = (rosterId: string, code: string) => {
+    const next = rosters.map((r) =>
+      r.id === rosterId
+        ? { ...r, updatedAt: new Date().toISOString(), entries: r.entries.filter((e) => e.code !== code) }
+        : r
+    );
+    onChangeRosters(next);
+    setHasUnsavedVaultChanges(true);
+  };
+
+  const handleDownloadSlips = (roster: ZeroPiiClassRoster) => {
+    const html = buildPrintableCodeSlipsHtml(roster);
+    const safeClass = roster.className.replace(/[^A-Za-z0-9_-]/g, "_");
+    triggerDownload(html, `talloncini_zeropii_${safeClass}.html`, "text/html;charset=utf-8");
+    setStatusMsg({
+      type: "ok",
+      text: `Talloncini A4 scaricati per ${roster.className}. Apri il file sul tuo PC per stamparli e consegnarli in classe.`,
+    });
+  };
+
+  const handleExportVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    if (rosters.length === 0) {
+      setStatusMsg({ type: "err", text: "Crea prima almeno una classe con codici anonimi." });
+      return;
+    }
+    if (exportPass.length < 6) {
+      setStatusMsg({ type: "err", text: "La password locale deve avere almeno 6 caratteri." });
+      return;
+    }
+    if (exportPass !== exportPassConfirm) {
+      setStatusMsg({ type: "err", text: "Le due password non coincidono." });
+      return;
+    }
+    setExporting(true);
+    try {
+      const encryptedJson = await encryptZeroPiiVault(rosters, exportPass);
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      triggerDownload(encryptedJson, `chiave_zeropii_${dateStamp}.zeropii.json`, "application/json;charset=utf-8");
+      setExportPass("");
+      setExportPassConfirm("");
+      setHasUnsavedVaultChanges(false);
+      setStatusMsg({
+        type: "ok",
+        text: "File chiave cifrato AES-256-GCM scaricato! Custodiscilo sul tuo PC o Drive d'istituto: nessun dato è stato inviato al cloud.",
+      });
+    } catch (err: any) {
+      setStatusMsg({ type: "err", text: err?.message || "Errore durante la cifratura del file chiave." });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleImportFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      setImportFileText(String(reader.result || ""));
+      setStatusMsg(null);
+    };
+    reader.readAsText(file);
+  };
+
+  const handleImportVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    if (!importFileText) {
+      setStatusMsg({ type: "err", text: "Seleziona prima un file .zeropii.json dal tuo computer." });
+      return;
+    }
+    if (!importPass) {
+      setStatusMsg({ type: "err", text: "Inserisci la password con cui avevi cifrato il file." });
+      return;
+    }
+    setImporting(true);
+    try {
+      const payload = await decryptZeroPiiVault(importFileText, importPass);
+      onChangeRosters(payload.rosters);
+      if (payload.rosters[0]?.id) {
+        setSelectedRosterId(payload.rosters[0].id);
+      }
+      setImportPass("");
+      setImportFileText("");
+      setImportFileName("");
+      setHasUnsavedVaultChanges(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      const count = payload.rosters.reduce((acc, r) => acc + (r.entries?.length || 0), 0);
+      setStatusMsg({
+        type: "ok",
+        text: `Chiave locale sbloccata! ${payload.rosters.length} classi (${count} alunni) decodificati SOLO sul tuo browser.`,
+      });
+    } catch (err: any) {
+      setStatusMsg({ type: "err", text: err?.message || "Impossibile decifrare il file chiave." });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#06090F]/85 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Gestione Registri Zero-PII Locali"
+    >
+      <div className="w-full max-w-3xl max-h-[90vh] bg-[#111622] border border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="p-5 sm:p-6 border-b border-white/[0.08] bg-[#0B0F17] flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="p-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-400 shrink-0">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-display font-bold text-[#F3F5F8] flex flex-wrap items-center gap-2 tracking-tight">
+                <span>Registri Locali Zero-PII (Due Domini)</span>
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-300 border border-emerald-500/25">
+                  D.M. 215/2026
+                </span>
+              </h2>
+              <p className="text-xs text-[#8E9AAE] mt-0.5 leading-relaxed">
+                L'abbinamento <b className="text-[#C6D0DF]">Codice Anonimo ↔ Nome Cognome</b> resta esclusivamente nel tuo browser e nel file cifrato sul tuo PC: <b className="text-[#C6D0DF]">zero nomi ed email nel cloud</b>.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8] transition-colors cursor-pointer"
+            aria-label="Chiudi finestra Zero-PII"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Status Bar + Tabs */}
+        <div className="px-5 pt-4 pb-3 border-b border-white/[0.08] bg-[#0B0F17]/60 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex p-1 rounded-xl bg-[#0B0F17] border border-white/[0.08] text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setActiveTab("rosters")}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer ${
+                activeTab === "rosters" ? "bg-[#161D2C] text-[#F3F5F8] border border-emerald-500/35" : "text-[#8E9AAE] hover:text-[#F3F5F8] border border-transparent"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-emerald-400" />
+              <span>1. Classi e Talloncini ({rosters.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("vault")}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer ${
+                activeTab === "vault" ? "bg-[#161D2C] text-[#F3F5F8] border border-[#D4A55A]/45" : "text-[#8E9AAE] hover:text-[#F3F5F8] border border-transparent"
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#D4A55A]" />
+              <span>2. File Chiave Cifrato (.zeropii.json)</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px]">
+            {rosters.length > 0 ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>{totalStudents} alunni decodificati in locale</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearLocalKey();
+                    setHasUnsavedVaultChanges(false);
+                    setStatusMsg({ type: "ok", text: "Chiave locale rimossa dalla memoria del browser." });
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 font-semibold transition-colors cursor-pointer"
+                  title="Pulisci i nomi dalla memoria del browser prima di lasciare il PC"
+                >
+                  <Lock className="w-3 h-3 inline mr-1" />
+                  Blocca PC
+                </button>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 border border-white/10">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Nessuna chiave locale caricata</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
+          {hasUnsavedVaultChanges && rosters.length > 0 && (
+            <div className="p-3 rounded-xl border bg-amber-500/10 border-amber-500/35 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <b>Modifiche non ancora esportate:</b> salva ora il file chiave cifrato <code>.zeropii.json</code> prima di chiudere la scheda, altrimenti i nuovi abbinamenti andranno persi.
+                </span>
+              </div>
+              {activeTab !== "vault" && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("vault")}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border border-amber-400/40 font-bold text-[11px] transition-colors cursor-pointer shrink-0"
+                >
+                  Esporta Chiave Ora
+                </button>
+              )}
+            </div>
+          )}
+
+          {statusMsg && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                statusMsg.type === "ok"
+                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-200"
+                  : "bg-rose-500/10 border-rose-500/30 text-rose-200"
+              }`}
+            >
+              {statusMsg.type === "ok" ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              )}
+              <span>{statusMsg.text}</span>
+            </div>
+          )}
+
+          {activeTab === "rosters" ? (
+            <div className="space-y-5">
+              {/* Generator form */}
+              <form
+                onSubmit={handleGenerateRoster}
+                className="p-4 rounded-2xl bg-slate-950/60 border border-white/10 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Crea o aggiorna i codici anonimi di una classe</span>
+                  </h3>
+                  <span className="text-[10px] text-slate-400">100% elaborazione locale nel browser</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Classe / Sezione *
+                    </label>
+                    <input
+                      type="text"
+                      value={classNameInput}
+                      onChange={(e) => setClassNameInput(e.target.value)}
+                      onBlur={() => {
+                        const n = normalizeClassLabel(classNameInput);
+                        if (n) setClassNameInput(n);
+                      }}
+                      placeholder="es. 3B"
+                      maxLength={30}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white font-mono uppercase focus:border-emerald-400 outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Anno Scolastico
+                    </label>
+                    <input
+                      type="text"
+                      value={schoolYearInput}
+                      onChange={(e) => setSchoolYearInput(e.target.value)}
+                      placeholder="2026/2027"
+                      maxLength={20}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                    Elenco alunni (un nome per riga — puoi incollare direttamente dal registro elettronico)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={namesText}
+                    onChange={(e) => setNamesText(e.target.value)}
+                    placeholder={"Bianchi Luca\nConti Sara\nRossi Marco\n..."}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none resize-y font-sans"
+                  />
+                </div>
+
+                {matchingExistingRoster && (
+                  <div className="p-2.5 rounded-xl bg-emerald-950/35 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-emerald-200">
+                      La classe <b>{matchingExistingRoster.className}</b> ha già {matchingExistingRoster.entries.length} alunni.
+                    </span>
+                    <div className="inline-flex rounded-lg bg-slate-900 border border-white/10 p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setExistingClassMode("merge")}
+                        className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                          existingClassMode === "merge"
+                            ? "bg-emerald-600 text-white"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        Aggiungi (sicuro)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExistingClassMode("replace")}
+                        className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                          existingClassMode === "replace"
+                            ? "bg-amber-600 text-white"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        Sostituisci elenco
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-slate-400">
+                    {matchingExistingRoster && existingClassMode === "merge"
+                      ? "I nuovi nominativi verranno aggiunti in coda mantenendo tutti i codici già assegnati."
+                      : "Se la classe esiste già, i codici degli studenti invariati vengono mantenuti automaticamente."}
+                  </p>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    {matchingExistingRoster && existingClassMode === "merge"
+                      ? `Aggiungi a ${matchingExistingRoster.className}`
+                      : "Genera Codici Anonimi"}
+                  </button>
+                </div>
+              </form>
+
+              {/* Existing rosters list & preview */}
+              {rosters.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {rosters.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setSelectedRosterId(r.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          selectedRoster?.id === r.id
+                            ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/50"
+                            : "bg-slate-950/60 text-slate-400 border-white/10 hover:text-white"
+                        }`}
+                      >
+                        {r.className} ({r.entries.length})
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedRoster && (
+                    <div className="p-4 rounded-2xl bg-slate-950/70 border border-white/10 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-sm font-bold text-white">
+                            Classe {selectedRoster.className} · {selectedRoster.entries.length} studenti
+                          </h4>
+                          <p className="text-[11px] text-slate-400">
+                            A.S. {selectedRoster.schoolYear} · Abbinamento attivo solo in questo browser
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadSlips(selectedRoster)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Scarica Talloncini A4</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("vault")}
+                            className="px-3 py-1.5 rounded-xl bg-[#161D2C] hover:bg-[#1C2538] text-[#F3F5F8] border border-white/[0.1] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5 text-[#D4A55A]" />
+                            <span>Salva Chiave Cifrata</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRoster(selectedRoster.id)}
+                            className="p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
+                            title="Rimuovi classe dalla sessione locale"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <form onSubmit={handleAddSingleStudent} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={singleStudentName}
+                          onChange={(e) => setSingleStudentName(e.target.value)}
+                          placeholder={`Aggiungi un nuovo alunno a ${selectedRoster.className} (es. Verdi Marco)...`}
+                          maxLength={120}
+                          className="flex-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Aggiungi</span>
+                        </button>
+                      </form>
+
+                      <div className="max-h-56 overflow-y-auto rounded-xl border border-white/10 divide-y divide-white/5">
+                        {selectedRoster.entries.map((entry) => (
+                          <div
+                            key={entry.code}
+                            className="px-3 py-2 flex items-center justify-between gap-3 text-xs hover:bg-white/[0.03]"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="font-mono font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-md shrink-0">
+                                {entry.code}
+                              </span>
+                              <span className="text-slate-100 font-medium truncate">{entry.fullName}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveEntry(selectedRoster.id, entry.code)}
+                              className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer"
+                              title="Rimuovi studente"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Export Encrypted Vault */}
+              <form
+                onSubmit={handleExportVault}
+                className="p-4 rounded-2xl bg-[#0B0F17] border border-white/[0.08] space-y-3"
+              >
+                <div className="flex items-center gap-2 text-[#D4A55A] font-bold text-xs uppercase tracking-wider">
+                  <Download className="w-4 h-4" />
+                  <span>Salva File Chiave Cifrato</span>
+                </div>
+                <p className="text-[11px] text-[#8E9AAE] leading-relaxed">
+                  Esporta tutte le classi create ({rosters.length} classi, {totalStudents} studenti) in un file <b className="text-[#C6D0DF]">AES-256-GCM</b> protetto da password. Conservalo sul tuo PC o Drive scolastico.
+                </p>
+                <div className="space-y-2">
+                  <input
+                    type="password"
+                    value={exportPass}
+                    onChange={(e) => setExportPass(e.target.value)}
+                    placeholder="Password locale (min. 6 caratteri)"
+                    className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/[0.08] text-xs text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
+                  />
+                  <input
+                    type="password"
+                    value={exportPassConfirm}
+                    onChange={(e) => setExportPassConfirm(e.target.value)}
+                    placeholder="Conferma password"
+                    className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/[0.08] text-xs text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={exporting || rosters.length === 0}
+                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04140E] font-bold text-xs transition-colors cursor-pointer"
+                >
+                  {exporting ? "Cifratura in corso..." : "Scarica File .zeropii.json"}
+                </button>
+              </form>
+
+              {/* Import Encrypted Vault */}
+              <form
+                onSubmit={handleImportVault}
+                className="p-4 rounded-2xl bg-slate-950/70 border border-emerald-500/25 space-y-3"
+              >
+                <div className="flex items-center gap-2 text-emerald-300 font-bold text-xs uppercase tracking-wider">
+                  <Upload className="w-4 h-4" />
+                  <span>Carica File Chiave dal PC</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Carica il tuo file <code>.zeropii.json</code> per decodificare automaticamente i nomi degli alunni nel Monitor Live, nelle Consegne, nei PDF e nel CSV per il registro.
+                </p>
+                <div className="space-y-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,.zeropii.json,application/json"
+                    onChange={handleImportFileSelect}
+                    className="block w-full text-[11px] text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-emerald-300 hover:file:bg-slate-700 cursor-pointer"
+                  />
+                  {importFileName && (
+                    <p className="text-[10px] text-emerald-300 font-mono truncate">File: {importFileName}</p>
+                  )}
+                  <input
+                    type="password"
+                    value={importPass}
+                    onChange={(e) => setImportPass(e.target.value)}
+                    placeholder="Password del file chiave"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:border-emerald-400 outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={importing || !importFileText}
+                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs transition-colors cursor-pointer"
+                >
+                  {importing ? "Decifratura in corso..." : "Sblocca Nomi Solo in Locale"}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Architecture reminder */}
+          <div className="p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/20 flex items-start gap-2.5 text-[11px] text-emerald-100/90 leading-relaxed">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span>
+              <b>Architettura a Due Domini (D.M. 215/2026):</b> il file <code>.zeropii.json</code> viene cifrato e decifrato interamente nel tuo browser tramite Web Crypto API (AES-256-GCM) e <b>non viene mai trasmesso</b> al server né a Firestore. Quando chiudi la scheda o clicchi <i>Blocca PC</i>, i nomi spariscono dalla memoria del dispositivo.
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default ZeroPiiRosterModal;

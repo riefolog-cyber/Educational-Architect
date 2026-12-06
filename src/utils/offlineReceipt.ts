@@ -150,12 +150,15 @@ export function downloadOfflineSubmissionReceipt(
     const blob = new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try {
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      if (link.parentNode) link.parentNode.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
     return true;
   } catch {
     return false;

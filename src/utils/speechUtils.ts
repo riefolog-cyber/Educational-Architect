@@ -42,10 +42,12 @@ const NAMED_HTML_ENTITIES: Record<string, string> = {
   plusmn: " più o meno ",
 };
 
+function isSafeCodePoint(cp: number): boolean {
+  return Number.isFinite(cp) && cp >= 32 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff);
+}
+
 function decodeHtmlEntities(text: string): string {
   return text.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (full, entity: string) => {
-    const isSafeCodePoint = (cp: number) =>
-      Number.isFinite(cp) && cp >= 32 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff);
     if (entity.startsWith("#x") || entity.startsWith("#X")) {
       const cp = parseInt(entity.slice(2), 16);
       return isSafeCodePoint(cp) ? String.fromCodePoint(cp) : " ";

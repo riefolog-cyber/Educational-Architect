@@ -1,10 +1,19 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Download, Smartphone, X } from "lucide-react";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowIOSGuide(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showIOSGuide]);
 
   if (isInstalled) {
     return null;
@@ -15,10 +24,10 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => void install()}
-        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors cursor-pointer shadow-sm"
+        className="inline-flex items-center gap-1.5 rounded-xl bg-[#111622]/90 hover:bg-[#1C2538] border border-emerald-400/35 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
         title="Installa Educational Architect sul dispositivo per accesso rapido e tenuta offline"
       >
-        <Download className="w-3.5 h-3.5 text-emerald-300" />
+        <Download className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
         <span>Installa App</span>
       </button>
     );
@@ -30,9 +39,9 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#111622]/90 hover:bg-[#1C2538] border border-white/[0.14] px-3 py-1.5 text-xs font-semibold text-[#F3F5F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
-          <Smartphone className="w-3.5 h-3.5 text-cyan-300" />
+          <Smartphone className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
           <span>Installa su iOS</span>
         </button>
 
@@ -42,41 +51,41 @@ export const PWAInstallButton: React.FC = () => {
             aria-modal="true"
             aria-label="Istruzioni installazione su iPhone e iPad"
             onClick={() => setShowIOSGuide(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#06090F]/85 backdrop-blur-sm p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm rounded-2xl bg-slate-900 border border-white/10 p-6 shadow-2xl text-left space-y-4"
+              className="w-full max-w-sm rounded-2xl bg-[#111622] border border-white/[0.1] p-6 shadow-2xl text-left space-y-4"
             >
               <div className="flex items-start justify-between gap-2">
-                <h3 className="text-base font-display font-bold text-white">
+                <h3 className="text-base font-display font-bold text-[#F3F5F8]">
                   Installa su iPhone / iPad
                 </h3>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                  className="p-1 text-[#8E9AAE] hover:text-white rounded-lg cursor-pointer"
                   aria-label="Chiudi"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <ol className="text-xs text-slate-300 space-y-2 list-decimal list-inside leading-relaxed">
+              <ol className="text-xs text-[#A3AFBF] space-y-2 list-decimal list-inside leading-relaxed">
                 <li>
-                  Tocca il pulsante <strong className="text-white">Condividi</strong> nella barra di Safari.
+                  Tocca il pulsante <strong className="text-[#F3F5F8]">Condividi</strong> nella barra di Safari.
                 </li>
                 <li>
                   Scorri verso il basso e seleziona{" "}
-                  <strong className="text-white">Aggiungi alla schermata Home</strong>.
+                  <strong className="text-[#F3F5F8]">Aggiungi alla schermata Home</strong>.
                 </li>
                 <li>
-                  Conferma con <strong className="text-white">Aggiungi</strong> per avviare l'app a schermo intero.
+                  Conferma con <strong className="text-[#F3F5F8]">Aggiungi</strong> per avviare l'app a schermo intero.
                 </li>
               </ol>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="w-full rounded-xl bg-slate-800 hover:bg-slate-700 py-2 text-xs font-semibold text-white transition-colors cursor-pointer"
+                className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 py-2.5 text-xs font-bold text-[#04140E] transition-colors cursor-pointer"
               >
                 Ho capito
               </button>

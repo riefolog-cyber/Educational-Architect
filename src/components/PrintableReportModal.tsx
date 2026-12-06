@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Printer, X, ShieldCheck, GraduationCap, Award } from "lucide-react";
 import {
@@ -8,7 +8,9 @@ import {
   collectQuizOpenEnded,
   collectWorkbookFillInTheBlank,
   collectWorkbookReflections,
+  formatItalianDateTime,
   formatMarkdown,
+  formatObjectiveScoreLabel,
   isSubmissionPendingGrade,
   isValidNumericScore,
   safeParseJson,
@@ -17,6 +19,7 @@ import GradeCalculationReport from "./GradeCalculationReport";
 import { getSubmissionBlindCode } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import { normalizeQuestionImage } from "../utils/googleFormsLink";
+import { extractZeroPiiCodeFromEntity, isZeroPiiSubmission } from "../utils/zeroPiiRoster";
 
 interface PrintableReportModalProps {
   isOpen: boolean;
@@ -29,6 +32,7 @@ interface PrintableReportModalProps {
     Pin?: string;
     Session_Id?: string;
     Pseudo_Id?: string;
+    Zero_PII?: boolean;
     PII_Oscurate_Count?: number;
     Convalida_Docente_At?: string;
     Convalida_Docente_Email?: string;
@@ -63,20 +67,30 @@ export default function PrintableReportModal({
   const [includeRecoveryPlan, setIncludeRecoveryPlan] = useState(true);
   const [includeSignatures, setIncludeSignatures] = useState(true);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!isOpen) return;
     document.body.classList.add("printing-report-modal");
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.classList.remove("printing-report-modal");
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const examObj = useMemo(() => safeParseJson(submission?.Domande_Esame), [submission?.Domande_Esame]);
+  const breakdown = useMemo(
+    () => (submission ? extractBreakdownFromSubmission(submission) : null),
+    [submission]
+  );
+  const objectiveScoreLabel = breakdown?.objectivePart
+    ? formatObjectiveScoreLabel(breakdown.objectivePart.correct, breakdown.objectivePart.total)
+    : "";
 
   const figureLabelMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -103,6 +117,8 @@ export default function PrintableReportModal({
   if (!isOpen || !submission) return null;
 
   const blindCode = getSubmissionBlindCode(submission);
+  const isZeroPii = isZeroPiiSubmission(submission);
+  const zeroPiiCode = extractZeroPiiCodeFromEntity(submission) || blindCode;
   const resolvedClass = resolveSubmissionClass(submission);
   const classDisplay = resolvedClass === UNSPECIFIED_CLASS_LABEL ? "Non specificata" : resolvedClass;
   const displayStudentName = blindGradingMode
@@ -110,7 +126,9 @@ export default function PrintableReportModal({
     : (submission.Nome || "Studente");
   const displayStudentEmail = blindGradingMode
     ? "Identità anonimizzata (Correzione in Cieco GDPR)"
-    : (submission.Email || "N.D.");
+    : isZeroPii
+      ? `Modalità Zero-PII · Codice ${zeroPiiCode}`
+      : (submission.Email || "N.D.");
 
   // Parse nested evaluation details safely
   const evaluationObj = safeParseJson(submission.Full_Evaluation);
@@ -144,22 +162,10 @@ export default function PrintableReportModal({
     window.print();
   };
 
-  const parsedTimestampMs = submission.Timestamp ? Date.parse(submission.Timestamp) : NaN;
-  const formattedDate = Number.isFinite(parsedTimestampMs)
-    ? new Date(parsedTimestampMs).toLocaleString("it-IT", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
-      })
-    : "N.D.";
+  const formattedDate = formatItalianDateTime(submission.Timestamp, "full_no_sec", "N.D.");
 
-  const parsedValidatedMs = submission.Convalida_Docente_At
-    ? Date.parse(submission.Convalida_Docente_At)
-    : NaN;
-  const formattedValidatedDate = Number.isFinite(parsedValidatedMs)
-    ? new Date(parsedValidatedMs).toLocaleString("it-IT")
+  const formattedValidatedDate = submission.Convalida_Docente_At
+    ? formatItalianDateTime(submission.Convalida_Docente_At, "full", "") || null
     : null;
 
   const effectiveExamImages: Record<string, string> | undefined =
@@ -188,41 +194,41 @@ export default function PrintableReportModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto animate-fadeIn"
+      className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#06090F]/85 backdrop-blur-sm overflow-y-auto animate-fadeIn"
     >
       {/* Container */}
-      <div className="printable-report-shell bg-slate-900 border border-white/20 rounded-3xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+      <div className="printable-report-shell bg-[#111622] border border-white/[0.1] rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
         {/* Modal Top Bar (Hidden during actual print) */}
-        <div className="print:hidden p-4 bg-slate-950/80 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <GraduationCap className="w-5 h-5 text-indigo-400" />
-            <h3 className="text-sm font-bold text-white">Scheda di Valutazione Ufficiale (Formato Stampa / PDF)</h3>
+        <div className="print:hidden p-4 bg-[#0B0F17] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <GraduationCap className="w-5 h-5 text-emerald-400" />
+            <h3 className="text-sm font-display font-bold text-[#F3F5F8] tracking-tight">Scheda di Valutazione Ufficiale (Formato Stampa / PDF)</h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {canShowRecoveryPlan && (
-              <label className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-[11px] text-slate-300 flex items-center gap-1.5 cursor-pointer select-none">
+              <label className="px-2.5 py-1.5 rounded-xl bg-[#161D2C] border border-white/[0.08] text-[11px] text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={includeRecoveryPlan}
                   onChange={(e) => setIncludeRecoveryPlan(e.target.checked)}
-                  className="accent-indigo-500 cursor-pointer"
+                  className="accent-emerald-500 cursor-pointer"
                 />
                 <span>Piano di Recupero</span>
               </label>
             )}
-            <label className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-[11px] text-slate-300 flex items-center gap-1.5 cursor-pointer select-none">
+            <label className="px-2.5 py-1.5 rounded-xl bg-[#161D2C] border border-white/[0.08] text-[11px] text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeSignatures}
                 onChange={(e) => setIncludeSignatures(e.target.checked)}
-                className="accent-indigo-500 cursor-pointer"
+                className="accent-emerald-500 cursor-pointer"
               />
               <span>Firme</span>
             </label>
             <button
               type="button"
               onClick={handlePrint}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-indigo-600/20 cursor-pointer transition-all active:scale-[0.98]"
+              className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <Printer className="w-4 h-4" />
               <span>Stampa o Salva PDF</span>
@@ -230,15 +236,15 @@ export default function PrintableReportModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-white/5 transition-colors cursor-pointer"
+              className="p-2 text-[#8E9AAE] hover:text-[#F3F5F8] rounded-xl bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] transition-colors cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Printable Area - Designed for crisp A4 paper printing */}
-        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-950 text-left print:p-0 print:bg-white print:text-black">
+        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-[#0B0F17] text-left print:p-0 print:bg-white print:text-black">
           <div className="max-w-3xl mx-auto bg-white text-slate-900 p-6 sm:p-10 rounded-2xl shadow-xl print:shadow-none print:p-0 print:rounded-none print:max-w-none text-xs font-sans space-y-6">
             {/* School Header */}
             <div className="border-b-2 border-slate-900 pb-4 text-center space-y-1">
@@ -265,7 +271,11 @@ export default function PrintableReportModal({
               </div>
               <div>
                 <span className="text-[9px] uppercase font-bold text-slate-500 block">
-                  {blindGradingMode ? "Modalità Privacy" : "Email Istituzionale"}
+                  {blindGradingMode
+                    ? "Modalità Privacy"
+                    : isZeroPii
+                      ? "Identificativo Zero-PII"
+                      : "Email Istituzionale"}
                 </span>
                 <span className="text-xs font-mono text-slate-700 block truncate">{displayStudentEmail}</span>
               </div>
@@ -294,7 +304,7 @@ export default function PrintableReportModal({
                       ? "Voto Convalidato dal Docente (Scala Docimologica Decimale)"
                       : "Voto della Prova (Scala Docimologica Decimale)"}
                   </span>
-                  <div className="flex items-baseline gap-2 mt-1">
+                  <div className="flex flex-wrap items-baseline gap-2 mt-1">
                     <span className="text-3xl font-black text-indigo-700 font-serif">
                       {pendingEvaluation ? "N.V." : submission.Voto_Suggerito || "N.D."}
                     </span>
@@ -305,15 +315,24 @@ export default function PrintableReportModal({
                       !String(submission.Voto_Suggerito).includes("/ 10") && (
                         <span className="text-xs text-indigo-900 font-semibold">/ 10</span>
                       )}
+                    {!deferredSolutionsLocked && objectiveScoreLabel && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-white text-indigo-900 border border-indigo-200">
+                        Quesiti giusti: {objectiveScoreLabel}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[10px] text-indigo-800 mt-1">
                     {pendingEvaluation
-                      ? "Valutazione sospesa: nessun voto assegnato finché le domande aperte non saranno corrette."
+                      ? evaluationObj?.aiOpenGradingDisabled
+                        ? "Modalità Senza IA (D.M. 215/2026): risposte aperte riservate alla valutazione manuale del docente."
+                        : "Valutazione sospesa: nessun voto assegnato finché le domande aperte non saranno corrette."
                       : isRetouchedByTeacher
                       ? `Voto rettificato dal docente (proposta originale IA: ${submission.Voto_Originale_IA}).`
                       : isTeacherValidated
                       ? "Valutazione verificata e convalidata ufficialmente dal docente."
-                      : "Valutazione pesata secondo i criteri didattici stabiliti dal docente."}
+                      : evaluationObj?.aiOpenGradingDisabled
+                      ? "Calcolo oggettivo deterministico (modalità Senza IA — D.M. 215/2026)."
+                      : "Proposta di bozza non vincolante: richiede verifica e convalida esplicita del docente."}
                   </p>
                 </div>
                 <Award className="w-12 h-12 text-indigo-300 shrink-0" />
@@ -345,9 +364,9 @@ export default function PrintableReportModal({
                   Il dettaglio analitico per singolo quesito, gli errori oggettivi e le spiegazioni saranno consultabili dopo la pubblicazione delle soluzioni da parte del docente.
                 </p>
               </div>
-            ) : (
-              <GradeCalculationReport breakdown={extractBreakdownFromSubmission(submission)} isPrintMode={true} />
-            )}
+            ) : breakdown ? (
+              <GradeCalculationReport breakdown={breakdown} isPrintMode={true} />
+            ) : null}
 
             {/* Qualitative Feedback Sections */}
             <div className="space-y-4">
@@ -434,6 +453,8 @@ export default function PrintableReportModal({
                           <p className="text-slate-700 text-[11px] leading-relaxed">
                             {hasValidScore
                               ? "Valutazione registrata senza note aggiuntive."
+                              : evaluationObj?.aiOpenGradingDisabled
+                              ? "Risposta consegnata e riservata alla correzione manuale del docente (modalità Senza IA — D.M. 215/2026)."
                               : "Valutazione IA non disponibile: la risposta è stata consegnata e richiede la correzione del docente."}
                           </p>
                         )}
@@ -531,12 +552,14 @@ export default function PrintableReportModal({
                   ? formattedValidatedDate
                     ? `Convalidato dal docente il ${formattedValidatedDate}`
                     : "Convalidato ufficialmente dal docente"
-                  : "Valutazione IA in attesa di convalida docente"}
+                  : evaluationObj?.aiOpenGradingDisabled
+                  ? "Modalità Senza IA (Solo Docente · D.M. 215/2026)"
+                  : "Proposta di bozza IA · In attesa di convalida docente (D.M. 215/2026)"}
               </span>
             </div>
 
             <p className="text-[8px] text-slate-400 text-center uppercase tracking-widest">
-              Documento generato mediante la piattaforma Educational Architect • Conforme alle linee guida per la valutazione formativa
+              Documento generato mediante la piattaforma Educational Architect • Conformità D.M. 215/2026 &amp; Valutazione Formativa Human-in-the-Loop
             </p>
           </div>
         </div>

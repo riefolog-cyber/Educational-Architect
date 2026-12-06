@@ -23,13 +23,10 @@ import {
   Download,
   Volume2,
   VolumeX,
-  Mic,
-  MicOff,
-  Sparkles,
   Bell,
   BellOff
 } from "lucide-react";
-import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch } from "firebase/firestore";
+import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch, query, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import {
   auth,
@@ -45,6 +42,12 @@ import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping"
 import { addMinutesToExpiryIso, getEffectiveAutoReleaseDeadlineMs } from "../utils/deferredSolutions";
 import { sanitizeCsvCell } from "../utils/gradebookExport";
 import { fetchWithTimeout } from "../utils/networkResilience";
+import {
+  extractZeroPiiCodeFromEntity,
+  formatSubmissionEmailOrCode,
+  resolveZeroPiiDisplayName,
+  type ZeroPiiResolvedEntry,
+} from "../utils/zeroPiiRoster";
 import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAlert";
 import { parseExamExpiryMs } from "../utils/examTimeGate";
 import { collectExtendedSessionDeadlines } from "../utils/examExpiryGrading";
@@ -93,8 +96,8 @@ interface ClassroomLiveMonitorProps {
   onToggleSolutionsReleased?: (pin: string, nextReleased: boolean, targetClass?: string) => Promise<boolean | void>;
   onToggleAutoReleaseSolutions?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleQuestionReadAloud?: (pin: string, nextEnabled: boolean) => Promise<void>;
-  onToggleAudioAnswers?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleRecoveryPlan?: (pin: string, nextEnabled: boolean) => Promise<void>;
+  onToggleDisableAiOpenGrading?: (pin: string, nextDisabled: boolean) => Promise<void>;
   onExtendSessionTime?: (pin: string, minutesToAdd: number) => Promise<void>;
   onSessionMaxExtended?: (pin: string, nextMaxIso: string) => void;
   onPurgeArchivedSession?: (pin: string) => Promise<void>;
@@ -103,8 +106,8 @@ interface ClassroomLiveMonitorProps {
   togglingSolutionsPin?: string | null;
   togglingAutoReleasePin?: string | null;
   togglingReadAloudPin?: string | null;
-  togglingAudioAnswersPin?: string | null;
   togglingRecoveryPlanPin?: string | null;
+  togglingDisableAiOpenPin?: string | null;
   extendingSessionPin?: string | null;
   onFinalizeExpiredSession?: (
     pin: string,
@@ -112,6 +115,8 @@ interface ClassroomLiveMonitorProps {
   ) => Promise<{ deferredCount?: number } | void>;
   finalizingExpiredPin?: string | null;
   finalizingExpiredProgress?: { current: number; total: number; label?: string } | null;
+  zeroPiiLookupMap?: Map<string, ZeroPiiResolvedEntry>;
+  onOpenZeroPiiModal?: () => void;
 }
 
 // A student is considered truly "in exam" while heartbeats flow within 2 minutes
@@ -130,8 +135,8 @@ export default function ClassroomLiveMonitor({
   onToggleSolutionsReleased,
   onToggleAutoReleaseSolutions,
   onToggleQuestionReadAloud,
-  onToggleAudioAnswers,
   onToggleRecoveryPlan,
+  onToggleDisableAiOpenGrading,
   onExtendSessionTime,
   onSessionMaxExtended,
   onPurgeArchivedSession,
@@ -140,12 +145,14 @@ export default function ClassroomLiveMonitor({
   togglingSolutionsPin = null,
   togglingAutoReleasePin = null,
   togglingReadAloudPin = null,
-  togglingAudioAnswersPin = null,
   togglingRecoveryPlanPin = null,
+  togglingDisableAiOpenPin = null,
   extendingSessionPin = null,
   onFinalizeExpiredSession,
   finalizingExpiredPin = null,
-  finalizingExpiredProgress = null
+  finalizingExpiredProgress = null,
+  zeroPiiLookupMap,
+  onOpenZeroPiiModal,
 }: ClassroomLiveMonitorProps) {
   const cleanPin = (pin || "").trim().toUpperCase();
   const [students, setStudents] = useState<LiveStudentData[]>([]);
@@ -226,8 +233,16 @@ export default function ClassroomLiveMonitor({
 
   const getMonitorCode = (s: Pick<LiveStudentData, "id" | "studentEmail">) =>
     deriveStudentPseudonym(s.studentEmail || s.id || "anonimo", cleanPin || "");
-  const getMonitorName = (s: Pick<LiveStudentData, "id" | "studentName" | "studentEmail">) =>
-    blindLimMode ? `Studente ${getMonitorCode(s)}` : s.studentName;
+  const getMonitorName = (s: Pick<LiveStudentData, "id" | "studentName" | "studentEmail">) => {
+    if (blindLimMode) return `Studente ${getMonitorCode(s)}`;
+    if (zeroPiiLookupMap && zeroPiiLookupMap.size > 0) {
+      const resolved = resolveZeroPiiDisplayName(s, zeroPiiLookupMap);
+      if (resolved.isDecoded && resolved.code) {
+        return `${resolved.displayName} (${resolved.code})`;
+      }
+    }
+    return s.studentName;
+  };
 
   const mountedRef = useRef(true);
   const activePinRef = useRef(cleanPin);
@@ -624,11 +639,15 @@ export default function ClassroomLiveMonitor({
     try {
       const send = async (forceRefresh: boolean) => {
         const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetch(`/api/live/action/${encodeURIComponent(opPin)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify(payload),
-        });
+        return fetchWithTimeout(
+          `/api/live/action/${encodeURIComponent(opPin)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify(payload),
+          },
+          12_000
+        );
       };
       let resp = await send(false);
       if (resp.status === 401) {
@@ -660,7 +679,7 @@ export default function ClassroomLiveMonitor({
     try {
       const relayOkPromise = fetchRelayStudents(opPin, { ramOnly: firestoreLiveHealthyRef.current });
       if (dbFirestore) {
-        const liveColRef = collection(dbFirestore, "active_sessions", opPin, "live_students");
+        const liveColRef = query(collection(dbFirestore, "active_sessions", opPin, "live_students"), limit(150));
         const snap = await getDocs(liveColRef);
         if (!mountedRef.current || activePinRef.current !== opPin) return;
         firestoreStudentsRef.current = mapLiveSnapshotDocs(snap, false);
@@ -724,7 +743,7 @@ export default function ClassroomLiveMonitor({
     let unsubscribe: (() => void) | null = null;
     let resubscribeTimer: number | null = null;
     if (dbFirestore && !isFsQuotaCoolingDown()) {
-      const liveColRef = collection(dbFirestore, "active_sessions", cleanPin, "live_students");
+      const liveColRef = query(collection(dbFirestore, "active_sessions", cleanPin, "live_students"), limit(150));
       unsubscribe = onSnapshot(
         liveColRef,
         (snapshot) => {
@@ -950,10 +969,12 @@ export default function ClassroomLiveMonitor({
         return false;
       }
       const q = search.toLowerCase().trim();
+      const zeroPiiCode = (extractZeroPiiCodeFromEntity(s) || "").toLowerCase();
       const matchesSearch = !q || (blindLimMode
         ? getMonitorCode(s).toLowerCase().includes(q)
         : s.studentName.toLowerCase().includes(q) ||
-          s.studentEmail.toLowerCase().includes(q) ||
+          getMonitorName(s).toLowerCase().includes(q) ||
+          (zeroPiiCode ? zeroPiiCode.includes(q) : s.studentEmail.toLowerCase().includes(q)) ||
           (s.studentClass || "").toLowerCase().includes(q) ||
           getMonitorCode(s).toLowerCase().includes(q));
 
@@ -1000,7 +1021,7 @@ export default function ClassroomLiveMonitor({
       ],
       ...filteredStudents.map((s) => [
         sanitizeCsvCell(getMonitorName(s)),
-        sanitizeCsvCell(blindLimMode ? getMonitorCode(s) : s.studentEmail),
+        sanitizeCsvCell(blindLimMode ? getMonitorCode(s) : formatSubmissionEmailOrCode(s)),
         sanitizeCsvCell(s.studentClass || ""),
         sanitizeCsvCell(s.assignedFila || ""),
         sanitizeCsvCell(
@@ -1056,7 +1077,7 @@ export default function ClassroomLiveMonitor({
       let clearedAny = relayClear.ok;
       if (dbFirestore && !relayClear.firestoreSynced && !isFsQuotaCoolingDown()) {
         try {
-          const liveColRef = collection(dbFirestore, "active_sessions", opPin, "live_students");
+          const liveColRef = query(collection(dbFirestore, "active_sessions", opPin, "live_students"), limit(150));
           const snap = await getDocs(liveColRef);
 
           if (!snap.empty) {
@@ -1073,7 +1094,7 @@ export default function ClassroomLiveMonitor({
           clearedAny = true;
         } catch (fsErr) {
           if (isFirestoreQuotaExceededError(fsErr)) {
-            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            markFsQuotaExceeded();
           }
           if (!clearedAny) throw fsErr;
         }
@@ -1124,7 +1145,7 @@ export default function ClassroomLiveMonitor({
           unlockedAny = true;
         } catch (fsErr) {
           if (isFirestoreQuotaExceededError(fsErr)) {
-            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            markFsQuotaExceeded();
           }
           if (!unlockedAny) throw fsErr;
         }
@@ -1218,7 +1239,7 @@ export default function ClassroomLiveMonitor({
           removedAny = true;
         } catch (fsErr) {
           if (isFirestoreQuotaExceededError(fsErr)) {
-            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            markFsQuotaExceeded();
           }
           if (!removedAny) throw fsErr;
         }
@@ -1393,7 +1414,7 @@ export default function ClassroomLiveMonitor({
           extendedOkAny = true;
         } catch (fsErr) {
           if (isFirestoreQuotaExceededError(fsErr)) {
-            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            markFsQuotaExceeded();
           }
           if (!extendedOkAny) throw fsErr;
         }
@@ -1462,7 +1483,7 @@ export default function ClassroomLiveMonitor({
           sentAny = true;
         } catch (fsErr) {
           if (isFirestoreQuotaExceededError(fsErr)) {
-            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            markFsQuotaExceeded();
           }
           if (!sentAny) throw fsErr;
         }
@@ -1506,7 +1527,7 @@ export default function ClassroomLiveMonitor({
           clearedAny = true;
         } catch (fsErr) {
           if (isFirestoreQuotaExceededError(fsErr)) {
-            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            markFsQuotaExceeded();
           }
           if (!clearedAny) throw fsErr;
         }
@@ -1620,17 +1641,17 @@ export default function ClassroomLiveMonitor({
   return (
     <div className="space-y-5 animate-fadeIn text-left">
       {/* Session selector: each PIN is a separate classroom */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/80 border border-indigo-500/20 shadow-xl space-y-3">
+      <div className="p-4 sm:p-5 rounded-2xl bg-[#0B0F17] border border-white/[0.08] space-y-3">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
-            <h3 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
-              <span>Sessioni d'aula attive</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 font-mono font-bold border border-emerald-500/30">
-                {liveSessions.length} in corso
+            <h3 className="text-base font-display font-bold text-[#F3F5F8] flex items-center gap-2.5 flex-wrap">
+              <span>Sessioni d&apos;aula attive</span>
+              <span className="text-xs font-mono font-semibold text-emerald-300 tabular-nums">
+                · {liveSessions.length} in corso
               </span>
             </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              Ogni PIN è un'aula separata: seleziona la classe da monitorare per non mescolare le due prove.
+            <p className="text-xs text-[#8E9AAE] mt-1">
+              Ogni PIN rappresenta un&apos;aula separata: seleziona la classe da monitorare.
             </p>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1730,23 +1751,30 @@ export default function ClassroomLiveMonitor({
                       </div>
                     </div>
                     <p className="text-[11px] text-slate-300 truncate">{s.title}</p>
-                    {s.expiry && Number.isFinite(Date.parse(s.expiry)) && (
-                      <p className="text-[10px] text-slate-500 font-mono">
-                        Scadenza: {new Date(s.expiry).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                      </p>
-                    )}
-                    {s.maxExtendedExpiry &&
-                      Number.isFinite(Date.parse(s.maxExtendedExpiry)) &&
-                      Date.parse(s.maxExtendedExpiry) > currentTime &&
-                      (!s.expiry || !Number.isFinite(Date.parse(s.expiry)) || Date.parse(s.maxExtendedExpiry) > Date.parse(s.expiry) + 30_000) && (
-                        <p className="text-[10px] text-sky-300 font-mono font-semibold">
-                          ⏱️ Estesa fino alle{" "}
-                          {new Date(s.maxExtendedExpiry).toLocaleTimeString("it-IT", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </p>
-                      )}
+                    {(() => {
+                      const expMs = parseExamExpiryMs(s.expiry, currentTime);
+                      const maxExtMs = parseExamExpiryMs(s.maxExtendedExpiry, currentTime);
+                      return (
+                        <>
+                          {expMs !== null && (
+                            <p className="text-[10px] text-slate-500 font-mono">
+                              Scadenza: {new Date(expMs).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                            </p>
+                          )}
+                          {maxExtMs !== null &&
+                            maxExtMs > currentTime &&
+                            (expMs === null || maxExtMs > expMs + 30_000) && (
+                              <p className="text-[10px] text-sky-300 font-mono font-semibold">
+                                ⏱️ Estesa fino alle{" "}
+                                {new Date(maxExtMs).toLocaleTimeString("it-IT", {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}
+                              </p>
+                            )}
+                        </>
+                      );
+                    })()}
                     <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                       {s.deferSolutions && (
                         <span
@@ -1771,6 +1799,7 @@ export default function ClassroomLiveMonitor({
                           createdAt: s.createdAt,
                           maxExtendedExpiry: s.maxExtendedExpiry,
                           besExtraTimePercent: s.besOptions?.extraTimePercent,
+                          nowMs: currentTime,
                         });
                         const timeLabel = autoMs
                           ? new Date(autoMs).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })
@@ -1793,22 +1822,27 @@ export default function ClassroomLiveMonitor({
                       )}
                       {s.mixFilaAB && (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-200 border border-purple-500/30 font-bold">
-                          🔀 Fila A/B
-                        </span>
-                      )}
-                      {s.allowAudioAnswers && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-200 border border-sky-500/30 font-bold">
-                          🎙️ Audio aperte
+                          Fila A/B
                         </span>
                       )}
                       {s.allowQuestionReadAloud && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 font-bold">
-                          🔊 Lettura vocale
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 font-mono font-bold">
+                          Lettura vocale
                         </span>
                       )}
                       {s.allowRecoveryPlan && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 font-bold">
-                          ✨ Piano Recupero IA
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/30 font-mono font-bold">
+                          Piano Recupero IA
+                        </span>
+                      )}
+                      {s.disableAiOpenGrading && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-200 border border-amber-500/30 font-mono font-bold">
+                          Aperte Solo Docente
+                        </span>
+                      )}
+                      {s.zeroPiiMode && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300 border border-emerald-500/30 font-mono font-bold">
+                          Zero-PII
                         </span>
                       )}
                     </div>
@@ -1978,8 +2012,8 @@ export default function ClassroomLiveMonitor({
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
-                    <span>Calcola Voti Mancanti / N.V.</span>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Calcola voti mancanti / N.V.</span>
                   </>
                 )}
               </button>
@@ -2013,36 +2047,33 @@ export default function ClassroomLiveMonitor({
       )}
 
       {/* Top Banner with PIN & Status */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/80 border border-indigo-500/20 shadow-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="p-4 sm:p-5 rounded-2xl bg-[#111622] border border-white/[0.08] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-            </span>
-            <h3 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shrink-0" />
+            <h3 className="text-base font-display font-bold text-[#F3F5F8] flex items-center gap-2 flex-wrap tracking-tight">
               <span>Monitoraggio Live dell'Aula</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-300 font-mono font-bold border border-indigo-500/30">
+              <span className="text-xs px-2.5 py-0.5 rounded-lg bg-[#0B0F17] text-[#D4A55A] font-mono font-bold border border-white/[0.08] tabular-nums">
                 PIN: {cleanPin || "—"}
               </span>
-              {activeMonitoredSession?.maxExtendedExpiry &&
-                Number.isFinite(Date.parse(activeMonitoredSession.maxExtendedExpiry)) &&
-                Date.parse(activeMonitoredSession.maxExtendedExpiry) > currentTime &&
-                (!activeMonitoredSession.expiry ||
-                  !Number.isFinite(Date.parse(activeMonitoredSession.expiry)) ||
-                  Date.parse(activeMonitoredSession.maxExtendedExpiry) >
-                    Date.parse(activeMonitoredSession.expiry) + 30_000) && (
+              {(() => {
+                const maxExtMs = parseExamExpiryMs(activeMonitoredSession?.maxExtendedExpiry, currentTime);
+                const baseExpMs = parseExamExpiryMs(activeMonitoredSession?.expiry, currentTime);
+                if (maxExtMs === null || maxExtMs <= currentTime) return null;
+                if (baseExpMs !== null && maxExtMs <= baseExpMs + 30_000) return null;
+                return (
                   <span
                     className="text-[11px] px-2 py-0.5 rounded-lg bg-sky-500/15 text-sky-200 border border-sky-500/30 font-mono font-bold"
                     title="Scadenza effettiva più estesa considerando proroghe individuali/collettive attive"
                   >
                     ⏱️ Estesa fino alle{" "}
-                    {new Date(activeMonitoredSession.maxExtendedExpiry).toLocaleTimeString("it-IT", {
+                    {new Date(maxExtMs).toLocaleTimeString("it-IT", {
                       hour: "2-digit",
                       minute: "2-digit",
                     })}
                   </span>
-                )}
+                );
+              })()}
             </h3>
           </div>
           <p className="text-xs text-slate-400 mt-1">
@@ -2104,6 +2135,7 @@ export default function ClassroomLiveMonitor({
                     createdAt: activeMonitoredSession.createdAt,
                     maxExtendedExpiry: activeMonitoredSession.maxExtendedExpiry,
                     besExtraTimePercent: activeMonitoredSession.besOptions?.extraTimePercent,
+                    nowMs: currentTime,
                   });
                   const autoTimeStr = autoDeadlineMs
                     ? new Date(autoDeadlineMs).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })
@@ -2221,38 +2253,6 @@ export default function ClassroomLiveMonitor({
               );
             })()}
           {activeMonitoredSession &&
-            onToggleAudioAnswers &&
-            (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
-              const audioOn = !!activeMonitoredSession.allowAudioAnswers;
-              const isBusyAudio = togglingAudioAnswersPin === activeMonitoredSession.pin;
-              return (
-                <button
-                  type="button"
-                  disabled={isBusyAudio}
-                  onClick={() => onToggleAudioAnswers(activeMonitoredSession.pin, !audioOn)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
-                    audioOn
-                      ? "bg-sky-500/20 border-sky-500/40 text-sky-200 hover:bg-sky-500/30"
-                      : "bg-slate-950/70 border-white/10 text-slate-300 hover:text-white hover:border-sky-400/40"
-                  }`}
-                  title={
-                    audioOn
-                      ? "Disattiva in tempo reale la dettatura vocale sulle domande aperte"
-                      : "Attiva in tempo reale la dettatura vocale sulle domande aperte (utile per DSA/disgrafia)"
-                  }
-                >
-                  {isBusyAudio ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  ) : audioOn ? (
-                    <Mic className="w-3.5 h-3.5 text-sky-300" />
-                  ) : (
-                    <MicOff className="w-3.5 h-3.5 text-slate-400" />
-                  )}
-                  <span>{audioOn ? "Risposte Vocali: ON" : "Risposte Vocali: OFF"}</span>
-                </button>
-              );
-            })()}
-          {activeMonitoredSession &&
             onToggleRecoveryPlan &&
             (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
               const recoveryOn = !!activeMonitoredSession.allowRecoveryPlan;
@@ -2276,12 +2276,65 @@ export default function ClassroomLiveMonitor({
                   {isBusyRecovery ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Sparkles className={`w-3.5 h-3.5 ${recoveryOn ? "text-indigo-300" : "text-slate-400"}`} />
+                    <CheckCircle2 className={`w-3.5 h-3.5 ${recoveryOn ? "text-emerald-300" : "text-[#8E9AAE]"}`} />
                   )}
-                  <span>{recoveryOn ? "Piano Recupero IA: ON" : "Piano Recupero IA: OFF"}</span>
+                  <span>{recoveryOn ? "Piano recupero IA: ON" : "Piano recupero IA: OFF"}</span>
                 </button>
               );
             })()}
+          {activeMonitoredSession &&
+            onToggleDisableAiOpenGrading &&
+            (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
+              const noAiOn = !!activeMonitoredSession.disableAiOpenGrading;
+              const isBusyNoAi = togglingDisableAiOpenPin === activeMonitoredSession.pin;
+              return (
+                <button
+                  type="button"
+                  disabled={isBusyNoAi}
+                  onClick={() => onToggleDisableAiOpenGrading(activeMonitoredSession.pin, !noAiOn)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                    noAiOn
+                      ? "bg-amber-500/20 border-amber-500/45 text-amber-200 hover:bg-amber-500/30"
+                      : "bg-slate-950/70 border-white/10 text-slate-300 hover:text-white hover:border-amber-400/40"
+                  }`}
+                  title={
+                    noAiOn
+                      ? "Modalità Senza IA attiva (D.M. 215/2026): le risposte aperte restano interamente al docente. Clicca per riabilitare la bozza IA."
+                      : "Attiva Modalità Senza IA (D.M. 215/2026): calcola solo i quesiti oggettivi e riserva le domande aperte al docente."
+                  }
+                >
+                  {isBusyNoAi ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ShieldAlert className={`w-3.5 h-3.5 ${noAiOn ? "text-amber-300" : "text-slate-400"}`} />
+                  )}
+                  <span>{noAiOn ? "Aperte: Solo Docente (No IA)" : "Aperte: Bozza IA"}</span>
+                </button>
+              );
+            })()}
+          {activeMonitoredSession?.zeroPiiMode && onOpenZeroPiiModal && (
+            <button
+              type="button"
+              onClick={onOpenZeroPiiModal}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                zeroPiiLookupMap && zeroPiiLookupMap.size > 0
+                  ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-200 hover:bg-emerald-500/30"
+                  : "bg-amber-500/15 border-amber-500/40 text-amber-200 hover:bg-amber-500/25"
+              }`}
+              title="Gestisci o carica il file chiave locale .zeropii.json per decodificare i nomi solo sul tuo browser"
+            >
+              {zeroPiiLookupMap && zeroPiiLookupMap.size > 0 ? (
+                <Unlock className="w-3.5 h-3.5 text-emerald-300" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-amber-300" />
+              )}
+              <span>
+                {zeroPiiLookupMap && zeroPiiLookupMap.size > 0
+                  ? `Zero-PII: Decodifica Locale (${zeroPiiLookupMap.size})`
+                  : "Zero-PII: Carica Chiave Locale"}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setBlindLimMode((prev) => !prev)}
@@ -2346,8 +2399,8 @@ export default function ClassroomLiveMonitor({
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
-                    <span>Calcola Voti Mancanti / N.V.</span>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Calcola voti mancanti / N.V.</span>
                   </>
                 )}
               </button>
@@ -2526,13 +2579,13 @@ export default function ClassroomLiveMonitor({
 
           {/* 1-click quick notice presets */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] uppercase font-bold text-indigo-300/80 mr-1">Rapidi:</span>
+            <span className="text-[10px] font-mono uppercase font-bold text-[#8E9AAE] mr-1">Rapidi:</span>
             {CLASS_NOTICE_PRESETS.map((presetText) => (
               <button
                 key={presetText}
                 type="button"
                 onClick={() => setClassNoticeInput(presetText)}
-                className="px-2 py-1 rounded-lg bg-slate-950/70 hover:bg-indigo-600/25 border border-indigo-400/20 hover:border-indigo-400/50 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-[#0B0F17] hover:bg-[#161D2C] border border-white/[0.08] hover:border-emerald-500/35 text-[10px] text-[#C6D0DF] hover:text-[#F3F5F8] transition-colors cursor-pointer"
               >
                 {presetText}
               </button>
@@ -2544,7 +2597,7 @@ export default function ClassroomLiveMonitor({
               <select
                 value={classNoticeTargetClass}
                 onChange={(e) => setClassNoticeTargetClass(e.target.value)}
-                className="px-2.5 py-2 text-xs bg-slate-950/90 border border-indigo-400/30 rounded-xl text-teal-200 font-mono font-bold outline-none shrink-0 cursor-pointer"
+                className="px-2.5 py-2 text-xs bg-[#0B0F17] border border-white/[0.08] rounded-xl text-emerald-300 font-mono font-bold outline-none shrink-0 cursor-pointer"
                 title="Invia a tutti o solo a una classe specifica"
               >
                 <option value="ALL">Tutte le classi</option>
@@ -2561,12 +2614,12 @@ export default function ClassroomLiveMonitor({
               onChange={(e) => setClassNoticeInput(e.target.value)}
               placeholder="Es. 'Ultimi 10 minuti prima della consegna automatica!' oppure 'Attenzione al quesito 4...'"
               maxLength={280}
-              className="flex-1 px-3 py-2 text-xs bg-slate-950/90 border border-indigo-400/30 focus:border-indigo-400 rounded-xl text-white outline-none"
+              className="flex-1 px-3 py-2 text-xs bg-[#0B0F17] border border-white/[0.08] focus:border-emerald-500/50 rounded-xl text-[#F3F5F8] outline-none"
             />
             <button
               type="submit"
               disabled={sendingClassNotice || !classNoticeInput.trim()}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 transition-colors"
+              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 transition-colors"
             >
               {sendingClassNotice ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               <span>{sendingClassNotice ? "Invio..." : classNoticeTargetClass !== "ALL" && distinctClasses.length > 1 ? `Invia a ${classNoticeTargetClass}` : "Invia a tutta la classe"}</span>
@@ -2904,15 +2957,15 @@ export default function ClassroomLiveMonitor({
               key={id}
               type="button"
               onClick={() => setFilter(id as any)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 border ${
                 filter === id
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400 font-bold"
-                  : "bg-slate-900/80 text-slate-300 hover:text-white border border-white/5 hover:border-white/15"
+                  ? "bg-[#161D2C] text-[#F3F5F8] border-emerald-500/40 font-bold"
+                  : "bg-[#0B0F17] text-[#8E9AAE] hover:text-[#F3F5F8] border-white/[0.08]"
               }`}
             >
               <span>{label}</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${
-                filter === id ? "bg-white/20 text-white font-bold" : "bg-white/5 text-slate-400"
+              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md tabular-nums ${
+                filter === id ? "bg-emerald-500/15 text-emerald-300 font-bold" : "bg-white/[0.04] text-[#8E9AAE]"
               }`}>
                 {count}
               </span>
@@ -3067,16 +3120,16 @@ export default function ClassroomLiveMonitor({
                     <div className="min-w-[220px] max-w-md">
                       <div className="flex items-center gap-3">
                         <div
-                          className={`w-3.5 h-3.5 rounded-full shrink-0 ${
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                             student.status === "submitted"
-                              ? "bg-emerald-400 shadow-sm shadow-emerald-400/50"
+                              ? "bg-emerald-400"
                               : student.locked
-                              ? "bg-red-500 animate-ping"
+                              ? "bg-rose-500"
                               : isOffline
                               ? "bg-slate-600"
                               : isStuck
-                              ? "bg-amber-400 animate-pulse"
-                              : "bg-teal-400 animate-pulse"
+                              ? "bg-amber-400"
+                              : "bg-emerald-400/80"
                           }`}
                           title={student.locked ? "Prova bloccata" : student.status === "submitted" ? "Prova consegnata con successo" : isOffline ? "Segnale perso: alunno non connesso" : isStuck ? "Nessun avanzamento negli ultimi 3 minuti" : "Connesso e attivo"}
                         />
@@ -3099,11 +3152,12 @@ export default function ClassroomLiveMonitor({
                                 Fila {student.assignedFila}
                               </span>
                             )}
-                            {student.extendedExpiryIso && Number.isFinite(Date.parse(student.extendedExpiryIso)) && (() => {
+                            {student.extendedExpiryIso && (() => {
+                              const extMs = parseExamExpiryMs(student.extendedExpiryIso, currentTime);
+                              if (extMs === null) return null;
                               const baseRef = student.besExpiryIso || activeMonitoredSession?.expiry || "";
-                              const baseMs = baseRef ? Date.parse(baseRef) : NaN;
-                              const extMs = Date.parse(student.extendedExpiryIso);
-                              const extraMins = Number.isFinite(extMs) && Number.isFinite(baseMs) && extMs > baseMs
+                              const baseMs = baseRef ? parseExamExpiryMs(baseRef, currentTime) : null;
+                              const extraMins = baseMs !== null && extMs > baseMs
                                 ? Math.max(1, Math.round((extMs - baseMs) / 60000))
                                 : null;
                               return (
@@ -3154,8 +3208,10 @@ export default function ClassroomLiveMonitor({
                               </span>
                             )}
                           </h4>
-                          <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                            {blindLimMode ? "• Identità nascosta (Modalità LIM) •" : student.studentEmail}
+                          <p className="text-[10px] text-[#8E9AAE] font-mono mt-0.5">
+                            {blindLimMode
+                              ? "Identità nascosta (Modalità LIM)"
+                              : formatSubmissionEmailOrCode(student, { prefix: "Zero-PII · " })}
                           </p>
                           {student.teacherNotice && (
                             <p
@@ -3217,16 +3273,16 @@ export default function ClassroomLiveMonitor({
                           {Math.min(student.answeredCount, student.totalQuestions)}/{student.totalQuestions} ({percent}%)
                         </span>
                       </div>
-                      <div className="h-2.5 w-full bg-slate-950 rounded-full overflow-hidden border border-white/10 p-0.5">
+                      <div className="h-2 w-full bg-[#0B0F17] rounded-full overflow-hidden border border-white/[0.08]">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${
                             student.status === "submitted"
-                              ? "bg-gradient-to-r from-emerald-500 to-teal-400 shadow-sm shadow-emerald-500/50"
+                              ? "bg-emerald-400"
                               : percent > 75
-                              ? "bg-gradient-to-r from-teal-400 to-emerald-400"
+                              ? "bg-emerald-400/90"
                               : percent > 40
-                              ? "bg-gradient-to-r from-indigo-500 to-teal-400"
-                              : "bg-indigo-600"
+                              ? "bg-emerald-500/80"
+                              : "bg-[#D4A55A]"
                           }`}
                           style={{ width: `${percent}%` }}
                         />
@@ -3377,13 +3433,13 @@ export default function ClassroomLiveMonitor({
                   {noticeTargetId === student.id && (
                     <div className="space-y-2 pt-2 border-t border-white/10">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[9px] uppercase font-bold text-indigo-300/80">Rapidi:</span>
+                        <span className="text-[9px] font-mono uppercase font-bold text-[#8E9AAE]">Rapidi:</span>
                         {INDIVIDUAL_NOTICE_PRESETS.map((p) => (
                           <button
                             key={p}
                             type="button"
                             onClick={() => setNoticeText(p)}
-                            className="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-indigo-600/25 border border-indigo-400/20 text-[10px] text-slate-300 hover:text-white cursor-pointer"
+                            className="px-2 py-0.5 rounded-md bg-[#0B0F17] hover:bg-[#161D2C] border border-white/[0.08] text-[10px] text-[#C6D0DF] hover:text-[#F3F5F8] cursor-pointer"
                           >
                             {p}
                           </button>

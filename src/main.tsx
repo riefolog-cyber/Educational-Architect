@@ -6,14 +6,7 @@ import './index.css';
 
 // Silenzia e ignora gli errori WebSocket di Vite HMR dovuti all'iframe sandboxed
 if (typeof window !== "undefined") {
-  const isWsError = (msg: string) => {
-    return (
-      msg.includes("WebSocket") || 
-      msg.includes("websocket") || 
-      msg.includes("failed to connect to websocket") ||
-      msg.includes("WebSocket closed")
-    );
-  };
+  const isWsError = (msg: string) => msg.toLowerCase().includes("websocket");
 
   window.addEventListener("unhandledrejection", (event) => {
     const reason = event.reason;
