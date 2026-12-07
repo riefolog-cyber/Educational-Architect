@@ -7555,7 +7555,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <h3 className="text-lg font-display font-bold text-white flex items-center gap-2">
                       {dashboardTab === "grouped_exams" || submissionViewMode === "by_exam" ? (
                         <>
-                          <Layers className="w-5 h-5 text-purple-400" />
+                          <Layers className="w-5 h-5 text-[#D4A55A]" />
                           <span>Gruppo per Prove Didattiche</span>
                           <span className="text-xs font-mono text-slate-400 font-normal">
                             ({filteredExamSummaries.length} {filteredExamSummaries.length === 1 ? "prova" : "prove"})
@@ -7571,7 +7571,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         </>
                       ) : (
                         <>
-                          <FileCode className="w-5 h-5 text-indigo-400" />
+                          <FileCode className="w-5 h-5 text-emerald-400" />
                           <span>Registro delle Consegne</span>
                         </>
                       )}
@@ -7595,7 +7595,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             expandAllExams();
                           }
                         }}
-                        className="flex items-center gap-1.5 py-1.5 px-3 bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-purple-500/30"
+                        className="flex items-center gap-1.5 py-1.5 px-3 bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 text-[#F3E2C1] font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-[#D4A55A]/30"
                         title={expandedExamKeys.size === filteredExamSummaries.length && filteredExamSummaries.length > 0 ? "Comprimi tutte le prove" : "Espandi tutte le prove per vedere gli studenti partecipanti"}
                       >
                         {expandedExamKeys.size === filteredExamSummaries.length && filteredExamSummaries.length > 0 ? (
@@ -7882,10 +7882,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                       <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
                         <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <FileText className="w-3.5 h-3.5 text-indigo-400" />
+                          <FileText className="w-3.5 h-3.5 text-[#D4A55A]" />
                           <span>Prove Svolte Totali</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-indigo-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-[#F3E2C1] mt-1 tabular-nums">
                           {filteredStudentSummaries.reduce((acc, s) => acc + s.totalTests, 0)}
                         </p>
                       </div>
@@ -8005,7 +8005,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       <span className="text-slate-600" aria-hidden="true">·</span>
                                     )}
                                     {stu.workbookCount > 0 && (
-                                      <span className="text-purple-400 font-medium">{stu.workbookCount} Workbook</span>
+                                      <span className="text-[#D4A55A] font-medium">{stu.workbookCount} Workbook</span>
                                     )}
                                     {stu.uniquePins.length > 0 && (
                                       <>
@@ -8042,7 +8042,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               {isExpanded && (
                                 <div className="p-3.5 sm:p-4 bg-slate-900/60 border-t border-white/5 space-y-2.5 animate-fadeIn">
                                   <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider flex items-center gap-1.5">
-                                    <FileCode className="w-3.5 h-3.5 text-indigo-400" />
+                                    <FileCode className="w-3.5 h-3.5 text-emerald-400" />
                                     <span>Tutte le {stu.submissions.length} prove completate da questo studente:</span>
                                   </p>
 
@@ -8070,7 +8070,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold ${
                                               sub.Tipo === "Quiz" 
                                                 ? "bg-teal-500/10 text-teal-400 border border-teal-500/20" 
-                                                : "bg-purple-500/10 text-purple-400 border border-purple-500/20"
+                                                : "bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25"
                                             }`}>
                                               {sub.Tipo}
                                             </span>
@@ -8104,7 +8104,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                             <div>
                                               <span className="text-[10px] text-slate-400 block">Autoval.</span>
-                                              <span className="text-indigo-300 font-mono text-xs">
+                                              <span className="text-[#D4A55A] font-mono text-xs tabular-nums">
                                                 {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
                                               </span>
                                             </div>
@@ -8112,7 +8112,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             <div>
                                               <span className="text-[10px] text-slate-400 block text-center">Integrità</span>
                                               {totalViolations > 0 ? (
-                                                <span className="px-1.5 py-0.2 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded text-[10px] font-mono">
+                                                <span className="px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded text-[10px] font-mono">
                                                   {totalViolations} segn.
                                                 </span>
                                               ) : (
@@ -8183,10 +8183,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                       <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
                         <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Users className="w-3.5 h-3.5 text-indigo-400" />
+                          <Users className="w-3.5 h-3.5 text-[#D4A55A]" />
                           <span>Consegne Nei Gruppi</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-indigo-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-[#F3E2C1] mt-1 tabular-nums">
                           {filteredClassSummaries.reduce((acc, c) => acc + c.totalSubmissions, 0)}
                         </p>
                       </div>
@@ -8256,7 +8256,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           (c.averageGradeNumber ?? 0) >= 7.5
                                             ? "bg-gradient-to-r from-emerald-500 to-teal-400"
                                             : (c.averageGradeNumber ?? 0) >= 6
-                                            ? "bg-gradient-to-r from-indigo-500 to-teal-400"
+                                            ? "bg-gradient-to-r from-[#D4A55A] to-emerald-400"
                                             : "bg-gradient-to-r from-rose-500 to-amber-400"
                                         }`}
                                         style={{ width: `${avgPct}%` }}
@@ -8322,13 +8322,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       </span>
                                     )}
                                     {cls.workbookCount > 0 && (
-                                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25">
                                         Workbook: {cls.workbookCount}
                                       </span>
                                     )}
 
                                     {cls.uniquePins.slice(0, 4).map((p) => (
-                                      <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-indigo-300 font-mono border border-white/5">
+                                      <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-emerald-300 font-mono border border-white/5">
                                         PIN {p}
                                       </span>
                                     ))}
@@ -8570,7 +8570,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     <span className={`px-1.5 py-0.5 rounded text-[9px] uppercase font-mono font-bold ${
                                                       sub.Tipo === "Quiz"
                                                         ? "bg-teal-500/10 text-teal-400 border border-teal-500/20"
-                                                        : "bg-purple-500/10 text-purple-400 border border-purple-500/20"
+                                                        : "bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25"
                                                     }`}>
                                                       {sub.Tipo}
                                                     </span>
@@ -8597,7 +8597,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     )}
                                                   </div>
                                                 </td>
-                                                <td className="p-2 text-center text-indigo-300 font-mono text-xs">
+                                                <td className="p-2 text-center text-[#D4A55A] font-mono text-xs">
                                                   {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
                                                 </td>
                                                 <td className="p-2 text-center">
@@ -8692,10 +8692,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
                         <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Layers className="w-3.5 h-3.5 text-purple-400" />
+                          <Layers className="w-3.5 h-3.5 text-[#D4A55A]" />
                           <span>Prove Distinte</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-white mt-1">
+                        <p className="text-xl font-display font-extrabold text-white mt-1 tabular-nums">
                           {filteredExamSummaries.length}
                         </p>
                       </div>
@@ -8705,17 +8705,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           <Users className="w-3.5 h-3.5 text-teal-400" />
                           <span>Consegne Totali</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-teal-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-teal-300 mt-1 tabular-nums">
                           {filteredExamSummaries.reduce((acc, e) => acc + e.totalStudents, 0)}
                         </p>
                       </div>
 
                       <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
                         <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <BarChart2 className="w-3.5 h-3.5 text-indigo-400" />
+                          <BarChart2 className="w-3.5 h-3.5 text-[#D4A55A]" />
                           <span>Media Alunni / Prova</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-indigo-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-[#F3E2C1] mt-1 tabular-nums">
                           {(
                             filteredExamSummaries.reduce((acc, e) => acc + e.totalStudents, 0) /
                             Math.max(1, filteredExamSummaries.length)
@@ -8742,7 +8742,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     {loadingSubmissions ? (
                       <div className="p-12 text-center text-slate-400 text-xs bg-slate-950/20 border border-white/5 rounded-2xl">
                         <div className="flex items-center justify-center gap-2">
-                          <RefreshCw className="w-4 h-4 animate-spin text-purple-400" />
+                          <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
                           <span>Raggruppamento delle verifiche in corso...</span>
                         </div>
                       </div>
@@ -8758,7 +8758,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           return (
                             <div 
                               key={exam.key}
-                              className="bg-slate-950/40 border border-white/10 hover:border-purple-500/30 rounded-2xl transition-all overflow-hidden"
+                              className="bg-slate-950/40 border border-white/10 hover:border-emerald-500/35 rounded-2xl transition-all overflow-hidden"
                             >
                               {/* Exam Group Header */}
                               <div 
@@ -8772,7 +8772,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         type="button"
                                         onClick={(e) => handleCopyPin(exam.pin, e)}
                                         title="Clicca per copiare il PIN negli appunti"
-                                        className="group px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                                        className="group px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
                                       >
                                         <span>PIN: {exam.pin}</span>
                                         {copiedExamPin === exam.pin ? (
@@ -8794,7 +8794,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       exam.tipo === "Quiz" 
                                         ? "bg-teal-500/10 text-teal-400 border border-teal-500/20" 
                                         : exam.tipo === "Workbook"
-                                        ? "bg-purple-500/10 text-purple-400 border border-purple-500/20"
+                                        ? "bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25"
                                         : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
                                     }`}>
                                       {exam.tipo}
@@ -9057,7 +9057,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/5 pb-2">
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Users className="w-3.5 h-3.5 text-purple-400" />
+                                        <Users className="w-3.5 h-3.5 text-[#D4A55A]" />
                                         <span>Elenco Studenti che hanno svolto questa prova ({exam.submissions.length})</span>
                                       </p>
                                       {examRosterSort === "grade_desc" && (
@@ -9198,7 +9198,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   )}
                                                 </div>
                                               </td>
-                                              <td className="p-2 text-center text-indigo-300 font-mono text-xs">
+                                              <td className="p-2 text-center text-[#D4A55A] font-mono text-xs">
                                                 {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
                                               </td>
                                               <td className="p-2 text-center">

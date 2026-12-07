@@ -329,7 +329,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           isPlaying
             ? "bg-teal-500/25 text-teal-200 border-teal-400/60"
             : isLoading
-            ? "bg-indigo-500/20 text-indigo-200 border-indigo-400/50"
+            ? "bg-[#D4A55A]/20 text-[#E6C282] border-[#D4A55A]/50"
             : "bg-slate-900/90 text-slate-300 border-white/10 hover:border-teal-400/40 hover:text-teal-200"
         }`}
         title={isPlaying ? "Ferma lettura audio" : "Ascolta la resa vocale HD di questo testo"}
@@ -383,7 +383,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {renderSpeakButton(speakId, mcSpeechText)}
             {q?.weight && Number(q.weight) !== 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
                 Peso ×{q.weight}
               </span>
             )}
@@ -413,8 +413,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           })}
         </div>
         {showTeacherKey && typeof q?.explanation === "string" && q.explanation.trim() && (
-          <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-[11px] text-indigo-200">
-            <span className="font-bold text-indigo-300">Spiegazione: </span>
+          <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-100">
+            <span className="font-bold text-emerald-300">Spiegazione: </span>
             {q.explanation}
           </div>
         )}
@@ -431,13 +431,13 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
       >
         <div className="flex items-start justify-between gap-2">
           <p className="text-xs sm:text-sm font-semibold text-white leading-snug">
-            <span className="text-purple-400 font-mono mr-1.5">{badge} {idx + 1}.</span>
+            <span className="text-[#D4A55A] font-mono mr-1.5">{badge} {idx + 1}.</span>
             {q?.question || "Quesito aperto"}
           </p>
           <div className="flex items-center gap-1.5 shrink-0">
             {renderSpeakButton(speakId, String(q?.question || ""))}
             {q?.weight && Number(q.weight) !== 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
                 Peso ×{q.weight}
               </span>
             )}
@@ -474,7 +474,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {renderSpeakButton(speakId, maskedForAudio)}
             {f?.weight && Number(f.weight) !== 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
                 Peso ×{f.weight}
               </span>
             )}
@@ -549,7 +549,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {summary.sectionsCount > 0 && (
               <span className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 border border-white/5 flex items-center gap-1">
-                <Layers className="w-3 h-3 text-indigo-400" />
+                <Layers className="w-3 h-3 text-emerald-400" />
                 {summary.sectionsCount} sezioni
               </span>
             )}
@@ -704,7 +704,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
 
           {rootOe.length > 0 && (
             <div className="space-y-2.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#E6C282] flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5" />
                 <span>Domande Aperte ({rootOe.length})</span>
               </p>
@@ -739,7 +739,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 className="p-4 rounded-2xl bg-slate-950/40 border border-white/10 space-y-3.5"
               >
                 <div className="border-b border-white/10 pb-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-indigo-400">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
                     Sezione {sIdx + 1}
                   </span>
                   <h4 className="text-sm sm:text-base font-bold text-white">
@@ -794,8 +794,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 )}
 
                 {secGlossary.length > 0 && (
-                  <div className="p-3 rounded-xl bg-indigo-950/25 border border-indigo-500/20 space-y-1.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                  <div className="p-3 rounded-xl bg-[#0B0F17] border border-[#D4A55A]/25 space-y-1.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#E6C282]">
                       Glossario ({secGlossary.length} termini)
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">

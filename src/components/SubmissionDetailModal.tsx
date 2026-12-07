@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ShieldCheck,
   GraduationCap,
+  Copy,
 } from "lucide-react";
 import { SavedSubmission } from "../types";
 import { getSubmissionBlindCode } from "../utils/privacyPseudonym";
@@ -32,6 +33,7 @@ import {
   evaluateMcSelection,
   isSubmissionPendingGrade,
   isValidNumericScore,
+  copyTextToClipboard,
   parseItalianGrade,
   safeParseJson,
 } from "../utils";
@@ -124,6 +126,8 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
   const [savingItemKey, setSavingItemKey] = useState<string | null>(null);
   const [unlockedDomandeMap, setUnlockedDomandeMap] = useState<Record<string, any>>({});
   const [integrityStatus, setIntegrityStatus] = useState<"idle" | "verified" | "teacher_adjusted" | "tampered" | "legacy_unsigned">("idle");
+  const [copiedRegisterNote, setCopiedRegisterNote] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const attemptedVaultIdsRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
   const activeSubIdRef = useRef<string | undefined>(submission?.id);
@@ -133,6 +137,10 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -162,6 +170,11 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     setItemRetouchError(null);
     setSavingItemKey(null);
     setIntegrityStatus("idle");
+    setCopiedRegisterNote(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
   }, [submission?.id]);
 
   useEffect(() => {
@@ -896,7 +909,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
                       Autovalutazione Studente
                     </p>
-                    <p className="text-3xl font-display font-medium text-indigo-400 mt-1">
+                    <p className="text-3xl font-display font-medium text-[#D4A55A] mt-1 tabular-nums">
                       {submission.Autovalutazione ? `${submission.Autovalutazione}/10` : "—"}
                     </p>
                     {(() => {
@@ -974,7 +987,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               {integrityStatus === "teacher_adjusted" && (
                 <>
                   <span className="text-slate-600">·</span>
-                  <span className="inline-flex items-center gap-1 text-indigo-300 font-semibold">
+                  <span className="inline-flex items-center gap-1 text-[#D4A55A] font-semibold">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     Sigillo originale verificato · voto ritoccato
                   </span>
@@ -1035,6 +1048,44 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 <Pencil className="w-3.5 h-3.5 text-[#D4A55A]" />
                 <span>Ritocca voto finale</span>
               </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const labelName = blindGradingMode ? `Studente ${blindCode}` : (submission.Nome || "Studente");
+                  const rawFeedback = String(evalObj?.overallFeedback || evalObj?.openEndedEvaluation || "")
+                    .replace(/[#*_`>\r\n]+/g, " ")
+                    .replace(/\s+/g, " ")
+                    .trim();
+                  const shortFeedback =
+                    rawFeedback.length > 220 ? `${rawFeedback.slice(0, 217).trimEnd()}...` : rawFeedback;
+                  const noteParts = [
+                    labelName,
+                    `Voto: ${displayGrade}`,
+                    submission.Pin ? `PIN ${submission.Pin}` : "",
+                  ].filter(Boolean);
+                  const noteText = shortFeedback
+                    ? `${noteParts.join(" · ")} — ${shortFeedback}`
+                    : noteParts.join(" · ");
+                  const ok = await copyTextToClipboard(noteText);
+                  if (ok && mountedRef.current) {
+                    setCopiedRegisterNote(true);
+                    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                    copyTimerRef.current = window.setTimeout(() => {
+                      if (mountedRef.current) setCopiedRegisterNote(false);
+                      copyTimerRef.current = null;
+                    }, 1800);
+                  }
+                }}
+                title="Copia voto e giudizio sintetico pronti da incollare nelle note del registro elettronico (rispetta Correzione Cieca)"
+                className="px-3 py-2 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.1] font-semibold rounded-xl text-xs cursor-pointer transition-colors flex items-center gap-1.5"
+              >
+                {copiedRegisterNote ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-[#D4A55A]" />
+                )}
+                <span>{copiedRegisterNote ? "Nota copiata!" : "Copia nota registro"}</span>
+              </button>
               {onValidateSubmission && (
                 <button
                   type="button"
@@ -1046,7 +1097,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                       : "Conferma e registra la convalida ufficiale del docente (traccia human-in-the-loop GDPR / EU AI Act)"
                   }
                   className={`px-3.5 py-2 font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
-                    submission.Convalida_Docente_At
+                    submission.Convalida_Docente_At || canAdvanceNext
                       ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35"
                       : "bg-emerald-500 hover:bg-emerald-400 text-[#04140E]"
                   }`}
@@ -1247,15 +1298,15 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
 
           <div className="space-y-4">
               {evalObj?.overallFeedback && (
-                <div className="p-4 bg-indigo-500/5 border border-indigo-500/10 rounded-xl">
-                  <p className="font-bold uppercase text-[10px] text-indigo-400 mb-1.5">Giudizio Globale</p>
+                <div className="p-4 bg-[#111622] border border-white/[0.08] rounded-xl">
+                  <p className="font-bold uppercase text-[10px] text-[#D4A55A] tracking-wider mb-1.5">Giudizio Globale</p>
                   <div dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.overallFeedback) }} />
                 </div>
               )}
 
               {evalObj?.openEndedEvaluation && (
-                <div className="p-4 bg-indigo-500/5 border border-indigo-500/10 rounded-xl">
-                  <p className="font-bold uppercase text-[10px] text-indigo-400 mb-1.5">Giudizio Globale Aperte</p>
+                <div className="p-4 bg-[#111622] border border-white/[0.08] rounded-xl">
+                  <p className="font-bold uppercase text-[10px] text-emerald-400 tracking-wider mb-1.5">Giudizio Globale Aperte</p>
                   <div dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.openEndedEvaluation) }} />
                 </div>
               )}
@@ -1268,9 +1319,8 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               )}
 
               {submission.Piano_Recupero && (
-                <div className="p-4 bg-teal-500/5 border border-teal-500/15 rounded-xl">
-                  <p className="font-bold uppercase text-[10px] text-teal-400 mb-1.5 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-pulse" />
+                <div className="p-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl">
+                  <p className="font-bold uppercase text-[10px] text-emerald-400 tracking-wider mb-1.5">
                     Piano di Recupero IA
                   </p>
                   <div
@@ -1453,7 +1503,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                       </div>
                                     </div>
                                   ) : hasEvaluation ? (
-                                    <div className="p-3 bg-indigo-500/5 border border-indigo-500/10 rounded-lg text-indigo-200 text-[11px]">
+                                    <div className="p-3 bg-[#111622] border border-white/[0.08] rounded-lg text-[#D7E0EE] text-[11px]">
                                       <p className="font-bold text-[9px] text-teal-400 uppercase">
                                         {entry.detail?.teacherEdited ? `Valutazione Docente: (${score}/10)` : `Valutazione IA: (${score}/10)`}
                                       </p>
@@ -1721,7 +1771,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                     </div>
                                   </div>
                                 ) : hasEvaluation ? (
-                                  <div className="p-3 bg-indigo-500/5 border border-indigo-500/10 rounded-lg text-indigo-200 text-[11px]">
+                                  <div className="p-3 bg-[#111622] border border-white/[0.08] rounded-lg text-[#D7E0EE] text-[11px]">
                                     <p className="font-bold text-[9px] text-teal-400 uppercase">
                                       {entry.detail?.teacherEdited ? `Valutazione Docente: (${score}/10)` : `Valutazione IA: (${score}/10)`}
                                     </p>

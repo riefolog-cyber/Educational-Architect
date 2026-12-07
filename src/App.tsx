@@ -147,7 +147,7 @@ class LazyModuleErrorBoundary extends React.Component<LazyBoundaryProps, LazyBou
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold rounded-xl transition-colors cursor-pointer"
             >
               Ricarica Pagina
             </button>

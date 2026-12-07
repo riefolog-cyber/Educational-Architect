@@ -6233,7 +6233,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               </span>
                               <span className="text-xs text-slate-400 font-semibold font-mono">PIN: {selectedPastSub.Pin}</span>
                               {selectedPastSub.Assigned_Fila && (
-                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-md bg-[#D4A55A]/15 text-[#F3E2C1] border border-[#D4A55A]/30">
                                   Fila {selectedPastSub.Assigned_Fila}
                                 </span>
                               )}
@@ -6259,7 +6259,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         </div>
 
                         {pastUnlockingId === selectedPastSub.id && (
-                          <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-200 text-xs flex items-center gap-2">
+                          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs flex items-center gap-2">
                             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                             <span>Sblocco soluzioni differite in corso dal registro sicuro...</span>
                           </div>
@@ -6320,7 +6320,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           {selectedPastSub.Piano_Recupero ? (
                             <div className="space-y-3">
                               <div 
-                                className="text-xs text-indigo-100/90 leading-relaxed space-y-2.5 bg-indigo-950/20 p-4 border border-indigo-500/10 rounded-xl"
+                                className="text-xs text-[#D7E0EE] leading-relaxed space-y-2.5 bg-[#111622] p-4 border border-white/[0.08] rounded-xl"
                                 dangerouslySetInnerHTML={{ __html: formatMarkdown(selectedPastSub.Piano_Recupero) }}
                               />
                             </div>
@@ -6328,7 +6328,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             <div className="text-xs text-slate-400 leading-relaxed py-1.5">
                               {generatingPlan ? (
                                 <div className="space-y-1.5">
-                                  <p className="text-indigo-400 font-mono animate-pulse flex items-center gap-2">
+                                  <p className="text-emerald-400 font-mono animate-pulse flex items-center gap-2">
                                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                                     {recoveryProgressLabel(recoveryProgress)}
                                   </p>
@@ -6338,7 +6338,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   {recoveryProgress && recoveryProgress.position > 0 && (
                                     <div className="h-1 w-full max-w-xs bg-slate-800 rounded-full overflow-hidden">
                                       <div
-                                        className="h-full bg-indigo-500 transition-all duration-700 ease-out"
+                                        className="h-full bg-emerald-500 transition-all duration-700 ease-out"
                                         style={{ width: `${recoveryProgressPercent(recoveryProgress)}%` }}
                                       />
                                     </div>
@@ -6361,8 +6361,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                         {/* Feedback report card judgment */}
                         {selectedPastSub.Feedback_Generale && (
-                          <div className="bg-slate-950/30 p-4.5 border border-white/5 rounded-2xl space-y-2">
-                            <p className="text-xs font-bold text-indigo-300 font-mono uppercase tracking-wider flex items-center gap-1">
+                          <div className="bg-[#111622] p-4.5 border border-white/[0.08] rounded-2xl space-y-2">
+                            <p className="text-xs font-bold text-[#D4A55A] font-mono uppercase tracking-wider flex items-center gap-1">
                               <Award className="w-3.5 h-3.5" />
                               Giudizio Didattico Complessivo
                             </p>
@@ -6616,7 +6616,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5">
                                         &ldquo;{displayAnswer}&rdquo;
                                       </div>
-                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-indigo-500/5 p-4 rounded-xl border border-indigo-500/10 text-xs text-indigo-200">
+                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
                                         <div className="flex-1 space-y-1 leading-relaxed text-left">
                                           <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                                           <p
@@ -6679,7 +6679,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5">
                                         &ldquo;{displayAnswer}&rdquo;
                                       </div>
-                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-indigo-500/5 p-4 rounded-xl border border-indigo-500/10 text-xs text-indigo-200">
+                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
                                         <div className="flex-1 space-y-1 leading-relaxed text-left">
                                           <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                                           <p
@@ -6807,7 +6807,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   onClick={() => setHistoryTypeFilter(tKey)}
                                   className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
                                     historyTypeFilter === tKey
-                                      ? "bg-indigo-500/20 text-indigo-200 border-indigo-500/40"
+                                      ? "bg-emerald-500/18 text-emerald-200 border-emerald-500/40"
                                       : "bg-slate-900/70 text-slate-400 border-white/10 hover:text-white"
                                   }`}
                                 >
@@ -6881,8 +6881,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className={`text-[9px] uppercase font-semibold px-2 py-0.5 rounded-full border ${
                                         sub.Tipo === "Quiz"
-                                          ? "bg-purple-500/10 text-purple-400 border-purple-500/20"
-                                          : "bg-teal-500/10 text-teal-400 border-teal-500/20"
+                                          ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
+                                          : "bg-[#D4A55A]/12 text-[#D4A55A] border-[#D4A55A]/30"
                                       }`}>
                                         {sub.Tipo}
                                       </span>
@@ -6893,7 +6893,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                         </span>
                                       )}
                                       {sub.Assigned_Fila && (
-                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#F3E2C1] border border-[#D4A55A]/30">
                                           Fila {sub.Assigned_Fila}
                                         </span>
                                       )}
@@ -7370,7 +7370,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   {examType === "quiz" ? "Quiz dell'Istituto" : "Quaderno Workbook"}
                 </p>
                 {assignedFila && (
-                  <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10px] font-bold uppercase tracking-wider">
+                  <span className="px-2 py-0.5 rounded-md bg-[#D4A55A]/18 border border-[#D4A55A]/35 text-[#F3E2C1] text-[10px] font-bold uppercase tracking-wider">
                     Traccia Fila {assignedFila}
                   </span>
                 )}
@@ -7622,7 +7622,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 value={savedValue}
                                 onChange={(e) => handleInputOE(q.id, e.target.value)}
                                 placeholder="Scrivi qui i dettagli..."
-                                className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-white/10 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-colors text-sm line-relaxed select-text"
+                                className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-white/10 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
                               />
                               <div className="flex justify-between items-center text-xs text-slate-500 px-1">
                                 <span>Severità brevità attiva</span>
@@ -7667,7 +7667,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   handleInputRq(q.id, e.target.value);
                                 }}
                                 placeholder="Scrivi qui la tua riflessione personale..."
-                                className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-teal-500/20 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-teal-500 transition-colors text-sm line-relaxed select-text"
+                                className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-teal-500/20 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-teal-500 transition-colors text-sm leading-relaxed select-text"
                               />
                               <div className="flex justify-between items-center text-xs text-slate-500 px-1">
                                 <span>Riflessione critica personale</span>
@@ -7918,7 +7918,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   value={rqValue}
                                   onChange={(e) => handleInputRq(rq.id, e.target.value)}
                                   placeholder="Inserisci la tua argomentazione ed i nessi logici..."
-                                  className="w-full min-h-[90px] p-3 bg-slate-950/40 border border-white/10 rounded-xl text-white placeholder-slate-700 focus:outline-none focus:border-indigo-500 transition-colors text-sm line-relaxed select-text"
+                                  className="w-full min-h-[90px] p-3 bg-slate-950/40 border border-white/10 rounded-xl text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
                                 />
                                 <div className="text-[11px] text-right text-slate-500">
                                   {wordCount} parole {wordCount < 15 && "(severità minima adatta: 15-20 parole)"}
@@ -7946,7 +7946,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   type="checkbox"
                                   checked={isChecked}
                                   onChange={() => setCheckedChecklist(prev => ({ ...prev, [itemKey]: !isChecked }))}
-                                  className="mt-0.5 rounded border-white/10 text-indigo-500 focus:ring-0 focus:ring-offset-0 placeholder-transparent bg-slate-900 w-3.5 h-3.5"
+                                  className="mt-0.5 rounded border-white/10 accent-emerald-500 focus:ring-0 focus:ring-offset-0 placeholder-transparent bg-slate-900 w-3.5 h-3.5"
                                 />
                                 <span className={`${isChecked ? "line-through text-slate-500" : "text-slate-300"}`}>
                                   {item}
@@ -7982,7 +7982,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               value={rqValue}
                               onChange={(e) => handleInputRq(rq.id, e.target.value)}
                               placeholder="Inserisci la tua argomentazione ed i nessi logici..."
-                              className="w-full min-h-[90px] p-3 bg-slate-950/40 border border-white/10 rounded-xl text-white placeholder-slate-700 focus:outline-none focus:border-indigo-500 transition-colors text-sm line-relaxed select-text"
+                              className="w-full min-h-[90px] p-3 bg-slate-950/40 border border-white/10 rounded-xl text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
                             />
                             <div className="text-[11px] text-right text-slate-500">
                               {wordCount} parole {wordCount < 15 && "(severità minima adatta: 15-20 parole)"}
@@ -8121,18 +8121,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 from a transient automatic evaluation suspension. */}
             {isEvaluationPending(evaluation) && (
               evaluation?.aiOpenGradingDisabled ? (
-                <div className="bg-indigo-950/45 border border-indigo-400/35 rounded-2xl p-5 space-y-2">
-                  <div className="flex items-center gap-2 text-indigo-200">
-                    <GraduationCap className="w-5 h-5 shrink-0 text-indigo-300" />
+                <div className="bg-[#111622] border border-[#D4A55A]/35 rounded-2xl p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-[#F3E2C1]">
+                    <GraduationCap className="w-5 h-5 shrink-0 text-[#D4A55A]" />
                     <h4 className="text-sm font-bold uppercase tracking-wider">
                       Consegna completata — Correzione manuale del docente (Senza IA · D.M. 215/2026)
                     </h4>
                   </div>
-                  <p className="text-sm text-indigo-100/90 leading-relaxed">
+                  <p className="text-sm text-[#D7E0EE] leading-relaxed">
                     {evaluation?.manualReviewReason ||
                       "Le risposte oggettive sono state calcolate automaticamente e le risposte aperte sono state consegnate direttamente al docente per la valutazione manuale, senza alcun invio all'IA."}
                   </p>
-                  <p className="text-xs text-indigo-200/80">
+                  <p className="text-xs text-[#8E9AAE]">
                     La prova è stata salvata regolarmente nel registro: non è necessario ripetere l&apos;invio.
                   </p>
                 </div>
@@ -8165,7 +8165,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     ? "Voto Oggettivo (Senza IA)"
                     : "Proposta IA (da convalidare)"}
                 </p>
-                <p className={`text-4xl font-display font-bold mt-2 ${isEvaluationPending(evaluation) ? (evaluation?.aiOpenGradingDisabled ? "text-indigo-300" : "text-amber-300") : "text-teal-400"}`}>
+                <p className={`text-4xl font-display font-bold mt-2 tabular-nums ${isEvaluationPending(evaluation) ? (evaluation?.aiOpenGradingDisabled ? "text-[#D4A55A]" : "text-amber-300") : "text-teal-400"}`}>
                   {evaluation?.suggestedGrade || "—"}
                 </p>
               </div>
@@ -8174,7 +8174,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
                   Tua Autovalutazione
                 </p>
-                <p className="text-3xl font-display font-bold text-indigo-400 mt-2">
+                <p className="text-3xl font-display font-bold text-[#D4A55A] mt-2 tabular-nums">
                   {studentSelfGrade}/10
                 </p>
               </div>
@@ -8238,24 +8238,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* General Overall feedback */}
             {evaluation?.overallFeedback && (
-              <div className="bg-indigo-950/30 border border-indigo-500/20 p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-indigo-300 uppercase">
+              <div className="bg-[#111622] border border-white/[0.08] p-5 rounded-2xl space-y-2">
+                <h4 className="text-xs font-semibold tracking-wider text-[#D4A55A] uppercase">
                   Giudizio Generale
                 </h4>
                 <div 
-                  className="text-sm text-indigo-100/90 leading-relaxed"
+                  className="text-sm text-[#D7E0EE] leading-relaxed"
                   dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.overallFeedback) }}
                 />
               </div>
             )}
 
             {evaluation?.openEndedEvaluation && (
-              <div className="bg-indigo-950/30 border border-indigo-500/20 p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-indigo-300 uppercase">
+              <div className="bg-[#111622] border border-white/[0.08] p-5 rounded-2xl space-y-2">
+                <h4 className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">
                   Giudizio Aperte complessivo
                 </h4>
                 <div 
-                  className="text-sm text-indigo-100/90 leading-relaxed"
+                  className="text-sm text-[#D7E0EE] leading-relaxed"
                   dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.openEndedEvaluation) }}
                 />
               </div>
@@ -8424,11 +8424,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
               {activePlanHtml ? (
                 <div className="space-y-3">
-                  <p className="text-xs text-slate-400 leading-relaxed italic border-l-2 border-indigo-400 pl-3">
+                  <p className="text-xs text-[#8E9AAE] leading-relaxed">
                     Analisi e piano di consolidamento generati all'istante dall'IA per aiutarti a ripassare gli argomenti più fragili di questa prova:
                   </p>
                   <div 
-                    className="text-xs text-indigo-100/90 space-y-2 leading-relaxed bg-indigo-950/20 p-4 border border-indigo-500/10 rounded-xl"
+                    className="text-xs text-[#D7E0EE] space-y-2 leading-relaxed bg-[#111622] p-4 border border-white/[0.08] rounded-xl"
                     dangerouslySetInnerHTML={{ __html: formatMarkdown(activePlanHtml) }}
                   />
                 </div>
@@ -8436,15 +8436,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 <div className="text-xs text-slate-400 leading-relaxed py-1">
                   {generatingPlan ? (
                     <div className="space-y-1.5">
-                      <p className="text-indigo-400 font-mono animate-pulse flex items-center gap-2">
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                      <p className="text-emerald-400 font-mono animate-pulse flex items-center gap-2">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
                         {recoveryProgressLabel(recoveryProgress)}
                       </p>
                       <p className="text-[11px] text-slate-400">{recoveryProgressHint(recoveryProgress)}</p>
                       {recoveryProgress && recoveryProgress.position > 0 && (
                         <div className="h-1 w-full max-w-xs bg-slate-800 rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-indigo-500 transition-all duration-700 ease-out"
+                            className="h-full bg-emerald-500 transition-all duration-700 ease-out"
                             style={{ width: `${recoveryProgressPercent(recoveryProgress)}%` }}
                           />
                         </div>
@@ -8554,7 +8554,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5 line-clamp-3">
                             &ldquo;{displayAnswer}&rdquo;
                           </div>
-                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-indigo-500/5 p-4 rounded-xl border border-indigo-500/10 text-xs text-indigo-200">
+                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
                             <div className="flex-1 space-y-1 leading-relaxed">
                               <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                               <p
@@ -8717,7 +8717,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5">
                             &ldquo;{displayAnswer}&rdquo;
                           </div>
-                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-indigo-500/5 p-4 rounded-xl border border-indigo-500/10 text-xs text-indigo-200">
+                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
                             <div className="flex-1 space-y-1 leading-relaxed">
                               <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                               <p
@@ -9197,12 +9197,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   key={item.id}
                   className={`p-3 rounded-2xl border text-xs space-y-1 ${
                     item.kind === "teacher"
-                      ? "bg-indigo-950/40 border-indigo-500/30 text-indigo-100"
-                      : "bg-teal-950/40 border-teal-500/30 text-teal-100"
+                      ? "bg-[#111622] border-[#D4A55A]/35 text-[#F3E2C1]"
+                      : "bg-emerald-950/35 border-emerald-500/30 text-emerald-100"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
-                    <span className={item.kind === "teacher" ? "text-indigo-300" : "text-teal-300"}>
+                    <span className={item.kind === "teacher" ? "text-[#D4A55A]" : "text-emerald-300"}>
                       {item.kind === "teacher"
                         ? "📩 Avviso Personale"
                         : item.targetClass

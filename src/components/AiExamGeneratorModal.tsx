@@ -912,7 +912,7 @@ export default function AiExamGeneratorModal({
                       ? "Facoltativo: specifica se concentrare i quesiti su un segmento del video (es. dal minuto 5 al 15), su definizioni chiave o su un taglio disciplinare specifico..."
                       : "Es. I primi 12 articoli della Costituzione Italiana: principi di democrazia, sovranità popolare, uguaglianza formale e sostanziale, diritto al lavoro e libertà personale... oppure incolla un riassunto o un capitolo."
                   }
-                  className="w-full p-3 bg-slate-950/80 border border-white/10 focus:border-indigo-400 rounded-2xl text-white outline-none resize-y leading-relaxed placeholder:text-slate-600 font-sans"
+                  className="w-full p-3 bg-slate-950/80 border border-white/10 focus:border-emerald-400 rounded-2xl text-white outline-none resize-y leading-relaxed placeholder:text-slate-600 font-sans"
                 />
                 {topic.length > MAX_TRANSCRIPT_CHARS && (
                   <p className="text-[10px] text-amber-300">
@@ -929,12 +929,12 @@ export default function AiExamGeneratorModal({
                   onClick={() => setExamType("quiz")}
                   className={`text-left p-3.5 rounded-2xl border cursor-pointer transition-all ${
                     examType === "quiz"
-                      ? "bg-indigo-950/40 border-indigo-400/50 shadow-md shadow-indigo-500/10 ring-1 ring-indigo-400/30"
+                      ? "bg-emerald-950/35 border-emerald-400/50 shadow-md shadow-emerald-500/10 ring-1 ring-emerald-400/30"
                       : "bg-slate-950/40 border-white/10 hover:border-white/20 text-slate-400"
                   }`}
                 >
                   <div className="flex items-center gap-2 font-bold text-white mb-1">
-                    <BookOpen className="w-4 h-4 text-indigo-400" />
+                    <BookOpen className="w-4 h-4 text-emerald-400" />
                     <span>Quiz a Risposta Multipla</span>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-normal">
@@ -1029,7 +1029,7 @@ export default function AiExamGeneratorModal({
                       type="checkbox"
                       checked={includeOpenEnded}
                       onChange={(e) => setIncludeOpenEnded(e.target.checked)}
-                      className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
+                      className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
                     />
                     <div>
                       <span className="font-bold text-white">Includi domanda di riflessione critica aperta</span>
@@ -1060,16 +1060,16 @@ export default function AiExamGeneratorModal({
                   </label>
                 )}
 
-                <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-indigo-950/25 border border-indigo-500/25 cursor-pointer hover:bg-indigo-950/40 transition-colors">
+                <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-[#161D2C]/80 border border-[#D4A55A]/30 cursor-pointer hover:bg-[#1C2538] transition-colors">
                   <input
                     type="checkbox"
                     checked={generateParallelVariant}
                     onChange={(e) => setGenerateParallelVariant(e.target.checked)}
-                    className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
+                    className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
                   />
                   <div>
-                    <span className="font-bold text-indigo-200 flex items-center gap-1.5">
-                      <CopyPlus className="w-3.5 h-3.5 text-indigo-400" />
+                    <span className="font-bold text-[#F3E2C1] flex items-center gap-1.5">
+                      <CopyPlus className="w-3.5 h-3.5 text-[#D4A55A]" />
                       <span>Genera anche Variante Parallela (Fila B)</span>
                     </span>
                     <p className="text-[10px] text-slate-300/80">
@@ -1094,8 +1094,8 @@ export default function AiExamGeneratorModal({
                     {generatedResult.summaryDescription && ` ${generatedResult.summaryDescription}`}
                   </p>
                   {generatedResult.parallelVariant && (
-                    <p className="mt-1.5 text-[11px] text-indigo-200 bg-indigo-500/15 border border-indigo-500/30 rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5">
-                      <CopyPlus className="w-3.5 h-3.5 text-indigo-300" />
+                    <p className="mt-1.5 text-[11px] text-[#F3E2C1] bg-[#D4A55A]/15 border border-[#D4A55A]/30 rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5">
+                      <CopyPlus className="w-3.5 h-3.5 text-[#D4A55A]" />
                       <span>Pronta anche la variante parallela: <b>{generatedResult.parallelVariant.title}</b></span>
                     </p>
                   )}

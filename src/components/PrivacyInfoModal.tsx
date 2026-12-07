@@ -105,7 +105,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
               <div className="space-y-2.5">
                 {/* Step 1 */}
                 <div className="p-3.5 bg-slate-950/60 border border-white/5 rounded-2xl flex items-start gap-3">
-                  <div className="w-7 h-7 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 font-mono font-bold text-xs flex items-center justify-center shrink-0">
+                  <div className="w-7 h-7 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-400 font-mono font-bold text-xs flex items-center justify-center shrink-0">
                     1
                   </div>
                   <div>
@@ -164,7 +164,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
 
                 {/* Step 4 */}
                 <div className="p-3.5 bg-slate-950/60 border border-white/5 rounded-2xl flex items-start gap-3">
-                  <div className="w-7 h-7 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 font-mono font-bold text-xs flex items-center justify-center shrink-0">
+                  <div className="w-7 h-7 rounded-xl bg-[#D4A55A]/12 border border-[#D4A55A]/30 text-[#E6C282] font-mono font-bold text-xs flex items-center justify-center shrink-0">
                     4
                   </div>
                   <div>
@@ -223,7 +223,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
               </div>
 
               <div className="bg-slate-950/70 p-3.5 rounded-2xl border border-white/5 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-indigo-400 font-bold text-xs">
+                <div className="flex items-center gap-1.5 text-emerald-400 font-bold text-xs">
                   <GraduationCap className="w-3.5 h-3.5" />
                   <span>Controllo Docente &amp; Opzione Senza IA</span>
                 </div>

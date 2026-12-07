@@ -1240,7 +1240,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                                 {blindGradingMode ? `Studente ${row.pseudoId}` : row.studentName}
                               </span>
                               {row.assignedFila && (
-                                <span className="px-1 py-0.2 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 font-mono text-[9px] shrink-0">
+                                <span className="px-1 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 font-mono text-[9px] shrink-0">
                                   {row.assignedFila}
                                 </span>
                               )}

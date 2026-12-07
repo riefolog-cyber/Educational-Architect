@@ -168,8 +168,8 @@ export function formatMarkdown(text: unknown, variant: "dark" | "print" = "dark"
   if (!raw) return "";
 
   const isPrint = variant === "print";
-  const h4Class = isPrint ? "text-xs font-bold text-indigo-900 mt-2.5 mb-1" : "text-sm font-bold text-indigo-300 mt-3 mb-1";
-  const h3Class = isPrint ? "text-sm font-bold text-indigo-950 mt-3 mb-1" : "text-base font-bold text-indigo-400 mt-4 mb-1.5";
+  const h4Class = isPrint ? "text-xs font-bold text-emerald-900 mt-2.5 mb-1" : "text-sm font-bold text-[#D4A55A] mt-3 mb-1";
+  const h3Class = isPrint ? "text-sm font-bold text-slate-900 mt-3 mb-1" : "text-base font-bold text-emerald-300 mt-4 mb-1.5";
   const h2Class = isPrint ? "text-base font-bold text-slate-900 mt-3.5 mb-1.5" : "text-lg font-bold text-white mt-5 mb-2";
   const liClass = isPrint ? "ml-4 list-disc text-slate-800" : "ml-4 list-disc text-slate-200";
   const codeClass = isPrint

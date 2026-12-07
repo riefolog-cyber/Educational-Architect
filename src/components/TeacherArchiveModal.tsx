@@ -366,7 +366,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
                       key={opt.key}
                       className={`flex items-center justify-between gap-2 p-2 rounded-lg cursor-pointer text-xs transition-colors ${
                         checked
-                          ? "bg-indigo-500/15 border border-indigo-400/30 text-white"
+                          ? "bg-emerald-500/12 border border-emerald-500/35 text-white"
                           : "hover:bg-white/5 border border-transparent text-slate-300"
                       }`}
                     >
@@ -376,7 +376,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
                           checked={checked}
                           disabled={purging || exporting}
                           onChange={() => toggleExamKey(opt.key)}
-                          className="accent-indigo-500 rounded cursor-pointer"
+                          className="accent-emerald-500 rounded cursor-pointer"
                         />
                         <span className="truncate font-semibold">{opt.title}</span>
                         {opt.pin && opt.pin !== "—" && opt.pin !== "-" && opt.pin !== "Senza PIN" && (
