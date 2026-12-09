@@ -894,7 +894,7 @@ export async function extractTextFromRosterFile(file: File): Promise<ExtractedRo
 
 /**
  * Attempts to infer a single scholastic class code from a filename such as
- * "elenco_3B.docx", "Classe 4A INF.doc", or "alunni-2C-2026.csv".
+ * "elenco_3B.docx", "Classe 4A INF.doc", "2AIO_IRC.docx", or "alunni-2C-2026.csv".
  * Returns empty string if no clear class token is found (e.g. "tutte_le_classi.docx").
  */
 export function inferClassNameFromFilename(fileName: string): string {
@@ -903,7 +903,13 @@ export function inferClassNameFromFilename(fileName: string): string {
     .replace(/[_\-.]+/g, " ")
     .trim();
   if (!base) return "";
-  const match = base.match(/(?:^|\b)(?:classe|sezione|cl|sez)?\s*([1-5]\s*[°ª^]?\s*[A-Za-z]{1,2}(?:\s+(?:INF|SIA|AFM|TUR|LES|CAT|MEC|ELE|MOD|LING|SCI|SC|CL))?)(?:\b|$)/i);
+  const match = base.match(
+    /(?:^|\b)(?:classe|sezione|cl|sez)?\s*([1-5]\s*[°ªº^]?\s*[A-Za-z]{1,3}(?:\s+(?:INF|SIA|AFM|TUR|LES|CAT|MEC|ELE|MOD|LING|SCI|SC|CL))?)(?:\b|$)/i
+  );
   if (!match) return "";
-  return match[1].replace(/[°ª^]/g, "").replace(/^([1-5])\s+([A-Za-z]{1,2})/, "$1$2").toUpperCase().trim();
+  return match[1]
+    .replace(/[°ªº^]/g, "")
+    .replace(/^([1-5])\s+([A-Za-z]{1,3})/, "$1$2")
+    .toUpperCase()
+    .trim();
 }

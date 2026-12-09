@@ -445,8 +445,8 @@ function extractClassLabelFromHeadingLine(line: string): string | null {
     if (norm.split(/\s+/).length > 5) return null;
     if (
       /\d/.test(norm) ||
-      /^[A-Z]{1,2}$/.test(norm) ||
-      /^(?:I{1,3}|IV|V)\s*[A-Z]{1,2}/.test(norm)
+      /^[A-Z]{1,3}$/.test(norm) ||
+      /^(?:I{1,3}|IV|V)\s*[A-Z]{1,3}/.test(norm)
     ) {
       return norm;
     }
@@ -486,8 +486,8 @@ function extractInlineClassFromStudentLine(
   const text = emailRes.text;
   if (!text) return null;
 
-  // 1. Parenthesized class token: "Bianchi Luca (3A)" or "Bianchi Luca [4B INF]"
-  const parenMatch = text.match(/[\(\[]\s*(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,2}(?:\s+[A-Z]{2,12})?)\s*[\)\]]/i);
+  // 1. Parenthesized class token: "Bianchi Luca (3A)" or "Bianchi Luca [2AIO]" or "Bianchi Luca [4B INF]"
+  const parenMatch = text.match(/[\(\[]\s*(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,3}(?:\s+[A-Z]{2,12})?)\s*[\)\]]/i);
   if (parenMatch) {
     const rowClass = normalizeParsedClassCandidate(parenMatch[1]);
     const remainder = text.replace(parenMatch[0], " ").replace(/\s+/g, " ").trim();
@@ -496,9 +496,9 @@ function extractInlineClassFromStudentLine(
     }
   }
 
-  // 2. Leading class token separated by space/dash: "3A Bianchi Luca" or "3ª B - Bianchi Luca" or "Classe 3A - Bianchi Luca"
+  // 2. Leading class token separated by space/dash: "3A Bianchi Luca" or "2AIO - Bianchi Luca" or "Classe 3A - Bianchi Luca"
   const leadMatch = text.match(
-    /^(?:\d{1,3}\s*[.):]\s*)?(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,2})(?:\s*[-–—:|]\s*|\s+)([A-Za-zÀ-ÿ'][A-Za-zÀ-ÿ'.\- ]{2,})$/
+    /^(?:\d{1,3}\s*[.):]\s*)?(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,3})(?:\s*[-–—:|]\s*|\s+)([A-Za-zÀ-ÿ'][A-Za-zÀ-ÿ'.\- ]{2,})$/
   );
   if (leadMatch) {
     const rowClass = normalizeParsedClassCandidate(leadMatch[1]);
@@ -508,9 +508,9 @@ function extractInlineClassFromStudentLine(
     }
   }
 
-  // 3. Trailing class token separated by dash or spaces: "Bianchi Luca - 3A" or "Bianchi Luca   3A"
+  // 3. Trailing class token separated by dash or spaces: "Bianchi Luca - 3A" or "Bianchi Luca   2AIO"
   const trailMatch = text.match(
-    /^([A-Za-zÀ-ÿ'][A-Za-zÀ-ÿ'.\- ]{2,}?)(?:\s*[-–—:|]\s*|\s+)(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,2})$/
+    /^([A-Za-zÀ-ÿ'][A-Za-zÀ-ÿ'.\- ]{2,}?)(?:\s*[-–—:|]\s*|\s+)(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,3})$/
   );
   if (trailMatch) {
     const rowClass = normalizeParsedClassCandidate(trailMatch[2]);
@@ -794,7 +794,7 @@ export function parseStudentNamesList(rawText: string): string[] {
   const parsed: string[] = [];
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
-    if (SCHOOL_YEAR_ONLY_REGEX.test(line)) continue;
+    if (SCHOOL_YEAR_ONLY_REGEX.test(line) || SECTION_DIVIDER_REGEX.test(line)) continue;
     let clean = line;
 
     // Handle CSV / tab / pipe pasted rows from electronic register (e.g. "1;Bianchi;Luca;luca@scuola.it")
@@ -904,14 +904,27 @@ export function generateClassRoster(
     }
   }
 
+  const randomSuffix = Math.random().toString(36).slice(2, 6);
   return {
-    id: existingRoster?.id || `roster_${prefix.toLowerCase()}_${Date.now().toString(36)}`,
+    id: existingRoster?.id || `roster_${prefix.toLowerCase()}_${Date.now().toString(36)}_${randomSuffix}`,
     className,
     schoolYear: existingRoster?.schoolYear || schoolYear,
     createdAt: existingRoster?.createdAt || nowIso,
     updatedAt: nowIso,
     entries,
   };
+}
+
+/**
+ * Returns a new array of class rosters ordered naturally by Italian scholastic class label
+ * (e.g. 1AO, 1BO, 2A, 2AIO, 5IA).
+ */
+export function sortZeroPiiRostersByClass(rosters: ZeroPiiClassRoster[]): ZeroPiiClassRoster[] {
+  return (rosters || [])
+    .slice()
+    .sort((a, b) =>
+      String(a.className || "").localeCompare(String(b.className || ""), "it", { numeric: true })
+    );
 }
 
 /**
@@ -978,6 +991,7 @@ export function resolveZeroPiiDisplayName(
   isZeroPii: boolean;
   isDecoded: boolean;
   code: string | null;
+  className?: string;
   note?: string;
 } {
   const fallbackName = String(entity?.Nome || entity?.studentName || "Studente");
@@ -992,6 +1006,7 @@ export function resolveZeroPiiDisplayName(
       isZeroPii: true,
       isDecoded: true,
       code,
+      className: hit.className,
       note: hit.note,
     };
   }
@@ -1346,7 +1361,12 @@ const PRINTABLE_SLIPS_BASE_CSS = `
       color: #334155;
     }
     @media print {
-      body { background: #ffffff; padding: 0; }
+      body {
+        background: #ffffff;
+        padding: 0;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
       .toolbar, .class-nav { display: none; }
       .class-section { max-width: none; margin: 0; }
       .grid { max-width: none; }

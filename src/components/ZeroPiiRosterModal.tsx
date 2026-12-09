@@ -30,6 +30,7 @@ import {
   getDefaultSchoolYear,
   parseStudentNamesList,
   parseStudentRostersByClass,
+  sortZeroPiiRostersByClass,
 } from "../utils/zeroPiiRoster";
 import { extractTextFromRosterFile, inferClassNameFromFilename } from "../utils/rosterDocumentImport";
 import { normalizeClassLabel } from "../utils/classGrouping";
@@ -71,6 +72,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
   const [editingEntryCode, setEditingEntryCode] = useState<string | null>(null);
   const [editingEntryName, setEditingEntryName] = useState<string>("");
   const [studentSearch, setStudentSearch] = useState<string>("");
+  const [globalSearch, setGlobalSearch] = useState<string>("");
   const [copiedEntryCode, setCopiedEntryCode] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const wasOpenRef = useRef<boolean>(false);
@@ -111,6 +113,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
 
     if (justOpened) {
       setStudentSearch("");
+      setGlobalSearch("");
       setConfirmDeleteRosterId(null);
       setEditingEntryCode(null);
       setEditingEntryName("");
@@ -152,21 +155,53 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, defaultClassName, rosters, selectedRosterId, editingEntryCode, confirmDeleteRosterId, onClose]);
 
+  const sortedRosters = useMemo(() => sortZeroPiiRostersByClass(rosters), [rosters]);
+
+  const nonEmptyRosters = useMemo(
+    () => sortedRosters.filter((r) => (r.entries?.length || 0) > 0),
+    [sortedRosters]
+  );
+
   const selectedRoster = useMemo(
-    () => rosters.find((r) => r.id === selectedRosterId) || rosters[0] || null,
-    [rosters, selectedRosterId]
+    () => sortedRosters.find((r) => r.id === selectedRosterId) || sortedRosters[0] || null,
+    [sortedRosters, selectedRosterId]
   );
 
   const totalStudents = useMemo(
-    () => rosters.reduce((acc, r) => acc + (r.entries?.length || 0), 0),
-    [rosters]
+    () => sortedRosters.reduce((acc, r) => acc + (r.entries?.length || 0), 0),
+    [sortedRosters]
   );
+
+  const globalSearchMatches = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q || sortedRosters.length < 2) return [];
+    const hits: Array<{ rosterId: string; className: string; code: string; fullName: string }> = [];
+    for (const r of sortedRosters) {
+      const clsLower = r.className.toLowerCase();
+      for (const entry of r.entries || []) {
+        if (
+          entry.fullName.toLowerCase().includes(q) ||
+          entry.code.toLowerCase().includes(q) ||
+          clsLower.includes(q)
+        ) {
+          hits.push({
+            rosterId: r.id,
+            className: r.className,
+            code: entry.code,
+            fullName: entry.fullName,
+          });
+          if (hits.length >= 25) return hits;
+        }
+      }
+    }
+    return hits;
+  }, [globalSearch, sortedRosters]);
 
   const matchingExistingRoster = useMemo(() => {
     const norm = normalizeClassLabel(classNameInput);
     if (!norm) return null;
-    return rosters.find((r) => normalizeClassLabel(r.className) === norm) || null;
-  }, [rosters, classNameInput]);
+    return sortedRosters.find((r) => normalizeClassLabel(r.className) === norm) || null;
+  }, [sortedRosters, classNameInput]);
 
   if (!isOpen) return null;
 
@@ -263,9 +298,11 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       generated = generateClassRoster(normClass, names, existing, schoolYearInput || getDefaultSchoolYear());
       feedbackText = `Generati ${generated.entries.length} codici anonimi per la classe ${generated.className} (solo sul tuo browser). Ricorda di esportare il file chiave cifrato!`;
     }
-    const next = existing
-      ? rosters.map((r) => (r.id === existing.id ? generated : r))
-      : [generated, ...rosters];
+    const next = sortZeroPiiRostersByClass(
+      existing
+        ? rosters.map((r) => (r.id === existing.id ? generated : r))
+        : [...rosters, generated]
+    );
     onChangeRosters(next);
     setSelectedRosterId(generated.id);
     setNamesText("");
@@ -315,7 +352,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       }
     }
 
-    onChangeRosters([...newlyCreated, ...nextRosters]);
+    onChangeRosters(sortZeroPiiRostersByClass([...nextRosters, ...newlyCreated]));
     if (firstTouchedId) setSelectedRosterId(firstTouchedId);
     setPendingMultiClassImport(null);
     setNamesText("");
@@ -651,9 +688,10 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     setImporting(true);
     try {
       const payload = await decryptZeroPiiVault(importFileText, importPass);
-      onChangeRosters(payload.rosters);
-      if (payload.rosters[0]?.id) {
-        setSelectedRosterId(payload.rosters[0].id);
+      const sortedLoaded = sortZeroPiiRostersByClass(payload.rosters);
+      onChangeRosters(sortedLoaded);
+      if (sortedLoaded[0]?.id) {
+        setSelectedRosterId(sortedLoaded[0].id);
       }
       setImportPass("");
       setImportFileText("");
@@ -1042,26 +1080,96 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               </form>
 
               {/* Existing rosters list & preview */}
-              {rosters.length > 0 && (
+              {sortedRosters.length > 0 && (
                 <div className="space-y-3">
-                  {rosters.length >= 2 && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#0B0F17] border border-emerald-500/25">
-                      <span className="text-xs text-slate-300">
-                        <b className="text-white">{rosters.length} classi</b> pronte ({totalStudents} alunni · ogni classe su foglio A4 separato)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleDownloadAllSlips}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>Scarica Talloncini A4 (Tutte le {rosters.length} classi)</span>
-                      </button>
+                  {nonEmptyRosters.length >= 2 && (
+                    <div className="p-3 rounded-xl bg-[#0B0F17] border border-emerald-500/25 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-slate-300">
+                          <b className="text-white">{nonEmptyRosters.length} classi</b> pronte ({totalStudents} alunni · ogni classe su foglio A4 separato)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleDownloadAllSlips}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Scarica Talloncini A4 (Tutte le {nonEmptyRosters.length} classi)</span>
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#6F7B91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={globalSearch}
+                          onChange={(e) => setGlobalSearch(e.target.value)}
+                          placeholder={`Cerca rapidamente cognome, nome o codice tra tutte le ${sortedRosters.length} classi...`}
+                          className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-[#111622] border border-white/[0.08] text-xs text-[#F3F5F8] placeholder:text-[#6F7B91] focus:border-emerald-500/50 outline-none"
+                        />
+                        {globalSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setGlobalSearch("")}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6F7B91] hover:text-white cursor-pointer"
+                            aria-label="Pulisci ricerca globale"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {globalSearch.trim().length > 0 && (
+                        <div className="max-h-44 overflow-y-auto rounded-xl border border-white/[0.08] divide-y divide-white/[0.05] bg-[#111622]">
+                          {globalSearchMatches.length === 0 ? (
+                            <div className="px-3 py-3 text-center text-xs text-[#8E9AAE]">
+                              Nessun alunno o codice trovato per &ldquo;{globalSearch.trim()}&rdquo;.
+                            </div>
+                          ) : (
+                            globalSearchMatches.map((hit) => {
+                              const isCopied = copiedEntryCode === hit.code;
+                              return (
+                                <div
+                                  key={`${hit.rosterId}_${hit.code}`}
+                                  className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-white/[0.02]"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCopyEntryCode(hit.code)}
+                                      title="Copia codice anonimo"
+                                      className="font-mono font-bold text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 px-2 py-0.5 rounded-md shrink-0 tabular-nums inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      <span>{hit.code}</span>
+                                      {isCopied ? (
+                                        <Check className="w-3 h-3 text-emerald-400" />
+                                      ) : (
+                                        <Copy className="w-2.5 h-2.5 opacity-60" />
+                                      )}
+                                    </button>
+                                    <span className="text-[#F3F5F8] font-medium truncate">{hit.fullName}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedRosterId(hit.rosterId);
+                                      setStudentSearch(hit.code);
+                                      setGlobalSearch("");
+                                    }}
+                                    className="px-2 py-0.5 rounded-md bg-[#0B0F17] hover:bg-white/[0.08] border border-white/10 text-[10px] font-mono font-bold text-slate-300 shrink-0 cursor-pointer transition-colors"
+                                    title={`Apri classe ${hit.className}`}
+                                  >
+                                    {hit.className}
+                                  </button>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {rosters.map((r) => (
+                    {sortedRosters.map((r) => (
                       <button
                         key={r.id}
                         type="button"

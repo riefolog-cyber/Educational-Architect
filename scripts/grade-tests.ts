@@ -110,10 +110,14 @@ import {
 } from "../src/utils/rosterDocumentImport";
 import {
   buildPrintableCodeSlipsForAllClassesHtml,
+  buildZeroPiiLookupMap,
   generateClassRoster,
   parseStudentNamesList,
   parseStudentRostersByClass,
+  resolveZeroPiiDisplayName,
+  sortZeroPiiRostersByClass,
 } from "../src/utils/zeroPiiRoster";
+import { resolveMatchingAllowedClass } from "../src/utils/classGrouping";
 import {
   buildExamPreviewSummary,
   extractReusableExamFromSubmissions,
@@ -6647,6 +6651,49 @@ test("buildPrintableCodeSlipsForAllClassesHtml: ordina le classi, inserisce page
   const idx2 = html.indexOf("Classe 2AIO");
   const idx5 = html.indexOf("Classe 5IA");
   assert.ok(idx1 > 0 && idx2 > idx1 && idx5 > idx2, "Le classi devono essere ordinate in ordine naturale (1AO < 2AIO < 5IA)");
+  assert.ok(html.includes("print-color-adjust: exact"), "Il CSS di stampa deve preservare i colori dei badge");
+});
+
+test("CodeReview Follow-up: sezioni a 3 lettere (2AIO) in filename/inline, filtro divisori in parseStudentNamesList e ordinamento naturale classi", () => {
+  assert.equal(inferClassNameFromFilename("2AIO_IRC.docx"), "2AIO");
+  assert.equal(inferClassNameFromFilename("1AO_RELIGIONE.doc"), "1AO");
+  assert.equal(inferClassNameFromFilename("5IA_RELIGIONE_CATTOLICA.csv"), "5IA");
+
+  const inlineThreeLetter = parseStudentRostersByClass(
+    "2AIO Bianchi Luca luca@scuola.it\nRossi Marco (2AIO) marco@scuola.it\nConti Sara - 5IA"
+  );
+  assert.deepEqual(inlineThreeLetter.classes, [
+    { className: "2AIO", names: ["Bianchi Luca", "Rossi Marco"] },
+    { className: "5IA", names: ["Conti Sara"] },
+  ]);
+
+  const flatWithDividers = parseStudentNamesList(
+    "Docente: MARIO ROSSI | Estrazione: 2026\nClassi prime\nAlunno\tEmail\nBianchi Luca\tluca@scuola.it\nPagina 1 di 2"
+  );
+  assert.deepEqual(flatWithDividers, ["Bianchi Luca"]);
+
+  const r1 = generateClassRoster("5IA", ["A B"]);
+  const r2 = generateClassRoster("1AO", ["C D"]);
+  const r3 = generateClassRoster("2AIO", ["E F"]);
+  assert.notEqual(r1.id, r2.id);
+  const sorted = sortZeroPiiRostersByClass([r1, r3, r2]);
+  assert.deepEqual(sorted.map((r) => r.className), ["1AO", "2AIO", "5IA"]);
+});
+
+test("CodeReview Round 2: resolveMatchingAllowedClass riconcilia prefissi Zero-PII (4AINF -> 4A INF) e resolveZeroPiiDisplayName espone className", () => {
+  assert.equal(resolveMatchingAllowedClass("4AINF", ["4A INF", "5B"]), "4A INF");
+  assert.equal(resolveMatchingAllowedClass("2AIO", ["1AO", "2AIO"]), "2AIO");
+  assert.equal(resolveMatchingAllowedClass("3B", ["4A INF", "5B"]), null);
+
+  const roster = generateClassRoster("4A INF", ["Bianchi Luca"], null, "2026/2027");
+  const lookup = buildZeroPiiLookupMap([roster]);
+  const resolved = resolveZeroPiiDisplayName(
+    { Zero_PII: true, Pseudo_Id: roster.entries[0].code, Nome: `Studente ${roster.entries[0].code}` },
+    lookup
+  );
+  assert.equal(resolved.isDecoded, true);
+  assert.equal(resolved.displayName, "Bianchi Luca");
+  assert.equal(resolved.className, "4A INF");
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

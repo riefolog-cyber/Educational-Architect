@@ -64,6 +64,30 @@ export function parseAllowedClassList(raw: string | undefined | null): string[] 
 }
 
 /**
+ * Matches a student-declared class against a session's allowed classes list.
+ * Supports exact normalized match first and falls back to compact alphanumeric equality
+ * so Zero-PII code prefixes like "4AINF" (from "4AINF-01") match "4A INF" cleanly.
+ */
+export function resolveMatchingAllowedClass(
+  declaredClass: string | undefined | null,
+  allowedClasses: string[]
+): string | null {
+  const normDeclared = normalizeClassLabel(declaredClass);
+  if (!normDeclared || !Array.isArray(allowedClasses) || allowedClasses.length === 0) return null;
+  const normalizedAllowed = allowedClasses
+    .map((c) => normalizeClassLabel(c))
+    .filter(Boolean);
+  const exact = normalizedAllowed.find((c) => c === normDeclared);
+  if (exact) return exact;
+  const compactDeclared = normDeclared.replace(/[^A-Z0-9]/g, "");
+  if (!compactDeclared) return null;
+  const compactMatch = normalizedAllowed.find(
+    (c) => c.replace(/[^A-Z0-9]/g, "") === compactDeclared
+  );
+  return compactMatch || null;
+}
+
+/**
  * Extracts a trailing parenthesized class token from a formatted student displayName,
  * e.g. "Mario Rossi (3A)" -> "3A", ignoring non-class tags like "(Fila A)" or "(BES)".
  */

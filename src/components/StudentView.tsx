@@ -162,6 +162,7 @@ import {
   normalizeClassLabel,
   extractClassFromStudentName,
   parseAllowedClassList,
+  resolveMatchingAllowedClass,
   resolveSubmissionClass,
   compareClassLabels,
   UNSPECIFIED_CLASS_LABEL,
@@ -3204,7 +3205,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
   // Check custom pins (Firebase or Local Templates)
   const handleCheckPin = async () => {
-    const declaredClass = normalizeClassLabel(studentClassInput);
+    let declaredClass = normalizeClassLabel(studentClassInput);
     if (!declaredClass || declaredClass.length < 2) {
       setPinError("Indica e dichiara obbligatoriamente la tua Classe / Sezione di appartenenza (es. 3A, 4B INF) prima di accedere alla prova.");
       return;
@@ -3480,12 +3481,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             : parseAllowedClassList(sessionCls);
           const restrictAllowed = !!sessionData.restrictToAllowedClasses;
 
-          if (restrictAllowed && allowedClsList.length > 0 && !allowedClsList.includes(declaredClass)) {
+          const matchedAllowedClass = resolveMatchingAllowedClass(declaredClass, allowedClsList);
+          if (restrictAllowed && allowedClsList.length > 0 && !matchedAllowedClass) {
             setPinError(
               `Accesso limitato: questa sessione è riservata alle classi ${allowedClsList.join(", ")}. Hai dichiarato "${declaredClass}".`
             );
             setPinLoading(false);
             return;
+          }
+          if (matchedAllowedClass && matchedAllowedClass !== declaredClass) {
+            declaredClass = matchedAllowedClass;
+            setStudentClassInput(matchedAllowedClass);
+            saveScopedStudentClass(user?.email, matchedAllowedClass, undefined, undefined, sharedPcActive);
           }
 
           setSessionTargetClass(sessionCls);

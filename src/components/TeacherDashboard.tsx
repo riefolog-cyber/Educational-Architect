@@ -169,6 +169,7 @@ import {
   normalizeZeroPiiCode,
   resolveZeroPiiDisplayName,
   saveZeroPiiSessionCache,
+  sortZeroPiiRostersByClass,
 } from "../utils/zeroPiiRoster";
 
 interface TeacherDashboardProps {
@@ -5686,9 +5687,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     return submissions.map((sub) => {
       const resolved = resolveZeroPiiDisplayName(sub, zeroPiiLookupMap);
       if (!resolved.isDecoded || !resolved.code) return sub;
+      const rosterClass = normalizeClassLabel(resolved.className);
+      const currentClass = normalizeClassLabel(sub.Classe);
+      const shouldUseRosterClass =
+        Boolean(rosterClass) &&
+        (!currentClass ||
+          currentClass.replace(/[^A-Z0-9]/g, "") === rosterClass.replace(/[^A-Z0-9]/g, ""));
       return {
         ...sub,
         Nome: `${resolved.displayName} (${resolved.code})`,
+        ...(shouldUseRosterClass ? { Classe: rosterClass } : {}),
       };
     });
   }, [submissions, zeroPiiLookupMap]);
@@ -5712,7 +5720,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         objectiveScoreLabel: string;
       }
     >();
-    submissions.forEach((sub) => {
+    decodedSubmissions.forEach((sub) => {
       const pendingOpen = getPendingSubjectiveCount(sub);
       const ev = safeParseJson(sub?.Full_Evaluation);
       const isPending = isSubmissionPendingGrade(sub, ev);
@@ -5757,15 +5765,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       });
     });
     return map;
-  }, [submissions]);
+  }, [decodedSubmissions]);
 
   const availableClasses = React.useMemo(() => {
     const clsSet = new Set<string>();
-    submissions.forEach((sub) => {
+    decodedSubmissions.forEach((sub) => {
       clsSet.add(submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub));
     });
     return Array.from(clsSet).sort(compareClassLabels);
-  }, [submissions, submissionMetaMap]);
+  }, [decodedSubmissions, submissionMetaMap]);
 
   const normalizedClassSuggestions = React.useMemo(() => {
     const clsSet = new Set<string>();
@@ -5773,11 +5781,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       if (c !== UNSPECIFIED_CLASS_LABEL) clsSet.add(c);
     });
     activeSessions.forEach((s) => {
-      const c = normalizeClassLabel(s.targetClass);
+      if (Array.isArray(s.allowedClasses) && s.allowedClasses.length > 0) {
+        s.allowedClasses.forEach((rawCls) => {
+          const c = normalizeClassLabel(rawCls);
+          if (c) clsSet.add(c);
+        });
+      }
+      parseAllowedClassList(s.targetClass).forEach((c) => clsSet.add(c));
+    });
+    zeroPiiRosters.forEach((r) => {
+      const c = normalizeClassLabel(r.className);
       if (c) clsSet.add(c);
     });
     return Array.from(clsSet).sort(compareClassLabels);
-  }, [availableClasses, activeSessions]);
+  }, [availableClasses, activeSessions, zeroPiiRosters]);
 
   const classScopedSubmissions = React.useMemo(() => {
     if (filterClass === "All") return decodedSubmissions;
@@ -6896,9 +6913,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     </div>
                   </label>
                   {zeroPiiMode && (() => {
+                    const sortedLocalRosters = sortZeroPiiRostersByClass(zeroPiiRosters).filter(
+                      (r) => (r.entries?.length || 0) > 0
+                    );
                     const targetClasses = parseAllowedClassList(targetClass);
                     const rosterByClass = new Map<string, ZeroPiiClassRoster>(
-                      zeroPiiRosters.map((r) => [normalizeClassLabel(r.className), r])
+                      sortedLocalRosters.map((r) => [normalizeClassLabel(r.className), r])
                     );
                     const missingClasses = targetClasses.filter((cls) => {
                       const found = rosterByClass.get(cls);
@@ -6909,39 +6929,80 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       0
                     );
                     const firstMissingClass = missingClasses[0] || "";
+                    const toggleTargetRosterClass = (cls: string) => {
+                      const norm = normalizeClassLabel(cls);
+                      if (!norm) return;
+                      const current = parseAllowedClassList(targetClass);
+                      const next = current.includes(norm)
+                        ? current.filter((c) => c !== norm)
+                        : [...current, norm];
+                      setTargetClass(next.join(", "));
+                    };
                     return (
-                      <div className="pl-6 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.07] text-xs">
-                        {targetClasses.length > 0 && missingClasses.length > 0 ? (
-                          <span className="text-amber-300 font-medium">
-                            Manca il registro di pseudonimizzazione locale per: <b className="font-mono">{missingClasses.join(", ")}</b> — crea i codici prima di avviare la prova.
-                          </span>
-                        ) : targetClasses.length > 0 ? (
-                          <span className="text-emerald-300/95">
-                            Registro pronto per <b className="font-mono">{targetClasses.join(", ")}</b> ({readyCount} codici pronti in locale).
-                          </span>
-                        ) : zeroPiiDecodedCount > 0 ? (
-                          <span className="text-emerald-300/90">
-                            Chiave locale attiva: {zeroPiiRosters.length} classi ({zeroPiiDecodedCount} codici pronti).
-                          </span>
-                        ) : (
-                          <span className="text-amber-300/90">
-                            Genera o carica prima i codici della classe per stampare i talloncini.
-                          </span>
+                      <div className="pl-6 space-y-2.5 pt-2 border-t border-white/[0.07] text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {targetClasses.length > 0 && missingClasses.length > 0 ? (
+                            <span className="text-amber-300 font-medium">
+                              Manca il registro di pseudonimizzazione locale per: <b className="font-mono">{missingClasses.join(", ")}</b> — crea i codici prima di avviare la prova.
+                            </span>
+                          ) : targetClasses.length > 0 ? (
+                            <span className="text-emerald-300/95">
+                              Registro pronto per <b className="font-mono">{targetClasses.join(", ")}</b> ({readyCount} codici pronti in locale).
+                            </span>
+                          ) : zeroPiiDecodedCount > 0 ? (
+                            <span className="text-emerald-300/90">
+                              Chiave locale attiva: {sortedLocalRosters.length} classi ({zeroPiiDecodedCount} codici pronti). Seleziona una classe qui sotto:
+                            </span>
+                          ) : (
+                            <span className="text-amber-300/90">
+                              Genera o carica prima i codici della classe per stampare i talloncini.
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setZeroPiiModalClassHint(firstMissingClass);
+                              setShowZeroPiiModal(true);
+                            }}
+                            className={`px-3 py-1.5 rounded-lg font-semibold text-[11px] cursor-pointer transition-colors border ${
+                              missingClasses.length > 0
+                                ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
+                                : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35"
+                            }`}
+                          >
+                            {firstMissingClass ? `Crea registro per ${firstMissingClass}` : "Registri e talloncini Pseudonimizzazione"}
+                          </button>
+                        </div>
+                        {sortedLocalRosters.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6F7B91] mr-0.5">
+                              Seleziona classe:
+                            </span>
+                            {sortedLocalRosters.map((r) => {
+                              const cls = normalizeClassLabel(r.className);
+                              const isSelected = targetClasses.includes(cls);
+                              return (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  onClick={() => toggleTargetRosterClass(cls)}
+                                  className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? "bg-emerald-500 text-[#04140E] border-emerald-400"
+                                      : "bg-[#111622] text-[#A3AFBF] border-white/[0.08] hover:border-emerald-500/35 hover:text-white"
+                                  }`}
+                                  title={
+                                    isSelected
+                                      ? `Rimuovi ${cls} dalle classi ammesse`
+                                      : `Aggiungi ${cls} (${r.entries.length} alunni) alle classi ammesse`
+                                  }
+                                >
+                                  {cls}
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setZeroPiiModalClassHint(firstMissingClass);
-                            setShowZeroPiiModal(true);
-                          }}
-                          className={`px-3 py-1.5 rounded-lg font-semibold text-[11px] cursor-pointer transition-colors border ${
-                            missingClasses.length > 0
-                              ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
-                              : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35"
-                          }`}
-                        >
-                          {firstMissingClass ? `Crea registro per ${firstMissingClass}` : "Registri e talloncini Pseudonimizzazione"}
-                        </button>
                       </div>
                     );
                   })()}
