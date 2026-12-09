@@ -34,6 +34,31 @@ export function formatObjectiveScoreLabel(score: number, total: number): string 
 }
 
 /**
+ * Formats a student's self-assessment value cleanly across tables, modals, and PDFs:
+ * - Numeric / Italian scholastic values (e.g. "7", "7,5", "7+", "7½") -> "<val>/10"
+ * - Descriptive auto-expiry markers (e.g. "Non espressa (consegna automatica a fine tempo)") ->
+ *   compact "Non espr." in tight cells/PDF boxes or the full label without "/10" in detail views.
+ */
+export function formatSelfAssessmentDisplay(
+  raw: unknown,
+  options?: { emptyLabel?: string; compact?: boolean }
+): { text: string; isNumeric: boolean } {
+  const emptyLabel = options?.emptyLabel ?? "—";
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return { text: emptyLabel, isNumeric: false };
+  if (/^\d+(?:[.,]\d+)?(?:\s*[+\-½])?$/.test(trimmed)) {
+    return { text: `${trimmed}/10`, isNumeric: true };
+  }
+  if (/^\d+(?:[.,]\d+)?(?:\s*[+\-½])?\s*\/\s*10$/.test(trimmed)) {
+    return { text: trimmed.replace(/\s*\/\s*10$/, "/10"), isNumeric: true };
+  }
+  if (options?.compact && /non espressa/i.test(trimmed)) {
+    return { text: "Non espr.", isNumeric: false };
+  }
+  return { text: trimmed, isNumeric: false };
+}
+
+/**
  * Parses a timestamp from Firestore Timestamp ({ toMillis } / { seconds }), numeric ms,
  * Italian locale strings ("dd/mm/yyyy, hh:mm:ss" or "dd/mm/yyyy hh:mm"), or ISO 8601 strings.
  * Checks Italian DD/MM/YYYY BEFORE Date.parse so dates like "02/12/2026" are never

@@ -82,7 +82,7 @@ import {
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
 import { exportSubmissionPdf, exportSubmissionsZip, exportBlankExamPaperPdf, exportExamLedgerPdf } from "../utils/pdfExport";
-import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection, copyTextToClipboard } from "../utils";
+import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, formatSelfAssessmentDisplay, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection, copyTextToClipboard } from "../utils";
 import {
   deriveStudentPseudonym,
   getSubmissionBlindCode,
@@ -130,6 +130,7 @@ const ExamItemAnalysisPanel = lazyWithRetry(() => import("./ExamItemAnalysisPane
 const SubmissionDetailModal = lazyWithRetry(() => import("./SubmissionDetailModal"), "submission_detail");
 const ExamPreviewModal = lazyWithRetry(() => import("./ExamPreviewModal"), "exam_preview");
 import { isDeferredUnlockedForStudent, addMinutesToExpiryIso } from "../utils/deferredSolutions";
+import { parseExamExpiryMs } from "../utils/examTimeGate";
 import {
   stripExamAnswers,
   restoreExamFromTeacherSources,
@@ -144,6 +145,10 @@ import {
   buildDeterministicSubmissionDocId,
   countDeferredSelfEvaluatingLiveStudents,
   mergeLiveExpirySnapshots,
+  partitionPendingNvSubmissions,
+  selectAutoRecoverableExpiredNvSubmissions,
+  selectDueSessionExpiryFinalizations,
+  selectOrphanedArchivedSessionsToPurge,
   selectPendingNvSubmissionsForSession,
   selectUnsubmittedExpiredLiveStudents,
   type LiveStudentExpirySnapshot,
@@ -730,9 +735,34 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [extendingSessionPin, setExtendingSessionPin] = useState<string | null>(null);
   const [bulkUnlockingDeferred, setBulkUnlockingDeferred] = useState(false);
-  const [bulkRecalculatingProgress, setBulkRecalculatingProgress] = useState<{ current: number; total: number } | null>(null);
+  const [bulkRecalculatingProgress, setBulkRecalculatingProgress] = useState<{ current: number; total: number; mode?: "auto" | "manual" } | null>(null);
+  const [recalculatingId, setRecalculatingId] = useState<string | null>(null);
   const [finalizingExpiredPin, setFinalizingExpiredPin] = useState<string | null>(null);
   const [finalizingExpiredProgress, setFinalizingExpiredProgress] = useState<{ current: number; total: number; label?: string } | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const bulkRecalculatingRef = useRef<boolean>(false);
+  const finalizingExpiredPinRef = useRef<string | null>(null);
+  const pendingAutoFinalizeQueueRef = useRef<Array<{ pin: string; isFollowUpSweep: boolean }>>([]);
+  const autoFinalizedExpiryKeysRef = useRef<Set<string>>(new Set());
+  const seenFutureSessionExpiryKeysRef = useRef<Set<string>>(new Set());
+  const autoFinalizeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const autoNvRetryCountsRef = useRef<Map<string, number>>(new Map());
+  const autoNvRecoveringRef = useRef<boolean>(false);
+  const handleFinalizeExpiredSessionGradesRef = useRef<
+    ((
+      targetPin: string,
+      options?: { autoTriggered?: boolean; isFollowUpSweep?: boolean }
+    ) => Promise<{
+      deferredCount: number;
+      autoGradedCount: number;
+      resolvedNvCount: number;
+      savedNvCount: number;
+      failedCount: number;
+    } | void>) | null
+  >(null);
+  const recalculateSingleSubmissionRef = useRef<
+    ((sub: SavedSubmission, options?: { silent?: boolean }) => Promise<{ grade: string }>) | null
+  >(null);
 
   // Helper toggle for exam cards
   const toggleExamExpanded = (key: string) => {
@@ -1501,17 +1531,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   }, [dashboardTab, user?.email, firestoreQuotaBanner]);
 
   const isSessionLive = (s: LiveSessionSummary) => {
-    if (!s.active) return false;
-    const expiryMs = s.expiry ? Date.parse(s.expiry) : NaN;
-    const maxExtMs = s.maxExtendedExpiry ? Date.parse(s.maxExtendedExpiry) : NaN;
+    if (!s.active || s.archived) return false;
+    const nowMs = Date.now();
+    const expiryMs = parseExamExpiryMs(s.expiry, nowMs);
+    const maxExtMs = parseExamExpiryMs(s.maxExtendedExpiry, nowMs);
     const effectiveEndMs =
-      Number.isFinite(expiryMs) && Number.isFinite(maxExtMs)
+      expiryMs !== null && maxExtMs !== null
         ? Math.max(expiryMs, maxExtMs)
-        : Number.isFinite(maxExtMs)
+        : maxExtMs !== null
         ? maxExtMs
         : expiryMs;
-    if (!Number.isFinite(effectiveEndMs)) return true;
-    return effectiveEndMs > Date.now();
+    if (effectiveEndMs === null) return true;
+    return effectiveEndMs > nowMs;
   };
 
   const manualMonitorPinRef = useRef<string | null>(null);
@@ -1590,8 +1621,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   // Terminates a single active classroom session:
-  // flushes matured auto-release solutions before archiving, purges live students,
-  // and archives deferred-solution sessions with active: false so students can unlock History later.
+  // finalizes expired grades, purges live students, flushes matured auto-release solutions,
+  // and deletes the session doc unless deferred solutions are still locked for a later manual unlock.
   const handleTerminateSession = async (targetPin: string) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
     if (!cleanPin || !dbFirestore) return;
@@ -1599,8 +1630,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setTerminatingPin(cleanPin);
     try {
       const existingSession = activeSessions.find((s) => s.pin === cleanPin);
-      const existingExpiryMs = existingSession?.expiry ? Date.parse(String(existingSession.expiry)) : NaN;
-      if (Number.isFinite(existingExpiryMs) && existingExpiryMs <= Date.now() && !finalizingExpiredPin) {
+      const nowMs = Date.now();
+      const existingExpiryMs = parseExamExpiryMs(existingSession?.expiry, nowMs);
+      if (existingExpiryMs !== null && existingExpiryMs <= nowMs && !finalizingExpiredPinRef.current) {
         await handleFinalizeExpiredSessionGrades(cleanPin, {
           autoTriggered: true,
           isFollowUpSweep: true,
@@ -1622,21 +1654,31 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             maxExtendedExpiry: existingSession.maxExtendedExpiry,
             besExtraTimePercent: existingSession.besOptions?.extraTimePercent,
           });
+        let solutionsNowReleased = !!existingSession.solutionsReleased;
         if (isMaturedAuto) {
-          await handleToggleSolutionsReleased(cleanPin, true);
+          const releasedOk = await handleToggleSolutionsReleased(cleanPin, true);
+          if (releasedOk) solutionsNowReleased = true;
         }
 
-        const archivedAt = new Date().toISOString();
-        await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-          active: false,
-          archived: true,
-          archivedAt,
-        });
-        setActiveSessions((prev) =>
-          prev.map((s) =>
-            s.pin === cleanPin ? { ...s, active: false, archived: true, archivedAt } : s
-          )
-        );
+        if (solutionsNowReleased) {
+          // Solutions are already public: delete session doc cleanly instead of leaving a zombie archive
+          await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
+          await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
+          setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
+        } else {
+          // Solutions are still intentionally deferred: archive so "Sblocca differite" in the Register can decrypt them later
+          const archivedAt = new Date().toISOString();
+          await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+            active: false,
+            archived: true,
+            archivedAt,
+          });
+          setActiveSessions((prev) =>
+            prev.map((s) =>
+              s.pin === cleanPin ? { ...s, active: false, archived: true, archivedAt } : s
+            )
+          );
+        }
       } else {
         await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
         await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
@@ -1658,62 +1700,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // Permanently deletes an archived deferred session doc once the teacher no longer needs it,
-  // flushing/unlocking any remaining Soluzioni_Differite submissions first so students don't stay stuck.
-  const handlePurgeArchivedSession = async (targetPin: string) => {
-    const cleanPin = (targetPin || "").trim().toUpperCase();
-    if (!cleanPin || !dbFirestore) return;
-    setTerminatingPin(cleanPin);
-    try {
-      const existingSess = activeSessions.find((s) => s.pin === cleanPin);
-      const sessionRun = existingSess?.sessionId || "";
-      const remainingDeferred = submissions.filter((s) => {
-        if ((s.Pin || "").trim().toUpperCase() !== cleanPin || !s.Soluzioni_Differite) return false;
-        if (sessionRun && s.Session_Id && s.Session_Id !== sessionRun) return false;
-        return true;
-      });
-      if (remainingDeferred.length > 0) {
-        try {
-          const authHeaders = await getAuthHeaders();
-          const updatedMap = new Map<string, Partial<SavedSubmission>>();
-          const chunkSize = 8;
-          for (let i = 0; i < remainingDeferred.length; i += chunkSize) {
-            const chunk = remainingDeferred.slice(i, i + chunkSize);
-            await Promise.all(
-              chunk.map(async (sub) => {
-                try {
-                  const patch = await syncUnlockedSubmissionDoc(sub, authHeaders, cleanPin, sessionRun, true);
-                  if (patch) updatedMap.set(sub.id, patch);
-                } catch (flushErr) {
-                  console.warn("Sblocco pre-eliminazione archivio non riuscito:", sub.id, flushErr);
-                }
-              })
-            );
-          }
-          if (updatedMap.size > 0) {
-            setSubmissions((prev) =>
-              prev.map((s) => (updatedMap.has(s.id) ? { ...s, ...updatedMap.get(s.id)! } : s))
-            );
-          }
-        } catch (authErr) {
-          console.warn("Auth headers sblocco pre-eliminazione non disponibili:", authErr);
-        }
-      }
-
-      await purgeLiveStudents(cleanPin);
-      await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
-      await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
-      setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
-    } catch (err: any) {
-      showNotify("error", `Impossibile eliminare definitivamente l'archivio ${cleanPin}: ${err?.message || "errore"}`);
-      if (!isFirestoreQuotaExceededError(err)) {
-        await handleLoadActiveSessions();
-      }
-    } finally {
-      setTerminatingPin(null);
-    }
-  };
-
   // Terminates ALL active classroom sessions owned by this teacher.
   const handleTerminateAllSessions = async () => {
     const live = activeSessions.filter((s) => isSessionLive(s));
@@ -1723,8 +1709,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     try {
       for (const s of live) {
         const cleanPin = s.pin.trim().toUpperCase();
-        const expiryMs = s.expiry ? Date.parse(String(s.expiry)) : NaN;
-        if (Number.isFinite(expiryMs) && expiryMs <= Date.now()) {
+        const nowMs = Date.now();
+        const expiryMs = parseExamExpiryMs(s.expiry, nowMs);
+        if (expiryMs !== null && expiryMs <= nowMs) {
           await handleFinalizeExpiredSessionGrades(cleanPin, {
             autoTriggered: true,
             isFollowUpSweep: true,
@@ -1747,14 +1734,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 maxExtendedExpiry: s.maxExtendedExpiry,
                 besExtraTimePercent: s.besOptions?.extraTimePercent,
               });
+            let solutionsNowReleased = !!s.solutionsReleased;
             if (isMaturedAuto) {
-              await handleToggleSolutionsReleased(cleanPin, true);
+              const releasedOk = await handleToggleSolutionsReleased(cleanPin, true);
+              if (releasedOk) solutionsNowReleased = true;
             }
-            await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-              active: false,
-              archived: true,
-              archivedAt: new Date().toISOString(),
-            });
+            if (solutionsNowReleased) {
+              await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
+              await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
+            } else {
+              await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+                active: false,
+                archived: true,
+                archivedAt: new Date().toISOString(),
+              });
+            }
           } else {
             await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
             await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
@@ -2219,10 +2213,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setExtendingSessionPin(cleanPin);
     try {
       const existing = activeSessions.find((s) => s.pin === cleanPin);
+      const nowMs = Date.now();
       const nextExpiry = addMinutesToExpiryIso(existing?.expiry, minutesToAdd);
+      const existingExpMs = parseExamExpiryMs(existing?.expiry, nowMs);
+      const existingMaxMs = parseExamExpiryMs(existing?.maxExtendedExpiry, nowMs);
       const maxAnchorIso =
         existing?.maxExtendedExpiry &&
-        (!existing?.expiry || Date.parse(existing.maxExtendedExpiry) > Date.parse(existing.expiry))
+        (existingExpMs === null || (existingMaxMs !== null && existingMaxMs > existingExpMs))
           ? existing.maxExtendedExpiry
           : existing?.expiry;
       const nextMaxExtendedExpiry = addMinutesToExpiryIso(maxAnchorIso, minutesToAdd);
@@ -2260,15 +2257,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Syncs individual student time extensions done in ClassroomLiveMonitor with TeacherDashboard state
   const handleSessionMaxExtended = async (targetPin: string, nextMaxIso: string) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
-    const nextMs = Date.parse(nextMaxIso);
-    if (!cleanPin || !Number.isFinite(nextMs)) return;
+    const nowMs = Date.now();
+    const nextMs = parseExamExpiryMs(nextMaxIso, nowMs);
+    if (!cleanPin || nextMs === null) return;
     const existing = activeSessions.find((s) => s.pin === cleanPin);
     autoReleasedPinsRef.current.delete(`${cleanPin}_${existing?.sessionId || ""}`);
     setActiveSessions((prev) =>
       prev.map((s) => {
         if (s.pin !== cleanPin) return s;
-        const curMaxMs = s.maxExtendedExpiry ? Date.parse(s.maxExtendedExpiry) : 0;
-        return !Number.isFinite(curMaxMs) || nextMs > curMaxMs
+        const curMaxMs = parseExamExpiryMs(s.maxExtendedExpiry, nowMs);
+        return curMaxMs === null || nextMs > curMaxMs
           ? { ...s, maxExtendedExpiry: nextMaxIso }
           : s;
       })
@@ -2302,12 +2300,43 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
 
       if (updatedMap.size > 0) {
-        setSubmissions((prev) =>
-          prev.map((s) => (updatedMap.has(s.id) ? { ...s, ...updatedMap.get(s.id)! } : s))
+        const nextSubmissions = submissions.map((s) =>
+          updatedMap.has(s.id) ? { ...s, ...updatedMap.get(s.id)! } : s
         );
+        setSubmissions(nextSubmissions);
         setSelectedSub((prev) =>
           prev && updatedMap.has(prev.id) ? { ...prev, ...updatedMap.get(prev.id)! } : prev
         );
+
+        // Auto-clean archived (closed) session docs whose deferred submissions are now all unlocked
+        const touchedPins = new Set(
+          deferredList
+            .filter((s) => updatedMap.has(s.id))
+            .map((s) => String(s.Pin || "").trim().toUpperCase())
+            .filter(Boolean)
+        );
+        const archivedPinsToDelete: string[] = [];
+        for (const tPin of touchedPins) {
+          const sess = activeSessions.find((s) => s.pin === tPin);
+          if (!sess || sess.active || !sess.archived) continue;
+          const stillLockedForPin = nextSubmissions.some(
+            (sub) =>
+              String(sub.Pin || "").trim().toUpperCase() === tPin &&
+              (!sess.sessionId || !sub.Session_Id || sub.Session_Id === sess.sessionId) &&
+              !!sub.Soluzioni_Differite
+          );
+          if (!stillLockedForPin) archivedPinsToDelete.push(tPin);
+        }
+        if (archivedPinsToDelete.length > 0) {
+          await Promise.all(
+            archivedPinsToDelete.map(async (p) => {
+              await deleteDoc(doc(dbFirestore, "active_sessions", p, "payload", "exam")).catch(() => {});
+              await deleteDoc(doc(dbFirestore, "active_sessions", p)).catch(() => {});
+            })
+          );
+          const delSet = new Set(archivedPinsToDelete);
+          setActiveSessions((prev) => prev.filter((s) => !delSet.has(s.pin)));
+        }
       }
       const failedCount = deferredList.length - updatedMap.size;
       if (updatedMap.size === 0) {
@@ -2371,7 +2400,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   }, [activeSessions]);
 
   // Background reconciliation: if any archived/unlocked session has stale `Soluzioni_Differite: true`
-  // submissions in `valutazioni`, unlock them seamlessly once so students never stay blocked in History.
+  // submissions in `valutazioni`, unlock them seamlessly so students never stay blocked in History.
+  const reconcilingDeferredInFlightRef = useRef<Set<string>>(new Set());
+  const cleanedOrphanArchivedPinsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!dbFirestore || togglingSolutionsPin || submissions.length === 0 || activeSessions.length === 0) {
       return;
@@ -2381,7 +2412,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     for (const sub of submissions) {
       if (!sub.Soluzioni_Differite || !sub.Pin) continue;
-      if (reconciledDeferredIdsRef.current.has(sub.id)) continue;
+      if (reconciledDeferredIdsRef.current.has(sub.id) || reconcilingDeferredInFlightRef.current.has(sub.id)) {
+        continue;
+      }
       const cleanPin = sub.Pin.trim().toUpperCase();
       const matchedSess = activeSessions.find(
         (s) => s.pin === cleanPin && (!s.sessionId || !sub.Session_Id || s.sessionId === sub.Session_Id)
@@ -2402,21 +2435,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       });
 
       if (unlocked) {
-        reconciledDeferredIdsRef.current.add(sub.id);
+        reconcilingDeferredInFlightRef.current.add(sub.id);
         pendingToReconcile.push({ sub, sess: matchedSess });
       }
     }
 
     if (pendingToReconcile.length === 0) return;
 
-    let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const authHeaders = await getAuthHeaders();
         const updatedMap = new Map<string, Partial<SavedSubmission>>();
         const chunkSize = 6;
         for (let i = 0; i < pendingToReconcile.length; i += chunkSize) {
-          if (cancelled) return;
+          if (!isMountedRef.current) return;
           const chunk = pendingToReconcile.slice(i, i + chunkSize);
           await Promise.all(
             chunk.map(async ({ sub, sess }) => {
@@ -2428,25 +2460,242 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   sess.sessionId || "",
                   false
                 );
-                if (patch) updatedMap.set(sub.id, patch);
+                if (patch) {
+                  reconciledDeferredIdsRef.current.add(sub.id);
+                  updatedMap.set(sub.id, patch);
+                }
               } catch (err) {
                 console.warn("Riconciliazione differita fallita:", sub.id, err);
+              } finally {
+                reconcilingDeferredInFlightRef.current.delete(sub.id);
               }
             })
           );
         }
-        if (!cancelled && updatedMap.size > 0) {
+        if (isMountedRef.current && updatedMap.size > 0) {
           setSubmissions((prev) =>
             prev.map((s) => (updatedMap.has(s.id) ? { ...s, ...updatedMap.get(s.id)! } : s))
           );
         }
-      } catch {}
+      } catch {
+        for (const { sub } of pendingToReconcile) {
+          reconcilingDeferredInFlightRef.current.delete(sub.id);
+        }
+      }
     })();
+  }, [submissions, activeSessions, togglingSolutionsPin]);
+
+  // Automatic background hygiene: remove closed/archived deferred sessions whose solutions are already
+  // unlocked and have zero remaining locked submissions, preventing zombie archive docs in Firestore.
+  useEffect(() => {
+    if (
+      !dbFirestore ||
+      loadingSubmissions ||
+      lastSubmissionsLoadedAtRef.current === 0 ||
+      togglingSolutionsPin ||
+      isClientFirestoreQuotaCoolingDown() ||
+      activeSessions.length === 0
+    ) {
+      return;
+    }
+    const orphanPins = selectOrphanedArchivedSessionsToPurge({
+      sessions: activeSessions,
+      submissions,
+      nowMs: Date.now(),
+    }).filter((pinKey) => !cleanedOrphanArchivedPinsRef.current.has(pinKey));
+    if (orphanPins.length === 0) return;
+
+    orphanPins.forEach((p) => cleanedOrphanArchivedPinsRef.current.add(p));
+    void (async () => {
+      const deletedPins: string[] = [];
+      for (const p of orphanPins) {
+        if (!isMountedRef.current || isClientFirestoreQuotaCoolingDown()) break;
+        try {
+          await deleteDoc(doc(dbFirestore, "active_sessions", p, "payload", "exam")).catch(() => {});
+          await deleteDoc(doc(dbFirestore, "active_sessions", p));
+          deletedPins.push(p);
+        } catch (err) {
+          if (isFirestoreQuotaExceededError(err)) {
+            noteClientFirestoreQuotaExceeded();
+            break;
+          }
+          cleanedOrphanArchivedPinsRef.current.delete(p);
+        }
+      }
+      if (isMountedRef.current && deletedPins.length > 0) {
+        const delSet = new Set(deletedPins);
+        setActiveSessions((prev) => prev.filter((s) => !delSet.has(s.pin)));
+      }
+    })();
+  }, [activeSessions, submissions, loadingSubmissions, togglingSolutionsPin]);
+
+  // Track mount lifecycle (StrictMode-safe) and clean up dashboard-level expiry timers on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+    const timers = autoFinalizeTimersRef.current;
+    return () => {
+      isMountedRef.current = false;
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+
+  // Dashboard-wide expired-session auto-finalization coordinator.
+  // Runs regardless of which tab the teacher is viewing (even outside ClassroomLiveMonitor)
+  // and also catches recently expired sessions (<6h) when opening/returning to the dashboard.
+  useEffect(() => {
+    if (!dbFirestore) return;
+
+    const scheduleCoordinatorTimer = (fn: () => void, delayMs: number) => {
+      const id = window.setTimeout(() => {
+        autoFinalizeTimersRef.current.delete(id);
+        fn();
+      }, delayMs);
+      autoFinalizeTimersRef.current.add(id);
+    };
+
+    const runSweepChain = (cleanPin: string, sweepIndex: number) => {
+      const isFollowUp = sweepIndex > 0;
+      void handleFinalizeExpiredSessionGradesRef.current
+        ?.(cleanPin, { autoTriggered: true, isFollowUpSweep: isFollowUp })
+        .then((res) => {
+          if (!res || sweepIndex >= 2) return;
+          const needsFollowUp =
+            res.deferredCount > 0 || res.failedCount > 0 || res.savedNvCount > 0;
+          if (needsFollowUp) {
+            const nextDelayMs = sweepIndex === 0 ? 45_000 : 75_000;
+            scheduleCoordinatorTimer(() => runSweepChain(cleanPin, sweepIndex + 1), nextDelayMs);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const checkAllExpiredSessions = () => {
+      const dueList = selectDueSessionExpiryFinalizations({
+        sessions: activeSessions,
+        nowMs: Date.now(),
+        seenFutureKeys: seenFutureSessionExpiryKeysRef.current,
+        alreadyFinalizedKeys: autoFinalizedExpiryKeysRef.current,
+        recentExpiryWindowMs: 6 * 60 * 60 * 1000,
+        graceWindowMs: 18_000,
+      });
+      for (const item of dueList) {
+        scheduleCoordinatorTimer(() => runSweepChain(item.pin, 0), item.delayMs);
+      }
+    };
+
+    checkAllExpiredSessions();
+    const hasTimedActiveSession = activeSessions.some(
+      (s) => s.active !== false && !s.archived && Boolean(s.expiry)
+    );
+    if (!hasTimedActiveSession) return;
+    const interval = window.setInterval(checkAllExpiredSessions, 5_000);
+    return () => window.clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessions]);
+
+  // Automatic background N.V. recovery for expired sessions where automatic AI grading IS enabled.
+  // If any submission landed in "N.V." during a class-wide expiry burst (e.g. after the initial sweep),
+  // recalculates it automatically without requiring a manual "Ricalcola N.V." click.
+  useEffect(() => {
+    if (
+      !dbFirestore ||
+      finalizingExpiredPin ||
+      finalizingExpiredPinRef.current ||
+      bulkRecalculatingProgress ||
+      bulkRecalculatingRef.current ||
+      recalculatingId ||
+      autoNvRecoveringRef.current ||
+      isClientFirestoreQuotaCoolingDown()
+    ) {
+      return;
+    }
+
+    const eligible = selectAutoRecoverableExpiredNvSubmissions({
+      submissions,
+      sessions: activeSessions,
+      attemptedCounts: autoNvRetryCountsRef.current,
+      maxAttemptsPerSubmission: 2,
+    });
+    if (eligible.length === 0) return;
+
+    const hasSecondAttempt = eligible.some((s) => (autoNvRetryCountsRef.current.get(s.id) || 0) >= 1);
+    const delayMs = hasSecondAttempt ? 12_000 : 3_000;
+
+    // `timerCancelled` ONLY cancels the pre-start debounce timer; once the async batch starts,
+    // progress state updates (`setBulkRecalculatingProgress` / `setRecalculatingId` / `setSubmissions`)
+    // must NOT abort the in-flight batch (only component unmount via `isMountedRef` stops it).
+    let timerCancelled = false;
+    const timerId = window.setTimeout(() => {
+      if (
+        timerCancelled ||
+        !isMountedRef.current ||
+        finalizingExpiredPinRef.current ||
+        bulkRecalculatingRef.current ||
+        autoNvRecoveringRef.current ||
+        isClientFirestoreQuotaCoolingDown()
+      ) {
+        return;
+      }
+
+      autoNvRecoveringRef.current = true;
+      bulkRecalculatingRef.current = true;
+      setBulkRecalculatingProgress({ current: 0, total: eligible.length, mode: "auto" });
+
+      void (async () => {
+        let completed = 0;
+        try {
+          for (let i = 0; i < eligible.length; i++) {
+            if (!isMountedRef.current) break;
+            const sub = eligible[i];
+            const prevCount = autoNvRetryCountsRef.current.get(sub.id) || 0;
+            autoNvRetryCountsRef.current.set(sub.id, prevCount + 1);
+            setBulkRecalculatingProgress({ current: i + 1, total: eligible.length, mode: "auto" });
+            setRecalculatingId(sub.id);
+            try {
+              const res = await recalculateSingleSubmissionRef.current?.(sub, { silent: true });
+              if (res?.grade && res.grade.toUpperCase() !== "N.V.") {
+                completed++;
+              }
+            } catch (err) {
+              console.warn("[AutoNvRecovery] Ricalcolo automatico N.V. non riuscito per", sub.id, err);
+            }
+          }
+          if (isMountedRef.current && completed > 0) {
+            showNotify(
+              "success",
+              `✅ Correzione automatica completata: ${completed} ${completed === 1 ? "verifica" : "verifiche"} N.V. valutate automaticamente.`,
+              5500
+            );
+          }
+        } finally {
+          autoNvRecoveringRef.current = false;
+          bulkRecalculatingRef.current = false;
+          if (isMountedRef.current) {
+            setRecalculatingId(null);
+            setBulkRecalculatingProgress(null);
+            const nextQueued = pendingAutoFinalizeQueueRef.current.shift();
+            if (nextQueued) {
+              window.setTimeout(() => {
+                if (isMountedRef.current) {
+                  void handleFinalizeExpiredSessionGradesRef.current?.(nextQueued.pin, {
+                    autoTriggered: true,
+                    isFollowUpSweep: nextQueued.isFollowUpSweep,
+                  });
+                }
+              }, 350);
+            }
+          }
+        }
+      })();
+    }, delayMs);
 
     return () => {
-      cancelled = true;
+      timerCancelled = true;
+      window.clearTimeout(timerId);
     };
-  }, [submissions, activeSessions, togglingSolutionsPin]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [submissions, activeSessions, finalizingExpiredPin, bulkRecalculatingProgress, recalculatingId]);
 
   // Diagnostic checklist for JSON validation
   const validateExamJSON = (text: string): any => {
@@ -3519,8 +3768,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  const [recalculatingId, setRecalculatingId] = useState<string | null>(null);
-
   // Single source of truth: compare the stored grade with an independent
   // recomputation from exam + answers + evaluations. This removes the old
   // heuristics (which flagged a correct 5/10 pure-MC test as anomalous).
@@ -3671,7 +3918,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         clearPendingEvalFlags(evalObj);
         evalObj.openEndedDetails = [];
         evalObj.suggestedGrade = newGrade;
-        evalObj.openEndedEvaluation = `Valutazione corretta della prova a scelta multipla: l'alunno ha conseguito il risultato di ${correctCount} risposte esatte su ${mcList.length} (voto matematico: ${newGrade}). L'autovalutazione indicata dallo studente (${sub.Autovalutazione || "—"}/10) è stata considerata nell'analisi complessiva.`;
+        evalObj.openEndedEvaluation = `Valutazione corretta della prova a scelta multipla: l'alunno ha conseguito il risultato di ${correctCount} risposte esatte su ${mcList.length} (voto matematico: ${newGrade}). L'autovalutazione indicata dallo studente (${formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "non espressa" }).text}) è stata considerata nell'analisi complessiva.`;
         newFeedback = evalObj.openEndedEvaluation;
 
         if (isDeferredLocked) {
@@ -3976,6 +4223,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setSelectedSub(prev => (prev?.id === sub.id ? updatedSub : prev));
     return { grade: String(updatePayload.Voto_Suggerito || "N.V.") };
   };
+  recalculateSingleSubmissionRef.current = recalculateSingleSubmission;
 
   // Recalculates and repairs a single submission triggered from UI
   const handleRecalculateGrade = async (sub: SavedSubmission) => {
@@ -3997,23 +4245,23 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // Sequentially re-evaluates all pending (N.V.) submissions in current view
+  // Sequentially re-evaluates all AI-eligible pending (N.V.) submissions in current view
+  // (explicitly skipping "Valutazione senza IA" papers awaiting manual teacher grading)
   const handleBulkRecalculatePending = async (targetSubs: SavedSubmission[]) => {
-    if (bulkRecalculatingProgress) return;
-    const pendingList = targetSubs.filter((s) => {
-      const meta = submissionMetaMap.get(s.id);
-      return meta ? meta.isPending : isSubmissionPendingGrade(s);
-    });
+    if (bulkRecalculatingRef.current || bulkRecalculatingProgress || autoNvRecoveringRef.current) return;
+    const { aiRecoverable: pendingList } = partitionPendingNvSubmissions(targetSubs, activeSessions);
     if (pendingList.length === 0) return;
 
-    setBulkRecalculatingProgress({ current: 0, total: pendingList.length });
+    bulkRecalculatingRef.current = true;
+    setBulkRecalculatingProgress({ current: 0, total: pendingList.length, mode: "manual" });
     let completedCount = 0;
     let failedCount = 0;
     let firstError = "";
     try {
       for (let i = 0; i < pendingList.length; i++) {
+        if (!isMountedRef.current) break;
         const sub = pendingList[i];
-        setBulkRecalculatingProgress({ current: i + 1, total: pendingList.length });
+        setBulkRecalculatingProgress({ current: i + 1, total: pendingList.length, mode: "manual" });
         setRecalculatingId(sub.id);
         try {
           await recalculateSingleSubmission(sub, { silent: true });
@@ -4024,22 +4272,38 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           failedCount++;
         }
       }
-      if (completedCount > 0 && failedCount === 0) {
-        showNotify("success", `✅ Ricalcolate e sbloccate tutte le ${completedCount} consegne sospese (N.V.).`, 5000);
-      } else if (completedCount > 0) {
-        showNotify(
-          "success",
-          `⚠️ Ricalcolate ${completedCount}/${pendingList.length} consegne N.V. (${failedCount} non riuscite${firstError ? `: ${firstError}` : ""}).`,
-          7000
-        );
-      } else {
-        setAppAlert({
-          msg: `❌ Nessuna delle consegne N.V. è riuscita a completare il ricalcolo.${firstError ? `\n\nMotivo: ${firstError}` : " Riprova tra qualche minuto."}`,
-        });
+      if (isMountedRef.current) {
+        if (completedCount > 0 && failedCount === 0) {
+          showNotify("success", `✅ Ricalcolate e sbloccate tutte le ${completedCount} consegne sospese (N.V.).`, 5000);
+        } else if (completedCount > 0) {
+          showNotify(
+            "success",
+            `⚠️ Ricalcolate ${completedCount}/${pendingList.length} consegne N.V. (${failedCount} non riuscite${firstError ? `: ${firstError}` : ""}).`,
+            7000
+          );
+        } else {
+          setAppAlert({
+            msg: `❌ Nessuna delle consegne N.V. è riuscita a completare il ricalcolo.${firstError ? `\n\nMotivo: ${firstError}` : " Riprova tra qualche minuto."}`,
+          });
+        }
       }
     } finally {
-      setRecalculatingId(null);
-      setBulkRecalculatingProgress(null);
+      bulkRecalculatingRef.current = false;
+      if (isMountedRef.current) {
+        setRecalculatingId(null);
+        setBulkRecalculatingProgress(null);
+        const nextQueued = pendingAutoFinalizeQueueRef.current.shift();
+        if (nextQueued) {
+          window.setTimeout(() => {
+            if (isMountedRef.current) {
+              void handleFinalizeExpiredSessionGradesRef.current?.(nextQueued.pin, {
+                autoTriggered: true,
+                isFollowUpSweep: nextQueued.isFollowUpSweep,
+              });
+            }
+          }, 350);
+        }
+      }
     }
   };
 
@@ -4048,11 +4312,23 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const handleFinalizeExpiredSessionGrades = async (
     targetPin: string,
     options?: { autoTriggered?: boolean; isFollowUpSweep?: boolean }
-  ): Promise<{ deferredCount: number; autoGradedCount: number; resolvedNvCount: number; failedCount: number } | void> => {
+  ): Promise<{ deferredCount: number; autoGradedCount: number; resolvedNvCount: number; savedNvCount: number; failedCount: number } | void> => {
     const cleanPin = String(targetPin || "").trim().toUpperCase();
     if (!cleanPin || !dbFirestore) return;
-    if (finalizingExpiredPin || bulkRecalculatingProgress) return;
+    if (finalizingExpiredPinRef.current || bulkRecalculatingRef.current || autoNvRecoveringRef.current) {
+      if (options?.autoTriggered && finalizingExpiredPinRef.current !== cleanPin) {
+        const alreadyQueued = pendingAutoFinalizeQueueRef.current.some((q) => q.pin === cleanPin);
+        if (!alreadyQueued) {
+          pendingAutoFinalizeQueueRef.current.push({
+            pin: cleanPin,
+            isFollowUpSweep: Boolean(options?.isFollowUpSweep),
+          });
+        }
+      }
+      return;
+    }
 
+    finalizingExpiredPinRef.current = cleanPin;
     setFinalizingExpiredPin(cleanPin);
     setFinalizingExpiredProgress({ current: 0, total: 1, label: "Verifica aula" });
 
@@ -4257,7 +4533,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       // self_evaluating a 90s grace window so the teacher doesn't fire duplicate Gemini calls.
       const deferActiveMs = options?.autoTriggered && !options?.isFollowUpSweep ? 90_000 : 0;
 
-      const pendingNvSubs = selectPendingNvSubmissionsForSession(initialPinSubs, cleanPin, sessionId);
+      const pendingNvSubs = selectPendingNvSubmissionsForSession(initialPinSubs, cleanPin, sessionId, {
+        disableAiOpenGrading: Boolean(sessionData.disableAiOpenGrading),
+      });
       const unsubmittedCandidates = selectUnsubmittedExpiredLiveStudents({
         liveStudents,
         existingSubmissions: initialPinSubs,
@@ -4285,12 +4563,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         if (!options?.autoTriggered) {
           showNotify("success", `✅ Tutti gli studenti del PIN ${cleanPin} hanno già un voto calcolato (nessun N.V. o consegna mancante).`, 4500);
         }
-        return { deferredCount, autoGradedCount: 0, resolvedNvCount: 0, failedCount: 0 };
+        return { deferredCount, autoGradedCount: 0, resolvedNvCount: 0, savedNvCount: 0, failedCount: 0 };
       }
 
       let processed = 0;
       let resolvedNvCount = 0;
       let autoGradedCount = 0;
+      let savedNvCount = 0;
       let skippedDuplicateCount = 0;
       let failedCount = 0;
 
@@ -4453,15 +4732,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         };
 
         let rawEval: any = null;
-        for (let attempt = 1; attempt <= 2; attempt++) {
+        const maxAutoAttempts = sessionData.disableAiOpenGrading ? 1 : 3;
+        for (let attempt = 1; attempt <= maxAutoAttempts; attempt++) {
           try {
             const candidateEval = await requestAiReevaluation(evalReqBody, undefined, reevalAbortRef.current?.signal);
             rawEval = candidateEval;
-            if (!isEvaluationPending(candidateEval)) break;
-            if (attempt === 1) await new Promise((r) => setTimeout(r, 3500));
+            if (
+              !isEvaluationPending(candidateEval) ||
+              candidateEval?.aiOpenGradingDisabled ||
+              candidateEval?.objectiveKeysMissing
+            ) {
+              break;
+            }
+            if (attempt < maxAutoAttempts) {
+              await new Promise((r) => setTimeout(r, 3500 * attempt));
+            }
           } catch (evalErr) {
-            if (attempt === 1) {
-              await new Promise((r) => setTimeout(r, 3500));
+            if (attempt < maxAutoAttempts) {
+              await new Promise((r) => setTimeout(r, 3500 * attempt));
             } else {
               console.warn("[FinalizeExpired] Valutazione automatica fallita per", cand.studentEmail, evalErr);
             }
@@ -4593,6 +4881,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
           if (savedOk) {
             autoGradedCount++;
+            if (!sessionData.disableAiOpenGrading && isEvaluationPending(cleanEvalObj)) {
+              savedNvCount++;
+            }
             if (cand.id) {
               await updateDoc(doc(dbFirestore, "active_sessions", cleanPin, "live_students", cand.id), {
                 status: "submitted",
@@ -4633,17 +4924,28 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           6500
         );
       }
-      return { deferredCount, autoGradedCount, resolvedNvCount, failedCount };
+      return { deferredCount, autoGradedCount, resolvedNvCount, savedNvCount, failedCount };
     } catch (err: any) {
       console.error("[FinalizeExpired] Errore chiusura automatica voti:", err);
       if (!options?.autoTriggered) {
         showNotify("error", `Errore durante il calcolo voti mancanti: ${err?.message || "errore di rete"}`, 5500);
       }
     } finally {
+      finalizingExpiredPinRef.current = null;
       setFinalizingExpiredPin(null);
       setFinalizingExpiredProgress(null);
+      const nextQueued = pendingAutoFinalizeQueueRef.current.shift();
+      if (nextQueued) {
+        window.setTimeout(() => {
+          void handleFinalizeExpiredSessionGradesRef.current?.(nextQueued.pin, {
+            autoTriggered: true,
+            isFollowUpSweep: nextQueued.isFollowUpSweep,
+          });
+        }, 350);
+      }
     }
   };
+  handleFinalizeExpiredSessionGradesRef.current = handleFinalizeExpiredSessionGrades;
 
   // Manual teacher retouch of the suggested grade (borderline cases).
   // The first retouch preserves the original AI grade for audit trail.
@@ -4769,8 +5071,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       throw new Error("Codice anonimo non valido.");
     }
     if (!isZeroPiiSubmission(sub)) {
-      setAppAlert({ msg: "⚠️ La riassegnazione del codice è disponibile solo per consegne in Modalità Zero-PII." });
-      throw new Error("Consegna non Zero-PII.");
+      setAppAlert({ msg: "⚠️ La riassegnazione del codice è disponibile solo per consegne in Modalità Pseudonimizzazione." });
+      throw new Error("Consegna non pseudonimizzata.");
     }
     try {
       const inferredClass =
@@ -4984,7 +5286,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       (s) => isZeroPiiSubmission(s) && !resolveZeroPiiDisplayName(s, zeroPiiLookupMap).isDecoded
     ).length;
     if (undecoded > 0) {
-      return `attenzione: ${undecoded} ${undecoded === 1 ? "consegna Zero-PII con solo codice" : "consegne Zero-PII con solo codice"} — carica .zeropii.json per i nomi reali`;
+      return `attenzione: ${undecoded} ${undecoded === 1 ? "consegna pseudonimizzata con solo codice" : "consegne pseudonimizzate con solo codice"} — carica .zeropii.json per i nomi reali`;
     }
     return "con nomi reali";
   };
@@ -5769,14 +6071,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     [submissions]
   );
 
-  const activeLiveSessionsCount = React.useMemo(() => {
-    const nowMs = Date.now();
-    return activeSessions.filter((s) => {
-      if (s.active === false || s.archived) return false;
-      const expMs = s.expiry ? Date.parse(s.expiry) : NaN;
-      return !Number.isFinite(expMs) || expMs > nowMs;
-    }).length;
-  }, [activeSessions]);
+  const activeLiveSessionsCount = React.useMemo(
+    () => activeSessions.filter((s) => isSessionLive(s)).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSessions]
+  );
 
   const examSummaries: ExamSummary[] = React.useMemo(() => {
     const map = new Map<string, SavedSubmission[]>();
@@ -6051,15 +6350,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
                 : "bg-[#161D2C] hover:bg-[#1C2538] text-emerald-300 border-emerald-500/25"
             }`}
-            title="Gestisci codici anonimi di classe e file chiave cifrato locale (Zero-PII D.M. 215/2026)"
+            title="Gestisci codici anonimi di classe e file chiave cifrato locale (Pseudonimizzazione D.M. 215/2026)"
           >
             <KeyRound className="w-3.5 h-3.5 shrink-0" />
             <span>
               {zeroPiiDecodedCount > 0
-                ? `Zero-PII attivo (${zeroPiiDecodedCount})`
+                ? `Pseudonimizzazione attiva (${zeroPiiDecodedCount})`
                 : zeroPiiSubmissionsCount > 0
-                ? `Carica chiave Zero-PII (${zeroPiiSubmissionsCount})`
-                : "Registri Zero-PII"}
+                ? `Carica chiave Pseudonimizzazione (${zeroPiiSubmissionsCount})`
+                : "Registri Pseudonimizzazione"}
             </span>
           </button>
           <button
@@ -6589,7 +6888,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <div className="text-left">
                       <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5 flex-wrap">
                         <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span>Modalità Zero-PII per questa classe (solo codice anonimo)</span>
+                        <span>Modalità Pseudonimizzazione per questa classe (solo codice anonimo)</span>
                       </span>
                       <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
                         Gli studenti entrano solo con PIN e codice assegnato (es. <code className="font-mono text-emerald-300">3B-02</code>): zero nomi ed email sul cloud. La decodifica resta cifrata solo sul tuo PC.
@@ -6614,7 +6913,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       <div className="pl-6 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.07] text-xs">
                         {targetClasses.length > 0 && missingClasses.length > 0 ? (
                           <span className="text-amber-300 font-medium">
-                            Manca il registro Zero-PII locale per: <b className="font-mono">{missingClasses.join(", ")}</b> — crea i codici prima di avviare la prova.
+                            Manca il registro di pseudonimizzazione locale per: <b className="font-mono">{missingClasses.join(", ")}</b> — crea i codici prima di avviare la prova.
                           </span>
                         ) : targetClasses.length > 0 ? (
                           <span className="text-emerald-300/95">
@@ -6641,7 +6940,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35"
                           }`}
                         >
-                          {firstMissingClass ? `Crea registro per ${firstMissingClass}` : "Registri e talloncini Zero-PII"}
+                          {firstMissingClass ? `Crea registro per ${firstMissingClass}` : "Registri e talloncini Pseudonimizzazione"}
                         </button>
                       </div>
                     );
@@ -7530,7 +7829,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   onToggleQuestionReadAloud={handleToggleQuestionReadAloud}
                   onExtendSessionTime={handleExtendSessionTime}
                   onSessionMaxExtended={handleSessionMaxExtended}
-                  onPurgeArchivedSession={handlePurgeArchivedSession}
                   terminatingPin={terminatingPin}
                   terminatingAll={terminatingAll}
                   togglingSolutionsPin={togglingSolutionsPin}
@@ -7647,26 +7945,43 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       <span>Info accesso</span>
                     </button>
                     {(() => {
-                      const pendingNvCount = filteredSubmissions.filter((s) => {
-                        const meta = submissionMetaMap.get(s.id);
-                        return meta ? meta.isPending : isSubmissionPendingGrade(s);
-                      }).length;
-                      if (pendingNvCount === 0) return null;
+                      const { aiRecoverable, manualNoAi } = partitionPendingNvSubmissions(
+                        filteredSubmissions,
+                        activeSessions
+                      );
+                      const showAiBtn = aiRecoverable.length > 0 || !!bulkRecalculatingProgress;
+                      const showManualBtn = manualNoAi.length > 0;
+                      if (!showAiBtn && !showManualBtn) return null;
                       return (
-                        <button
-                          type="button"
-                          disabled={!!bulkRecalculatingProgress || !!recalculatingId}
-                          onClick={() => handleBulkRecalculatePending(filteredSubmissions)}
-                          className="flex items-center gap-1.5 py-1.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-rose-500/35 disabled:opacity-45 whitespace-nowrap"
-                          title="Riprova la correzione IA per tutte le verifiche rimaste in stato N.V."
-                        >
-                          <Wand2 className={`w-3.5 h-3.5 text-rose-300 ${bulkRecalculatingProgress ? "animate-spin" : ""}`} />
-                          <span>
-                            {bulkRecalculatingProgress
-                              ? `Ricalcolo N.V. (${bulkRecalculatingProgress.current}/${bulkRecalculatingProgress.total})...`
-                              : `Ricalcola N.V. (${pendingNvCount})`}
-                          </span>
-                        </button>
+                        <>
+                          {showAiBtn && (
+                            <button
+                              type="button"
+                              disabled={!!bulkRecalculatingProgress || !!recalculatingId}
+                              onClick={() => handleBulkRecalculatePending(filteredSubmissions)}
+                              className="flex items-center gap-1.5 py-1.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-rose-500/35 disabled:opacity-45 whitespace-nowrap"
+                              title="Riprova la correzione IA per tutte le verifiche N.V. con valutazione automatica attiva"
+                            >
+                              <Wand2 className={`w-3.5 h-3.5 text-rose-300 ${bulkRecalculatingProgress ? "animate-spin" : ""}`} />
+                              <span>
+                                {bulkRecalculatingProgress
+                                  ? `${bulkRecalculatingProgress.mode === "auto" ? "Correzione auto N.V." : "Ricalcolo N.V."} (${bulkRecalculatingProgress.current}/${bulkRecalculatingProgress.total})...`
+                                  : `Ricalcola N.V. (${aiRecoverable.length})`}
+                              </span>
+                            </button>
+                          )}
+                          {showManualBtn && (
+                            <button
+                              type="button"
+                              onClick={() => setFilterStatus("pending_nv")}
+                              className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 whitespace-nowrap"
+                              title="Verifiche svolte in modalità 'Valutazione senza IA' in attesa di correzione manuale del docente"
+                            >
+                              <AlertCircle className="w-3.5 h-3.5 text-amber-300" />
+                              <span>Da valutare (Senza IA: {manualNoAi.length})</span>
+                            </button>
+                          )}
+                        </>
                       );
                     })()}
                     {filteredSubmissions.some((s) => !!s.Soluzioni_Differite) && (
@@ -7990,7 +8305,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       {blindGradingMode
                                         ? "Identità anonimizzata (GDPR)"
                                         : stu.isZeroPii && stu.zeroPiiCode
-                                        ? `Zero-PII · ${stu.zeroPiiCode}`
+                                        ? `Pseudonimizzazione · ${stu.zeroPiiCode}`
                                         : stu.email}
                                     </p>
                                   </div>
@@ -8104,8 +8419,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                             <div>
                                               <span className="text-[10px] text-slate-400 block">Autoval.</span>
-                                              <span className="text-[#D4A55A] font-mono text-xs tabular-nums">
-                                                {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
+                                              <span
+                                                className="text-[#D4A55A] font-mono text-xs tabular-nums"
+                                                title={sub.Autovalutazione || undefined}
+                                              >
+                                                {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
                                               </span>
                                             </div>
 
@@ -8560,7 +8878,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     <div>
                                                       <p className="font-semibold text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
                                                       <p className="text-[10px] text-[#8E9AAE] font-mono truncate">
-                                                        {formatSubmissionEmailOrCode(sub, { prefix: "Zero-PII · " })}
+                                                        {formatSubmissionEmailOrCode(sub, { prefix: "Pseudonimizzazione · " })}
                                                       </p>
                                                     </div>
                                                   )}
@@ -8597,8 +8915,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     )}
                                                   </div>
                                                 </td>
-                                                <td className="p-2 text-center text-[#D4A55A] font-mono text-xs">
-                                                  {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
+                                                <td
+                                                  className="p-2 text-center text-[#D4A55A] font-mono text-xs"
+                                                  title={sub.Autovalutazione || undefined}
+                                                >
+                                                  {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
                                                 </td>
                                                 <td className="p-2 text-center">
                                                   {violations > 0 ? (
@@ -9180,7 +9501,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   <div>
                                                     <p className="font-semibold text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
                                                     <p className="text-[10px] text-[#8E9AAE] font-mono truncate">
-                                                      {formatSubmissionEmailOrCode(sub, { prefix: "Zero-PII · " })}
+                                                      {formatSubmissionEmailOrCode(sub, { prefix: "Pseudonimizzazione · " })}
                                                     </p>
                                                   </div>
                                                 )}
@@ -9198,8 +9519,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   )}
                                                 </div>
                                               </td>
-                                              <td className="p-2 text-center text-[#D4A55A] font-mono text-xs">
-                                                {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
+                                              <td
+                                                className="p-2 text-center text-[#D4A55A] font-mono text-xs"
+                                                title={sub.Autovalutazione || undefined}
+                                              >
+                                                {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
                                               </td>
                                               <td className="p-2 text-center">
                                                 {violations > 0 ? (

@@ -97,10 +97,10 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
           <div className="py-4 space-y-2">
             <p className="font-display font-bold text-emerald-300 text-sm">
               <span className="font-mono text-emerald-400 mr-2">04.</span>
-              Soluzione garantita: Accesso Studente o Codice Zero-PII
+              Soluzione garantita: Accesso Studente o Pseudonimizzazione
             </p>
             <p>
-              Dalla Home gli studenti possono usare la scheda <strong className="text-[#F3F5F8]">Studente</strong> (Nome, Cognome, Classe ed email scolastica) oppure la scheda <strong className="text-emerald-300">Zero-PII</strong> (solo codice anonimo generato dal docente).
+              Dalla Home gli studenti possono usare la scheda <strong className="text-[#F3F5F8]">Studente</strong> (Nome, Cognome, Classe ed email scolastica) oppure la scheda <strong className="text-emerald-300">Pseudonimizzazione</strong> (solo codice anonimo generato dal docente).
             </p>
             <ul className="list-disc list-inside text-[#C6D0DF] space-y-1 pt-1">
               <li>Funziona su qualsiasi computer, tablet o smartphone senza pop-up Google.</li>

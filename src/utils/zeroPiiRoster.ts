@@ -207,15 +207,86 @@ const ROSTER_HEADER_WORDS = new Set([
   "cognome e nome",
   "nome e cognome",
   "elenco",
+  "elenco alunni",
+  "elenco studenti",
   "classe",
+  "sezione",
   "email",
   "e-mail",
   "mail",
+  "posta",
+  "indirizzo email",
+  "indirizzo mail",
   "n",
   "n.",
   "nr",
+  "nr.",
+  "num",
+  "num.",
   "id",
+  "codice",
 ]);
+
+const INLINE_EMAIL_REGEX = /[\(\[<]?\b[A-Za-z0-9._'%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b[\)\]>]?/g;
+const SCHOOL_YEAR_ONLY_REGEX = /^(?:anno\s+scolastico|a\.?\s*s\.?)\s*[:\-–—]?\s*\d{2,4}\s*[/\-]\s*\d{2,4}$/i;
+const SECTION_DIVIDER_REGEX =
+  /^(?:classi\s+(?:prime|seconde|terze|quarte|quinte|[1-5][°ªº^]?)(?:\s*\([^)]*\))?|(?:docente|estrazione|fonte|istituto|scuola)\s*:.*|pagina\s+\d+(?:\s*(?:di|\/)\s*\d+)?)$/i;
+const WORKSPACE_CLASS_GROUP_REGEX = /^([1-5]\s*[°ªº^]?\s*[A-Z]{1,3})_([A-Za-z0-9_]+)$/i;
+const SCHOOL_TRACK_WORDS = new Set([
+  "inf", "sia", "afm", "tur", "les", "cat", "mec", "ele", "mod", "ling", "sci", "sc", "cl", "ls", "lc",
+  "rim", "mat", "chi", "bio", "agr", "ott", "odo", "soc", "enog", "sala", "acc", "art", "mus", "cor",
+  "it", "ip", "ips", "itt", "ite", "iti", "itc", "lsa", "osa", "bio", "eco", "tec", "pro", "com",
+  "informatica", "meccanica", "meccatronica", "elettronica", "elettrotecnica", "chimica", "biotecnologie",
+  "liceo", "scientifico", "classico", "linguistico", "artistico", "musicale", "coreutico", "sportivo",
+  "scienze", "umane", "applicate", "economico", "sociale", "turismo", "turistico", "finanza", "marketing",
+  "amministrazione", "sistemi", "informativi", "aziendali", "relazioni", "internazionali", "costruzioni",
+  "ambiente", "territorio", "grafica", "comunicazione", "moda", "agraria", "enogastronomia", "alberghiero",
+  "socio", "sanitario", "servizi", "commerciali", "manutenzione", "assistenza", "tecnica", "energia",
+  "trasporti", "logistica", "aeronautica", "nautica", "sezione", "corso", "indirizzo", "serale", "diurno",
+  "primaria", "secondaria", "media", "infanzia", "biennio", "triennio", "e", "del", "della", "dei", "di",
+]);
+const STANDALONE_CLASS_CORE_REGEX =
+  /^([1-5](?:\s*[°ªº^]|\s*[ao](?=\s+[A-Z]))?\s*[A-Z]{1,3})(?:(?:\s*[-–—/,]\s*|\s+)(.+))?$/i;
+const ROMAN_CLASS_CORE_REGEX = /^((?:I{1,3}|IV|V)\s*[°ªº^]?\s*[A-Z]{1,3})(?:\s+(.+))?$/;
+const ITALIAN_ORDINAL_CLASS_REGEX =
+  /^(prima|seconda|terza|quarta|quinta)\s+([A-Z]{1,3})(?:\s+(.+))?$/i;
+
+const ITALIAN_ORDINAL_TO_DIGIT: Record<string, string> = {
+  prima: "1",
+  seconda: "2",
+  terza: "3",
+  quarta: "4",
+  quinta: "5",
+};
+
+function isSchoolTrackSuffix(suffix: string | undefined): boolean {
+  if (!suffix || !suffix.trim()) return true;
+  const tokens = suffix
+    .trim()
+    .split(/[\s\-–—/,()]+/)
+    .filter(Boolean);
+  if (tokens.length === 0 || tokens.length > 4) return false;
+  return tokens.every((tok) => {
+    const lower = tok.toLowerCase();
+    if (SCHOOL_TRACK_WORDS.has(lower)) return true;
+    // Allow short ALL-CAPS acronym codes (e.g. "INF", "SIA", "BT", "IPIA")
+    if (/^[A-Z]{2,5}$/.test(tok)) return true;
+    return false;
+  });
+}
+
+function matchesStandaloneClassPattern(candidate: string): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed || trimmed.includes("@") || trimmed.length > 48) return false;
+  if (WORKSPACE_CLASS_GROUP_REGEX.test(trimmed)) return true;
+  const numMatch = trimmed.match(STANDALONE_CLASS_CORE_REGEX);
+  if (numMatch) return isSchoolTrackSuffix(numMatch[2]);
+  const romMatch = trimmed.match(ROMAN_CLASS_CORE_REGEX);
+  if (romMatch) return isSchoolTrackSuffix(romMatch[2]);
+  const ordMatch = trimmed.match(ITALIAN_ORDINAL_CLASS_REGEX);
+  if (ordMatch) return isSchoolTrackSuffix(ordMatch[3]);
+  return false;
+}
 
 function stripCsvQuotes(cell: string): string {
   const t = cell.trim();
@@ -223,6 +294,494 @@ function stripCsvQuotes(cell: string): string {
     return t.slice(1, -1).replace(/""/g, '"').trim();
   }
   return t;
+}
+
+function stripInlineEmailsFromText(value: string): { text: string; removedCount: number } {
+  let removedCount = 0;
+  const cleaned = value
+    .replace(INLINE_EMAIL_REGEX, () => {
+      removedCount += 1;
+      return " ";
+    })
+    .replace(/\(\s*\)|\[\s*\]|<\s*>/g, " ")
+    .replace(/[\s\-–—:|/]+$/g, "")
+    .replace(/^[\s\-–—:|/]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { text: cleaned, removedCount };
+}
+
+function cleanStudentNameToken(raw: string): { name: string; removedEmails: number } {
+  let clean = stripCsvQuotes(raw);
+  const emailRes = stripInlineEmailsFromText(clean);
+  clean = emailRes.text;
+  // Strip optional leading numbering (e.g. "1. ", "02) ", "3 - ", "- ", "• ")
+  clean = clean.replace(/^(?:\d{1,3}\s*[.):\-–]\s*|[-•*]\s+)/, "").trim();
+  clean = clean.replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!clean || ROSTER_HEADER_WORDS.has(clean.toLowerCase()) || SCHOOL_YEAR_ONLY_REGEX.test(clean)) {
+    return { name: "", removedEmails: emailRes.removedCount };
+  }
+  if (/^\d{1,4}[.)]?$/.test(clean)) {
+    return { name: "", removedEmails: emailRes.removedCount };
+  }
+  return { name: clean.length >= 2 ? clean : "", removedEmails: emailRes.removedCount };
+}
+
+function detectDelimiter(line: string): string | null {
+  if (line.includes("\t")) return "\t";
+  if (line.includes(";")) return ";";
+  if (line.includes("|")) return "|";
+  if (line.includes(",")) return ",";
+  return null;
+}
+
+function normalizeParsedClassCandidate(raw: string): string {
+  let cleaned = String(raw || "")
+    .trim()
+    .replace(/^[#*•\-–—=:\s]+|[#*•\-–—=:\s]+$/g, "")
+    .replace(/^(?:classe|sezione|cl\.?|sez\.?|corso|gruppo)\s*[:\-–—.]?\s*/i, "")
+    .replace(/\s*\(\s*\d+\s*(?:alunni|studenti)?\s*\)\s*$/i, "")
+    .replace(/\s*\(\s*(?:a\.?\s*s\.?\s*)?\d{2,4}\s*[/\-]\s*\d{2,4}\s*\)\s*$/i, "")
+    .replace(
+      /\s*[-–—|,]?\s*(?:a\.?\s*s\.?|anno\s+scolastico)\s*[:\-–—]?\s*\d{2,4}\s*[/\-]\s*\d{2,4}.*$/i,
+      ""
+    )
+    .replace(/\s*[-–—|]\s*\d{4}\s*[/\-]\s*\d{2,4}.*$/i, "")
+    .replace(/\s*[-–—|:]\s*(?:elenco(?:\s+(?:alunni|studenti))?|alunni|studenti)\s*$/i, "")
+    .replace(/,/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Google Workspace / Classroom group labels: e.g. "1AO_RELIGIONE", "2AIO_IRC", "5IA_RELIGIONE_CATTOLICA" -> "1AO", "2AIO", "5IA"
+  // Keep known school-track suffixes (e.g. "1A_INF" -> "1A INF") while stripping subject tags ("_RELIGIONE", "_IRC", ...)
+  const wsMatch = cleaned.match(WORKSPACE_CLASS_GROUP_REGEX);
+  if (wsMatch) {
+    const baseClass = wsMatch[1];
+    const suffixParts = wsMatch[2].split(/_+/).filter(Boolean);
+    const keepTrack =
+      suffixParts.length > 0 &&
+      suffixParts.length <= 2 &&
+      suffixParts.every((p) => SCHOOL_TRACK_WORDS.has(p.toLowerCase()));
+    cleaned = keepTrack ? `${baseClass} ${suffixParts.join(" ")}` : baseClass;
+  }
+
+  // Normalize lowercase Italian ordinal "3a B" / "1o A" -> "3B" / "1A"
+  // (never touch uppercase "1A INF" or known track suffixes like "1a INF")
+  cleaned = cleaned.replace(/^([1-5])[ao]\s+([A-Z]{1,3})\b/, (full, digit: string, sec: string) =>
+    SCHOOL_TRACK_WORDS.has(sec.toLowerCase()) ? full : `${digit}${sec}`
+  );
+
+  // Normalize Italian ordinal word ("Terza B INF" -> "3B INF")
+  const ordMatch = cleaned.match(ITALIAN_ORDINAL_CLASS_REGEX);
+  if (ordMatch) {
+    const digit = ITALIAN_ORDINAL_TO_DIGIT[ordMatch[1].toLowerCase()];
+    if (digit) {
+      cleaned = `${digit}${ordMatch[2]}${ordMatch[3] ? ` ${ordMatch[3]}` : ""}`;
+    }
+  }
+
+  return normalizeClassLabel(cleaned);
+}
+
+function isPlausibleClassToken(raw: string): boolean {
+  const trimmed = raw
+    .trim()
+    .replace(/^(?:classe|sezione|cl\.?|sez\.?)\s*[:\-–—.]?\s*/i, "")
+    .trim();
+  if (!trimmed || trimmed.includes("@") || trimmed.length > 36) return false;
+  if (matchesStandaloneClassPattern(trimmed)) return true;
+  if (/^sez\.?\s*[A-Z0-9]{1,6}$/i.test(trimmed)) return true;
+  return false;
+}
+
+function isHeadingMetaCell(cell: string): boolean {
+  const t = cell.trim();
+  if (!t) return true;
+  if (SCHOOL_YEAR_ONLY_REGEX.test(t)) return true;
+  if (/^\d{4}\s*[/\-]\s*\d{2,4}$/.test(t)) return true;
+  if (/^\(?\d{1,3}\s*(?:alunni|studenti)\)?$/i.test(t)) return true;
+  if (/^(?:elenco(?:\s+(?:alunni|studenti))?|alunni|studenti|indirizzo\s+.+)$/i.test(t)) return true;
+  return false;
+}
+
+function extractClassLabelFromHeadingLine(line: string): string | null {
+  const raw = line
+    .trim()
+    .replace(/^[#*•\-–—=\s]+|[#*•\-–—=:\s]+$/g, "")
+    .trim();
+  if (!raw || raw.includes("@")) return null;
+
+  // Handle multi-column heading rows inside tables (tab / semicolon / pipe only — NOT comma,
+  // because headings like "Classe 3B, Informatica" contain a comma!)
+  const tableDelim = raw.includes("\t")
+    ? "\t"
+    : raw.includes(";")
+    ? ";"
+    : raw.includes("|")
+    ? "|"
+    : null;
+  if (tableDelim) {
+    const cells = raw.split(tableDelim).map(stripCsvQuotes).filter(Boolean);
+    if (cells.length === 2 && /^(?:classe|sezione|cl\.?|sez\.?|corso|gruppo)$/i.test(cells[0])) {
+      const norm = normalizeParsedClassCandidate(cells[1]);
+      return norm.length >= 2 && norm.length <= 36 ? norm : null;
+    }
+    // Single-heading row inside a table where extra cells are just A.S. / count / metadata
+    if (cells.length >= 2 && cells.slice(1).every(isHeadingMetaCell)) {
+      return extractClassLabelFromHeadingLine(cells[0]);
+    }
+    if (cells.length > 1) return null;
+  }
+
+  // Case 1: Explicit heading prefix ("Classe 3B", "Classe: 4ª A Informatica - A.S. 2026/2027", "Elenco alunni 2C")
+  const explicitMatch = raw.match(
+    /^(?:classe|sezione|cl\.?|sez\.?|corso|gruppo|elenco(?:\s+(?:degli\s+)?(?:alunni|studenti))?(?:\s+(?:della\s+)?classe)?|lista(?:\s+(?:alunni|studenti))?(?:\s+(?:della\s+)?classe)?|(?:alunni|studenti)(?:\s+(?:della\s+)?classe)?)\s*[:\-–—.]?\s*(.+)$/i
+  );
+  if (explicitMatch) {
+    const rawCandidate = explicitMatch[1].trim();
+    if (!rawCandidate || ROSTER_HEADER_WORDS.has(rawCandidate.toLowerCase())) return null;
+    const norm = normalizeParsedClassCandidate(rawCandidate);
+    if (!norm || norm.length < 2 || norm.length > 36) return null;
+    if (norm.split(/\s+/).length > 5) return null;
+    if (
+      /\d/.test(norm) ||
+      /^[A-Z]{1,2}$/.test(norm) ||
+      /^(?:I{1,3}|IV|V)\s*[A-Z]{1,2}/.test(norm)
+    ) {
+      return norm;
+    }
+    return null;
+  }
+
+  // Case 2: Standalone class line ("3B", "4ª A INF", "3º B Informatica", "2^C - Liceo", "III B", "Terza A")
+  const stripped = raw
+    .replace(/\s*\(\s*\d+\s*(?:alunni|studenti)?\s*\)\s*$/i, "")
+    .replace(/\s*\(\s*(?:a\.?\s*s\.?\s*)?\d{2,4}\s*[/\-]\s*\d{2,4}\s*\)\s*$/i, "")
+    .replace(
+      /\s*[-–—|,]?\s*(?:a\.?\s*s\.?|anno\s+scolastico)\s*[:\-–—]?\s*\d{2,4}\s*[/\-]\s*\d{2,4}.*$/i,
+      ""
+    )
+    .replace(/\s*[-–—|:]\s*(?:elenco(?:\s+(?:alunni|studenti))?|alunni|studenti)\s*$/i, "")
+    .trim();
+
+  if (matchesStandaloneClassPattern(stripped)) {
+    const norm = normalizeParsedClassCandidate(stripped);
+    return norm.length >= 2 && norm.length <= 36 ? norm : null;
+  }
+
+  return null;
+}
+
+/**
+ * Extracts an inline class token from a non-delimited student line such as:
+ * - "3A Bianchi Luca luca@scuola.it"
+ * - "Bianchi Luca (3A) luca@scuola.it"
+ * - "Bianchi Luca - 3A - luca@scuola.it"
+ * - "Bianchi Luca   3A INF   luca@scuola.it"
+ */
+function extractInlineClassFromStudentLine(
+  line: string
+): { rowClass: string; cleanedLine: string; removedEmails: number } | null {
+  const emailRes = stripInlineEmailsFromText(line);
+  const text = emailRes.text;
+  if (!text) return null;
+
+  // 1. Parenthesized class token: "Bianchi Luca (3A)" or "Bianchi Luca [4B INF]"
+  const parenMatch = text.match(/[\(\[]\s*(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,2}(?:\s+[A-Z]{2,12})?)\s*[\)\]]/i);
+  if (parenMatch) {
+    const rowClass = normalizeParsedClassCandidate(parenMatch[1]);
+    const remainder = text.replace(parenMatch[0], " ").replace(/\s+/g, " ").trim();
+    if (rowClass.length >= 2 && remainder.length >= 2) {
+      return { rowClass, cleanedLine: remainder, removedEmails: emailRes.removedCount };
+    }
+  }
+
+  // 2. Leading class token separated by space/dash: "3A Bianchi Luca" or "3ª B - Bianchi Luca" or "Classe 3A - Bianchi Luca"
+  const leadMatch = text.match(
+    /^(?:\d{1,3}\s*[.):]\s*)?(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,2})(?:\s*[-–—:|]\s*|\s+)([A-Za-zÀ-ÿ'][A-Za-zÀ-ÿ'.\- ]{2,})$/
+  );
+  if (leadMatch) {
+    const rowClass = normalizeParsedClassCandidate(leadMatch[1]);
+    const remainder = leadMatch[2].trim();
+    if (rowClass.length >= 2 && remainder.length >= 3 && /[A-Za-zÀ-ÿ]{2,}/.test(remainder)) {
+      return { rowClass, cleanedLine: remainder, removedEmails: emailRes.removedCount };
+    }
+  }
+
+  // 3. Trailing class token separated by dash or spaces: "Bianchi Luca - 3A" or "Bianchi Luca   3A"
+  const trailMatch = text.match(
+    /^([A-Za-zÀ-ÿ'][A-Za-zÀ-ÿ'.\- ]{2,}?)(?:\s*[-–—:|]\s*|\s+)(?:classe\s+|cl\.?\s*)?([1-5]\s*[°ªº^]?\s*[A-Z]{1,2})$/
+  );
+  if (trailMatch) {
+    const rowClass = normalizeParsedClassCandidate(trailMatch[2]);
+    const remainder = trailMatch[1].trim();
+    if (rowClass.length >= 2 && remainder.length >= 3) {
+      return { rowClass, cleanedLine: remainder, removedEmails: emailRes.removedCount };
+    }
+  }
+
+  // 4. Multi-space column alignment (2+ spaces): e.g. "Bianchi Luca   3B INF   ..."
+  if (/\s{2,}/.test(text)) {
+    const parts = text.split(/\s{2,}/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      const classIdx = parts.findIndex((p) => isPlausibleClassToken(p));
+      if (classIdx >= 0) {
+        const rowClass = normalizeParsedClassCandidate(parts[classIdx]);
+        const remainder = parts.filter((_p, i) => i !== classIdx).join(" ").trim();
+        if (rowClass.length >= 2 && remainder.length >= 2) {
+          return { rowClass, cleanedLine: remainder, removedEmails: emailRes.removedCount };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface ParsedClassRosterGroup {
+  className: string;
+  names: string[];
+}
+
+export interface MultiClassRosterParseResult {
+  classes: ParsedClassRosterGroup[];
+  unassignedNames: string[];
+  strippedEmailsCount: number;
+}
+
+interface TableColumnLayout {
+  classCol: number;
+  surnameCol: number;
+  nameCol: number;
+  fullNameCol: number;
+}
+
+function isRosterHeaderCell(loweredCell: string): boolean {
+  if (!loweredCell || loweredCell.includes("@") || loweredCell.length > 42) return false;
+  if (ROSTER_HEADER_WORDS.has(loweredCell)) return true;
+  if (/\b(?:cognome|nome|alunn[oi]|student[ei]|nominativ[oi]|classe|sezione|e-?mail|mail|posta|account|google|matricola|codice)\b/.test(loweredCell)) {
+    return true;
+  }
+  return false;
+}
+
+function detectTableHeaderLayout(cells: string[]): TableColumnLayout | null {
+  if (cells.length < 2) return null;
+  const lowered = cells.map((c) => c.trim().toLowerCase());
+  const nonEmpty = lowered.filter(Boolean);
+  if (nonEmpty.length < 2) return null;
+  const headerHits = nonEmpty.filter((c) => isRosterHeaderCell(c)).length;
+  if (headerHits < Math.ceil(nonEmpty.length * 0.6)) return null;
+
+  let classCol = -1;
+  let surnameCol = -1;
+  let nameCol = -1;
+  let fullNameCol = -1;
+
+  lowered.forEach((c, i) => {
+    if (!c) return;
+    if (c === "classe" || c === "sezione" || /^(?:classe|sezione)\b/.test(c) || c === "classe/sezione" || c === "classe / sezione") {
+      classCol = i;
+    } else if (
+      c === "nominativo" ||
+      c === "nominativi" ||
+      c === "alunno" ||
+      c === "alunni" ||
+      c === "studente" ||
+      c === "studenti" ||
+      c.includes("cognome e nome") ||
+      c.includes("nome e cognome") ||
+      c.includes("nome completo")
+    ) {
+      fullNameCol = i;
+    } else if (c === "cognome" || /^cognome\b/.test(c)) {
+      surnameCol = i;
+    } else if (c === "nome" || /^nome\b/.test(c)) {
+      nameCol = i;
+    }
+  });
+
+  return { classCol, surnameCol, nameCol, fullNameCol };
+}
+
+/**
+ * Parses a pasted list or imported document (DOCX/DOC/CSV/TXT) that may contain either:
+ * - multiple classes separated by class headings ("Classe 1A", "2B INF", ...),
+ * - a multi-class table/CSV with a "Classe" column ("Classe;Cognome;Nome;Email"), or
+ * - a single flat list of student names (with or without emails).
+ * All email addresses are stripped 100% locally so Zero-PII guarantees hold.
+ */
+export function parseStudentRostersByClass(rawText: string): MultiClassRosterParseResult {
+  const lines = String(rawText || "")
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[ \f\v]+|[ \f\v]+$/g, ""))
+    .filter((line) => line.trim().length > 0);
+
+  const classMap = new Map<string, { className: string; names: string[]; seen: Set<string> }>();
+  const unassignedNames: string[] = [];
+  const unassignedSeen = new Set<string>();
+  let currentClass: string | null = null;
+  let activeTableLayout: TableColumnLayout | null = null;
+  let strippedEmailsCount = 0;
+
+  const pushName = (targetClass: string | null, rawName: string) => {
+    const cleaned = cleanStudentNameToken(rawName);
+    strippedEmailsCount += cleaned.removedEmails;
+    if (!cleaned.name) return;
+    const key = cleaned.name.toLowerCase();
+
+    if (targetClass) {
+      const normClass = normalizeClassLabel(targetClass);
+      if (!normClass) return;
+      let group = classMap.get(normClass);
+      if (!group) {
+        group = { className: normClass, names: [], seen: new Set<string>() };
+        classMap.set(normClass, group);
+      }
+      if (!group.seen.has(key)) {
+        group.seen.add(key);
+        group.names.push(cleaned.name);
+      }
+    } else if (!unassignedSeen.has(key)) {
+      unassignedSeen.add(key);
+      unassignedNames.push(cleaned.name);
+    }
+  };
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    const trimmedLine = line.trim();
+    if (SCHOOL_YEAR_ONLY_REGEX.test(trimmedLine) || SECTION_DIVIDER_REGEX.test(trimmedLine)) continue;
+
+    // 1. Check if line is a class section heading (e.g. "Classe 3B", "1AO_RELIGIONE (9)", "2AIO_IRC (10)", "Classe\t3B")
+    const headingClass = extractClassLabelFromHeadingLine(trimmedLine);
+    if (headingClass) {
+      currentClass = headingClass;
+      activeTableLayout = null;
+      continue;
+    }
+
+    const delim = detectDelimiter(line);
+    if (delim) {
+      const rawCells = line.split(delim).map(stripCsvQuotes);
+      const nonEmptyCells = rawCells.filter(Boolean);
+      if (nonEmptyCells.length === 0) continue;
+
+      // 2. Check if this is a table header row (e.g. "Classe;Cognome;Nome;Email")
+      const headerLayout = detectTableHeaderLayout(rawCells);
+      if (headerLayout) {
+        activeTableLayout = headerLayout;
+        continue;
+      }
+
+      // Skip rows where every cell is a known header word
+      if (nonEmptyCells.every((c) => ROSTER_HEADER_WORDS.has(c.toLowerCase()))) {
+        continue;
+      }
+
+      // 3. Use detected header layout if available
+      if (activeTableLayout) {
+        let rowClass = currentClass;
+        if (activeTableLayout.classCol >= 0 && rawCells[activeTableLayout.classCol]) {
+          const candidate = normalizeParsedClassCandidate(rawCells[activeTableLayout.classCol]);
+          if (candidate && candidate.length >= 2) {
+            rowClass = candidate;
+            // Carry forward for vertically-merged Word/Excel class columns
+            currentClass = candidate;
+          }
+        }
+        for (const c of rawCells) {
+          if (c.includes("@")) strippedEmailsCount += 1;
+        }
+        let extractedName = "";
+        if (activeTableLayout.surnameCol >= 0 || activeTableLayout.nameCol >= 0) {
+          const parts: string[] = [];
+          if (activeTableLayout.surnameCol >= 0 && rawCells[activeTableLayout.surnameCol]) {
+            parts.push(rawCells[activeTableLayout.surnameCol]);
+          }
+          if (activeTableLayout.nameCol >= 0 && rawCells[activeTableLayout.nameCol]) {
+            parts.push(rawCells[activeTableLayout.nameCol]);
+          }
+          extractedName = parts.join(" ").trim();
+        } else if (activeTableLayout.fullNameCol >= 0 && rawCells[activeTableLayout.fullNameCol]) {
+          extractedName = rawCells[activeTableLayout.fullNameCol];
+        } else {
+          // Fallback: non-class, non-email, non-index cells
+          const fallbackCols = rawCells
+            .filter((c, colIdx) => {
+              if (!c) return false;
+              if (colIdx === activeTableLayout!.classCol) return false;
+              if (c.includes("@")) return false;
+              if (colIdx === 0 && /^\d{1,3}[.)]?$/.test(c)) return false;
+              return true;
+            });
+          extractedName = fallbackCols.slice(0, 2).join(" ");
+        }
+        if (extractedName) {
+          pushName(rowClass, extractedName);
+        }
+        continue;
+      }
+
+      // 4. Delimited row without a prior header row
+      let cols = nonEmptyCells.slice();
+      // Drop leading numeric row-index column (e.g. "1;Bianchi;Luca")
+      if (cols.length >= 2 && /^\d{1,3}[.)]?$/.test(cols[0])) {
+        cols = cols.slice(1);
+      }
+      // Count & drop email columns
+      const nonEmailCols: string[] = [];
+      for (const c of cols) {
+        if (c.includes("@")) {
+          strippedEmailsCount += 1;
+        } else {
+          nonEmailCols.push(c);
+        }
+      }
+      cols = nonEmailCols;
+      if (cols.length === 0) continue;
+
+      // Detect an embedded class column when no active section heading exists (or row explicitly carries class)
+      let rowClass = currentClass;
+      if (cols.length >= 2) {
+        const classIdx = cols.findIndex((c) => isPlausibleClassToken(c));
+        if (classIdx >= 0 && cols.length - 1 >= 1) {
+          rowClass = normalizeParsedClassCandidate(cols[classIdx]);
+          currentClass = rowClass;
+          cols = cols.filter((_c, i) => i !== classIdx);
+        }
+      }
+
+      const candidateName =
+        delim === ","
+          ? cols.length >= 2 && cols[0].length <= 40 && cols[1].length <= 40
+            ? `${cols[0]} ${cols[1]}`
+            : cols[0]
+          : cols.slice(0, 2).join(" ");
+
+      pushName(rowClass, candidateName);
+    } else {
+      // Plain text line: check for inline class token ("3A Bianchi Luca luca@scuola.it", "Bianchi Luca (3A)")
+      const inlineClass = extractInlineClassFromStudentLine(line);
+      if (inlineClass) {
+        strippedEmailsCount += inlineClass.removedEmails;
+        pushName(inlineClass.rowClass, inlineClass.cleanedLine);
+      } else {
+        pushName(currentClass, line);
+      }
+    }
+  }
+
+  const classes: ParsedClassRosterGroup[] = Array.from(classMap.values())
+    .filter((g) => g.names.length > 0)
+    .map((g) => ({ className: g.className, names: g.names }));
+
+  return {
+    classes,
+    unassignedNames,
+    strippedEmailsCount,
+  };
 }
 
 export function parseStudentNamesList(rawText: string): string[] {
@@ -235,16 +794,11 @@ export function parseStudentNamesList(rawText: string): string[] {
   const parsed: string[] = [];
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
+    if (SCHOOL_YEAR_ONLY_REGEX.test(line)) continue;
     let clean = line;
 
-    // Handle CSV / tab pasted rows from electronic register (e.g. "1;Bianchi;Luca;luca@scuola.it")
-    const delim = clean.includes("\t")
-      ? "\t"
-      : clean.includes(";")
-      ? ";"
-      : clean.includes(",")
-      ? ","
-      : null;
+    // Handle CSV / tab / pipe pasted rows from electronic register (e.g. "1;Bianchi;Luca;luca@scuola.it")
+    const delim = detectDelimiter(clean);
 
     if (delim) {
       let cols = clean
@@ -281,11 +835,9 @@ export function parseStudentNamesList(rawText: string): string[] {
       }
     }
 
-    // Strip optional leading numbering (e.g. "1. ", "02) ", "3 - ", "- ")
-    clean = clean.replace(/^(?:\d{1,3}\s*[.):\-–]\s*|[-•*]\s+)/, "").trim();
-    clean = clean.replace(/\s+/g, " ").trim().slice(0, 120);
-    if (clean.length >= 2) {
-      parsed.push(clean);
+    const cleanedToken = cleanStudentNameToken(clean);
+    if (cleanedToken.name) {
+      parsed.push(cleanedToken.name);
     }
   }
   return parsed;
@@ -541,7 +1093,7 @@ export async function decryptZeroPiiVault(
   try {
     parsed = JSON.parse(String(fileContent || ""));
   } catch {
-    throw new Error("Il file selezionato non è un file chiave Zero-PII valido (.zeropii.json).");
+    throw new Error("Il file selezionato non è un file chiave di pseudonimizzazione valido (.zeropii.json).");
   }
   if (
     !parsed ||
@@ -550,7 +1102,7 @@ export async function decryptZeroPiiVault(
     typeof parsed.iv !== "string" ||
     typeof parsed.ciphertext !== "string"
   ) {
-    throw new Error("Formato file chiave Zero-PII non riconosciuto.");
+    throw new Error("Formato file chiave di pseudonimizzazione non riconosciuto.");
   }
   const iterations =
     typeof parsed.iterations === "number" && parsed.iterations >= 50_000 && parsed.iterations <= 1_000_000
@@ -573,7 +1125,7 @@ export async function decryptZeroPiiVault(
     return decoded as ZeroPiiVaultPayload;
   } catch (err: any) {
     if (err?.message && err.message.includes("Contenuto")) throw err;
-    throw new Error("Password errata oppure file chiave Zero-PII danneggiato.");
+    throw new Error("Password errata oppure file chiave di pseudonimizzazione danneggiato.");
   }
 }
 
@@ -622,19 +1174,15 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/**
- * Builds a standalone A4 printable HTML document with cut-out student code slips
- * (Domain 1: stays 100% local on the teacher's computer; safe in iframes without window.open).
- */
-export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string {
+function renderSlipCardsHtml(roster: ZeroPiiClassRoster): string {
   const safeClass = escapeHtml(roster.className);
   const safeYear = escapeHtml(roster.schoolYear || getDefaultSchoolYear());
-  const cardsHtml = (roster.entries || [])
+  return (roster.entries || [])
     .map(
       (entry) => `
       <div class="slip">
         <div class="slip-header">
-          <span class="badge">MODALITÀ ZERO-PII · ${safeClass}</span>
+          <span class="badge">MODALITÀ PSEUDONIMIZZAZIONE · ${safeClass}</span>
           <span class="year">A.S. ${safeYear}</span>
         </div>
         <div class="student-name">${escapeHtml(entry.fullName)}</div>
@@ -643,18 +1191,14 @@ export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string 
           <div class="code-value">${escapeHtml(entry.code)}</div>
         </div>
         <div class="instructions">
-          In verifica scegli <b>"Codice Anonimo (Zero-PII)"</b>, inserisci questo codice e il <b>PIN</b> proiettato alla LIM. Non inserire nome o email. Conserva questo talloncino per l'anno scolastico.
+          In verifica scegli <b>"Pseudonimizzazione"</b>, inserisci questo codice e il <b>PIN</b> proiettato alla LIM. Non inserire nome o email. Conserva questo talloncino per l'anno scolastico.
         </div>
       </div>`
     )
     .join("\n");
+}
 
-  return `<!DOCTYPE html>
-<html lang="it">
-<head>
-  <meta charset="UTF-8" />
-  <title>Talloncini Codici Zero-PII — Classe ${safeClass}</title>
-  <style>
+const PRINTABLE_SLIPS_BASE_CSS = `
     @page { size: A4; margin: 12mm; }
     * { box-sizing: border-box; }
     body {
@@ -675,6 +1219,7 @@ export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string 
       justify-content: space-between;
       align-items: center;
       gap: 12px;
+      flex-wrap: wrap;
     }
     .toolbar button {
       background: #10b981;
@@ -684,6 +1229,53 @@ export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string 
       border-radius: 8px;
       font-weight: 700;
       cursor: pointer;
+    }
+    .class-nav {
+      max-width: 900px;
+      margin: 0 auto 16px auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .class-nav a {
+      font-size: 11px;
+      font-weight: 700;
+      color: #0f766e;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 4px 8px;
+      text-decoration: none;
+    }
+    .class-section {
+      max-width: 900px;
+      margin: 0 auto 24px auto;
+    }
+    .class-section.page-break {
+      break-before: page;
+      page-break-before: always;
+    }
+    .class-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 5px;
+      margin-bottom: 10px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    .class-banner h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      color: #0f172a;
+    }
+    .class-banner span {
+      font-size: 11px;
+      font-weight: 600;
+      color: #475569;
     }
     .grid {
       max-width: 900px;
@@ -755,15 +1347,31 @@ export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string 
     }
     @media print {
       body { background: #ffffff; padding: 0; }
-      .toolbar { display: none; }
+      .toolbar, .class-nav { display: none; }
+      .class-section { max-width: none; margin: 0; }
       .grid { max-width: none; }
-    }
+    }`;
+
+/**
+ * Builds a standalone A4 printable HTML document with cut-out student code slips
+ * (Domain 1: stays 100% local on the teacher's computer; safe in iframes without window.open).
+ */
+export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string {
+  const safeClass = escapeHtml(roster.className);
+  const cardsHtml = renderSlipCardsHtml(roster);
+
+  return `<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <title>Talloncini Codici Pseudonimizzazione — Classe ${safeClass}</title>
+  <style>${PRINTABLE_SLIPS_BASE_CSS}
   </style>
 </head>
 <body>
   <div class="toolbar">
     <div>
-      <strong>Talloncini Zero-PII — Classe ${safeClass} (${roster.entries.length} alunni)</strong><br />
+      <strong>Talloncini Pseudonimizzazione — Classe ${safeClass} (${roster.entries.length} alunni)</strong><br />
       <small>Documento riservato al docente (Dominio 1 locale · non caricare sul cloud)</small>
     </div>
     <button onclick="window.print()">Stampa Foglio A4</button>
@@ -771,6 +1379,71 @@ export function buildPrintableCodeSlipsHtml(roster: ZeroPiiClassRoster): string 
   <div class="grid">
     ${cardsHtml}
   </div>
+</body>
+</html>`;
+}
+
+/**
+ * Builds a single A4 printable HTML document containing cut-out code slips for ALL
+ * loaded classes together, sorted naturally by class name with an automatic page break
+ * before each class so printed sheets never mix students from different classes.
+ */
+export function buildPrintableCodeSlipsForAllClassesHtml(rosters: ZeroPiiClassRoster[]): string {
+  const nonEmpty = (rosters || [])
+    .filter((r) => Array.isArray(r.entries) && r.entries.length > 0)
+    .slice()
+    .sort((a, b) => a.className.localeCompare(b.className, "it", { numeric: true }));
+
+  if (nonEmpty.length === 1) {
+    return buildPrintableCodeSlipsHtml(nonEmpty[0]);
+  }
+
+  const totalStudents = nonEmpty.reduce((acc, r) => acc + r.entries.length, 0);
+
+  const navHtml = nonEmpty
+    .map(
+      (r, idx) =>
+        `<a href="#classe-${idx}">${escapeHtml(r.className)} (${r.entries.length})</a>`
+    )
+    .join("\n    ");
+
+  const sectionsHtml = nonEmpty
+    .map((roster, idx) => {
+      const safeClass = escapeHtml(roster.className);
+      const safeYear = escapeHtml(roster.schoolYear || getDefaultSchoolYear());
+      const cardsHtml = renderSlipCardsHtml(roster);
+      const breakClass = idx > 0 ? " page-break" : "";
+      return `
+  <section id="classe-${idx}" class="class-section${breakClass}">
+    <div class="class-banner">
+      <h2>Classe ${safeClass} · ${roster.entries.length} ${roster.entries.length === 1 ? "alunno" : "alunni"}</h2>
+      <span>A.S. ${safeYear} · Pagina separata per classe</span>
+    </div>
+    <div class="grid">
+      ${cardsHtml}
+    </div>
+  </section>`;
+    })
+    .join("\n");
+
+  return `<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <title>Talloncini Codici Pseudonimizzazione — Tutte le Classi (${nonEmpty.length})</title>
+  <style>${PRINTABLE_SLIPS_BASE_CSS}
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <strong>Talloncini Pseudonimizzazione — ${nonEmpty.length} classi (${totalStudents} alunni)</strong><br />
+      <small>Ogni classe inizia su un nuovo foglio A4 · Documento riservato al docente (Dominio 1 locale)</small>
+    </div>
+    <button onclick="window.print()">Stampa Tutti i Fogli A4</button>
+  </div>
+  ${navHtml ? `<nav class="class-nav" aria-label="Indice classi">\n    ${navHtml}\n  </nav>` : ""}
+  ${sectionsHtml}
 </body>
 </html>`;
 }

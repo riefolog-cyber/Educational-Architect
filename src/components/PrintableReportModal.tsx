@@ -11,9 +11,11 @@ import {
   formatItalianDateTime,
   formatMarkdown,
   formatObjectiveScoreLabel,
+  formatSelfAssessmentDisplay,
   isSubmissionPendingGrade,
   isValidNumericScore,
   safeParseJson,
+  type GradeBreakdownResult,
 } from "../utils";
 import GradeCalculationReport from "./GradeCalculationReport";
 import { getSubmissionBlindCode } from "../utils/privacyPseudonym";
@@ -84,13 +86,14 @@ export default function PrintableReportModal({
   }, [isOpen]);
 
   const examObj = useMemo(() => safeParseJson(submission?.Domande_Esame), [submission?.Domande_Esame]);
-  const breakdown = useMemo(
+  const breakdown: GradeBreakdownResult | null = useMemo(
     () => (submission ? extractBreakdownFromSubmission(submission) : null),
     [submission]
   );
-  const objectiveScoreLabel = breakdown?.objectivePart
-    ? formatObjectiveScoreLabel(breakdown.objectivePart.correct, breakdown.objectivePart.total)
-    : "";
+  const objectiveScoreLabel =
+    breakdown?.objectivePart && breakdown.objectivePart.total > 0
+      ? formatObjectiveScoreLabel(breakdown.objectivePart.score, breakdown.objectivePart.total)
+      : "";
 
   const figureLabelMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -127,7 +130,7 @@ export default function PrintableReportModal({
   const displayStudentEmail = blindGradingMode
     ? "Identità anonimizzata (Correzione in Cieco GDPR)"
     : isZeroPii
-      ? `Modalità Zero-PII · Codice ${zeroPiiCode}`
+      ? `Modalità Pseudonimizzazione · Codice ${zeroPiiCode}`
       : (submission.Email || "N.D.");
 
   // Parse nested evaluation details safely
@@ -274,7 +277,7 @@ export default function PrintableReportModal({
                   {blindGradingMode
                     ? "Modalità Privacy"
                     : isZeroPii
-                      ? "Identificativo Zero-PII"
+                      ? "Identificativo Pseudonimizzazione"
                       : "Email Istituzionale"}
                 </span>
                 <span className="text-xs font-mono text-slate-700 block truncate">{displayStudentEmail}</span>
@@ -342,12 +345,24 @@ export default function PrintableReportModal({
                 <span className="text-[10px] uppercase font-bold text-amber-900 tracking-wider block">
                   Autovalutazione
                 </span>
-                <div className="flex items-baseline gap-1 mt-1">
-                  <span className="text-2xl font-bold text-amber-800">
-                    {submission.Autovalutazione || "N.D."}
-                  </span>
-                  {submission.Autovalutazione && <span className="text-xs text-amber-800">/ 10</span>}
-                </div>
+                {(() => {
+                  const selfDisp = formatSelfAssessmentDisplay(submission.Autovalutazione, { emptyLabel: "N.D." });
+                  const baseVal = selfDisp.isNumeric ? selfDisp.text.replace(/\/10$/, "") : selfDisp.text;
+                  return (
+                    <div className="flex items-baseline gap-1 mt-1">
+                      <span
+                        className={
+                          selfDisp.isNumeric || !submission.Autovalutazione
+                            ? "text-2xl font-bold text-amber-800"
+                            : "text-xs font-semibold text-amber-900 leading-snug"
+                        }
+                      >
+                        {baseVal}
+                      </span>
+                      {selfDisp.isNumeric && <span className="text-xs text-amber-800">/ 10</span>}
+                    </div>
+                  );
+                })()}
                 <p className="text-[10px] text-amber-800 mt-1">
                   Stima formulata dall'alunno prima della pubblicazione del voto.
                 </p>

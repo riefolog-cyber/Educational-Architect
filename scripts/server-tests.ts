@@ -3942,7 +3942,7 @@ async function main() {
       assert.equal(resolved.code, "3B-02");
 
       const slipsHtml = buildPrintableCodeSlipsHtml(roster2);
-      assert.ok(slipsHtml.includes("3B-01") && slipsHtml.includes("Rossi Mario") && slipsHtml.includes("MODALITÀ ZERO-PII"));
+      assert.ok(slipsHtml.includes("3B-01") && slipsHtml.includes("Rossi Mario") && slipsHtml.includes("MODALITÀ PSEUDONIMIZZAZIONE"));
 
       // 5. Server /api/session/prepare seals zeroPiiMode in vault metadata
       const prepZero = await httpJsonRequest(

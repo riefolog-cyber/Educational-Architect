@@ -3978,6 +3978,8 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       livePinValidationCache.delete(cleanPin);
       activeSessionDocCache.delete(cleanPin);
       activeSessionPayloadCache.delete(cleanPin);
+      sessionAudioAuthCache.delete(cleanPin);
+      liveSessionsListCache.clear();
       const mirrorPrefix = `${cleanPin}::`;
       for (const k of lastLiveFirestoreMirrorMs.keys()) {
         if (k.startsWith(mirrorPrefix)) lastLiveFirestoreMirrorMs.delete(k);

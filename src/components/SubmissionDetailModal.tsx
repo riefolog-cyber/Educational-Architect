@@ -21,6 +21,7 @@ import {
   formatItalianDateTime,
   formatMarkdown,
   formatObjectiveScoreLabel,
+  formatSelfAssessmentDisplay,
   extractFibExpected,
   isFibAnswerCorrect,
   getFibSentenceParts,
@@ -629,7 +630,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               )}
               {isZeroPiiSub && (
                 <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-500/12 text-emerald-300 border border-emerald-500/30">
-                  ZERO-PII ({currentZeroPiiCode || blindCode})
+                  PSEUDONIMIZZAZIONE ({currentZeroPiiCode || blindCode})
                 </span>
               )}
               {isZeroPiiSub && onReassignZeroPiiCode && !codeEditOpen && (
@@ -749,7 +750,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 {blindGradingMode
                   ? "• Identità anagrafica nascosta per valutazione oggettiva •"
                   : isZeroPiiSub
-                  ? "Modalità Zero-PII: nessun nome o email salvato nel cloud"
+                  ? "Modalità Pseudonimizzazione: nessun nome o email salvato nel cloud"
                   : submission.Email}
               </span>
               {isZeroPiiSub && !blindGradingMode && onOpenZeroPiiModal && (
@@ -909,9 +910,20 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
                       Autovalutazione Studente
                     </p>
-                    <p className="text-3xl font-display font-medium text-[#D4A55A] mt-1 tabular-nums">
-                      {submission.Autovalutazione ? `${submission.Autovalutazione}/10` : "—"}
-                    </p>
+                    {(() => {
+                      const selfDisp = formatSelfAssessmentDisplay(submission.Autovalutazione, { emptyLabel: "—" });
+                      return (
+                        <p
+                          className={
+                            selfDisp.isNumeric || !submission.Autovalutazione
+                              ? "text-3xl font-display font-medium text-[#D4A55A] mt-1 tabular-nums"
+                              : "text-xs font-semibold text-[#D4A55A] mt-2 leading-snug"
+                          }
+                        >
+                          {selfDisp.text}
+                        </p>
+                      );
+                    })()}
                     {(() => {
                       const gradeNum = parseItalianGrade(displayGrade);
                       const selfNum = parseItalianGrade(submission.Autovalutazione);

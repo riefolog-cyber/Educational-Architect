@@ -20,14 +20,18 @@ import {
 } from "lucide-react";
 import {
   ZeroPiiClassRoster,
+  ParsedClassRosterGroup,
   appendStudentsToClassRoster,
+  buildPrintableCodeSlipsForAllClassesHtml,
   buildPrintableCodeSlipsHtml,
   decryptZeroPiiVault,
   encryptZeroPiiVault,
   generateClassRoster,
   getDefaultSchoolYear,
   parseStudentNamesList,
+  parseStudentRostersByClass,
 } from "../utils/zeroPiiRoster";
+import { extractTextFromRosterFile, inferClassNameFromFilename } from "../utils/rosterDocumentImport";
 import { normalizeClassLabel } from "../utils/classGrouping";
 import { copyTextToClipboard } from "../utils";
 
@@ -78,8 +82,21 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const rosterCsvInputRef = useRef<HTMLInputElement | null>(null);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const classNameInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingRosterDoc, setImportingRosterDoc] = useState(false);
+  const [pendingMultiClassImport, setPendingMultiClassImport] = useState<{
+    sourceLabel: string;
+    classes: ParsedClassRosterGroup[];
+    strippedEmailsCount: number;
+  } | null>(null);
 
   const parsedNamesPreviewCount = useMemo(() => parseStudentNamesList(namesText).length, [namesText]);
+  const pastedMultiClassPreview = useMemo(() => {
+    if (!namesText.trim()) return null;
+    const res = parseStudentRostersByClass(namesText);
+    return res.classes.length >= 2 ? res : null;
+  }, [namesText]);
 
   useEffect(() => {
     return () => {
@@ -97,6 +114,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       setConfirmDeleteRosterId(null);
       setEditingEntryCode(null);
       setEditingEntryName("");
+      setPendingMultiClassImport(null);
       const firstDefaultClass = normalizeClassLabel(
         String(defaultClassName || "").split(/[;,]/)[0] || ""
       );
@@ -164,19 +182,61 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const showStatus = (next: { type: "ok" | "err"; text: string } | null) => {
+    setStatusMsg(next);
+    if (next && modalBodyRef.current) {
+      modalBodyRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
   const handleGenerateRoster = (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg(null);
-    const normClass = normalizeClassLabel(classNameInput);
-    if (!normClass || normClass.length < 2) {
-      setStatusMsg({ type: "err", text: "Inserisci una classe valida (es. 3B, 4A INF)." });
+
+    // 1. If a multi-class file (DOC/DOCX/CSV/TXT) is queued, clicking the main button runs batch generation
+    if (pendingMultiClassImport && pendingMultiClassImport.classes.length > 0) {
+      applyBatchMultiClassImport(
+        pendingMultiClassImport.classes,
+        pendingMultiClassImport.sourceLabel,
+        pendingMultiClassImport.strippedEmailsCount
+      );
       return;
     }
-    const names = parseStudentNamesList(namesText);
-    if (names.length === 0) {
-      setStatusMsg({
+
+    // 2. If user pasted a multi-class list and didn't force a single class, run batch generation
+    let normClass = normalizeClassLabel(classNameInput);
+    if ((!normClass || normClass.length < 2) && pastedMultiClassPreview && pastedMultiClassPreview.classes.length >= 2) {
+      applyBatchMultiClassImport(
+        pastedMultiClassPreview.classes,
+        "testo incollato",
+        pastedMultiClassPreview.strippedEmailsCount
+      );
+      return;
+    }
+
+    // 3. Single-class generation: if class field is empty, check whether namesText contains a single class header
+    let names = parseStudentNamesList(namesText);
+    if (!normClass || normClass.length < 2) {
+      const parsedFromText = parseStudentRostersByClass(namesText);
+      if (parsedFromText.classes.length === 1 && parsedFromText.classes[0].names.length > 0) {
+        normClass = normalizeClassLabel(parsedFromText.classes[0].className);
+        names = parsedFromText.classes[0].names;
+        setClassNameInput(normClass);
+      }
+    }
+
+    if (!normClass || normClass.length < 2) {
+      showStatus({
         type: "err",
-        text: "Incolla almeno uno studente (un nominativo per riga, es. Bianchi Luca).",
+        text: "Inserisci prima la Classe / Sezione (es. 3B, 4A INF) nel campo in alto a sinistra.",
+      });
+      window.setTimeout(() => classNameInputRef.current?.focus(), 60);
+      return;
+    }
+    if (names.length === 0) {
+      showStatus({
+        type: "err",
+        text: "Incolla almeno uno studente o importa un file CSV / TXT / DOC / DOCX con i nominativi.",
       });
       return;
     }
@@ -191,7 +251,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       );
       generated = merged.roster;
       if (merged.addedCount === 0) {
-        setStatusMsg({
+        showStatus({
           type: "ok",
           text: `Tutti i nominativi inseriti erano già presenti in ${existing.className} (nessuna modifica).`,
         });
@@ -211,45 +271,178 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     setNamesText("");
     setExistingClassMode("merge");
     setHasUnsavedVaultChanges(true);
-    setStatusMsg({ type: "ok", text: feedbackText });
+    showStatus({ type: "ok", text: feedbackText });
   };
 
-  const handleRosterFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const applyBatchMultiClassImport = (
+    groups: ParsedClassRosterGroup[],
+    sourceLabel: string,
+    strippedEmailsCount: number
+  ) => {
+    if (!groups || groups.length === 0) return;
+    const schoolYear = schoolYearInput || getDefaultSchoolYear();
+    const nextRosters = [...rosters];
+    const newlyCreated: ZeroPiiClassRoster[] = [];
+    let createdClasses = 0;
+    let updatedClasses = 0;
+    let totalAddedStudents = 0;
+    let firstTouchedId = "";
+
+    for (const group of groups) {
+      const normClass = normalizeClassLabel(group.className);
+      if (!normClass || group.names.length === 0) continue;
+      const existingIdx = nextRosters.findIndex(
+        (r) => normalizeClassLabel(r.className) === normClass
+      );
+      if (existingIdx >= 0) {
+        const merged = appendStudentsToClassRoster(
+          nextRosters[existingIdx],
+          group.names,
+          schoolYear
+        );
+        nextRosters[existingIdx] = merged.roster;
+        if (!firstTouchedId) firstTouchedId = merged.roster.id;
+        if (merged.addedCount > 0) {
+          updatedClasses += 1;
+          totalAddedStudents += merged.addedCount;
+        }
+      } else {
+        const created = generateClassRoster(normClass, group.names, null, schoolYear);
+        newlyCreated.push(created);
+        if (!firstTouchedId) firstTouchedId = created.id;
+        createdClasses += 1;
+        totalAddedStudents += created.entries.length;
+      }
+    }
+
+    onChangeRosters([...newlyCreated, ...nextRosters]);
+    if (firstTouchedId) setSelectedRosterId(firstTouchedId);
+    setPendingMultiClassImport(null);
+    setNamesText("");
+    setHasUnsavedVaultChanges(true);
+
+    const emailNote =
+      strippedEmailsCount > 0
+        ? ` (${strippedEmailsCount} email scartate automaticamente in locale per Zero-PII)`
+        : "";
+    const summaryParts: string[] = [];
+    if (createdClasses > 0) summaryParts.push(`${createdClasses} nuove classi create`);
+    if (updatedClasses > 0) summaryParts.push(`${updatedClasses} classi aggiornate senza alterare i codici esistenti`);
+    if (summaryParts.length === 0) {
+      showStatus({
+        type: "ok",
+        text: `Tutti gli alunni presenti in "${sourceLabel}" erano già registrati nelle rispettive classi (nessuna modifica).`,
+      });
+      return;
+    }
+    showStatus({
+      type: "ok",
+      text: `Importazione multi-classe completata da "${sourceLabel}": ${summaryParts.join(", ")} (+${totalAddedStudents} alunni)${emailNote}. Ora vai su "2. File Chiave Cifrato" per salvare un'unica chiave .zeropii.json per tutte le classi!`,
+    });
+  };
+
+  const handleRosterFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
     setStatusMsg(null);
-    if (file.size > 512 * 1024) {
-      setStatusMsg({
-        type: "err",
-        text: "File troppo grande (max 512 KB). Esporta solo l'elenco alunni in CSV o TXT.",
-      });
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = typeof reader.result === "string" ? reader.result : "";
-      const cleaned = parseStudentNamesList(raw);
+    setPendingMultiClassImport(null);
+    setImportingRosterDoc(true);
+    try {
+      const extracted = await extractTextFromRosterFile(file);
+      const multi = parseStudentRostersByClass(extracted.text);
+
+      // Multi-class document (e.g. a single Word DOC/DOCX or CSV with all classes, names, and emails)
+      if (multi.classes.length >= 2) {
+        setNamesText("");
+        setPendingMultiClassImport({
+          sourceLabel: file.name,
+          classes: multi.classes,
+          strippedEmailsCount: multi.strippedEmailsCount,
+        });
+        const totalDetected = multi.classes.reduce((acc, c) => acc + c.names.length, 0);
+        const emailSuffix =
+          multi.strippedEmailsCount > 0
+            ? ` · ${multi.strippedEmailsCount} email ignorate automaticamente`
+            : "";
+        showStatus({
+          type: "ok",
+          text: `Rilevate ${multi.classes.length} classi (${totalDetected} alunni${emailSuffix}) in locale da "${file.name}". Clicca "Genera Codici Anonimi" per crearle tutte insieme.`,
+        });
+        return;
+      }
+
+      // Single class with explicit heading or class column (tolerating school letterhead lines above the heading)
+      if (
+        multi.classes.length === 1 &&
+        multi.classes[0].names.length > 0 &&
+        multi.unassignedNames.length <= Math.max(6, Math.floor(multi.classes[0].names.length / 2))
+      ) {
+        const single = multi.classes[0];
+        setClassNameInput(single.className);
+        setNamesText(single.names.join("\n"));
+        const emailSuffix =
+          multi.strippedEmailsCount > 0
+            ? `, ${multi.strippedEmailsCount} email rimosse`
+            : "";
+        showStatus({
+          type: "ok",
+          text: `Caricati ${single.names.length} alunni per la classe ${single.className} da "${file.name}" (elaborazione locale${emailSuffix}). Controlla l'elenco e clicca Genera Codici Anonimi.`,
+        });
+        return;
+      }
+
+      // Flat single-class roster (fallback)
+      const cleaned = parseStudentNamesList(extracted.text);
       if (cleaned.length === 0) {
-        setStatusMsg({
+        showStatus({
           type: "err",
-          text: `Nessun nominativo valido trovato in "${file.name}". Controlla che ci sia un alunno per riga (o colonne Cognome;Nome).`,
+          text: `Nessun nominativo valido trovato in "${file.name}". Controlla che ci sia un alunno per riga (o una tabella Cognome / Nome / Email).`,
         });
         return;
       }
       setNamesText(cleaned.join("\n"));
-      setStatusMsg({
+
+      // Infer class from Word page header or filename if the class input is still empty
+      let activeClass = normalizeClassLabel(classNameInput);
+      if (!activeClass && extracted.headerText) {
+        const fromHeader = parseStudentRostersByClass(`${extracted.headerText}\nStudente Segnaposto`);
+        if (fromHeader.classes.length === 1 && fromHeader.classes[0].className) {
+          activeClass = fromHeader.classes[0].className;
+          setClassNameInput(activeClass);
+        }
+      }
+      if (!activeClass) {
+        const inferredFromFile = inferClassNameFromFilename(file.name);
+        if (inferredFromFile) {
+          activeClass = inferredFromFile;
+          setClassNameInput(inferredFromFile);
+        }
+      }
+
+      const emailSuffix =
+        multi.strippedEmailsCount > 0
+          ? ` ed email scartate (${multi.strippedEmailsCount})`
+          : "";
+      showStatus({
         type: "ok",
-        text: `Caricati ${cleaned.length} alunni in locale da "${file.name}" (intestazioni e numeri di registro filtrati). Controlla l'elenco e clicca Genera Codici Anonimi.`,
+        text: activeClass
+          ? `Caricati ${cleaned.length} alunni per la classe ${activeClass} da "${file.name}" (intestazioni filtrate${emailSuffix}). Controlla l'elenco e clicca Genera Codici Anonimi.`
+          : `Caricati ${cleaned.length} alunni in locale da "${file.name}" (intestazioni filtrate${emailSuffix}). Nessuna intestazione classe riconosciuta (es. "Classe 3B"): inserisci la Classe / Sezione in alto a sinistra e clicca Genera Codici Anonimi.`,
       });
-    };
-    reader.onerror = () => {
-      setStatusMsg({
+      if (!activeClass) {
+        window.setTimeout(() => classNameInputRef.current?.focus(), 60);
+      }
+    } catch (err: any) {
+      showStatus({
         type: "err",
-        text: "Impossibile leggere il file selezionato. Riprova con un file CSV o TXT UTF-8.",
+        text:
+          err?.message ||
+          "Impossibile leggere il file selezionato. Riprova con un file DOCX, DOC, CSV o TXT.",
       });
-    };
-    reader.readAsText(file, "UTF-8");
+    } finally {
+      setImportingRosterDoc(false);
+    }
   };
 
   const handleAddSingleStudent = (e: React.FormEvent) => {
@@ -354,9 +547,30 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     const html = buildPrintableCodeSlipsHtml(roster);
     const safeClass = roster.className.replace(/[^A-Za-z0-9_-]/g, "_");
     triggerDownload(html, `talloncini_zeropii_${safeClass}.html`, "text/html;charset=utf-8");
-    setStatusMsg({
+    showStatus({
       type: "ok",
       text: `Talloncini A4 scaricati per ${roster.className}. Apri il file sul tuo PC per stamparli e consegnarli in classe.`,
+    });
+  };
+
+  const handleDownloadAllSlips = () => {
+    const nonEmpty = rosters.filter((r) => (r.entries?.length || 0) > 0);
+    if (nonEmpty.length === 0) return;
+    if (nonEmpty.length === 1) {
+      handleDownloadSlips(nonEmpty[0]);
+      return;
+    }
+    const html = buildPrintableCodeSlipsForAllClassesHtml(nonEmpty);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const count = nonEmpty.reduce((acc, r) => acc + r.entries.length, 0);
+    triggerDownload(
+      html,
+      `talloncini_zeropii_tutte_le_classi_${dateStamp}.html`,
+      "text/html;charset=utf-8"
+    );
+    showStatus({
+      type: "ok",
+      text: `Talloncini A4 scaricati per tutte le ${nonEmpty.length} classi (${count} alunni, ogni classe su una pagina separata). Apri il file sul tuo PC per stamparli.`,
     });
   };
 
@@ -463,7 +677,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#06090F]/85 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Gestione Registri Zero-PII Locali"
+      aria-label="Gestione Registri Locali di Pseudonimizzazione"
     >
       <div className="w-full max-w-3xl max-h-[90vh] bg-[#111622] border border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden">
         {/* Header */}
@@ -474,7 +688,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-display font-bold text-[#F3F5F8] flex flex-wrap items-center gap-2 tracking-tight">
-                <span>Registri Locali Zero-PII (Due Domini)</span>
+                <span>Registri Locali di Pseudonimizzazione (Due Domini)</span>
                 <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-300 border border-emerald-500/25">
                   D.M. 215/2026
                 </span>
@@ -488,7 +702,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
             type="button"
             onClick={onClose}
             className="p-2 rounded-xl bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8] transition-colors cursor-pointer"
-            aria-label="Chiudi finestra Zero-PII"
+            aria-label="Chiudi finestra Pseudonimizzazione"
           >
             <X className="w-4 h-4" />
           </button>
@@ -550,7 +764,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
+        <div ref={modalBodyRef} className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
           {hasUnsavedVaultChanges && rosters.length > 0 && (
             <div className="p-3 rounded-xl border bg-amber-500/10 border-amber-500/35 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-start gap-2">
@@ -609,6 +823,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       Classe / Sezione *
                     </label>
                     <input
+                      ref={classNameInputRef}
                       type="text"
                       value={classNameInput}
                       onChange={(e) => setClassNameInput(e.target.value)}
@@ -616,9 +831,20 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                         const n = normalizeClassLabel(classNameInput);
                         if (n) setClassNameInput(n);
                       }}
-                      placeholder="es. 3B"
+                      placeholder={
+                        pendingMultiClassImport
+                          ? `${pendingMultiClassImport.classes.length} classi dal file`
+                          : "es. 3B"
+                      }
                       maxLength={30}
-                      className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/10 text-xs text-white font-mono uppercase focus:border-emerald-400 outline-none"
+                      className={`w-full px-3 py-2 rounded-xl bg-[#111622] border text-xs text-white font-mono uppercase focus:border-emerald-400 outline-none ${
+                        !pendingMultiClassImport &&
+                        !pastedMultiClassPreview &&
+                        parsedNamesPreviewCount > 0 &&
+                        normalizeClassLabel(classNameInput).length < 2
+                          ? "border-amber-400/70 ring-1 ring-amber-400/35"
+                          : "border-white/10"
+                      }`}
                     />
                   </div>
                   <div className="sm:col-span-2">
@@ -639,7 +865,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                     <label className="block text-[10px] font-bold uppercase text-slate-400">
-                      Elenco alunni (incolla da Argo / ClasseViva / Excel oppure importa CSV/TXT)
+                      Elenco alunni (incolla da Argo / ClasseViva / Excel oppure importa CSV / TXT / DOC / DOCX)
                     </label>
                     <div className="flex items-center gap-2">
                       {parsedNamesPreviewCount > 0 && (
@@ -650,28 +876,104 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       <input
                         ref={rosterCsvInputRef}
                         type="file"
-                        accept=".csv,.txt,.tsv,text/csv,text/plain"
-                        onChange={handleRosterFileImport}
+                        accept=".csv,.txt,.tsv,.doc,.docx,.odt,.rtf,text/csv,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        onChange={(e) => void handleRosterFileImport(e)}
                         className="hidden"
                       />
                       <button
                         type="button"
+                        disabled={importingRosterDoc}
                         onClick={() => rosterCsvInputRef.current?.click()}
-                        className="px-2.5 py-1 rounded-lg bg-[#111622] hover:bg-white/[0.08] border border-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
-                        title="Carica localmente un CSV o TXT esportato dal registro elettronico (nessun dato viene inviato al server)"
+                        className="px-2.5 py-1 rounded-lg bg-[#111622] hover:bg-white/[0.08] disabled:opacity-50 border border-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title="Carica localmente un file CSV, TXT, DOC o DOCX (anche multi-classe con email: elaborazione 100% locale nel browser)"
                       >
                         <Upload className="w-3 h-3 text-emerald-400" />
-                        <span>Importa CSV / TXT</span>
+                        <span>{importingRosterDoc ? "Lettura locale..." : "Importa CSV / TXT / DOC"}</span>
                       </button>
                     </div>
                   </div>
                   <textarea
                     rows={5}
                     value={namesText}
-                    onChange={(e) => setNamesText(e.target.value)}
-                    placeholder={"Bianchi Luca\nConti Sara\nRossi Marco\n(supporta anche righe CSV come 1;Bianchi;Luca;email@scuola.it)"}
+                    onChange={(e) => {
+                      setNamesText(e.target.value);
+                      if (pendingMultiClassImport) setPendingMultiClassImport(null);
+                    }}
+                    placeholder={"Bianchi Luca\nConti Sara\nRossi Marco\n(supporta file Word .doc/.docx, CSV/Excel e anche elenchi multi-classe con email, es. Classe 3B + Cognome Nome email@scuola.it)"}
                     className="w-full px-3 py-2 rounded-xl bg-[#111622] border border-white/10 text-xs text-white focus:border-emerald-400 outline-none resize-y font-sans"
                   />
+
+                  {pendingMultiClassImport && (
+                    <div className="mt-2.5 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs text-emerald-200">
+                          <b>Importazione multi-classe pronta</b> da <span className="font-mono text-emerald-100">{pendingMultiClassImport.sourceLabel}</span>
+                          {pendingMultiClassImport.strippedEmailsCount > 0 && (
+                            <span className="text-[11px] text-emerald-300/85">
+                              {" "}· {pendingMultiClassImport.strippedEmailsCount} email escluse (Zero-PII)
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPendingMultiClassImport(null)}
+                          className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {pendingMultiClassImport.classes.map((grp) => (
+                          <span
+                            key={grp.className}
+                            className="px-2 py-0.5 rounded-md bg-[#0B0F17] border border-emerald-500/30 text-[11px] font-mono text-emerald-200"
+                          >
+                            {grp.className} ({grp.names.length})
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-[11px] text-slate-300">
+                          Genera i codici per tutte le classi in un colpo solo (i codici già esistenti non vengono cambiati).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyBatchMultiClassImport(
+                              pendingMultiClassImport.classes,
+                              pendingMultiClassImport.sourceLabel,
+                              pendingMultiClassImport.strippedEmailsCount
+                            )
+                          }
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-xs transition-colors cursor-pointer shrink-0"
+                        >
+                          Genera codici per tutte le {pendingMultiClassImport.classes.length} classi
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {!pendingMultiClassImport && pastedMultiClassPreview && (
+                    <div className="mt-2.5 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] text-emerald-200">
+                        Rilevate <b>{pastedMultiClassPreview.classes.length} classi</b> nel testo (
+                        {pastedMultiClassPreview.classes.map((c) => `${c.className}: ${c.names.length}`).join(", ")}).
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyBatchMultiClassImport(
+                            pastedMultiClassPreview.classes,
+                            "testo incollato",
+                            pastedMultiClassPreview.strippedEmailsCount
+                          )
+                        }
+                        className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-[11px] transition-colors cursor-pointer shrink-0"
+                      >
+                        Genera tutte le {pastedMultiClassPreview.classes.length} classi
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {matchingExistingRoster && (
@@ -708,15 +1010,31 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[11px] text-slate-400">
-                    {matchingExistingRoster && existingClassMode === "merge"
-                      ? "I nuovi nominativi verranno aggiunti in coda mantenendo tutti i codici già assegnati."
-                      : "Se la classe esiste già, i codici degli studenti invariati vengono mantenuti automaticamente."}
+                    {pendingMultiClassImport ? (
+                      <span className="text-emerald-300">
+                        Pronte <b>{pendingMultiClassImport.classes.length} classi</b> dal file importato (i codici già esistenti non vengono modificati).
+                      </span>
+                    ) : !pastedMultiClassPreview &&
+                      parsedNamesPreviewCount > 0 &&
+                      normalizeClassLabel(classNameInput).length < 2 ? (
+                      <span className="text-amber-300">
+                        Inserisci la <b>Classe / Sezione</b> in alto a sinistra (es. 3B) per generare i codici.
+                      </span>
+                    ) : matchingExistingRoster && existingClassMode === "merge" ? (
+                      "I nuovi nominativi verranno aggiunti in coda mantenendo tutti i codici già assegnati."
+                    ) : (
+                      "Se la classe esiste già, i codici degli studenti invariati vengono mantenuti automaticamente."
+                    )}
                   </p>
                   <button
                     type="submit"
                     className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-xs transition-colors cursor-pointer"
                   >
-                    {matchingExistingRoster && existingClassMode === "merge"
+                    {pendingMultiClassImport
+                      ? `Genera Codici Anonimi (${pendingMultiClassImport.classes.length} classi)`
+                      : !classNameInput.trim() && pastedMultiClassPreview
+                      ? `Genera Codici Anonimi (${pastedMultiClassPreview.classes.length} classi)`
+                      : matchingExistingRoster && existingClassMode === "merge"
                       ? `Aggiungi a ${matchingExistingRoster.className}`
                       : "Genera Codici Anonimi"}
                   </button>
@@ -726,6 +1044,22 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               {/* Existing rosters list & preview */}
               {rosters.length > 0 && (
                 <div className="space-y-3">
+                  {rosters.length >= 2 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#0B0F17] border border-emerald-500/25">
+                      <span className="text-xs text-slate-300">
+                        <b className="text-white">{rosters.length} classi</b> pronte ({totalStudents} alunni · ogni classe su foglio A4 separato)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleDownloadAllSlips}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Scarica Talloncini A4 (Tutte le {rosters.length} classi)</span>
+                      </button>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-2">
                     {rosters.map((r) => (
                       <button
@@ -765,7 +1099,11 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                             className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                            <span>Scarica Talloncini A4</span>
+                            <span>
+                              {rosters.length >= 2
+                                ? `Talloncini A4 (${selectedRoster.className})`
+                                : "Scarica Talloncini A4"}
+                            </span>
                           </button>
                           <button
                             type="button"

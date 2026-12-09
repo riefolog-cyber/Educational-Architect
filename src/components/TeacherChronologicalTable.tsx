@@ -1,7 +1,7 @@
 import React from "react";
 import { Award, Check, Clock, KeyRound, Lock, Printer, RefreshCw, Trash2 } from "lucide-react";
 import type { SavedSubmission } from "../types";
-import { formatItalianDateTime } from "../utils";
+import { formatItalianDateTime, formatSelfAssessmentDisplay } from "../utils";
 import { UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import { getSubmissionBlindCode } from "../utils/privacyPseudonym";
 import { extractZeroPiiCodeFromEntity, isZeroPiiSubmission } from "../utils/zeroPiiRoster";
@@ -202,7 +202,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                           {isZeroPiiSubmission(sub) ? (
                             <p className="hidden sm:flex items-center gap-1 text-[10px] text-emerald-300/90 font-mono truncate mt-0.5">
                               <KeyRound className="w-2.5 h-2.5 shrink-0" />
-                              <span>Zero-PII · {extractZeroPiiCodeFromEntity(sub) || getSubmissionBlindCode(sub)}</span>
+                              <span>Pseudonimizzazione · {extractZeroPiiCodeFromEntity(sub) || getSubmissionBlindCode(sub)}</span>
                             </p>
                           ) : (
                             <p className="hidden sm:block text-[10px] text-[#8E9AAE] truncate mt-0.5">{sub.Email}</p>
@@ -286,8 +286,11 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                         </button>
                       )}
                     </td>
-                    <td className="p-2.5 sm:p-3 text-center font-mono tabular-nums text-[#A3AFBF] text-[11px] sm:text-xs">
-                      {sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "—"}
+                    <td
+                      className="p-2.5 sm:p-3 text-center font-mono tabular-nums text-[#A3AFBF] text-[11px] sm:text-xs"
+                      title={sub.Autovalutazione || undefined}
+                    >
+                      {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
                     </td>
                     <td className="p-2.5 sm:p-3 text-center">
                       {totalViolations > 0 ? (

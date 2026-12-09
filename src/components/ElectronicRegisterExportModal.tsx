@@ -279,7 +279,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
     const identityNote = blindMode
       ? "Modalità Cieca GDPR"
       : undecodedZeroPiiCount > 0
-      ? `${undecodedZeroPiiCount} Zero-PII con solo codice`
+      ? `${undecodedZeroPiiCount} pseudonimizzate con solo codice`
       : "con nomi reali";
     onExportComplete?.(
       `✅ CSV ${selectedPresetMeta.label} scaricato (${activeSubmissions.length} voti · ${identityNote}).`
@@ -349,7 +349,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
-                  <b>{undecodedZeroPiiCount}</b> {undecodedZeroPiiCount === 1 ? "consegna Zero-PII contiene solo il codice anonimo" : "consegne Zero-PII contengono solo il codice anonimo"}: carica il tuo file locale <code className="font-mono text-amber-300">.zeropii.json</code> per esportare Cognome e Nome reali.
+                  <b>{undecodedZeroPiiCount}</b> {undecodedZeroPiiCount === 1 ? "consegna pseudonimizzata contiene solo il codice anonimo" : "consegne pseudonimizzate contengono solo il codice anonimo"}: carica il tuo file locale <code className="font-mono text-amber-300">.zeropii.json</code> per esportare Cognome e Nome reali.
                 </span>
               </div>
               {onOpenZeroPiiModal && (

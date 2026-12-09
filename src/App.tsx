@@ -811,7 +811,7 @@ export default function App() {
               onClick={() => scrollToSection("guida-zeropii")}
               className="hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Zero-PII
+              Pseudonimizzazione
             </button>
             <button
               type="button"
@@ -994,7 +994,7 @@ export default function App() {
                               <span aria-hidden="true" className="text-slate-500">·</span>
                               <span>Tutela anti-copia calibrata</span>
                               <span aria-hidden="true" className="text-slate-500">·</span>
-                              <span>Correzione in cieco &amp; Zero-PII</span>
+                              <span>Correzione in cieco &amp; Pseudonimizzazione</span>
                             </div>
                           </div>
                           <div className="shrink-0">
@@ -1026,14 +1026,14 @@ export default function App() {
                           <div
                             role="tablist"
                             aria-label="Modalità di accesso"
-                            className="grid grid-cols-3 p-1 bg-[#0B0F17] border border-white/[0.08] rounded-xl gap-1"
+                            className="flex items-center p-1 bg-[#0B0F17] border border-white/[0.08] rounded-xl gap-1"
                           >
                             <button
                               type="button"
                               role="tab"
                               aria-selected={loginTab === "direct"}
                               onClick={() => setLoginTab("direct")}
-                              className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                              className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "direct"
                                   ? "bg-[#1C2538] text-white border border-white/[0.1]"
                                   : "text-slate-400 hover:text-slate-200 border border-transparent"
@@ -1047,7 +1047,7 @@ export default function App() {
                               role="tab"
                               aria-selected={loginTab === "zeropii"}
                               onClick={() => setLoginTab("zeropii")}
-                              className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                              className={`shrink-0 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "zeropii"
                                   ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/35"
                                   : "text-slate-400 hover:text-emerald-300 border border-transparent"
@@ -1055,14 +1055,14 @@ export default function App() {
                               title="Accesso con solo Codice Anonimo (zero nomi/email nel cloud)"
                             >
                               <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                              <span>Zero-PII</span>
+                              <span>Pseudonimizzazione</span>
                             </button>
                             <button
                               type="button"
                               role="tab"
                               aria-selected={loginTab === "google"}
                               onClick={() => setLoginTab("google")}
-                              className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                              className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "google"
                                   ? "bg-[#1C2538] text-white border border-white/[0.1]"
                                   : "text-slate-400 hover:text-slate-200 border border-transparent"
@@ -1411,7 +1411,7 @@ export default function App() {
                                   <strong className="text-slate-200">Nessun limite di accessi:</strong> la piattaforma gestisce classi intere in simultanea.
                                 </p>
                                 <p>
-                                  <strong className="text-slate-200">Policy minori (&lt;18 anni):</strong> Google Workspace blocca spesso l&apos;accesso OAuth agli alunni minorenni; la scheda <strong className="text-emerald-300">Studente</strong> o <strong className="text-emerald-300">Zero-PII</strong> aggira subito il blocco.
+                                  <strong className="text-slate-200">Policy minori (&lt;18 anni):</strong> Google Workspace blocca spesso l&apos;accesso OAuth agli alunni minorenni; la scheda <strong className="text-emerald-300">Studente</strong> o <strong className="text-emerald-300">Pseudonimizzazione</strong> aggira subito il blocco.
                                 </p>
                                 <button
                                   type="button"
@@ -1439,7 +1439,7 @@ export default function App() {
                               </h2>
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
                                 <span className="font-mono text-emerald-300 truncate max-w-[260px]">
-                                  {user.isZeroPii && user.zeroPiiCode ? `Zero-PII · ${user.zeroPiiCode}` : user.email}
+                                  {user.isZeroPii && user.zeroPiiCode ? `Pseudonimizzazione · ${user.zeroPiiCode}` : user.email}
                                 </span>
                                 <span aria-hidden="true" className="text-slate-600">·</span>
                                 <span>{role === "admin" ? "Docente" : "Studente"}</span>
@@ -1476,7 +1476,7 @@ export default function App() {
                                 <h3 className="font-display text-base font-semibold text-white">Area Docente</h3>
                               </div>
                               <p className="text-xs text-slate-400 leading-relaxed">
-                                Configura prove, monitora l&apos;aula live, gestisci i registri Zero-PII e convalida i voti.
+                                Configura prove, monitora l&apos;aula live, gestisci i registri di pseudonimizzazione e convalida i voti.
                               </p>
 
                               {role === "admin" ? (
@@ -1524,7 +1524,7 @@ export default function App() {
 
                   {/* Full-Width Secondary Reference Strip: Compliance & Zero-PII Classroom Guide */}
                   <section
-                    aria-label="Conformità normativa e guida Zero-PII"
+                    aria-label="Conformità normativa e guida Pseudonimizzazione"
                     className="pt-8 border-t border-white/[0.08] grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
                   >
                     <div id="privacy-overview">
@@ -1665,7 +1665,7 @@ export default function App() {
                   Negli istituti scolastici, Google blocca per impostazione predefinita l&apos;accesso OAuth esterno agli studenti minorenni (<i>admin_policy_enforced</i>).
                 </p>
                 <p className="text-xs text-emerald-300/90">
-                  <strong>Soluzione immediata:</strong> utilizza la scheda <b>Studente</b> oppure <b>Zero-PII</b>. Per sbloccare OAuth, l&apos;amministratore Google può autorizzare l&apos;app in <i>admin.google.com &rarr; Sicurezza &rarr; Controlli API</i>.
+                  <strong>Soluzione immediata:</strong> utilizza la scheda <b>Studente</b> oppure <b>Pseudonimizzazione</b>. Per sbloccare OAuth, l&apos;amministratore Google può autorizzare l&apos;app in <i>admin.google.com &rarr; Sicurezza &rarr; Controlli API</i>.
                 </p>
               </div>
 

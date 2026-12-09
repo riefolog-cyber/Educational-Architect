@@ -1,7 +1,8 @@
 import type { Answers, SavedSubmission } from "../types";
 import { normalizeClassLabel } from "./classGrouping";
+import { isDeferredUnlockedForStudent } from "./deferredSolutions";
 import { parseExamExpiryMs } from "./examTimeGate";
-import { isSubmissionPendingGrade } from "../utils";
+import { isSubmissionPendingGrade, parseFlexibleTimestampMs, safeParseJson } from "../utils";
 
 export interface LiveStudentExpirySnapshot {
   id: string;
@@ -109,20 +110,6 @@ export function getEffectiveStudentExpiryMs(
   return Math.max(...candidates);
 }
 
-/**
- * Finds the latest individual BES or teacher-extended deadline strictly after
- * the base session expiry, so the live monitor can automatically run a final
- * grading pass when extended students also finish.
- */
-export function getLatestExtendedSessionExpiryIso(
-  baseExpiry?: string | null,
-  maxExtendedExpiry?: string | null,
-  liveStudents: Array<Pick<LiveStudentExpirySnapshot, "status" | "besExpiryIso" | "extendedExpiryIso">> = [],
-  nowMs: number = Date.now()
-): string | null {
-  const deadlines = collectExtendedSessionDeadlines(baseExpiry, maxExtendedExpiry, liveStudents, nowMs);
-  return deadlines.length > 0 ? deadlines[deadlines.length - 1] : null;
-}
 
 /**
  * Returns every distinct extended deadline ISO strictly after `baseExpiry`
@@ -291,12 +278,32 @@ function isActivelySelfEvaluating(
 }
 
 /**
- * Returns every pending ("N.V.") submission belonging to the given PIN/session.
+ * Returns true when a pending ("N.V.") submission is eligible for automatic AI
+ * grading/recalculation. Explicitly excludes sessions/submissions where the
+ * teacher disabled AI open-ended grading ("Valutazione senza IA", D.M. 215/2026).
+ */
+export function isSubmissionEligibleForAutoAiRetry(
+  sub: Pick<SavedSubmission, "Voto_Suggerito" | "Full_Evaluation" | "Tipo" | "Domande_Esame" | "Risposte_Studente">,
+  sessionDisableAiOpenGrading?: boolean
+): boolean {
+  if (!isSubmissionPendingGrade(sub)) return false;
+  if (sessionDisableAiOpenGrading === true) return false;
+  const ev = safeParseJson(sub.Full_Evaluation);
+  if (ev && typeof ev === "object" && ev.aiOpenGradingDisabled === true) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns every pending ("N.V.") submission belonging to the given PIN/session
+ * that is eligible for automatic recalculation.
  */
 export function selectPendingNvSubmissionsForSession(
   submissions: SavedSubmission[],
   sessionPin: string,
-  sessionId?: string | null
+  sessionId?: string | null,
+  options?: { disableAiOpenGrading?: boolean }
 ): SavedSubmission[] {
   const cleanPin = String(sessionPin || "").trim().toUpperCase();
   const cleanSid = String(sessionId || "").trim();
@@ -304,8 +311,267 @@ export function selectPendingNvSubmissionsForSession(
   return submissions.filter(
     (sub) =>
       matchesSessionSubmission(sub, cleanPin, cleanSid) &&
-      isSubmissionPendingGrade(sub)
+      isSubmissionEligibleForAutoAiRetry(sub, options?.disableAiOpenGrading)
   );
+}
+
+/**
+ * Partitions pending ("N.V.") submissions into two disjoint buckets:
+ * - `aiRecoverable`: eligible for automatic or bulk AI recalculation
+ * - `manualNoAi`: intentionally awaiting manual teacher grading ("Valutazione senza IA")
+ */
+export function partitionPendingNvSubmissions(
+  submissions: SavedSubmission[],
+  sessions: AutoRecoverSessionRef[] = []
+): { aiRecoverable: SavedSubmission[]; manualNoAi: SavedSubmission[] } {
+  const aiRecoverable: SavedSubmission[] = [];
+  const manualNoAi: SavedSubmission[] = [];
+  if (!Array.isArray(submissions) || submissions.length === 0) {
+    return { aiRecoverable, manualNoAi };
+  }
+  const sessionList = Array.isArray(sessions) ? sessions : [];
+
+  for (const sub of submissions) {
+    if (!sub || !isSubmissionPendingGrade(sub)) continue;
+    const cleanPin = String(sub.Pin || "").trim().toUpperCase();
+    const cleanSid = String(sub.Session_Id || "").trim();
+    const matchedSession = cleanPin
+      ? sessionList.find((s) => {
+          const sPin = String(s.pin || "").trim().toUpperCase();
+          if (sPin !== cleanPin) return false;
+          const sSid = String(s.sessionId || "").trim();
+          if (sSid && cleanSid && sSid !== cleanSid) return false;
+          return true;
+        })
+      : undefined;
+
+    if (isSubmissionEligibleForAutoAiRetry(sub, matchedSession?.disableAiOpenGrading)) {
+      aiRecoverable.push(sub);
+    } else {
+      manualNoAi.push(sub);
+    }
+  }
+  return { aiRecoverable, manualNoAi };
+}
+
+export interface AutoRecoverSessionRef {
+  pin: string;
+  sessionId?: string | null;
+  expiry?: string | null;
+  maxExtendedExpiry?: string | null;
+  active?: boolean;
+  archived?: boolean;
+  disableAiOpenGrading?: boolean;
+}
+
+export interface DueSessionExpiryFinalization {
+  pin: string;
+  key: string;
+  targetMs: number;
+  delayMs: number;
+}
+
+/**
+ * Evaluates all non-terminated, non-archived timed sessions and returns any
+ * base (`expiry`) or extended (`maxExtendedExpiry`) deadlines that have just
+ * elapsed (or elapsed within `recentExpiryWindowMs`) and have not yet been
+ * finalized.
+ *
+ * IMPORTANT: intentionally inspects `active !== false && !archived` rather than
+ * `expiry > now`, so a session is NOT dropped at the exact moment its deadline
+ * expires.
+ */
+export function selectDueSessionExpiryFinalizations(params: {
+  sessions: AutoRecoverSessionRef[];
+  nowMs?: number;
+  seenFutureKeys: Set<string>;
+  alreadyFinalizedKeys: Set<string>;
+  recentExpiryWindowMs?: number;
+  graceWindowMs?: number;
+}): DueSessionExpiryFinalization[] {
+  const nowMs = typeof params.nowMs === "number" && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+  const recentWindowMs = Math.max(60_000, Number(params.recentExpiryWindowMs ?? 6 * 60 * 60 * 1000));
+  const graceWindowMs = Math.max(2_500, Number(params.graceWindowMs ?? 18_000));
+  const due: DueSessionExpiryFinalization[] = [];
+
+  for (const s of params.sessions || []) {
+    if (!s || s.active === false || s.archived || !s.expiry) continue;
+    const cleanPin = String(s.pin || "").trim().toUpperCase();
+    if (!cleanPin) continue;
+    const sid = String(s.sessionId || "").trim();
+
+    const deadlines: string[] = [String(s.expiry)];
+    if (s.maxExtendedExpiry && s.maxExtendedExpiry !== s.expiry) {
+      deadlines.push(String(s.maxExtendedExpiry));
+    }
+
+    for (const deadlineIso of deadlines) {
+      const targetMs = parseExamExpiryMs(deadlineIso, nowMs);
+      if (targetMs === null) continue;
+      const key = `${cleanPin}|${sid}|${targetMs}`;
+      if (targetMs > nowMs) {
+        params.seenFutureKeys.add(key);
+        continue;
+      }
+      if (params.alreadyFinalizedKeys.has(key)) continue;
+
+      const elapsedSinceExpiryMs = nowMs - targetMs;
+      const isLiveTransition = params.seenFutureKeys.has(key);
+      if (!isLiveTransition && elapsedSinceExpiryMs > recentWindowMs) {
+        continue;
+      }
+
+      params.alreadyFinalizedKeys.add(key);
+      const delayMs =
+        elapsedSinceExpiryMs < graceWindowMs
+          ? Math.max(2_500, graceWindowMs - elapsedSinceExpiryMs)
+          : 2_500;
+      due.push({ pin: cleanPin, key, targetMs, delayMs });
+    }
+  }
+  return due;
+}
+
+export interface OrphanArchivedSessionCandidate {
+  pin: string;
+  sessionId?: string | null;
+  active?: boolean;
+  archived?: boolean;
+  deferSolutions?: boolean;
+  solutionsReleased?: boolean;
+  autoReleaseSolutions?: boolean;
+  expiry?: string | null;
+  createdAt?: string | null;
+  maxExtendedExpiry?: string | null;
+  besOptions?: { extraTimePercent?: number } | null;
+}
+
+/**
+ * Selects closed/archived sessions whose deferred solutions are already
+ * globally unlocked (either manually released or matured auto-release) AND
+ * which have zero remaining `Soluzioni_Differite: true` submissions, so they
+ * can be safely deleted from `active_sessions` without wasting Firestore reads.
+ */
+export function selectOrphanedArchivedSessionsToPurge(params: {
+  sessions: OrphanArchivedSessionCandidate[];
+  submissions: Array<Pick<SavedSubmission, "Pin" | "Session_Id" | "Soluzioni_Differite">>;
+  nowMs?: number;
+}): string[] {
+  const nowMs = typeof params.nowMs === "number" && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+  const subs = Array.isArray(params.submissions) ? params.submissions : [];
+  const pinsToPurge: string[] = [];
+
+  for (const s of params.sessions || []) {
+    if (!s || s.active || !s.archived) continue;
+    const cleanPin = String(s.pin || "").trim().toUpperCase();
+    if (!cleanPin) continue;
+
+    const besPct =
+      s.besOptions?.extraTimePercent === 50
+        ? 50
+        : s.besOptions?.extraTimePercent === 25
+        ? 25
+        : 0;
+    const unlockedGlobally =
+      !s.deferSolutions ||
+      isDeferredUnlockedForStudent({
+        deferSolutions: true,
+        solutionsReleased: Boolean(s.solutionsReleased),
+        autoReleaseSolutions: Boolean(s.autoReleaseSolutions),
+        expiry: s.expiry,
+        createdAt: s.createdAt,
+        maxExtendedExpiry: s.maxExtendedExpiry,
+        besExtraTimePercent: besPct,
+        nowMs,
+      });
+    if (!unlockedGlobally) continue;
+
+    const cleanSid = String(s.sessionId || "").trim();
+    const hasStillLockedSubmission = subs.some((sub) => {
+      if (!sub?.Soluzioni_Differite) return false;
+      const subPin = String(sub.Pin || "").trim().toUpperCase();
+      if (subPin !== cleanPin) return false;
+      const subSid = String(sub.Session_Id || "").trim();
+      if (cleanSid && subSid && subSid !== cleanSid) return false;
+      return true;
+    });
+    if (!hasStillLockedSubmission) {
+      pinsToPurge.push(cleanPin);
+    }
+  }
+  return pinsToPurge;
+}
+
+/**
+ * Selects recent pending ("N.V.") submissions from expired sessions where
+ * automatic AI grading IS enabled (`disableAiOpenGrading !== true`), bounded
+ * by a per-submission retry cap so TeacherDashboard can resolve them
+ * automatically without requiring a manual "Ricalcola N.V." click.
+ */
+export function selectAutoRecoverableExpiredNvSubmissions(params: {
+  submissions: SavedSubmission[];
+  sessions: AutoRecoverSessionRef[];
+  nowMs?: number;
+  attemptedCounts?: Map<string, number>;
+  maxAttemptsPerSubmission?: number;
+  maxSubmissionAgeMs?: number;
+}): SavedSubmission[] {
+  const nowMs = typeof params.nowMs === "number" && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+  const maxAttempts = Math.max(1, Number(params.maxAttemptsPerSubmission ?? 2));
+  const maxAgeMs = Math.max(60_000, Number(params.maxSubmissionAgeMs ?? 24 * 60 * 60 * 1000));
+  const sessions = Array.isArray(params.sessions) ? params.sessions : [];
+
+  const result: SavedSubmission[] = [];
+  for (const sub of params.submissions || []) {
+    if (!sub?.id) continue;
+    const tries = params.attemptedCounts?.get(sub.id) || 0;
+    if (tries >= maxAttempts) continue;
+
+    // Never auto-retry ancient historical records on dashboard load
+    const subTsMs = parseFlexibleTimestampMs(sub.Timestamp);
+    if (subTsMs !== null && nowMs - subTsMs > maxAgeMs) continue;
+
+    const cleanPin = String(sub.Pin || "").trim().toUpperCase();
+    const cleanSid = String(sub.Session_Id || "").trim();
+
+    const matchedSession = cleanPin
+      ? sessions.find((s) => {
+          const sPin = String(s.pin || "").trim().toUpperCase();
+          if (sPin !== cleanPin) return false;
+          const sSid = String(s.sessionId || "").trim();
+          if (sSid && cleanSid && sSid !== cleanSid) return false;
+          return true;
+        })
+      : undefined;
+
+    if (!isSubmissionEligibleForAutoAiRetry(sub, matchedSession?.disableAiOpenGrading)) {
+      continue;
+    }
+
+    const autoExpiredMarker = /chiusura automatica a fine tempo|consegna automatica a fine tempo/i.test(
+      String(sub.Autovalutazione || "")
+    );
+
+    let isExpiredContext = false;
+    if (matchedSession) {
+      const expMs = parseExamExpiryMs(matchedSession.expiry, nowMs);
+      if (expMs !== null && expMs <= nowMs) {
+        isExpiredContext = true;
+      } else if (matchedSession.archived || matchedSession.active === false) {
+        isExpiredContext = true;
+      } else if (autoExpiredMarker) {
+        isExpiredContext = true;
+      }
+    } else if (autoExpiredMarker) {
+      // Session doc already terminated/deleted after expiry, yet submission was auto-expired in N.V.
+      isExpiredContext = true;
+    }
+
+    if (isExpiredContext) {
+      result.push(sub);
+    }
+  }
+  return result;
 }
 
 /**

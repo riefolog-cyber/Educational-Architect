@@ -15,6 +15,7 @@ import {
   extractFibExpected,
   formatItalianDateTime,
   formatItalianScholasticGrade,
+  formatSelfAssessmentDisplay,
   isSubmissionPendingGrade,
   isValidNumericScore,
   isWorkbookExamData,
@@ -133,7 +134,7 @@ export function createSubmissionPdfDoc(
   const displayStudentEmail = blindMode
     ? "Identita anonimizzata (Correzione in Cieco GDPR)"
     : isZeroPii
-      ? `Modalita Zero-PII (Codice ${zeroPiiCode})`
+      ? `Modalita Pseudonimizzazione (Codice ${zeroPiiCode})`
       : (sub.Email || "N/D");
 
   const doc = new jsPDFConstructor();
@@ -331,9 +332,10 @@ export function createSubmissionPdfDoc(
   doc.setFontSize(8);
   doc.setTextColor(71, 85, 105);
   doc.text("AUTOVALUTAZIONE META.", 88, currentY + 8);
-  doc.setFontSize(16);
+  const selfDisp = formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "- / 10", compact: true });
+  doc.setFontSize(selfDisp.isNumeric || !sub.Autovalutazione ? 16 : 11);
   doc.setTextColor(79, 70, 229);
-  doc.text(sanitizePdfText(sub.Autovalutazione ? `${sub.Autovalutazione}/10` : "- / 10"), 88, currentY + 18);
+  doc.text(sanitizePdfText(selfDisp.text), 88, currentY + 18, { maxWidth: 56 });
 
   doc.setFont("Helvetica", "bold");
   doc.setFontSize(8);

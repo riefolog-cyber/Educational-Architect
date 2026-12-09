@@ -28,7 +28,7 @@ export function normalizeClassLabel(raw: string | undefined | null): string {
   let cleaned = raw
     .trim()
     .replace(/^[\(\[\{\s]+|[\)\]\}\s]+$/g, "")
-    .replace(/[°ª\^]/g, "")
+    .replace(/[°ªº\^]/g, "")
     .replace(/\s+/g, " ")
     .toUpperCase();
 
@@ -39,8 +39,8 @@ export function normalizeClassLabel(raw: string | undefined | null): string {
     return "";
   }
 
-  // Collapse spacing between year digit and section letter(s), e.g. "3 A" -> "3A", "4 B INF" -> "4B INF"
-  cleaned = cleaned.replace(/^([1-5])\s+([A-Z]{1,2})(?=$|\s|-)/, "$1$2");
+  // Collapse spacing between year digit and section letter(s), e.g. "3 A" -> "3A", "2 AIO" -> "2AIO", "4 B INF" -> "4B INF"
+  cleaned = cleaned.replace(/^([1-5])\s+([A-Z]{1,3})(?=$|\s|-)/, "$1$2");
   return cleaned.slice(0, 40);
 }
 

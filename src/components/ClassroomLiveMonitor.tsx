@@ -105,7 +105,6 @@ interface ClassroomLiveMonitorProps {
   onToggleDisableAiOpenGrading?: (pin: string, nextDisabled: boolean) => Promise<void>;
   onExtendSessionTime?: (pin: string, minutesToAdd: number) => Promise<void>;
   onSessionMaxExtended?: (pin: string, nextMaxIso: string) => void;
-  onPurgeArchivedSession?: (pin: string) => Promise<void>;
   terminatingPin?: string | null;
   terminatingAll?: boolean;
   togglingSolutionsPin?: string | null;
@@ -117,7 +116,7 @@ interface ClassroomLiveMonitorProps {
   onFinalizeExpiredSession?: (
     pin: string,
     options?: { autoTriggered?: boolean; isFollowUpSweep?: boolean }
-  ) => Promise<{ deferredCount?: number } | void>;
+  ) => Promise<{ deferredCount?: number; failedCount?: number; savedNvCount?: number } | void>;
   finalizingExpiredPin?: string | null;
   finalizingExpiredProgress?: { current: number; total: number; label?: string } | null;
   zeroPiiLookupMap?: Map<string, ZeroPiiResolvedEntry>;
@@ -144,7 +143,6 @@ export default function ClassroomLiveMonitor({
   onToggleDisableAiOpenGrading,
   onExtendSessionTime,
   onSessionMaxExtended,
-  onPurgeArchivedSession,
   terminatingPin = null,
   terminatingAll = false,
   togglingSolutionsPin = null,
@@ -202,7 +200,6 @@ export default function ClassroomLiveMonitor({
   const [expiryBannerMsg, setExpiryBannerMsg] = useState<string | null>(null);
   const expirySoundFiredKeyRef = useRef<string | null>(null);
   const sawFutureExpiryKeyRef = useRef<Record<string, boolean>>({});
-  const autoFinalizeFiredKeyRef = useRef<string | null>(null);
   const [authGeneration, setAuthGeneration] = useState(0);
   const [snapshotRetryTick, setSnapshotRetryTick] = useState(0);
   const [extendingId, setExtendingId] = useState<string | null>(null);
@@ -1343,7 +1340,12 @@ export default function ClassroomLiveMonitor({
           return;
         }
         const result = await onFinalizeExpiredSessionRef.current?.(opPin, { autoTriggered: true, isFollowUpSweep: false });
-        if (result && typeof result.deferredCount === "number" && result.deferredCount > 0) {
+        const needsFollowUp =
+          result &&
+          ((typeof result.deferredCount === "number" && result.deferredCount > 0) ||
+            (typeof result.failedCount === "number" && result.failedCount > 0) ||
+            (typeof result.savedNvCount === "number" && result.savedNvCount > 0));
+        if (needsFollowUp) {
           scheduleTimer(() => {
             if (activePinRef.current === opPin) {
               void onFinalizeExpiredSessionRef.current?.(opPin, { autoTriggered: true, isFollowUpSweep: true });
@@ -1368,35 +1370,15 @@ export default function ClassroomLiveMonitor({
         setExpiryBannerMsg(
           `Tempo scaduto per la verifica PIN ${cleanPin}! Calcolo automatico dei voti per tutti gli studenti in corso...`
         );
-        if (onFinalizeExpiredSessionRef.current && autoFinalizeFiredKeyRef.current !== expiryKey) {
-          autoFinalizeFiredKeyRef.current = expiryKey;
-          // Give online students a 22s grace window to complete their own auto-submit first,
-          // then grade disconnected/locked students and schedule a follow-up sweep if any are still evaluating.
-          triggerAutoFinalizeWithFollowUp(cleanPin, 22_000, () => {
-            if (autoFinalizeFiredKeyRef.current === expiryKey) {
-              autoFinalizeFiredKeyRef.current = null;
-            }
-          });
-        }
-      } else if (
-        sawFutureExpiryKeyRef.current[expiryKey] &&
-        onFinalizeExpiredSessionRef.current &&
-        autoFinalizeFiredKeyRef.current !== expiryKey
-      ) {
-        // Teacher returned to an already-expired PIN whose earlier grace timer was cancelled on PIN switch
-        autoFinalizeFiredKeyRef.current = expiryKey;
-        triggerAutoFinalizeWithFollowUp(cleanPin, 2_000, () => {
-          if (autoFinalizeFiredKeyRef.current === expiryKey) {
-            autoFinalizeFiredKeyRef.current = null;
-          }
-        });
       }
 
-      // Track EVERY distinct BES / individually extended deadline so each cohort is auto-graded
-      // promptly when its own deadline expires (even if a later-extended student submits early).
+      // Base expiry and `maxExtendedExpiry` are finalized dashboard-wide by TeacherDashboard.
+      // Here we additionally watch intermediate per-student BES / individual extension deadlines
+      // so each student cohort is finalized promptly when its own deadline expires.
+      const maxExtMs = parseExamExpiryMs(activeMonitoredSession.maxExtendedExpiry, nowMs);
       const extDeadlines = collectExtendedSessionDeadlines(
         expiryIso,
-        activeMonitoredSession.maxExtendedExpiry,
+        null,
         studentsForExpiryRef.current,
         nowMs
       );
@@ -1412,6 +1394,8 @@ export default function ClassroomLiveMonitor({
         const extIso = extKey.slice(extPrefix.length);
         const extMs = parseExamExpiryMs(extIso, nowMs);
         if (extMs === null) continue;
+        // Skip maxExtendedExpiry itself (already coordinated by TeacherDashboard)
+        if (maxExtMs !== null && Math.abs(extMs - maxExtMs) < 1500) continue;
         if (extMs > nowMs) {
           sawFutureExpiryKeyRef.current[extKey] = true;
         } else if (
@@ -1462,11 +1446,10 @@ export default function ClassroomLiveMonitor({
         throw new Error("errore di rete");
       }
       // Keep session-level maxExtendedExpiry up to date so autoReleaseSolutions waits for this extension
-      const currentMaxMs = activeMonitoredSession?.maxExtendedExpiry
-        ? Date.parse(String(activeMonitoredSession.maxExtendedExpiry))
-        : 0;
-      const nextMs = Date.parse(nextIso);
-      if (Number.isFinite(nextMs) && (!Number.isFinite(currentMaxMs) || nextMs > currentMaxMs)) {
+      const nowForMaxMs = Date.now() + serverClockOffsetMs;
+      const currentMaxMs = parseExamExpiryMs(activeMonitoredSession?.maxExtendedExpiry, nowForMaxMs);
+      const nextMs = parseExamExpiryMs(nextIso, nowForMaxMs);
+      if (nextMs !== null && (currentMaxMs === null || nextMs > currentMaxMs)) {
         let maxUpdated = relayExtend.ok;
         if (dbFirestore && !relayExtend.firestoreSynced && !isFsQuotaCoolingDown()) {
           try {
@@ -1664,10 +1647,6 @@ export default function ClassroomLiveMonitor({
   };
 
   const liveSessions = sessions.filter((s) => (isSessionLive ? isSessionLive(s) : s.active));
-  const archivedDeferredSessions = sessions.filter(
-    (s) => !(isSessionLive ? isSessionLive(s) : s.active) && s.deferSolutions
-  );
-  const [showArchivedDeferred, setShowArchivedDeferred] = useState(false);
 
   // Defense in depth: if monitor opens with no PIN selected while live sessions exist, select the latest one.
   useEffect(() => {
@@ -1881,7 +1860,7 @@ export default function ClassroomLiveMonitor({
                       )}
                       {s.zeroPiiMode && (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300 border border-emerald-500/30 font-mono font-bold">
-                          Zero-PII
+                          Pseudonimizzazione
                         </span>
                       )}
                     </div>
@@ -1937,77 +1916,6 @@ export default function ClassroomLiveMonitor({
                 </div>
               );
             })}
-          </div>
-        )}
-
-        {archivedDeferredSessions.length > 0 && (
-          <div className="pt-2 border-t border-white/10 space-y-2">
-            <button
-              type="button"
-              onClick={() => setShowArchivedDeferred((v) => !v)}
-              className="text-[11px] font-semibold text-amber-200 hover:text-amber-100 flex items-center gap-1.5 cursor-pointer"
-            >
-              <Lock className="w-3.5 h-3.5 text-amber-400" />
-              <span>
-                {showArchivedDeferred ? "Nascondi" : "Gestisci"} sessioni chiuse con soluzioni differite ({archivedDeferredSessions.length})
-              </span>
-            </button>
-
-            {showArchivedDeferred && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                {archivedDeferredSessions.map((s) => {
-                  const released = !!s.solutionsReleased;
-                  const isBusy = togglingSolutionsPin === s.pin || terminatingPin === s.pin;
-                  return (
-                    <div
-                      key={`arch_${s.pin}`}
-                      className="p-2.5 rounded-xl bg-slate-950/70 border border-white/10 flex flex-col gap-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-xs text-slate-200">PIN {s.pin}</span>
-                        <span
-                          className={`text-[9px] px-1.5 py-0.5 rounded font-bold border ${
-                            released
-                              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                              : "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                          }`}
-                        >
-                          {released ? "🔓 Soluzioni Pubbliche" : "🔒 Soluzioni Nascoste"}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-400 truncate">{s.title}</p>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {onToggleSolutionsReleased && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onToggleSolutionsReleased(s.pin, !released)}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors disabled:opacity-50 ${
-                              released
-                                ? "bg-slate-800 border-white/10 text-slate-300 hover:text-white"
-                                : "bg-amber-500/20 border-amber-500/40 text-amber-200 hover:bg-amber-500/30"
-                            }`}
-                          >
-                            {released ? "Nascondi soluzioni" : "Pubblica soluzioni"}
-                          </button>
-                        )}
-                        {onPurgeArchivedSession && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onPurgeArchivedSession(s.pin)}
-                            className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-red-950/60 border border-red-500/30 text-red-300 hover:bg-red-600 hover:text-white cursor-pointer transition-colors disabled:opacity-50"
-                            title="Elimina definitivamente questa sessione archiviata"
-                          >
-                            Elimina archivio
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -2394,8 +2302,8 @@ export default function ClassroomLiveMonitor({
               )}
               <span>
                 {zeroPiiLookupMap && zeroPiiLookupMap.size > 0
-                  ? `Zero-PII: Decodifica Locale (${zeroPiiLookupMap.size})`
-                  : "Zero-PII: Carica Chiave Locale"}
+                  ? `Pseudonimizzazione: Decodifica Locale (${zeroPiiLookupMap.size})`
+                  : "Pseudonimizzazione: Carica Chiave Locale"}
               </span>
             </button>
           )}
@@ -2482,7 +2390,7 @@ export default function ClassroomLiveMonitor({
             onClick={handleExportLiveCsv}
             disabled={!cleanPin || (filteredStudents.length === 0 && (activeRollCall?.missingEntries.length ?? 0) === 0)}
             className="px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 text-slate-300 hover:text-white hover:border-teal-400/40 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
-            title="Esporta in CSV presenze, assenti Zero-PII, avanzamento e segnalazioni (rispetta Modalità LIM Cieca)"
+            title="Esporta in CSV presenze, assenti pseudonimizzati, avanzamento e segnalazioni (rispetta Modalità LIM Cieca)"
           >
             <Download className="w-3.5 h-3.5 text-teal-400" />
             <span>Esporta CSV</span>
@@ -2979,7 +2887,7 @@ export default function ClassroomLiveMonitor({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs flex-wrap">
                 <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-300 border border-emerald-500/25">
-                  Appello Zero-PII · {rollCall.targetClasses.join(", ")}
+                  Appello Pseudonimizzazione · {rollCall.targetClasses.join(", ")}
                 </span>
                 <span className="font-mono font-bold tabular-nums text-[#F3F5F8]">
                   {rollCall.presentCount}/{rollCall.expectedTotal} presenti
@@ -3377,7 +3285,7 @@ export default function ClassroomLiveMonitor({
                           <p className="text-[10px] text-[#8E9AAE] font-mono mt-0.5">
                             {blindLimMode
                               ? "Identità nascosta (Modalità LIM)"
-                              : formatSubmissionEmailOrCode(student, { prefix: "Zero-PII · " })}
+                              : formatSubmissionEmailOrCode(student, { prefix: "Pseudonimizzazione · " })}
                           </p>
                           {student.teacherNotice && (
                             <p

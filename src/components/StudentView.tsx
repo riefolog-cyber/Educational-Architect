@@ -83,6 +83,7 @@ import { buildDeterministicSubmissionDocId } from "../utils/examExpiryGrading";
 import { downloadOfflineSubmissionReceipt } from "../utils/offlineReceipt";
 import {
   formatItalianDateTime,
+  formatSelfAssessmentDisplay,
   formatMarkdown,
   detectGibberish,
   detectSplitScreenStatus,
@@ -652,10 +653,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const evalPollAbortRef = useRef<AbortController | null>(null);
   const submittingEvalRef = useRef<boolean>(false);
 
+  const autoSubmitRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (autoSubmitRetryTimerRef.current !== null) {
+        window.clearTimeout(autoSubmitRetryTimerRef.current);
+        autoSubmitRetryTimerRef.current = null;
+      }
       recoveryAbortRef.current?.abort();
       recoveryAbortRef.current = null;
       evalPollAbortRef.current?.abort();
@@ -3257,7 +3263,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
           if (sessionData.zeroPiiMode && !isZeroPiiUser) {
             setPinError(
-              "Questa verifica è attiva in Modalità Zero-PII (nessun nome/email sul cloud). Torna alla Home, scegli la scheda \"Codice Anonimo (Zero-PII)\" ed entra inserendo solo il codice consegnato dal docente (es. 3B-02) e questo PIN."
+              "Questa verifica è attiva in Modalità Pseudonimizzazione (nessun nome/email sul cloud). Torna alla Home, scegli la scheda \"Pseudonimizzazione\" ed entra inserendo solo il codice consegnato dal docente (es. 3B-02) e questo PIN."
             );
             setPinLoading(false);
             return;
@@ -5173,7 +5179,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       let reenqueues = 0;
       const MAX_REENQUEUES = 6; // Survive Cloud Run multi-instance hops or restarts transparently
       let nvRetries = 0;
-      const MAX_NV_RETRIES = 2; // Automatic fresh AI pass if a transient burst returned N.V.
+      const MAX_NV_RETRIES = rescue?.autoExpired ? 3 : 2; // Automatic fresh AI pass if a transient burst returned N.V.
 
       const runAuditAndNormalize = (candidateEval: Evaluation): Evaluation => {
         if (rescue.examType === "quiz") {
@@ -5359,16 +5365,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
         finalEval = runAuditAndNormalize(finalEval);
 
-        // If a transient class-expiry burst returned N.V., automatically re-enqueue up to 2 times
+        // If a transient class-expiry burst returned N.V. (and AI grading is enabled), automatically re-enqueue
         // so the student receives a real numeric grade without staying N.V.
         if (
           isEvaluationPending(finalEval) &&
+          !(finalEval as any)?.aiOpenGradingDisabled &&
           !(finalEval as any)?.objectiveKeysMissing &&
           rescue.payload &&
           nvRetries < MAX_NV_RETRIES
         ) {
           nvRetries++;
-          const waitMs = 3500 * nvRetries + Math.floor(Math.random() * 1200);
+          const waitMs = (rescue?.autoExpired ? 4200 : 3500) * nvRetries + Math.floor(Math.random() * 1800);
           setSavingStatus(
             `Completamento automatico del voto in corso (passaggio IA ${nvRetries}/${MAX_NV_RETRIES})... Non chiudere la pagina.`
           );
@@ -5497,8 +5504,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   }, []);
 
   // Real submission routine to Backend APIs
-  const handleFinalSubmit = async (options?: { autoExpired?: boolean }) => {
+  const handleFinalSubmit = async (options?: { autoExpired?: boolean; autoRetryAttempt?: number }) => {
     const isAutoExpired = Boolean(options?.autoExpired);
+    const autoRetryAttempt = Number(options?.autoRetryAttempt || 0);
     if (submittingEvalRef.current) return;
     const gate = getCurrentEarlySubmitGate();
     timerUiStore.update({ earlySubmitGate: gate });
@@ -5733,7 +5741,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     try {
       if (isAutoExpired) {
         // Stagger simultaneous class-wide expiry submissions slightly so Gemini & Cloud Run avoid a burst spike
-        const staggerMs = 300 + Math.floor(Math.random() * 2500);
+        const staggerMs = 400 + Math.floor(Math.random() * 4800);
         setSavingStatus("🔔 Tempo scaduto! Preparazione della consegna automatica e calcolo del voto...");
         await new Promise((r) => setTimeout(r, staggerMs));
       } else {
@@ -5821,6 +5829,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         jobId,
         jobToken,
         payload,
+        autoExpired: isAutoExpired,
         savedAt: Date.now(),
         sessionPin,
         sessionRunId,
@@ -5856,6 +5865,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     } catch (err: any) {
       console.error("Submission failed:", err);
+      if (isAutoExpired && autoRetryAttempt < 1 && mountedRef.current) {
+        // One automatic delayed retry when a class-wide expiry burst causes a transient enqueue failure
+        setSavingStatus("Rete temporaneamente congestionata allo scadere del tempo: nuovo invio automatico tra pochi secondi...");
+        submittingEvalRef.current = false;
+        if (autoSubmitRetryTimerRef.current !== null) {
+          window.clearTimeout(autoSubmitRetryTimerRef.current);
+        }
+        autoSubmitRetryTimerRef.current = window.setTimeout(() => {
+          autoSubmitRetryTimerRef.current = null;
+          if (mountedRef.current) {
+            void handleFinalSubmitRef.current?.({ autoExpired: true, autoRetryAttempt: autoRetryAttempt + 1 });
+          }
+        }, 4500 + Math.floor(Math.random() * 2500));
+        return;
+      }
       setAppAlert({ msg: `Errore durante l'invio della consegna: ${err.message}.\n\nLe tue risposte sono al sicuro: riprova subito a cliccare su "Consegna Definitivamente".` });
       if (isTimeCurrentlyExpired()) {
         // When exam time has already expired, stay on self-assessment so the student can immediately retry submit
@@ -5874,6 +5898,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   handleFinalSubmitRef.current = handleFinalSubmit;
 
   const handleRestart = () => {
+    if (autoSubmitRetryTimerRef.current !== null) {
+      window.clearTimeout(autoSubmitRetryTimerRef.current);
+      autoSubmitRetryTimerRef.current = null;
+    }
     recoveryAbortRef.current?.abort();
     recoveryAbortRef.current = null;
     evalPollAbortRef.current?.abort();
@@ -6148,7 +6176,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                   {isZeroPiiUser && (
                     <div className="p-3.5 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/25 text-left text-xs text-emerald-100/90 leading-relaxed">
-                      <strong className="text-emerald-300 font-semibold">Modalità Zero-PII attiva:</strong>{" "}
+                      <strong className="text-emerald-300 font-semibold">Modalità Pseudonimizzazione attiva:</strong>{" "}
                       stai operando solo con il codice anonimo{" "}
                       <code className="font-mono font-bold text-emerald-300">{zeroPiiCode || user?.displayName}</code>{" "}
                       (nessun nome o email salvato nel cloud).
@@ -6394,7 +6422,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             <div>
                               <p className="text-slate-500">Autovalutazione</p>
                               <p className="text-xs font-bold text-slate-200 mt-0.5">
-                                {selectedPastSub.Autovalutazione ? `${selectedPastSub.Autovalutazione}/10` : "N.D."}
+                                {formatSelfAssessmentDisplay(selectedPastSub.Autovalutazione, { emptyLabel: "N.D." }).text}
                               </p>
                             </div>
                             {selectedPastSub.Tipo === "Quiz" ? (

@@ -51,6 +51,7 @@ import {
   extractFibExpected,
   safeCodePoint,
   formatObjectiveScoreLabel,
+  formatSelfAssessmentDisplay,
   parseFlexibleTimestampMs,
   formatItalianDateTime,
 } from "../src/utils";
@@ -77,10 +78,14 @@ import {
   collectExtendedSessionDeadlines,
   countDeferredSelfEvaluatingLiveStudents,
   getEffectiveStudentExpiryMs,
-  getLatestExtendedSessionExpiryIso,
   mergeLiveExpirySnapshots,
   parseLiveDraftAnswers,
+  partitionPendingNvSubmissions,
   buildSafeSubmissionClass,
+  isSubmissionEligibleForAutoAiRetry,
+  selectAutoRecoverableExpiredNvSubmissions,
+  selectDueSessionExpiryFinalizations,
+  selectOrphanedArchivedSessionsToPurge,
   selectUnsubmittedExpiredLiveStudents,
   selectPendingNvSubmissionsForSession,
 } from "../src/utils/examExpiryGrading";
@@ -97,6 +102,18 @@ import {
   buildExamLedgerSummary,
 } from "../src/utils/examAnalytics";
 import { normalizeExamStructure, autoCorrectExamJSON, sanitizeFibQuestion } from "../src/utils/examStructureRepair";
+import {
+  extractTextFromDocxXml,
+  extractTextFromHtmlDoc,
+  extractTextFromRtf,
+  inferClassNameFromFilename,
+} from "../src/utils/rosterDocumentImport";
+import {
+  buildPrintableCodeSlipsForAllClassesHtml,
+  generateClassRoster,
+  parseStudentNamesList,
+  parseStudentRostersByClass,
+} from "../src/utils/zeroPiiRoster";
 import {
   buildExamPreviewSummary,
   extractReusableExamFromSubmissions,
@@ -5361,12 +5378,12 @@ test("examExpiryGrading: differisce studenti attivamente in self_evaluating evit
   assert.equal(followUp.length, 4);
 });
 
-test("examExpiryGrading: getLatestExtendedSessionExpiryIso traccia scadenze BES e proroghe individuali", () => {
+test("examExpiryGrading: collectExtendedSessionDeadlines traccia scadenze BES e proroghe individuali", () => {
   const nowMs = Date.parse("2026-12-01T10:00:00.000Z");
   const base = "2026-12-01T10:00:00.000Z";
-  assert.equal(getLatestExtendedSessionExpiryIso(base, null, [], nowMs), null);
+  assert.deepEqual(collectExtendedSessionDeadlines(base, null, [], nowMs), []);
 
-  const latest = getLatestExtendedSessionExpiryIso(
+  const deadlines = collectExtendedSessionDeadlines(
     base,
     "2026-12-01T10:10:00.000Z",
     [
@@ -5375,7 +5392,7 @@ test("examExpiryGrading: getLatestExtendedSessionExpiryIso traccia scadenze BES 
     ],
     nowMs
   );
-  assert.equal(latest, "2026-12-01T10:20:00.000Z");
+  assert.deepEqual(deadlines, ["2026-12-01T10:10:00.000Z", "2026-12-01T10:20:00.000Z"]);
 });
 
 test("examSecurity: applyMcOptionOrderToExam allinea opzioni e correctIndex su Quiz e Workbook e stripExamAnswers non espone answerKey", () => {
@@ -6175,6 +6192,461 @@ test("zeroPii: doesSubmissionBelongToZeroPiiCode isola lo storico dopo riassegna
     false,
     "L'alunno 3B-02 non deve vedere nello storico la consegna riassegnata ad un compagno"
   );
+});
+
+test("examExpiryGrading: isSubmissionEligibleForAutoAiRetry e selectAutoRecoverableExpiredNvSubmissions rispettano correzione automatica e Valutazione senza IA", () => {
+  const nowMs = Date.parse("2026-12-08T10:30:00.000Z");
+  const expiredIso = "2026-12-08T10:00:00.000Z";
+  const futureIso = "2026-12-08T11:30:00.000Z";
+
+  const makeNvSub = (overrides: Partial<SavedSubmission>): SavedSubmission => ({
+    id: "nv_1",
+    Timestamp: "2026-12-08T10:01:00.000Z",
+    Docente_Email: "prof@scuola.it",
+    Tipo: "Quiz",
+    Pin: "EXP01",
+    Session_Id: "run_exp01",
+    Session_Titolo: "Verifica Storia",
+    Nome: "Mario Rossi",
+    Email: "mario@scuola.it",
+    Classe: "3A",
+    Voto_Suggerito: "N.V.",
+    Autovalutazione: "Non espressa (consegna automatica a fine tempo)",
+    AntiCopia_TabSwitch: 0,
+    AntiCopia_IncollaBloccato: 0,
+    AntiCopia_InfractionsLog: "[]",
+    Full_Evaluation: JSON.stringify({
+      suggestedGrade: "N.V.",
+      evaluationMode: "pending",
+      requiresManualReview: true,
+    }),
+    Risposte_Studente: "{}",
+    ...overrides,
+  });
+
+  const subEligible = makeNvSub({ id: "sub_eligible" });
+  const subNoAiFlagInEval = makeNvSub({
+    id: "sub_no_ai_eval",
+    Full_Evaluation: JSON.stringify({
+      suggestedGrade: "N.V.",
+      evaluationMode: "pending",
+      requiresManualReview: true,
+      aiOpenGradingDisabled: true,
+    }),
+  });
+  const subNoAiSession = makeNvSub({ id: "sub_no_ai_sess", Pin: "NOAI1", Session_Id: "run_noai" });
+  const subStillActive = makeNvSub({
+    id: "sub_still_active",
+    Pin: "LIVE1",
+    Session_Id: "run_live1",
+    Autovalutazione: "7",
+  });
+  const subAlreadyGraded = makeNvSub({
+    id: "sub_graded",
+    Voto_Suggerito: "7.5/10",
+    Full_Evaluation: JSON.stringify({ suggestedGrade: "7.5/10", evaluationMode: "ai" }),
+  });
+  const subTooOld = makeNvSub({
+    id: "sub_old",
+    Timestamp: "2026-12-01T10:00:00.000Z",
+  });
+  const subTerminatedAutoExpired = makeNvSub({
+    id: "sub_terminated_auto",
+    Pin: "GONE1",
+    Session_Id: "run_gone",
+  });
+  const subMaxRetried = makeNvSub({ id: "sub_max_retried" });
+
+  assert.equal(isSubmissionEligibleForAutoAiRetry(subEligible, false), true);
+  assert.equal(isSubmissionEligibleForAutoAiRetry(subEligible, true), false);
+  assert.equal(isSubmissionEligibleForAutoAiRetry(subNoAiFlagInEval, false), false);
+  assert.equal(isSubmissionEligibleForAutoAiRetry(subAlreadyGraded, false), false);
+
+  // selectPendingNvSubmissionsForSession respects disableAiOpenGrading
+  const pinEligible = selectPendingNvSubmissionsForSession([subEligible, subNoAiFlagInEval], "EXP01", "run_exp01", {
+    disableAiOpenGrading: false,
+  });
+  assert.deepEqual(pinEligible.map((s) => s.id), ["sub_eligible"]);
+  const pinDisabledAi = selectPendingNvSubmissionsForSession([subEligible], "EXP01", "run_exp01", {
+    disableAiOpenGrading: true,
+  });
+  assert.equal(pinDisabledAi.length, 0);
+
+  const attempted = new Map<string, number>([["sub_max_retried", 2]]);
+  const recovered = selectAutoRecoverableExpiredNvSubmissions({
+    submissions: [
+      subEligible,
+      subNoAiFlagInEval,
+      subNoAiSession,
+      subStillActive,
+      subAlreadyGraded,
+      subTooOld,
+      subTerminatedAutoExpired,
+      subMaxRetried,
+    ],
+    sessions: [
+      { pin: "EXP01", sessionId: "run_exp01", expiry: expiredIso, active: true, disableAiOpenGrading: false },
+      { pin: "NOAI1", sessionId: "run_noai", expiry: expiredIso, active: true, disableAiOpenGrading: true },
+      { pin: "LIVE1", sessionId: "run_live1", expiry: futureIso, active: true, disableAiOpenGrading: false },
+    ],
+    nowMs,
+    attemptedCounts: attempted,
+    maxAttemptsPerSubmission: 2,
+  });
+
+  assert.deepEqual(
+    recovered.map((s) => s.id),
+    ["sub_eligible", "sub_terminated_auto"],
+    "Deve selezionare automaticamente solo le N.V. scadute con correzione IA attiva ed entro il limite tentativi"
+  );
+
+  // partitionPendingNvSubmissions separates AI-recoverable N.V. from Valutazione senza IA manual-review N.V.
+  const partitioned = partitionPendingNvSubmissions(
+    [subEligible, subNoAiFlagInEval, subNoAiSession, subAlreadyGraded],
+    [
+      { pin: "EXP01", sessionId: "run_exp01", expiry: expiredIso, active: true, disableAiOpenGrading: false },
+      { pin: "NOAI1", sessionId: "run_noai", expiry: expiredIso, active: true, disableAiOpenGrading: true },
+    ]
+  );
+  assert.deepEqual(
+    partitioned.aiRecoverable.map((s) => s.id),
+    ["sub_eligible"],
+    "Solo le N.V. con IA abilitata devono finire nel ricalcolo IA di massa"
+  );
+  assert.deepEqual(
+    partitioned.manualNoAi.map((s) => s.id),
+    ["sub_no_ai_eval", "sub_no_ai_sess"],
+    "Le N.V. in modalità 'Valutazione senza IA' devono essere separate per la correzione manuale del docente"
+  );
+});
+
+test("examExpiryGrading: selectDueSessionExpiryFinalizations scatta allo scadere esatto senza scartare sessioni appena scadute", () => {
+  const seenFutureKeys = new Set<string>();
+  const alreadyFinalizedKeys = new Set<string>();
+  const baseExpiry = "2026-12-08T10:00:00.000Z";
+  const extExpiry = "2026-12-08T10:15:00.000Z";
+
+  const sessions = [
+    { pin: "LIVE1", sessionId: "run_1", expiry: baseExpiry, maxExtendedExpiry: extExpiry, active: true, archived: false },
+    { pin: "TERM1", sessionId: "run_t", expiry: "2026-12-08T09:50:00.000Z", active: false, archived: false },
+    { pin: "ARCH1", sessionId: "run_a", expiry: "2026-12-08T09:50:00.000Z", active: true, archived: true },
+    { pin: "OLD01", sessionId: "run_old", expiry: "2026-12-08T02:00:00.000Z", active: true, archived: false },
+    { pin: "REC01", sessionId: "run_rec", expiry: "2026-12-08T09:30:00.000Z", active: true, archived: false },
+  ];
+
+  // 1. Before base expiry (09:59:55): LIVE1 is recorded as future, REC01 (<6h) triggers immediately, OLD01/TERM1/ARCH1 skipped
+  const tBefore = Date.parse("2026-12-08T09:59:55.000Z");
+  const dueBefore = selectDueSessionExpiryFinalizations({
+    sessions,
+    nowMs: tBefore,
+    seenFutureKeys,
+    alreadyFinalizedKeys,
+  });
+  assert.deepEqual(dueBefore.map((d) => d.pin), ["REC01"]);
+  assert.equal(dueBefore[0].delayMs, 2500);
+
+  // 2. Right after base expiry (10:00:02): LIVE1 MUST trigger with ~16s remaining grace window
+  const tAfterBase = Date.parse("2026-12-08T10:00:02.000Z");
+  const dueAfterBase = selectDueSessionExpiryFinalizations({
+    sessions,
+    nowMs: tAfterBase,
+    seenFutureKeys,
+    alreadyFinalizedKeys,
+  });
+  assert.deepEqual(dueAfterBase.map((d) => d.pin), ["LIVE1"]);
+  assert.equal(dueAfterBase[0].delayMs, 16_000);
+
+  // 3. Re-checking 2s later must NOT double-trigger base expiry
+  const dueDedup = selectDueSessionExpiryFinalizations({
+    sessions,
+    nowMs: Date.parse("2026-12-08T10:00:04.000Z"),
+    seenFutureKeys,
+    alreadyFinalizedKeys,
+  });
+  assert.equal(dueDedup.length, 0);
+
+  // 4. After maxExtendedExpiry (10:15:01): LIVE1 triggers second sweep for extended cohort
+  const dueAfterExt = selectDueSessionExpiryFinalizations({
+    sessions,
+    nowMs: Date.parse("2026-12-08T10:15:01.000Z"),
+    seenFutureKeys,
+    alreadyFinalizedKeys,
+  });
+  assert.deepEqual(dueAfterExt.map((d) => d.pin), ["LIVE1"]);
+  assert.equal(dueAfterExt[0].delayMs, 17_000);
+});
+
+test("examExpiryGrading: selectOrphanedArchivedSessionsToPurge pulisce solo sessioni chiuse già sbloccate senza consegne bloccate", () => {
+  const nowMs = Date.parse("2026-12-08T12:00:00.000Z");
+  const pastExpiry = "2026-12-08T10:00:00.000Z";
+  const futureExpiry = "2026-12-08T13:00:00.000Z";
+
+  const pins = selectOrphanedArchivedSessionsToPurge({
+    nowMs,
+    sessions: [
+      // 1. Active session -> NEVER purge
+      { pin: "ACT01", sessionId: "r1", active: true, archived: false, deferSolutions: true, solutionsReleased: true },
+      // 2. Archived, still manually locked -> NEVER purge
+      { pin: "LOCK1", sessionId: "r2", active: false, archived: true, deferSolutions: true, solutionsReleased: false, autoReleaseSolutions: false },
+      // 3. Archived, unlocked globally, BUT still has a locked submission awaiting reconciliation -> wait!
+      { pin: "WAIT1", sessionId: "r3", active: false, archived: true, deferSolutions: true, solutionsReleased: true },
+      // 4. Archived, manually released, 0 locked submissions -> PURGE
+      { pin: "DONE1", sessionId: "r4", active: false, archived: true, deferSolutions: true, solutionsReleased: true },
+      // 5. Archived, matured autoReleaseSolutions, 0 locked submissions -> PURGE
+      { pin: "AUTO1", sessionId: "r5", active: false, archived: true, deferSolutions: true, solutionsReleased: false, autoReleaseSolutions: true, expiry: pastExpiry },
+      // 6. Archived, autoReleaseSolutions NOT YET matured -> NEVER purge
+      { pin: "SOON1", sessionId: "r6", active: false, archived: true, deferSolutions: true, solutionsReleased: false, autoReleaseSolutions: true, expiry: futureExpiry },
+    ],
+    submissions: [
+      { Pin: "WAIT1", Session_Id: "r3", Soluzioni_Differite: true },
+      { Pin: "DONE1", Session_Id: "r4", Soluzioni_Differite: false },
+    ],
+  });
+
+  assert.deepEqual(pins, ["DONE1", "AUTO1"]);
+});
+
+test("formatSelfAssessmentDisplay: formatta voti numerici/scolastici ed evita '/10' su marker di consegna automatica", () => {
+  assert.deepEqual(formatSelfAssessmentDisplay("7"), { text: "7/10", isNumeric: true });
+  assert.deepEqual(formatSelfAssessmentDisplay("7,5"), { text: "7,5/10", isNumeric: true });
+  assert.deepEqual(formatSelfAssessmentDisplay("7+"), { text: "7+/10", isNumeric: true });
+  assert.deepEqual(formatSelfAssessmentDisplay("7½"), { text: "7½/10", isNumeric: true });
+  assert.deepEqual(formatSelfAssessmentDisplay("8 / 10"), { text: "8/10", isNumeric: true });
+  assert.deepEqual(
+    formatSelfAssessmentDisplay("Non espressa (consegna automatica a fine tempo)"),
+    { text: "Non espressa (consegna automatica a fine tempo)", isNumeric: false }
+  );
+  assert.deepEqual(
+    formatSelfAssessmentDisplay("Non espressa (consegna automatica a fine tempo)", { compact: true }),
+    { text: "Non espr.", isNumeric: false }
+  );
+  assert.deepEqual(
+    formatSelfAssessmentDisplay("Non espressa (chiusura automatica a fine tempo)", { compact: true }),
+    { text: "Non espr.", isNumeric: false }
+  );
+  assert.deepEqual(
+    formatSelfAssessmentDisplay("", { emptyLabel: "- / 10" }),
+    { text: "- / 10", isNumeric: false }
+  );
+  assert.deepEqual(
+    formatSelfAssessmentDisplay(null),
+    { text: "—", isNumeric: false }
+  );
+});
+
+test("rosterDocumentImport & parseStudentRostersByClass: estrae DOCX con tabelle e intestazioni multi-classe scartando email", () => {
+  const docxXml = `
+    <w:document><w:body>
+      <w:p><w:r><w:t>Classe 1A - A.S. 2026/2027</w:t></w:r></w:p>
+      <w:p><w:r><w:t>1. Bianchi Luca luca.bianchi@scuola.edu.it</w:t></w:r></w:p>
+      <w:p><w:r><w:t>2. Rossi Marco &lt;marco.rossi@scuola.it&gt;</w:t></w:r></w:p>
+      <w:p><w:r><w:t>Classe 2B INF</w:t></w:r></w:p>
+      <w:tbl>
+        <w:tr>
+          <w:tc><w:p><w:r><w:t>Cognome</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Nome</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Email</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p><w:r><w:t>Conti</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Sara</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>sara.conti@scuola.it</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p><w:r><w:t>D&apos;Amico</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Giulia</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>giulia.damico@scuola.it</w:t></w:r></w:p></w:tc>
+        </w:tr>
+      </w:tbl>
+    </w:body></w:document>
+  `;
+  const text = extractTextFromDocxXml(docxXml);
+  const parsed = parseStudentRostersByClass(text);
+  assert.equal(parsed.classes.length, 2);
+  assert.deepEqual(parsed.classes[0], {
+    className: "1A",
+    names: ["Bianchi Luca", "Rossi Marco"],
+  });
+  assert.deepEqual(parsed.classes[1], {
+    className: "2B INF",
+    names: ["Conti Sara", "D'Amico Giulia"],
+  });
+  assert.equal(parsed.strippedEmailsCount, 4);
+  assert.equal(parsed.unassignedNames.length, 0);
+});
+
+test("rosterDocumentImport & parseStudentRostersByClass: gestisce HTML-as-.doc con colonna Classe e RTF-as-.doc con accenti", () => {
+  const htmlDoc = `
+    <html><head><style>td{color:black}</style></head><body>
+      <table>
+        <tr><th>Classe</th><th>Cognome</th><th>Nome</th><th>Email</th></tr>
+        <tr><td>3&ordf; A</td><td>Esposito</td><td>Elena</td><td>elena@scuola.it</td></tr>
+        <tr><td>3A</td><td>Ferrari</td><td>Matteo</td><td>matteo@scuola.it</td></tr>
+        <tr><td>4B</td><td>Niccol&ograve;</td><td>Verdi</td><td>niccolo@scuola.it</td></tr>
+      </table>
+    </body></html>
+  `;
+  const htmlText = extractTextFromHtmlDoc(htmlDoc);
+  const parsedHtml = parseStudentRostersByClass(htmlText);
+  assert.deepEqual(parsedHtml.classes, [
+    { className: "3A", names: ["Esposito Elena", "Ferrari Matteo"] },
+    { className: "4B", names: ["Niccolò Verdi"] },
+  ]);
+  assert.equal(parsedHtml.strippedEmailsCount, 3);
+
+  const rtfDoc = `{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}Classe 5C\\par Bianchi Niccol\\'f2 - niccolo@scuola.it\\par De Santis Jos\\'e8 (jose@scuola.it)\\par}`;
+  const rtfText = extractTextFromRtf(rtfDoc);
+  const parsedRtf = parseStudentRostersByClass(rtfText);
+  assert.deepEqual(parsedRtf.classes, [
+    { className: "5C", names: ["Bianchi Niccolò", "De Santis Josè"] },
+  ]);
+  assert.equal(parsedRtf.strippedEmailsCount, 2);
+
+  // Also verify single-class parseStudentNamesList strips inline emails cleanly
+  assert.deepEqual(
+    parseStudentNamesList("1. Bianchi Luca luca@scuola.it\nRossi Marco - marco@istituto.edu.it\nSoloMail@scuola.it"),
+    ["Bianchi Luca", "Rossi Marco"]
+  );
+
+  // Regression: self-closing <w:p/> before <w:tbl> must NOT swallow the table, and extended headers work
+  const docxWithEmptyP = `
+    <w:document><w:body>
+      <w:p><w:r><w:t>Elenco classi istituto</w:t></w:r></w:p>
+      <w:p w14:paraId="0001"/>
+      <w:tbl>
+        <w:tr>
+          <w:tc><w:p><w:r><w:t>Classe/Sezione</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Cognome e Nome</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Mail istituzionale</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p><w:r><w:t>1A</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Russo Chiara</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>chiara.russo@scuola.it</w:t></w:r></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p><w:r><w:t>2B</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>Moretti Davide</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>davide.moretti@scuola.it</w:t></w:r></w:p></w:tc>
+        </w:tr>
+      </w:tbl>
+    </w:body></w:document>
+  `;
+  const parsedEmptyP = parseStudentRostersByClass(extractTextFromDocxXml(docxWithEmptyP));
+  assert.deepEqual(parsedEmptyP.classes, [
+    { className: "1A", names: ["Russo Chiara"] },
+    { className: "2B", names: ["Moretti Davide"] },
+  ]);
+  assert.equal(parsedEmptyP.strippedEmailsCount, 2);
+
+  assert.equal(inferClassNameFromFilename("elenco_3B.docx"), "3B");
+  assert.equal(inferClassNameFromFilename("Classe 4A INF.doc"), "4A INF");
+  assert.equal(inferClassNameFromFilename("tutte_le_classi.docx"), "");
+});
+
+test("parseStudentRostersByClass: riconosce intestazioni con virgole/indirizzi/ordinali, celle unite verticalmente e classe inline", () => {
+  const realWorldWordText = [
+    "Classe 3º B, Informatica - A.S. 2026/2027",
+    "Bianchi Luca luca.bianchi@scuola.it",
+    "Conti Sara sara.conti@scuola.it",
+    "4A Liceo Scientifico",
+    "Rossi Marco marco.rossi@scuola.it",
+    "Terza C",
+    "Ferrari Giulia giulia@scuola.it",
+  ].join("\n");
+  const parsedSections = parseStudentRostersByClass(realWorldWordText);
+  assert.deepEqual(parsedSections.classes, [
+    { className: "3B INFORMATICA", names: ["Bianchi Luca", "Conti Sara"] },
+    { className: "4A LICEO SCIENTIFICO", names: ["Rossi Marco"] },
+    { className: "3C", names: ["Ferrari Giulia"] },
+  ]);
+  assert.equal(parsedSections.strippedEmailsCount, 4);
+
+  // Vertically merged table where Classe is only on the first row of each group
+  const mergedTableText = [
+    "Classe\tCognome\tNome\tEmail",
+    "1A\tEsposito\tElena\telena@scuola.it",
+    "\tMoretti\tDavide\tdavide@scuola.it",
+    "2B\tRusso\tChiara\tchiara@scuola.it",
+    "\tGallo\tMatteo\tmatteo@scuola.it",
+  ].join("\n");
+  const parsedMerged = parseStudentRostersByClass(mergedTableText);
+  assert.deepEqual(parsedMerged.classes, [
+    { className: "1A", names: ["Esposito Elena", "Moretti Davide"] },
+    { className: "2B", names: ["Russo Chiara", "Gallo Matteo"] },
+  ]);
+
+  // Inline class tokens on space-separated lines (must NOT mistake "3A Bianchi Luca" for a class heading!)
+  const inlineText = [
+    "3A Bianchi Luca luca@scuola.it",
+    "3A Conti Sara",
+    "Rossi Marco (4B) marco@scuola.it",
+    "Verdi Anna - 5C - anna@scuola.it",
+  ].join("\n");
+  const parsedInline = parseStudentRostersByClass(inlineText);
+  assert.deepEqual(parsedInline.classes, [
+    { className: "3A", names: ["Bianchi Luca", "Conti Sara"] },
+    { className: "4B", names: ["Rossi Marco"] },
+    { className: "5C", names: ["Verdi Anna"] },
+  ]);
+  assert.equal(parsedInline.strippedEmailsCount, 3);
+});
+
+test("parseStudentRostersByClass: gestisce export Google Workspace con gruppi 1AO_RELIGIONE (9), 2AIO_IRC (10), 5IA_RELIGIONE_CATTOLICA (25) e divisori Classi prime/seconde", () => {
+  const workspaceExport = [
+    "Alunni Religione Cattolica – Email scolastiche",
+    "Docente: MARIO ROSSI | Estrazione: 26 novembre 2026 | 3 gruppi – 6 alunni",
+    "Classi prime",
+    "1AO_RELIGIONE (2)",
+    "Alunno\tEmail",
+    "BIANCHI LUCA\tbian.luca.01@scuola.it",
+    "D'ANGELO SOFIA\td'an.sofi.02@scuola.it",
+    "Classi seconde",
+    "2AIO_IRC (2)",
+    "Alunno\tEmail",
+    "CONTI MARCO\tcont.marc.03@scuola.it",
+    "FERRARI ELENA\tferr.elen.04@scuola.it",
+    "Classi quinte",
+    "5IA_RELIGIONE_CATTOLICA (2)",
+    "Alunno\tEmail",
+    "MORETTI DAVIDE\tmore.davi.05@scuola.it",
+    "RUSSO CHIARA\truss.chia.06@scuola.it",
+    "1A_INF (1)",
+    "Alunno\tEmail",
+    "GALLO MATTEO\tgall.matt.07@scuola.it",
+  ].join("\n");
+
+  const parsed = parseStudentRostersByClass(workspaceExport);
+  assert.deepEqual(parsed.classes, [
+    { className: "1AO", names: ["BIANCHI LUCA", "D'ANGELO SOFIA"] },
+    { className: "2AIO", names: ["CONTI MARCO", "FERRARI ELENA"] },
+    { className: "5IA", names: ["MORETTI DAVIDE", "RUSSO CHIARA"] },
+    { className: "1A INF", names: ["GALLO MATTEO"] },
+  ]);
+  assert.equal(parsed.strippedEmailsCount, 7);
+
+  // Also verify apostrophe in inline email is completely stripped
+  assert.deepEqual(
+    parseStudentNamesList("BO' CHIARA bo'.chia.54@scuola.it\nD'AMICO LUCA d'am.luca.29@scuola.it"),
+    ["BO' CHIARA", "D'AMICO LUCA"]
+  );
+});
+
+test("buildPrintableCodeSlipsForAllClassesHtml: ordina le classi, inserisce page-break per classe e fa escape HTML", () => {
+  const r5 = generateClassRoster("5IA", ["Moretti Davide"], null, "2026/2027");
+  const r1 = generateClassRoster("1AO", ["Bianchi <script>alert(1)</script> Luca", "Conti Sara"], null, "2026/2027");
+  const r2 = generateClassRoster("2AIO", ["Verdi Elena"], null, "2026/2027");
+  const html = buildPrintableCodeSlipsForAllClassesHtml([r5, r2, r1]);
+
+  assert.ok(html.includes("3 classi (4 alunni)"), "Deve riportare il riepilogo di classi e alunni");
+  assert.ok(html.includes("class=\"class-section page-break\""), "Ogni classe successiva deve iniziare su pagina separata");
+  assert.ok(!html.includes("<script>alert(1)</script>"), "Deve eseguire escape HTML sui nominativi");
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "Il testo escapato deve comparire in sicurezza");
+
+  const idx1 = html.indexOf("Classe 1AO");
+  const idx2 = html.indexOf("Classe 2AIO");
+  const idx5 = html.indexOf("Classe 5IA");
+  assert.ok(idx1 > 0 && idx2 > idx1 && idx5 > idx2, "Le classi devono essere ordinate in ordine naturale (1AO < 2AIO < 5IA)");
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);
