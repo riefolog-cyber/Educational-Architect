@@ -17,6 +17,7 @@ import {
   selectArchivableSessions,
   selectSubmissionsForArchive,
 } from "../utils/archiveCleanup";
+import { downloadBlobFile } from "../utils";
 
 export interface ArchiveExamOption {
   key: string;
@@ -219,17 +220,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
 
       const blob = await zip.generateAsync({ type: "blob" });
       if (!mountedRef.current) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      try {
-        a.href = url;
-        a.download = `educational_architect_archivio_${dateTag}.zip`;
-        document.body.appendChild(a);
-        a.click();
-      } finally {
-        if (a.parentNode) a.parentNode.removeChild(a);
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      downloadBlobFile(blob, `educational_architect_archivio_${dateTag}.zip`, "application/zip", 1000);
 
       setExportedFingerprint(fingerprintAtStart);
       setStatusMessage({

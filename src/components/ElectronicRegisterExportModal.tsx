@@ -20,7 +20,7 @@ import {
   resolveZeroPiiDisplayName,
   ZeroPiiStudentEntry,
 } from "../utils/zeroPiiRoster";
-import { copyTextToClipboard, isSubmissionPendingGrade } from "../utils";
+import { copyTextToClipboard, downloadBlobFile, isSubmissionPendingGrade } from "../utils";
 
 const REGISTER_PREFS_STORAGE_KEY = "ea_register_export_prefs_v1";
 const VALID_PRESETS = new Set<GradebookExportPreset>(["argo_didup", "classeviva", "axios", "standard"]);
@@ -263,18 +263,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
     const blindSuffix = blindMode ? "_cieco" : "";
     const filename = `${cleanBase}_${preset}${blindSuffix}_${dateSlug}.csv`;
 
-    const blob = new Blob([csvOutput], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    try {
-      link.href = url;
-      link.setAttribute("download", filename);
-      document.body.appendChild(link);
-      link.click();
-    } finally {
-      if (link.parentNode) link.parentNode.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    downloadBlobFile(csvOutput, filename, "text/csv;charset=utf-8;", 1000);
 
     const identityNote = blindMode
       ? "Modalità Cieca GDPR"

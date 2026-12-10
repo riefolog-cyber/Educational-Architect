@@ -128,3 +128,118 @@ export function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> 
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
+
+/**
+ * Performs an authenticated `fetchWithTimeout()` and, on HTTP 401 (e.g. expired
+ * 1-hour Firebase ID token), transparently forces a single token refresh and retries.
+ */
+export async function fetchWithAuthRetry(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  getAuthHeadersFn: (forceRefresh?: boolean) => Promise<Record<string, string>>,
+  timeoutMs = 15_000,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  const toHeaderRecord = (headers?: HeadersInit): Record<string, string> => {
+    if (!headers) return {};
+    if (headers instanceof Headers) {
+      const out: Record<string, string> = {};
+      headers.forEach((v, k) => {
+        out[k] = v;
+      });
+      return out;
+    }
+    if (Array.isArray(headers)) {
+      const out: Record<string, string> = {};
+      for (const [k, v] of headers) out[k] = v;
+      return out;
+    }
+    return { ...headers };
+  };
+
+  const execute = async (forceRefresh: boolean): Promise<Response> => {
+    const authHeaders = await getAuthHeadersFn(forceRefresh);
+    if (externalSignal?.aborted || init.signal?.aborted) {
+      const abortErr = new Error("Richiesta annullata.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    const mergedHeaders: Record<string, string> = {
+      ...toHeaderRecord(init.headers),
+      ...authHeaders,
+    };
+    return fetchWithTimeout(
+      input,
+      { ...init, headers: mergedHeaders },
+      timeoutMs,
+      externalSignal
+    );
+  };
+
+  let resp = await execute(false);
+  if (resp.status === 401 && !externalSignal?.aborted && !init.signal?.aborted) {
+    resp = await execute(true);
+  }
+  return resp;
+}
+
+export interface StudentRelayRetryOptions {
+  getHeaders: (forceRefresh: boolean) => Promise<Record<string, string>>;
+  canRefreshAuth?: boolean;
+  hasSessionToken?: () => boolean;
+  clearSessionToken?: () => void;
+  forceInitialRefresh?: boolean;
+  timeoutMs?: number;
+  externalSignal?: AbortSignal;
+}
+
+/**
+ * Performs a student relay `fetchWithTimeout()` with unified self-healing:
+ *  - HTTP 401 (expired Firebase ID token on long exams): refreshes token once
+ *    when `canRefreshAuth` is true.
+ *  - HTTP 403 (stale `studentSessionToken` after server restart/secret rotation):
+ *    clears the stored token once and retries cleanly.
+ */
+export async function fetchWithStudentRelayRetry(
+  input: RequestInfo | URL,
+  init: Omit<RequestInit, "headers"> = {},
+  options: StudentRelayRetryOptions
+): Promise<Response> {
+  const {
+    getHeaders,
+    canRefreshAuth = true,
+    hasSessionToken,
+    clearSessionToken,
+    forceInitialRefresh = false,
+    timeoutMs = 15_000,
+    externalSignal,
+  } = options;
+
+  const isAborted = () => Boolean(externalSignal?.aborted || init.signal?.aborted);
+
+  const execute = async (forceRefresh: boolean): Promise<Response> => {
+    const relayHeaders = await getHeaders(forceRefresh);
+    if (isAborted()) {
+      const abortErr = new Error("Richiesta annullata.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    return fetchWithTimeout(
+      input,
+      { ...init, headers: relayHeaders },
+      timeoutMs,
+      externalSignal
+    );
+  };
+
+  let resp = await execute(forceInitialRefresh);
+  if (resp.status === 401 && !forceInitialRefresh && canRefreshAuth && !isAborted()) {
+    resp = await execute(true);
+  }
+  if (resp.status === 403 && hasSessionToken?.() && !isAborted()) {
+    clearSessionToken?.();
+    resp = await execute(false);
+  }
+  return resp;
+}
+

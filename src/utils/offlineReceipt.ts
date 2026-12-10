@@ -1,3 +1,5 @@
+import { downloadBlobFile } from "../utils";
+
 export const OFFLINE_RECEIPT_SCHEMA = "ea_offline_receipt_v1";
 
 function sanitizeFilenamePart(raw: string): string {
@@ -147,18 +149,7 @@ export function downloadOfflineSubmissionReceipt(
       String(submissionData.Nome || submissionData.Email || "studente").split("@")[0]
     );
     const filename = `Ricevuta_${pinPart}_${studentPart}.json`;
-    const blob = new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    try {
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-    } finally {
-      if (link.parentNode) link.parentNode.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    downloadBlobFile(JSON.stringify(receipt, null, 2), filename, "application/json;charset=utf-8", 1000);
     return true;
   } catch {
     return false;

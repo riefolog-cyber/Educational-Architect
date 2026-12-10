@@ -82,7 +82,7 @@ import {
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
 import { exportSubmissionPdf, exportSubmissionsZip, exportBlankExamPaperPdf, exportExamLedgerPdf } from "../utils/pdfExport";
-import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, formatSelfAssessmentDisplay, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection, copyTextToClipboard } from "../utils";
+import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, formatSelfAssessmentDisplay, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection, copyTextToClipboard, downloadBlobFile } from "../utils";
 import {
   deriveStudentPseudonym,
   getSubmissionBlindCode,
@@ -140,7 +140,7 @@ import {
 } from "../utils/examSecurity";
 import { extractReusableExamFromSubmissions } from "../utils/examPreview";
 import { sanitizeCsvCell, formatPlainRegisterNote } from "../utils/gradebookExport";
-import { fetchWithTimeout, isTransientProxyStatus, withPromiseTimeout, sleepAbortable } from "../utils/networkResilience";
+import { fetchWithAuthRetry, fetchWithTimeout, isTransientProxyStatus, withPromiseTimeout, sleepAbortable } from "../utils/networkResilience";
 import {
   buildDeterministicSubmissionDocId,
   countDeferredSelfEvaluatingLiveStudents,
@@ -297,7 +297,6 @@ async function requestAiReevaluation(
   const MAX_REENQUEUES = 4;
 
   const enqueueOnce = async () => {
-    let authHeaders = await getAuthHeaders();
     throwIfAborted();
 
     let enqueueResp: Response | null = null;
@@ -310,30 +309,17 @@ async function requestAiReevaluation(
         await sleepWithSignal(1200 * attempt);
       }
       try {
-        let resp = await fetchWithTimeout(
+        const resp = await fetchWithAuthRetry(
           "/api/evaluate/enqueue",
           {
             method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders },
+            headers: { "Content-Type": "application/json" },
             body: enqueueBody,
           },
+          getAuthHeaders,
           ENQUEUE_TIMEOUT_MS,
           signal
         );
-        if (resp.status === 401) {
-          authHeaders = await getAuthHeaders(true);
-          throwIfAborted();
-          resp = await fetchWithTimeout(
-            "/api/evaluate/enqueue",
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json", ...authHeaders },
-              body: enqueueBody,
-            },
-            ENQUEUE_TIMEOUT_MS,
-            signal
-          );
-        }
         if (isTransientProxyStatus(resp.status) && attempt < MAX_ENQUEUE_ATTEMPTS) {
           lastEnqueueErr = new Error(`Server temporaneamente occupato (HTTP ${resp.status}).`);
           continue;
@@ -856,15 +842,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     };
 
     try {
-      const authHeaders = await getAuthHeaders();
-      if (!mountedRef.current || controller.signal.aborted || previewAbortRef.current !== controller) return;
-      const timeoutId = setTimeout(() => controller.abort(), 14000);
-      const resp = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({ text: sampleText, voice: voiceToPlay }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeoutId));
+      const resp = await fetchWithAuthRetry(
+        "/api/tts",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: sampleText, voice: voiceToPlay }),
+        },
+        getAuthHeaders,
+        14_000,
+        controller.signal
+      );
 
       if (!mountedRef.current || controller.signal.aborted || previewAbortRef.current !== controller) return;
       const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
@@ -980,14 +968,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           : loadAll
           ? "?all=1"
           : `?limit=${DEFAULT_RECENT_SUBMISSIONS_LIMIT}`;
-        const callApi = async (forceRefresh: boolean) => {
-          const authHeaders = await getAuthHeaders(forceRefresh);
-          return fetchWithTimeout(`/api/submissions/list${qs}`, { method: "GET", headers: authHeaders }, 15_000);
-        };
-        let resp = await callApi(false);
-        if (resp.status === 401) {
-          resp = await callApi(true);
-        }
+        const resp = await fetchWithAuthRetry(
+          `/api/submissions/list${qs}`,
+          { method: "GET" },
+          getAuthHeaders,
+          15_000
+        );
         if (resp.status === 429) {
           noteClientFirestoreQuotaExceeded();
           setFirestoreQuotaBanner(
@@ -1236,7 +1222,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const newlyMerged: SavedSubmission[] = [];
 
     try {
-      const authHeaders = await getAuthHeaders(false).catch(() => ({ "Content-Type": "application/json" }));
       const fileList: File[] = Array.from(files);
       for (const file of fileList) {
         if (quotaStopped) break;
@@ -1264,6 +1249,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             } catch (fsErr: any) {
               if (isFirestoreQuotaExceededError(fsErr)) {
                 quotaStopped = true;
+                noteClientFirestoreQuotaExceeded();
                 setFirestoreQuotaBanner(
                   "Quota giornaliera gratuita Firestore esaurita: impossibile importare le ricevute sul Cloud oggi. Riprova domani dopo il reset della quota."
                 );
@@ -1276,17 +1262,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
           if (!savedOk && !existed && !quotaStopped) {
             try {
-              const resp = await fetchWithTimeout(
+              const resp = await fetchWithAuthRetry(
                 "/api/submissions/save",
                 {
                   method: "POST",
-                  headers: { "Content-Type": "application/json", ...authHeaders },
+                  headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ docId: receipt.docId, submissionData: payload }),
                 },
+                getAuthHeaders,
                 12_000
               );
               if (resp.status === 429) {
                 quotaStopped = true;
+                noteClientFirestoreQuotaExceeded();
                 setFirestoreQuotaBanner(
                   "Quota giornaliera gratuita Firestore esaurita: impossibile importare le ricevute sul Cloud oggi. Riprova domani dopo il reset della quota."
                 );
@@ -1400,14 +1388,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const loadViaServerFallback = async (): Promise<LiveSessionSummary[] | null> => {
       try {
         const endpoint = force ? "/api/live/sessions?force=1" : "/api/live/sessions";
-        const callApi = async (forceRefresh: boolean) => {
-          const authHeaders = await getAuthHeaders(forceRefresh);
-          return fetchWithTimeout(endpoint, { method: "GET", headers: authHeaders }, 12_000);
-        };
-        let resp = await callApi(false);
-        if (resp.status === 401) {
-          resp = await callApi(true);
-        }
+        const resp = await fetchWithAuthRetry(endpoint, { method: "GET" }, getAuthHeaders, 12_000);
         if (resp.status === 429) {
           noteClientFirestoreQuotaExceeded();
           setFirestoreQuotaBanner(
@@ -1571,25 +1552,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const purgeLiveStudents = async (cleanPin: string, options?: { skipFirestorePurge?: boolean }) => {
     if (!cleanPin) return;
     try {
-      const sendClear = async (forceRefresh: boolean) => {
-        const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetchWithTimeout(
-          `/api/live/action/${encodeURIComponent(cleanPin)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders },
-            body: JSON.stringify({
-              action: "clear_room",
-              ...(options?.skipFirestorePurge ? { ramOnly: true } : {}),
-            }),
-          },
-          12_000
-        );
-      };
-      const resp = await sendClear(false);
-      if (resp.status === 401) {
-        await sendClear(true);
-      }
+      await fetchWithAuthRetry(
+        `/api/live/action/${encodeURIComponent(cleanPin)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "clear_room",
+            ...(options?.skipFirestorePurge ? { ramOnly: true } : {}),
+          }),
+        },
+        getAuthHeaders,
+        12_000
+      );
     } catch {
       // Non-blocking relay clear
     }
@@ -1621,9 +1596,82 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // Terminates a single active classroom session:
+  // Shared termination routine for a single active classroom session:
   // finalizes expired grades, purges live students, flushes matured auto-release solutions,
-  // and deletes the session doc unless deferred solutions are still locked for a later manual unlock.
+  // deletes/archives the session doc, and clears server RAM caches AFTER Firestore is updated
+  // so no mid-close heartbeat or matured auto-release toggle leaves stale relay metadata behind.
+  const terminateSingleSession = async (
+    existingSession: LiveSessionSummary | undefined,
+    cleanPin: string,
+    options?: { updateStateImmediately?: boolean; logTag?: string }
+  ) => {
+    if (!cleanPin || !dbFirestore) return;
+    const tag = options?.logTag || "TerminateSession";
+    const nowMs = Date.now();
+    const existingExpiryMs = parseExamExpiryMs(existingSession?.expiry, nowMs);
+    if (existingExpiryMs !== null && existingExpiryMs <= nowMs && !finalizingExpiredPinRef.current) {
+      await handleFinalizeExpiredSessionGrades(cleanPin, {
+        autoTriggered: true,
+        isFollowUpSweep: true,
+      }).catch((finErr) => {
+        console.warn(`[${tag}] Finalizzazione voti pre-chiusura non bloccante per PIN`, cleanPin, finErr);
+      });
+    }
+    await purgeLiveStudents(cleanPin);
+    if (existingSession?.deferSolutions) {
+      const isMaturedAuto =
+        !existingSession.solutionsReleased &&
+        !!existingSession.autoReleaseSolutions &&
+        isDeferredUnlockedForStudent({
+          deferSolutions: true,
+          solutionsReleased: false,
+          autoReleaseSolutions: true,
+          expiry: existingSession.expiry,
+          createdAt: existingSession.createdAt,
+          maxExtendedExpiry: existingSession.maxExtendedExpiry,
+          besExtraTimePercent: existingSession.besOptions?.extraTimePercent,
+        });
+      let solutionsNowReleased = !!existingSession.solutionsReleased;
+      if (isMaturedAuto) {
+        const releasedOk = await handleToggleSolutionsReleased(cleanPin, true);
+        if (releasedOk) solutionsNowReleased = true;
+      }
+
+      if (solutionsNowReleased) {
+        // Solutions are already public: delete session doc cleanly instead of leaving a zombie archive
+        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
+        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
+        if (options?.updateStateImmediately) {
+          setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
+        }
+      } else {
+        // Solutions are still intentionally deferred: archive so "Sblocca differite" in the Register can decrypt them later
+        const archivedAt = new Date().toISOString();
+        await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+          active: false,
+          archived: true,
+          archivedAt,
+        });
+        if (options?.updateStateImmediately) {
+          setActiveSessions((prev) =>
+            prev.map((s) =>
+              s.pin === cleanPin ? { ...s, active: false, archived: true, archivedAt } : s
+            )
+          );
+        }
+      }
+    } else {
+      await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
+      await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
+      if (options?.updateStateImmediately) {
+        setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
+      }
+    }
+    // Post-close RAM-only cache wipe guarantees no stale liveRoomStore / PIN cache survives termination
+    await purgeLiveStudents(cleanPin, { skipFirestorePurge: true });
+  };
+
+  // Terminates a single active classroom session.
   const handleTerminateSession = async (targetPin: string) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
     if (!cleanPin || !dbFirestore) return;
@@ -1631,60 +1679,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setTerminatingPin(cleanPin);
     try {
       const existingSession = activeSessions.find((s) => s.pin === cleanPin);
-      const nowMs = Date.now();
-      const existingExpiryMs = parseExamExpiryMs(existingSession?.expiry, nowMs);
-      if (existingExpiryMs !== null && existingExpiryMs <= nowMs && !finalizingExpiredPinRef.current) {
-        await handleFinalizeExpiredSessionGrades(cleanPin, {
-          autoTriggered: true,
-          isFollowUpSweep: true,
-        }).catch((finErr) => {
-          console.warn("[TerminateSession] Finalizzazione voti pre-chiusura non bloccante:", finErr);
-        });
-      }
-      await purgeLiveStudents(cleanPin);
-      if (existingSession?.deferSolutions) {
-        const isMaturedAuto =
-          !existingSession.solutionsReleased &&
-          !!existingSession.autoReleaseSolutions &&
-          isDeferredUnlockedForStudent({
-            deferSolutions: true,
-            solutionsReleased: false,
-            autoReleaseSolutions: true,
-            expiry: existingSession.expiry,
-            createdAt: existingSession.createdAt,
-            maxExtendedExpiry: existingSession.maxExtendedExpiry,
-            besExtraTimePercent: existingSession.besOptions?.extraTimePercent,
-          });
-        let solutionsNowReleased = !!existingSession.solutionsReleased;
-        if (isMaturedAuto) {
-          const releasedOk = await handleToggleSolutionsReleased(cleanPin, true);
-          if (releasedOk) solutionsNowReleased = true;
-        }
-
-        if (solutionsNowReleased) {
-          // Solutions are already public: delete session doc cleanly instead of leaving a zombie archive
-          await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
-          await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
-          setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
-        } else {
-          // Solutions are still intentionally deferred: archive so "Sblocca differite" in the Register can decrypt them later
-          const archivedAt = new Date().toISOString();
-          await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-            active: false,
-            archived: true,
-            archivedAt,
-          });
-          setActiveSessions((prev) =>
-            prev.map((s) =>
-              s.pin === cleanPin ? { ...s, active: false, archived: true, archivedAt } : s
-            )
-          );
-        }
-      } else {
-        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
-        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
-        setActiveSessions((prev) => prev.filter((s) => s.pin !== cleanPin));
-      }
+      await terminateSingleSession(existingSession, cleanPin, {
+        updateStateImmediately: true,
+        logTag: "TerminateSession",
+      });
 
       if (monitorPin === cleanPin) {
         setMonitorPin("");
@@ -1710,50 +1708,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     try {
       for (const s of live) {
         const cleanPin = s.pin.trim().toUpperCase();
-        const nowMs = Date.now();
-        const expiryMs = parseExamExpiryMs(s.expiry, nowMs);
-        if (expiryMs !== null && expiryMs <= nowMs) {
-          await handleFinalizeExpiredSessionGrades(cleanPin, {
-            autoTriggered: true,
-            isFollowUpSweep: true,
-          }).catch((finErr) => {
-            console.warn("[TerminateAll] Finalizzazione voti pre-chiusura non bloccante per PIN", cleanPin, finErr);
-          });
-        }
-        await purgeLiveStudents(cleanPin);
         try {
-          if (s.deferSolutions) {
-            const isMaturedAuto =
-              !s.solutionsReleased &&
-              !!s.autoReleaseSolutions &&
-              isDeferredUnlockedForStudent({
-                deferSolutions: true,
-                solutionsReleased: false,
-                autoReleaseSolutions: true,
-                expiry: s.expiry,
-                createdAt: s.createdAt,
-                maxExtendedExpiry: s.maxExtendedExpiry,
-                besExtraTimePercent: s.besOptions?.extraTimePercent,
-              });
-            let solutionsNowReleased = !!s.solutionsReleased;
-            if (isMaturedAuto) {
-              const releasedOk = await handleToggleSolutionsReleased(cleanPin, true);
-              if (releasedOk) solutionsNowReleased = true;
-            }
-            if (solutionsNowReleased) {
-              await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
-              await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
-            } else {
-              await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-                active: false,
-                archived: true,
-                archivedAt: new Date().toISOString(),
-              });
-            }
-          } else {
-            await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
-            await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
-          }
+          await terminateSingleSession(s, cleanPin, {
+            updateStateImmediately: true,
+            logTag: "TerminateAll",
+          });
         } catch (delErr) {
           console.warn("Chiusura sessione fallita:", delErr);
         }
@@ -1765,7 +1724,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       setAppAlert({ msg: `❌ Errore durante la terminazione delle sessioni: ${err?.message || "errore sconosciuto"}` });
     } finally {
       setTerminatingAll(false);
-      await handleLoadActiveSessions();
+      if (!isClientFirestoreQuotaCoolingDown()) {
+        await handleLoadActiveSessions();
+      }
     }
   };
 
@@ -1791,22 +1752,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       }
     }
     if (!updatedViaCloud) {
-      const patchViaServer = async (forceRefresh: boolean) => {
-        const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetchWithTimeout(
-          `/api/submissions/update/${encodeURIComponent(subId)}`,
-          {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json", ...authHeaders },
-            body: JSON.stringify({ updatePayload }),
-          },
-          15_000
-        );
-      };
-      let patchResp = await patchViaServer(false);
-      if (patchResp.status === 401) {
-        patchResp = await patchViaServer(true);
-      }
+      const patchResp = await fetchWithAuthRetry(
+        `/api/submissions/update/${encodeURIComponent(subId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updatePayload }),
+        },
+        getAuthHeaders,
+        15_000
+      );
       if (!patchResp.ok) {
         const errData = await patchResp.json().catch(() => ({}));
         throw new Error(
@@ -1848,33 +1803,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           answers: parsedAns,
           tipo: sub.Tipo || "Quiz",
         });
-        let resp = await fetchWithTimeout(
+        const resp = await fetchWithAuthRetry(
           "/api/session/unlock-solutions",
           {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...authHeaders,
-            },
+            headers: { "Content-Type": "application/json" },
             body: unlockBody,
           },
+          (forceRefresh) => (forceRefresh ? getAuthHeaders(true) : Promise.resolve(authHeaders)),
           15_000
         );
-        if (resp.status === 401) {
-          const freshHeaders = await getAuthHeaders(true);
-          resp = await fetchWithTimeout(
-            "/api/session/unlock-solutions",
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...freshHeaders,
-              },
-              body: unlockBody,
-            },
-            15_000
-          );
-        }
         const data = await resp.json().catch(() => null);
         if (resp.ok && data?.unlocked && data?.keyRestored !== false) {
           serverUnlocked = true;
@@ -1951,22 +1889,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     let relayOk = false;
     let relayFirestoreSynced = false;
     try {
-      const sendRelay = async (forceRefresh: boolean) => {
-        const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetchWithTimeout(
-          `/api/live/action/${encodeURIComponent(cleanPin)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders },
-            body: JSON.stringify(relayPayload),
-          },
-          10_000
-        );
-      };
-      let resp = await sendRelay(false);
-      if (resp.status === 401) {
-        resp = await sendRelay(true);
-      }
+      const resp = await fetchWithAuthRetry(
+        `/api/live/action/${encodeURIComponent(cleanPin)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(relayPayload),
+        },
+        getAuthHeaders,
+        10_000
+      );
       if (resp.ok) {
         const rData = await resp.json().catch(() => null);
         relayOk = true;
@@ -3130,14 +3062,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
     try {
       const fullJson = await loadLibraryExamBody(effectiveEmail, item);
-      const authHeaders = await getAuthHeaders();
-      const resp = await fetchWithTimeout(
+      const resp = await fetchWithAuthRetry(
         "/api/generate-variant",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ examJson: fullJson, title: item.title }),
         },
+        getAuthHeaders,
         75_000
       );
       const data = await resp.json().catch(() => ({}));
@@ -3325,7 +3257,6 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         // Strip solution keys on the server so students never receive correctIndex/answer in browser memory
         const createdAtIso = new Date().toISOString();
         const newSessionId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const authHeaders = await getAuthHeaders();
         const prepBody = JSON.stringify({
           examData: examObj,
           ...(filaBExamObj ? { filaBExamData: filaBExamObj } : {}),
@@ -3343,13 +3274,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             await new Promise((r) => setTimeout(r, 1200));
           }
           try {
-            const candidate = await fetchWithTimeout(
+            const candidate = await fetchWithAuthRetry(
               "/api/session/prepare",
               {
                 method: "POST",
-                headers: { "Content-Type": "application/json", ...authHeaders },
+                headers: { "Content-Type": "application/json" },
                 body: prepBody,
               },
+              getAuthHeaders,
               20_000
             );
             if (isTransientProxyStatus(candidate.status) && attempt === 0) {
@@ -3523,17 +3455,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         console.warn("Warmup fallito (ignorato):", warmupErr);
       }
 
-      const authHeaders = await getAuthHeaders();
-      const response = await fetchWithTimeout(
+      const response = await fetchWithAuthRetry(
         "/api/analyze-exam",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ 
             examJson: jsonText,
             customInstruction: aiCustomInstruction.trim() || undefined
           }),
         },
+        getAuthHeaders,
         120_000
       );
       if (!response.ok) {
@@ -3619,18 +3551,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         reason: "Prima dell'aggiunta di contenuti con IA"
       });
 
-      const authHeaders = await getAuthHeaders();
-      const res = await fetchWithTimeout(
+      const res = await fetchWithAuthRetry(
         "/api/extend-exam-json",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             examJson: jsonText,
             instruction: promptToSend,
             additionType: additionType || "custom"
           })
         },
+        getAuthHeaders,
         120_000
       );
 
@@ -3863,12 +3795,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     if ((hasMissingMcKey || hasMissingFibKey) && sub.Pin) {
       try {
-        const authHeaders = await getAuthHeaders();
-        const unlockResp = await fetchWithTimeout(
+        const unlockResp = await fetchWithAuthRetry(
           "/api/session/unlock-solutions",
           {
             method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               pin: sub.Pin,
               sessionId: sub.Session_Id || "",
@@ -3881,6 +3812,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               tipo: sub.Tipo || "Quiz",
             }),
           },
+          getAuthHeaders,
           15_000
         );
         if (unlockResp.ok) {
@@ -4465,16 +4397,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         }
         if (!queriedFirestore && !hitQuotaLimit) {
           try {
-            const fetchList = async (forceRefresh: boolean) => {
-              const authHeaders = await getAuthHeaders(forceRefresh);
-              return fetchWithTimeout(
-                `/api/submissions/list?pin=${encodeURIComponent(cleanPin)}`,
-                { method: "GET", headers: authHeaders },
-                12_000
-              );
-            };
-            let listResp = await fetchList(false);
-            if (listResp.status === 401) listResp = await fetchList(true);
+            const listResp = await fetchWithAuthRetry(
+              `/api/submissions/list?pin=${encodeURIComponent(cleanPin)}`,
+              { method: "GET" },
+              getAuthHeaders,
+              12_000
+            );
             if (listResp.status === 429) {
               noteClientFirestoreQuotaExceeded();
             } else if (listResp.ok) {
@@ -4548,16 +4476,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
       const loadRelayLiveStudentsWithDrafts = async (): Promise<LiveStudentExpirySnapshot[]> => {
         try {
-          const fetchRelay = async (forceRefresh: boolean) => {
-            const authHeaders = await getAuthHeaders(forceRefresh);
-            return fetchWithTimeout(
-              `/api/live/students/${encodeURIComponent(cleanPin)}?includeDrafts=1`,
-              { method: "GET", headers: authHeaders },
-              10_000
-            );
-          };
-          let resp = await fetchRelay(false);
-          if (resp.status === 401) resp = await fetchRelay(true);
+          const resp = await fetchWithAuthRetry(
+            `/api/live/students/${encodeURIComponent(cleanPin)}?includeDrafts=1`,
+            { method: "GET" },
+            getAuthHeaders,
+            10_000
+          );
           if (!resp.ok) return [];
           const data = await resp.json().catch(() => null);
           const rawList = Array.isArray(data?.students) ? data.students : [];
@@ -4925,22 +4849,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             savedOk = true;
           } catch (directSaveErr) {
             // Fallback to server-side Firestore REST relay on blocked school networks
-            const saveViaRelay = async (forceRefresh: boolean) => {
-              const authHeaders = await getAuthHeaders(forceRefresh);
-              return fetchWithTimeout(
-                "/api/submissions/save",
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", ...authHeaders },
-                  body: JSON.stringify({ docId: deterministicDocId, submissionData: submissionDoc }),
-                },
-                15_000
-              );
-            };
-            let relayResp = await saveViaRelay(false);
-            if (relayResp.status === 401) {
-              relayResp = await saveViaRelay(true);
-            }
+            const relayResp = await fetchWithAuthRetry(
+              "/api/submissions/save",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ docId: deterministicDocId, submissionData: submissionDoc }),
+              },
+              getAuthHeaders,
+              15_000
+            );
             if (!relayResp.ok) {
               throw directSaveErr;
             }
@@ -4959,14 +4877,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 draftUpdatedAt: new Date().toISOString(),
               }).catch(() => {});
               // Keep live server relay immediately consistent with submitted status
-              const relayAuth = await getAuthHeaders().catch(() => ({}));
-              void fetchWithTimeout(
+              void fetchWithAuthRetry(
                 `/api/live/action/${encodeURIComponent(cleanPin)}`,
                 {
                   method: "POST",
-                  headers: { "Content-Type": "application/json", ...relayAuth },
+                  headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ action: "mark_submitted", studentId: cand.id }),
                 },
+                getAuthHeaders,
                 6_000
               ).catch(() => {});
             }
@@ -5431,18 +5349,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const csvContent =
       "\uFEFF" +
       [headers.map(sanitizeCsvCell).join(";"), ...rows.map((r) => r.map(sanitizeCsvCell).join(";"))].join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    try {
-      link.href = url;
-      link.setAttribute("download", filename);
-      document.body.appendChild(link);
-      link.click();
-    } finally {
-      if (link.parentNode) link.parentNode.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    downloadBlobFile(csvContent, filename, "text/csv;charset=utf-8;", 1000);
   };
 
   // Export single exam roster directly to CSV for class gradebook
@@ -7228,14 +7135,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             if (generatingFilaB || !jsonText.trim()) return;
                             setGeneratingFilaB(true);
                             try {
-                              const authHeaders = await getAuthHeaders();
-                              const resp = await fetchWithTimeout(
+                              const resp = await fetchWithAuthRetry(
                                 "/api/generate-variant",
                                 {
                                   method: "POST",
-                                  headers: { "Content-Type": "application/json", ...authHeaders },
+                                  headers: { "Content-Type": "application/json" },
                                   body: JSON.stringify({ examJson: jsonText, title: materia.trim() || undefined }),
                                 },
+                                getAuthHeaders,
                                 75_000
                               );
                               const data = await resp.json().catch(() => ({}));

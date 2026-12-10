@@ -517,6 +517,10 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
           },
         }),
       });
+      if (resp.status === 429) {
+        noteFirestoreRestQuotaStatus(429, "docenti_role_query");
+        return false;
+      }
       if (!resp.ok) return false;
       const rows = (await resp.json()) as any[];
       return Array.isArray(rows) && rows.some((r) => ["admin", "teacher"].includes(String(r?.document?.fields?.role?.stringValue || "")));
@@ -1248,17 +1252,25 @@ function pruneExpiringCache<T extends { expiresAt: number }>(
   }
 }
 
-const activeSessionDocCache = new Map<string, { ok: boolean; status: number; fields: any; expiresAt: number }>();
+type CachedFirestoreDocEntry = { ok: boolean; status: number; fields: any; expiresAt: number };
+const activeSessionDocCache = new Map<string, CachedFirestoreDocEntry>();
+const activeSessionPayloadCache = new Map<string, CachedFirestoreDocEntry>();
 
-async function fetchActiveSessionDoc(
-  cleanPin: string,
-  options?: { bypassCache?: boolean }
-): Promise<{ ok: boolean; status: number; fields: any }> {
+async function fetchCachedFirestoreDoc(params: {
+  cleanPin: string;
+  pathSuffix: string;
+  cache: Map<string, CachedFirestoreDocEntry>;
+  okTtlMs: number;
+  notFoundTtlMs: number;
+  quotaContext: string;
+  bypassCache?: boolean;
+}): Promise<{ ok: boolean; status: number; fields: any }> {
+  const { cleanPin, pathSuffix, cache, okTtlMs, notFoundTtlMs, quotaContext, bypassCache } = params;
   const projectId = (firebaseConfig as any).projectId;
   const dbId = (firebaseConfig as any).firestoreDatabaseId || "(default)";
   if (!projectId || !cleanPin) return { ok: false, status: 500, fields: null };
-  const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !options?.bypassCache;
-  const cached = useCache ? activeSessionDocCache.get(cleanPin) : undefined;
+  const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !bypassCache;
+  const cached = useCache ? cache.get(cleanPin) : undefined;
   if (cached && cached.expiresAt > Date.now()) {
     return { ok: cached.ok, status: cached.status, fields: cached.fields };
   }
@@ -1268,84 +1280,69 @@ async function fetchActiveSessionDoc(
     }
     return { ok: false, status: 429, fields: null };
   }
-  const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/active_sessions/${encodeURIComponent(cleanPin)}`;
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/active_sessions/${encodeURIComponent(cleanPin)}${pathSuffix}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const fsResp = await fetch(docUrl, { signal: controller.signal });
     if (!fsResp.ok) {
       if (fsResp.status === 429) {
-        noteFirestoreRestQuotaStatus(429, "active_session_doc");
+        noteFirestoreRestQuotaStatus(429, quotaContext);
         if (cached && cached.ok && cached.fields) {
           return { ok: true, status: 200, fields: cached.fields };
         }
       }
       if (useCache && fsResp.status === 404) {
-        activeSessionDocCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 3_000 });
-        pruneExpiringCache(activeSessionDocCache, 200);
+        cache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + notFoundTtlMs });
+        pruneExpiringCache(cache, 200);
       }
       return { ok: false, status: fsResp.status, fields: null };
     }
     const fsDoc: any = await fsResp.json().catch(() => null);
     const result = { ok: true, status: 200, fields: fsDoc?.fields || {} };
     if (useCache) {
-      activeSessionDocCache.set(cleanPin, { ...result, expiresAt: Date.now() + 15_000 });
-      pruneExpiringCache(activeSessionDocCache, 200);
+      cache.set(cleanPin, { ...result, expiresAt: Date.now() + okTtlMs });
+      pruneExpiringCache(cache, 200);
     }
     return result;
+  } catch {
+    if (cached && cached.ok && cached.fields) {
+      return { ok: true, status: 200, fields: cached.fields };
+    }
+    return { ok: false, status: 0, fields: null };
   } finally {
     clearTimeout(timer);
   }
 }
 
-const activeSessionPayloadCache = new Map<string, { ok: boolean; status: number; fields: any; expiresAt: number }>();
+async function fetchActiveSessionDoc(
+  cleanPin: string,
+  options?: { bypassCache?: boolean }
+): Promise<{ ok: boolean; status: number; fields: any }> {
+  return fetchCachedFirestoreDoc({
+    cleanPin,
+    pathSuffix: "",
+    cache: activeSessionDocCache,
+    okTtlMs: 15_000,
+    notFoundTtlMs: 3_000,
+    quotaContext: "active_session_doc",
+    bypassCache: options?.bypassCache,
+  });
+}
 
 async function fetchActiveSessionPayloadDoc(
   cleanPin: string,
   options?: { bypassCache?: boolean }
 ): Promise<{ ok: boolean; status: number; fields: any }> {
-  const projectId = (firebaseConfig as any).projectId;
-  const dbId = (firebaseConfig as any).firestoreDatabaseId || "(default)";
-  if (!projectId || !cleanPin) return { ok: false, status: 500, fields: null };
-  const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !options?.bypassCache;
-  const cached = useCache ? activeSessionPayloadCache.get(cleanPin) : undefined;
-  if (cached && cached.expiresAt > Date.now()) {
-    return { ok: cached.ok, status: cached.status, fields: cached.fields };
-  }
-  if (isFirestoreRestQuotaCoolingDown()) {
-    if (cached && cached.ok && cached.fields) {
-      return { ok: true, status: 200, fields: cached.fields };
-    }
-    return { ok: false, status: 429, fields: null };
-  }
-  const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents/active_sessions/${encodeURIComponent(cleanPin)}/payload/exam`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const fsResp = await fetch(docUrl, { signal: controller.signal });
-    if (!fsResp.ok) {
-      if (fsResp.status === 429) {
-        noteFirestoreRestQuotaStatus(429, "active_session_payload");
-        if (cached && cached.ok && cached.fields) {
-          return { ok: true, status: 200, fields: cached.fields };
-        }
-      }
-      if (useCache && fsResp.status === 404) {
-        activeSessionPayloadCache.set(cleanPin, { ok: false, status: 404, fields: null, expiresAt: Date.now() + 10_000 });
-        pruneExpiringCache(activeSessionPayloadCache, 200);
-      }
-      return { ok: false, status: fsResp.status, fields: null };
-    }
-    const fsDoc: any = await fsResp.json().catch(() => null);
-    const result = { ok: true, status: 200, fields: fsDoc?.fields || {} };
-    if (useCache) {
-      activeSessionPayloadCache.set(cleanPin, { ...result, expiresAt: Date.now() + 5 * 60_000 });
-      pruneExpiringCache(activeSessionPayloadCache, 200);
-    }
-    return result;
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetchCachedFirestoreDoc({
+    cleanPin,
+    pathSuffix: "/payload/exam",
+    cache: activeSessionPayloadCache,
+    okTtlMs: 5 * 60_000,
+    notFoundTtlMs: 10_000,
+    quotaContext: "active_session_payload",
+    bypassCache: options?.bypassCache,
+  });
 }
 
 /**
@@ -1380,21 +1377,59 @@ async function resolveSessionVaultKeys(
   };
 }
 
-function parseSessionDeferredFields(fields: any) {
+function pickLaterIsoTimestamp(
+  baseIso: string | null | undefined,
+  candidateIso: string | null | undefined
+): string | null {
+  const cleanBase = typeof baseIso === "string" ? baseIso.trim() : "";
+  const cleanCandidate = typeof candidateIso === "string" ? candidateIso.trim() : "";
+  if (!cleanCandidate) return cleanBase || null;
+  const candidateMs = Date.parse(cleanCandidate);
+  if (!Number.isFinite(candidateMs)) return cleanBase || null;
+  const baseMs = cleanBase ? Date.parse(cleanBase) : 0;
+  if (!Number.isFinite(baseMs) || candidateMs > baseMs) {
+    return cleanCandidate;
+  }
+  return cleanBase || null;
+}
+
+function parseSessionDeferredFields(fields: any, cleanPin?: string) {
   const fsSessionId = String(fields?.sessionId?.stringValue || "").trim();
   const fsDefer = Boolean(fields?.deferSolutions?.booleanValue);
-  const fsReleased = Boolean(fields?.solutionsReleased?.booleanValue);
-  const fsReleasedClasses: string[] = Array.isArray(fields?.releasedClasses?.arrayValue?.values)
+  const rawReleased = Boolean(fields?.solutionsReleased?.booleanValue);
+  const rawReleasedClasses: string[] = Array.isArray(fields?.releasedClasses?.arrayValue?.values)
     ? fields.releasedClasses.arrayValue.values
         .map((v: any) => String(v?.stringValue || "").trim())
         .filter(Boolean)
     : [];
-  const fsAutoRelease = Boolean(fields?.autoReleaseSolutions?.booleanValue);
-  const fsExpiry = String(fields?.expiry?.stringValue || "").trim() || null;
+  const rawAutoRelease = Boolean(fields?.autoReleaseSolutions?.booleanValue);
+  const rawExpiry = String(fields?.expiry?.stringValue || "").trim() || null;
   const fsCreatedAt = String(fields?.createdAt?.stringValue || "").trim() || null;
-  const fsMaxExtendedExpiry = String(fields?.maxExtendedExpiry?.stringValue || "").trim() || null;
+  const rawMaxExtendedExpiry = String(fields?.maxExtendedExpiry?.stringValue || "").trim() || null;
   const besExtraField = fields?.besOptions?.mapValue?.fields?.extraTimePercent;
   const fsBesExtraPct = Number(besExtraField?.integerValue ?? besExtraField?.doubleValue ?? 0) || 0;
+
+  // Overlay fresher live RAM relay state (if present for this PIN) so teacher live toggles
+  // and deadline extensions take effect immediately even during Firestore lag or 429 cooldowns.
+  const normPin = cleanPin ? String(cleanPin).trim().toUpperCase() : "";
+  const liveRoom = normPin ? liveRoomStore.get(normPin) : undefined;
+  const liveFlags = liveRoom?.sessionFlags;
+
+  const fsReleased =
+    typeof liveFlags?.solutionsReleased === "boolean" ? liveFlags.solutionsReleased : rawReleased;
+  const fsReleasedClasses = Array.isArray(liveFlags?.releasedClasses)
+    ? liveFlags.releasedClasses
+    : rawReleasedClasses;
+  const fsAutoRelease =
+    typeof liveFlags?.autoReleaseSolutions === "boolean"
+      ? liveFlags.autoReleaseSolutions
+      : rawAutoRelease;
+  const fsExpiry = pickLaterIsoTimestamp(rawExpiry, liveRoom?.sessionExpiryIso);
+  const fsMaxExtendedExpiry = pickLaterIsoTimestamp(
+    rawMaxExtendedExpiry,
+    liveRoom?.maxExtendedExpiryIso
+  );
+
   return {
     fsSessionId,
     fsDefer,
@@ -1651,7 +1686,7 @@ async function runEvaluationCore(reqBody: any) {
           let explicitlyUnlocked = false;
           if (fsCheck.ok && fsCheck.fields) {
             fsFieldsForSession = fsCheck.fields;
-            const parsedMetaFs = parseSessionDeferredFields(fsCheck.fields);
+            const parsedMetaFs = parseSessionDeferredFields(fsCheck.fields, cleanSessionPin);
             const effectiveRunId = reqSessionId || metaSessionId;
             const sameMetaRun = !effectiveRunId || !parsedMetaFs.fsSessionId || effectiveRunId === parsedMetaFs.fsSessionId;
             if (sameMetaRun) {
@@ -1689,7 +1724,7 @@ async function runEvaluationCore(reqBody: any) {
     const fsResult = await loadSessionDocOnce();
     if (fsResult.ok && fsResult.fields) {
       fsFieldsForSession = fsResult.fields;
-      const parsedFs = parseSessionDeferredFields(fsResult.fields);
+      const parsedFs = parseSessionDeferredFields(fsResult.fields, cleanSessionPin);
       const sameRun = !reqSessionId || !parsedFs.fsSessionId || reqSessionId === parsedFs.fsSessionId;
       if (!resolvedSessionId && parsedFs.fsSessionId) resolvedSessionId = parsedFs.fsSessionId;
       if (sameRun && parsedFs.fsDefer && !deferSolutions) {
@@ -1836,9 +1871,16 @@ async function runEvaluationCore(reqBody: any) {
     fsFieldsForSession &&
     typeof fsFieldsForSession.disableAiOpenGrading?.booleanValue === "boolean"
   );
-  const disableAiOpenGrading = hasFsDisableAiFlag
-    ? fsFieldsForSession.disableAiOpenGrading.booleanValue === true
-    : Boolean(bodyVaultMeta?.disableAiOpenGrading) || Boolean(reqBody?.disableAiOpenGrading);
+  const liveDisableAiFlag =
+    sameRunForAiFlag && cleanSessionPin
+      ? liveRoomStore.get(cleanSessionPin)?.sessionFlags?.disableAiOpenGrading
+      : undefined;
+  const disableAiOpenGrading =
+    typeof liveDisableAiFlag === "boolean"
+      ? liveDisableAiFlag
+      : hasFsDisableAiFlag
+      ? fsFieldsForSession.disableAiOpenGrading.booleanValue === true
+      : Boolean(bodyVaultMeta?.disableAiOpenGrading) || Boolean(reqBody?.disableAiOpenGrading);
 
   const deferredNotice = "Soluzioni e dettagli degli errori nascosti fino al rilascio da parte del docente.";
   const attachAuthoritativeFields = (resObj: any) => {
@@ -3239,6 +3281,10 @@ async function mirrorLiveHeartbeatToFirestore(
         headers,
         signal: controller.signal,
       });
+      if (getResp.status === 429) {
+        noteFirestoreRestQuotaStatus(429, "live_heartbeat_mirror");
+        return { synced: null, status: 429 };
+      }
       if (getResp.ok) {
         const exDoc = await getResp.json().catch(() => null);
         const existingFs = parseFirestoreLiveStudentDoc(exDoc);
@@ -3259,6 +3305,10 @@ async function mirrorLiveHeartbeatToFirestore(
           if (retryResp.ok) {
             const retryDoc = await retryResp.json().catch(() => null);
             return { synced: parseFirestoreLiveStudentDoc(retryDoc) || existingFs, status: retryResp.status };
+          }
+          if (retryResp.status === 429) {
+            noteFirestoreRestQuotaStatus(429, "live_heartbeat_mirror");
+            return { synced: existingFs, status: 429 };
           }
           const retrySnippet = await readFsErrorSnippet(retryResp);
           console.warn(`[LiveRelay] Firestore mirror retry HTTP ${retryResp.status} per PIN ${cleanPin}: ${retrySnippet}`);
@@ -3362,10 +3412,8 @@ async function patchFirestoreSessionMaxExtendedExpiry(
   extIso: string,
   authHeader: string
 ): Promise<boolean> {
-  const baseUrl = getFirestoreRestBaseUrl();
-  if (!baseUrl || !authHeader) return false;
   const nextMs = Date.parse(extIso);
-  if (!Number.isFinite(nextMs)) return false;
+  if (!authHeader || !Number.isFinite(nextMs)) return false;
   try {
     const snap = await fetchActiveSessionDoc(cleanPin).catch(() => ({ ok: false, status: 0, fields: null }));
     const currentMaxIso = snap.ok && snap.fields ? parseFsString(snap.fields.maxExtendedExpiry) : "";
@@ -3373,23 +3421,13 @@ async function patchFirestoreSessionMaxExtendedExpiry(
     if (Number.isFinite(currentMaxMs) && currentMaxMs >= nextMs) {
       return true;
     }
-    const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}?updateMask.fieldPaths=maxExtendedExpiry`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    try {
-      const resp = await fetch(url, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: authHeader },
-        signal: controller.signal,
-        body: JSON.stringify({ fields: { maxExtendedExpiry: { stringValue: extIso } } }),
-      });
-      if (resp.ok) {
-        activeSessionDocCache.delete(cleanPin);
-      }
-      return resp.ok;
-    } finally {
-      clearTimeout(timer);
-    }
+    const patchRes = await patchFirestoreActiveSessionFields(
+      cleanPin,
+      { maxExtendedExpiry: { stringValue: extIso } },
+      authHeader,
+      "live_max_extended_patch"
+    );
+    return patchRes.ok;
   } catch {
     return false;
   }
@@ -3425,7 +3463,7 @@ async function patchFirestoreActiveSessionFields(
       activeSessionDocCache.delete(cleanPin);
       liveSessionsListCache.clear();
       if ("allowQuestionReadAloud" in fields) {
-        sessionAudioAuthCache.delete(cleanPin);
+        invalidateSessionAudioAuthCache(cleanPin);
       }
     }
     return { ok: resp.ok, status: resp.status };
@@ -3479,6 +3517,10 @@ async function deleteFirestoreLiveDocAsTeacher(
       headers: { Authorization: authHeader },
       signal: controller.signal,
     });
+    if (resp.status === 429) {
+      noteFirestoreRestQuotaStatus(429, "live_student_delete");
+      return false;
+    }
     return resp.ok || resp.status === 404;
   } catch {
     return false;
@@ -3493,9 +3535,15 @@ async function verifyLiveSessionPin(cleanPin: string): Promise<{ valid: boolean;
     return { valid: cached.valid, exists: cached.exists, teacherEmail: cached.teacherEmail };
   }
   const snap = await fetchActiveSessionDoc(cleanPin).catch(() => ({ ok: false, status: 500, fields: null }));
-  // Never cache transient network/5xx failures as invalid PINs
-  if (!snap.ok && snap.status >= 500) {
-    return { valid: liveRoomStore.has(cleanPin), exists: liveRoomStore.has(cleanPin), teacherEmail: "" };
+  // Never cache transient network (0), quota (429), or 5xx failures as invalid PINs;
+  // degrade gracefully to active RAM room / stale positive cache so live classrooms stay online.
+  if (!snap.ok && (snap.status === 0 || snap.status === 429 || snap.status >= 500)) {
+    const hasRoom = liveRoomStore.has(cleanPin);
+    return {
+      valid: hasRoom || Boolean(cached?.valid),
+      exists: hasRoom || Boolean(cached?.exists),
+      teacherEmail: cached?.teacherEmail || "",
+    };
   }
   const exists = Boolean(snap.ok && snap.fields);
   const valid = Boolean(exists && snap.fields?.active?.booleanValue !== false);
@@ -3510,17 +3558,75 @@ async function verifyLiveSessionPin(cleanPin: string): Promise<{ valid: boolean;
   return { valid, exists, teacherEmail };
 }
 
+function deleteLiveMirrorEntriesForPin(cleanPin: string): void {
+  const mirrorPrefix = `${cleanPin}::`;
+  for (const k of lastLiveFirestoreMirrorMs.keys()) {
+    if (k.startsWith(mirrorPrefix)) lastLiveFirestoreMirrorMs.delete(k);
+  }
+}
+
 function pruneLiveRoomStore() {
-  const cutoff = Date.now() - LIVE_RELAY_TTL_MS;
+  const now = Date.now();
+  const cutoff = now - LIVE_RELAY_TTL_MS;
   for (const [pinKey, room] of liveRoomStore) {
     if (room.updatedAt < cutoff) {
       liveRoomStore.delete(pinKey);
+      deleteLiveMirrorEntriesForPin(pinKey);
     }
   }
   while (liveRoomStore.size > LIVE_RELAY_MAX_ROOMS) {
     const oldest = liveRoomStore.keys().next().value;
-    if (oldest !== undefined) liveRoomStore.delete(oldest);
+    if (oldest !== undefined) {
+      liveRoomStore.delete(oldest);
+      deleteLiveMirrorEntriesForPin(oldest);
+    } else break;
+  }
+  for (const [mirrorKey, ts] of lastLiveFirestoreMirrorMs) {
+    if (ts < cutoff) {
+      lastLiveFirestoreMirrorMs.delete(mirrorKey);
+    }
+  }
+  while (lastLiveFirestoreMirrorMs.size > 5000) {
+    const oldestKey = lastLiveFirestoreMirrorMs.keys().next().value;
+    if (oldestKey !== undefined) lastLiveFirestoreMirrorMs.delete(oldestKey);
     else break;
+  }
+}
+
+function getOrCreateLiveRoom(cleanPin: string): LiveRelayRoom {
+  let room = liveRoomStore.get(cleanPin);
+  if (!room) {
+    pruneLiveRoomStore();
+    room = { updatedAt: Date.now(), students: new Map() };
+    liveRoomStore.set(cleanPin, room);
+  }
+  return room;
+}
+
+function resetLivePinCachesAndRoomMetadata(
+  cleanPin: string,
+  options?: { clearStudents?: boolean }
+): void {
+  const room = liveRoomStore.get(cleanPin);
+  if (room) {
+    if (options?.clearStudents) {
+      room.students.clear();
+    }
+    delete room.classNotice;
+    delete room.classNoticeAt;
+    delete room.classNoticeTargetClass;
+    delete room.classNoticeClearedAt;
+    delete room.sessionExpiryIso;
+    delete room.maxExtendedExpiryIso;
+    delete room.sessionFlags;
+  }
+  livePinValidationCache.delete(cleanPin);
+  activeSessionDocCache.delete(cleanPin);
+  activeSessionPayloadCache.delete(cleanPin);
+  invalidateSessionAudioAuthCache(cleanPin);
+  liveSessionsListCache.clear();
+  if (options?.clearStudents) {
+    deleteLiveMirrorEntriesForPin(cleanPin);
   }
 }
 
@@ -3548,12 +3654,7 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       return res.status(404).json({ error: "Sessione non attiva o PIN non trovato." });
     }
 
-    let room = liveRoomStore.get(cleanPin);
-    if (!room) {
-      pruneLiveRoomStore();
-      room = { updatedAt: Date.now(), students: new Map() };
-      liveRoomStore.set(cleanPin, room);
-    }
+    const room = getOrCreateLiveRoom(cleanPin);
     if (!room.students.has(docId) && room.students.size >= LIVE_RELAY_MAX_STUDENTS_PER_ROOM) {
       return res.status(429).json({ error: "Limite postazioni attive per sessione raggiunto." });
     }
@@ -3795,6 +3896,7 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       teacherNoticeAt: nextRecord.teacherNoticeAt || "",
       extendedExpiryIso: nextRecord.extendedExpiryIso || "",
       ...(room.sessionExpiryIso ? { sessionExpiryIso: room.sessionExpiryIso } : {}),
+      ...(room.maxExtendedExpiryIso ? { maxExtendedExpiryIso: room.maxExtendedExpiryIso } : {}),
       ...(room.sessionFlags && Object.keys(room.sessionFlags).length > 0
         ? { sessionFlags: room.sessionFlags }
         : {}),
@@ -3816,6 +3918,35 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
 const liveSessionsListCache = new Map<string, { sessions: any[]; expiresAt: number }>();
 const firestoreLiveStudentsCache = new Map<string, { students: LiveRelayStudent[]; status: number; expiresAt: number }>();
 
+function overlayLiveRoomOnSession(session: any): any {
+  const cleanPin = String(session?.pin || "").trim().toUpperCase();
+  if (!cleanPin) return session;
+  const room = liveRoomStore.get(cleanPin);
+  if (!room) return session;
+
+  const out: any = { ...session };
+  const nextExpiry = pickLaterIsoTimestamp(out.expiry, room.sessionExpiryIso);
+  if (nextExpiry) out.expiry = nextExpiry;
+  const nextMaxExt = pickLaterIsoTimestamp(out.maxExtendedExpiry, room.maxExtendedExpiryIso);
+  if (nextMaxExt) out.maxExtendedExpiry = nextMaxExt;
+  if (room.classNotice !== undefined) {
+    out.classNotice = room.classNotice || undefined;
+    out.classNoticeAt = room.classNotice ? (room.classNoticeAt || undefined) : undefined;
+    out.classNoticeTargetClass = room.classNotice ? (room.classNoticeTargetClass || undefined) : undefined;
+  }
+  if (room.sessionFlags) {
+    const fl = room.sessionFlags;
+    if (typeof fl.allowQuestionReadAloud === "boolean") out.allowQuestionReadAloud = fl.allowQuestionReadAloud;
+    if (typeof fl.allowRecoveryPlan === "boolean") out.allowRecoveryPlan = fl.allowRecoveryPlan;
+    if (typeof fl.disableAiOpenGrading === "boolean") out.disableAiOpenGrading = fl.disableAiOpenGrading;
+    if (typeof fl.solutionsReleased === "boolean") out.solutionsReleased = fl.solutionsReleased;
+    if (typeof fl.solutionsReleasedAt === "string") out.solutionsReleasedAt = fl.solutionsReleasedAt || null;
+    if (typeof fl.autoReleaseSolutions === "boolean") out.autoReleaseSolutions = fl.autoReleaseSolutions;
+    if (Array.isArray(fl.releasedClasses)) out.releasedClasses = fl.releasedClasses;
+  }
+  return out;
+}
+
 app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   try {
     const baseUrl = getFirestoreRestBaseUrl();
@@ -3831,11 +3962,20 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
     const cacheKey = isPrimary ? "__primary__" : teacherEmail;
     const cached = liveSessionsListCache.get(cacheKey);
     if (useCache && cached && cached.expiresAt > Date.now()) {
-      return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions });
+      return res.json({
+        ok: true,
+        serverTimeMs: Date.now(),
+        sessions: cached.sessions.map(overlayLiveRoomOnSession),
+      });
     }
     if (isFirestoreRestQuotaCoolingDown()) {
       if (cached) {
-        return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions, quotaFallback: true });
+        return res.json({
+          ok: true,
+          serverTimeMs: Date.now(),
+          sessions: cached.sessions.map(overlayLiveRoomOnSession),
+          quotaFallback: true,
+        });
       }
       return res.status(429).json({ error: "Quota giornaliera Firestore esaurita." });
     }
@@ -3851,8 +3991,20 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
         if (resp.status === 429) {
           noteFirestoreRestQuotaStatus(429, "live_sessions");
           if (cached) {
-            return res.json({ ok: true, serverTimeMs: Date.now(), sessions: cached.sessions, quotaFallback: true });
+            return res.json({
+              ok: true,
+              serverTimeMs: Date.now(),
+              sessions: cached.sessions.map(overlayLiveRoomOnSession),
+              quotaFallback: true,
+            });
           }
+        } else if (resp.status >= 500 && cached) {
+          return res.json({
+            ok: true,
+            serverTimeMs: Date.now(),
+            sessions: cached.sessions.map(overlayLiveRoomOnSession),
+            staleFallback: true,
+          });
         }
         return res.status(resp.status).json({ error: "Impossibile caricare le sessioni attive." });
       }
@@ -3906,9 +4058,10 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
         };
       });
       // Enforce multi-teacher isolation: secondary teachers only receive their own sessions
-      const sessions = isPrimary
+      const sessions = (isPrimary
         ? allSessions
-        : allSessions.filter((s: any) => String(s.teacherEmail || "").trim().toLowerCase() === teacherEmail);
+        : allSessions.filter((s: any) => String(s.teacherEmail || "").trim().toLowerCase() === teacherEmail)
+      ).map(overlayLiveRoomOnSession);
       if (useCache) {
         liveSessionsListCache.set(cacheKey, { sessions, expiresAt: Date.now() + 15_000 });
         pruneExpiringCache(liveSessionsListCache, 100);
@@ -3919,6 +4072,18 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
     }
   } catch (err: any) {
     console.warn("[LiveRelay] Sessions read error:", err?.message || err);
+    const teacher = (req as any).teacherAuth as { email: string; uid: string } | undefined;
+    const tEmail = String(teacher?.email || "").trim().toLowerCase();
+    const fallbackKey = PRIMARY_TEACHER_EMAILS.has(tEmail) ? "__primary__" : tEmail;
+    const stale = liveSessionsListCache.get(fallbackKey);
+    if (stale) {
+      return res.json({
+        ok: true,
+        serverTimeMs: Date.now(),
+        sessions: stale.sessions.map(overlayLiveRoomOnSession),
+        staleFallback: true,
+      });
+    }
     return res.status(500).json({ error: "Errore lettura sessioni attive." });
   }
 });
@@ -3983,12 +4148,7 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
 
     // Hydrate local room cache from Firestore so subsequent heartbeats on this instance see full state
     if (mergedMap.size > 0) {
-      let targetRoom = room;
-      if (!targetRoom) {
-        pruneLiveRoomStore();
-        targetRoom = { updatedAt: Date.now(), students: new Map() };
-        liveRoomStore.set(cleanPin, targetRoom);
-      }
+      const targetRoom = getOrCreateLiveRoom(cleanPin);
       for (const [id, st] of mergedMap) {
         if (fsSyncedIds.has(id)) {
           // Strip large draftAnswersJson from long-lived RAM cache when already persisted in Firestore
@@ -4060,25 +4220,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
     firestoreLiveStudentsCache.delete(cleanPin);
 
     if (action === "clear_room") {
-      if (room) {
-        room.students.clear();
-        delete room.classNotice;
-        delete room.classNoticeAt;
-        delete room.classNoticeTargetClass;
-        delete room.classNoticeClearedAt;
-        delete room.sessionExpiryIso;
-        delete room.maxExtendedExpiryIso;
-        delete room.sessionFlags;
-      }
-      livePinValidationCache.delete(cleanPin);
-      activeSessionDocCache.delete(cleanPin);
-      activeSessionPayloadCache.delete(cleanPin);
-      sessionAudioAuthCache.delete(cleanPin);
-      liveSessionsListCache.clear();
-      const mirrorPrefix = `${cleanPin}::`;
-      for (const k of lastLiveFirestoreMirrorMs.keys()) {
-        if (k.startsWith(mirrorPrefix)) lastLiveFirestoreMirrorMs.delete(k);
-      }
+      resetLivePinCachesAndRoomMetadata(cleanPin, { clearStudents: true });
       if (body.ramOnly === true) {
         return res.json({ ok: true, firestoreSynced: false });
       }
@@ -4098,12 +4240,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       }
       const noticeAt = String(body.classNoticeAt || new Date().toISOString()).slice(0, 64);
       const targetCls = String(body.classNoticeTargetClass || "").trim().slice(0, 40);
-      let targetRoom = room;
-      if (!targetRoom) {
-        pruneLiveRoomStore();
-        targetRoom = { updatedAt: Date.now(), students: new Map() };
-        liveRoomStore.set(cleanPin, targetRoom);
-      }
+      const targetRoom = getOrCreateLiveRoom(cleanPin);
       targetRoom.classNotice = cleanNotice;
       targetRoom.classNoticeAt = noticeAt;
       targetRoom.classNoticeTargetClass = targetCls;
@@ -4127,12 +4264,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
 
     if (action === "clear_class_notice") {
       const clearedAt = new Date().toISOString();
-      let targetRoom = room;
-      if (!targetRoom) {
-        pruneLiveRoomStore();
-        targetRoom = { updatedAt: Date.now(), students: new Map() };
-        liveRoomStore.set(cleanPin, targetRoom);
-      }
+      const targetRoom = getOrCreateLiveRoom(cleanPin);
       targetRoom.classNotice = "";
       targetRoom.classNoticeAt = "";
       targetRoom.classNoticeTargetClass = "";
@@ -4162,12 +4294,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       if (!nextExpiry || !Number.isFinite(parsedExp) || !Number.isFinite(parsedMax)) {
         return res.status(400).json({ error: "Scadenza sessione non valida." });
       }
-      let targetRoom = room;
-      if (!targetRoom) {
-        pruneLiveRoomStore();
-        targetRoom = { updatedAt: Date.now(), students: new Map() };
-        liveRoomStore.set(cleanPin, targetRoom);
-      }
+      const targetRoom = getOrCreateLiveRoom(cleanPin);
       const prevExpMs = targetRoom.sessionExpiryIso ? Date.parse(targetRoom.sessionExpiryIso) : 0;
       if (!Number.isFinite(prevExpMs) || parsedExp > prevExpMs) {
         targetRoom.sessionExpiryIso = nextExpiry;
@@ -4235,16 +4362,11 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         return res.status(400).json({ error: "Nessun flag di sessione valido da aggiornare." });
       }
 
-      let targetRoom = room;
-      if (!targetRoom) {
-        pruneLiveRoomStore();
-        targetRoom = { updatedAt: Date.now(), students: new Map() };
-        liveRoomStore.set(cleanPin, targetRoom);
-      }
+      const targetRoom = getOrCreateLiveRoom(cleanPin);
       targetRoom.sessionFlags = { ...(targetRoom.sessionFlags || {}), ...nextFlags };
       targetRoom.updatedAt = Date.now();
       if ("allowQuestionReadAloud" in nextFlags) {
-        sessionAudioAuthCache.delete(cleanPin);
+        invalidateSessionAudioAuthCache(cleanPin);
       }
       const patchRes = await patchFirestoreActiveSessionFields(
         cleanPin,
@@ -4394,21 +4516,29 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         authHeader
       );
     } else if (action === "extend") {
-      const extIso = String(body.extendedExpiryIso || "").slice(0, 64);
+      const extIso = String(body.extendedExpiryIso || "").trim().slice(0, 64);
+      const parsedExtMs = extIso ? Date.parse(extIso) : NaN;
+      if (!extIso || !Number.isFinite(parsedExtMs)) {
+        return res.status(400).json({ error: "Scadenza proroga studente non valida." });
+      }
       if (target) {
         target.extendedExpiryIso = extIso;
       }
-      if (extIso) {
-        patchResult = await patchFirestoreLiveDocAsTeacher(
-          cleanPin,
-          studentId,
-          { extendedExpiryIso: { stringValue: extIso } },
-          authHeader
-        );
-        // Also update active_sessions/{pin}.maxExtendedExpiry server-side so autoReleaseSolutions
-        // remains protected even on school networks where browser Firestore WebChannel is blocked.
-        void patchFirestoreSessionMaxExtendedExpiry(cleanPin, extIso, authHeader);
+      const targetRoom = getOrCreateLiveRoom(cleanPin);
+      const prevMaxMs = targetRoom.maxExtendedExpiryIso ? Date.parse(targetRoom.maxExtendedExpiryIso) : 0;
+      if (!Number.isFinite(prevMaxMs) || parsedExtMs > prevMaxMs) {
+        targetRoom.maxExtendedExpiryIso = extIso;
       }
+      targetRoom.updatedAt = Date.now();
+      patchResult = await patchFirestoreLiveDocAsTeacher(
+        cleanPin,
+        studentId,
+        { extendedExpiryIso: { stringValue: extIso } },
+        authHeader
+      );
+      // Also update active_sessions/{pin}.maxExtendedExpiry server-side so autoReleaseSolutions
+      // remains protected even on school networks where browser Firestore WebChannel is blocked.
+      void patchFirestoreSessionMaxExtendedExpiry(cleanPin, extIso, authHeader);
     } else if (action === "mark_submitted") {
       const nowIso = new Date().toISOString();
       if (target) {
@@ -5517,13 +5647,17 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
       fsCreatedAt,
       fsMaxExtendedExpiry,
       fsBesExtraPct,
-    } = parseSessionDeferredFields(fsResult.fields);
+    } = parseSessionDeferredFields(fsResult.fields, cleanPin);
     if (requestedSessionId && fsSessionId && requestedSessionId !== fsSessionId) {
       return res.status(403).json({
         error: "Questo PIN appartiene a una sessione diversa.",
       });
     }
-    const fsAllowRecovery = fsResult.fields?.allowRecoveryPlan?.booleanValue === true;
+    const liveAllowRecovery = liveRoomStore.get(cleanPin)?.sessionFlags?.allowRecoveryPlan;
+    const fsAllowRecovery =
+      typeof liveAllowRecovery === "boolean"
+        ? liveAllowRecovery
+        : fsResult.fields?.allowRecoveryPlan?.booleanValue === true;
     if (!fsAllowRecovery) {
       return res.status(403).json({
         error: "Il Piano di Recupero IA non è stato abilitato dal docente per questa prova.",
@@ -6492,6 +6626,12 @@ app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req,
       encryptedFilaBAnswerKey = encryptAnswerKey(vaultMeta ? { ...strippedB.answerKey, _vaultMeta: vaultMeta } : strippedB.answerKey);
     }
 
+    // Invalidate any stale caches and relay metadata for this PIN so re-activating
+    // an existing PIN never leaks flags, notices, expiry, or TTS auth from an older run.
+    if (vaultPin) {
+      resetLivePinCachesAndRoomMetadata(vaultPin);
+    }
+
     res.setHeader("Cache-Control", "no-store");
     return res.json({
       status: "success",
@@ -6545,8 +6685,12 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
     let resolvedSessionId = requestedSessionId;
 
     // Verify against Firestore active_sessions/{pin} unless caller is an authenticated teacher
+    const hasUnlockAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
     const teacherCheck = await verifyTeacherFromRequest(req);
     if (!teacherCheck.ok) {
+      if (hasUnlockAuthHeader && "error" in teacherCheck && teacherCheck.status === 401) {
+        return res.status(401).json({ error: teacherCheck.error });
+      }
       const fsResult = await fetchActiveSessionDoc(cleanPin);
       if (!fsResult.ok || !fsResult.fields) {
         return res.status(403).json({ error: "Sessione non più attiva o soluzioni non rilasciate pubblicamente." });
@@ -6562,7 +6706,7 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
         fsCreatedAt,
         fsMaxExtendedExpiry,
         fsBesExtraPct,
-      } = parseSessionDeferredFields(cachedFields);
+      } = parseSessionDeferredFields(cachedFields, cleanPin);
 
       if (!resolvedSessionId && fsSessionId) {
         resolvedSessionId = fsSessionId;
@@ -6759,12 +6903,29 @@ const SESSION_AUDIO_POS_TTL_MS = 15_000;
 const SESSION_AUDIO_NEG_TTL_MS = 1_500;
 const sessionAudioAuthCache = new Map<string, { allowed: boolean; expiresAt: number }>();
 
+function invalidateSessionAudioAuthCache(rawPin: string): void {
+  const cleanPin = String(rawPin || "").trim().toUpperCase();
+  if (!cleanPin) return;
+  sessionAudioAuthCache.delete(cleanPin);
+  const prefix = `${cleanPin}:`;
+  for (const key of sessionAudioAuthCache.keys()) {
+    if (key.startsWith(prefix)) {
+      sessionAudioAuthCache.delete(key);
+    }
+  }
+}
+
 async function isSessionAudioFeatureAllowed(
   rawPin: string,
   featureField: "allowQuestionReadAloud"
 ): Promise<boolean> {
   const cleanPin = String(rawPin || "").trim().toUpperCase();
   if (!cleanPin || cleanPin.length > 40 || !/^[A-Z0-9_-]+$/.test(cleanPin)) {
+    return false;
+  }
+  const roomFlag = liveRoomStore.get(cleanPin)?.sessionFlags?.[featureField];
+  // Fail-closed immediately when the teacher disabled read-aloud via live relay
+  if (roomFlag === false) {
     return false;
   }
   const cacheKey = `${cleanPin}:${featureField}`;
@@ -6775,19 +6936,24 @@ async function isSessionAudioFeatureAllowed(
   }
   try {
     const docResp = await fetchActiveSessionDoc(cleanPin);
-    const allowed = Boolean(
-      docResp.ok &&
-      docResp.fields?.active?.booleanValue === true &&
-      docResp.fields?.[featureField]?.booleanValue === true
-    );
-    if (sessionAudioAuthCache.size >= 300) {
-      const oldest = sessionAudioAuthCache.keys().next().value;
-      if (oldest) sessionAudioAuthCache.delete(oldest);
+    const isTransientFailure =
+      !docResp.ok && (docResp.status === 0 || docResp.status === 429 || docResp.status >= 500);
+    let allowed = false;
+    if (docResp.ok) {
+      allowed = Boolean(
+        docResp.fields?.active?.booleanValue === true &&
+        (docResp.fields?.[featureField]?.booleanValue === true || roomFlag === true)
+      );
+    } else if (isTransientFailure && roomFlag === true) {
+      allowed = true;
     }
-    sessionAudioAuthCache.set(cacheKey, {
-      allowed,
-      expiresAt: now + (allowed ? SESSION_AUDIO_POS_TTL_MS : SESSION_AUDIO_NEG_TTL_MS),
-    });
+    if (!isTransientFailure || allowed) {
+      sessionAudioAuthCache.set(cacheKey, {
+        allowed,
+        expiresAt: now + (allowed ? SESSION_AUDIO_POS_TTL_MS : SESSION_AUDIO_NEG_TTL_MS),
+      });
+      pruneExpiringCache(sessionAudioAuthCache, 300, now);
+    }
     return allowed;
   } catch {
     return false;
@@ -6867,21 +7033,25 @@ app.post("/api/tts", ttsRateLimiter, async (req, res) => {
   // Authorize caller: either an authenticated teacher (for voice preview during exam setup)
   // OR a student participating in an active exam session with allowQuestionReadAloud enabled.
   const hasAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
+  const rawPin = typeof req.body?.pin === "string" ? req.body.pin : "";
   let authorized = false;
+  let teacherAuthStatus = 0;
   if (hasAuthHeader) {
     const teacherCheck = await verifyTeacherFromRequest(req);
     if (teacherCheck.ok) {
       authorized = true;
+    } else if ("error" in teacherCheck) {
+      teacherAuthStatus = teacherCheck.status;
     }
   }
-  if (!authorized) {
-    const rawPin = typeof req.body?.pin === "string" ? req.body.pin : "";
-    if (rawPin.trim()) {
-      authorized = await isSessionAudioFeatureAllowed(rawPin, "allowQuestionReadAloud");
-    }
+  if (!authorized && rawPin.trim()) {
+    authorized = await isSessionAudioFeatureAllowed(rawPin, "allowQuestionReadAloud");
   }
   if (!authorized) {
     res.setHeader("Cache-Control", "no-store");
+    if (hasAuthHeader && !rawPin.trim() && teacherAuthStatus === 401) {
+      return res.status(401).json({ error: "Sessione docente scaduta. Riprova." });
+    }
     return res.status(403).json({ error: "Lettura vocale non abilitata per questa sessione d'esame." });
   }
 

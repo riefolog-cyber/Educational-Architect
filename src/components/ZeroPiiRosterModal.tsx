@@ -34,7 +34,7 @@ import {
 } from "../utils/zeroPiiRoster";
 import { extractTextFromRosterFile, inferClassNameFromFilename } from "../utils/rosterDocumentImport";
 import { normalizeClassLabel } from "../utils/classGrouping";
-import { copyTextToClipboard } from "../utils";
+import { copyTextToClipboard, downloadBlobFile } from "../utils";
 
 interface ZeroPiiRosterModalProps {
   isOpen: boolean;
@@ -56,6 +56,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
   const [activeTab, setActiveTab] = useState<"rosters" | "vault">("rosters");
   const [selectedRosterId, setSelectedRosterId] = useState<string>("");
   const [classNameInput, setClassNameInput] = useState<string>(defaultClassName || "");
+  const [classNameEditedManually, setClassNameEditedManually] = useState<boolean>(false);
   const [schoolYearInput, setSchoolYearInput] = useState<string>(() => getDefaultSchoolYear());
   const [namesText, setNamesText] = useState<string>("");
   const [existingClassMode, setExistingClassMode] = useState<"merge" | "replace">("merge");
@@ -118,6 +119,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       setEditingEntryCode(null);
       setEditingEntryName("");
       setPendingMultiClassImport(null);
+      setClassNameEditedManually(false);
       const firstDefaultClass = normalizeClassLabel(
         String(defaultClassName || "").split(/[;,]/)[0] || ""
       );
@@ -197,24 +199,22 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     return hits;
   }, [globalSearch, sortedRosters]);
 
+  const isPastedMultiClassActive =
+    !pendingMultiClassImport &&
+    Boolean(pastedMultiClassPreview && pastedMultiClassPreview.classes.length >= 2) &&
+    (!normalizeClassLabel(classNameInput) || !classNameEditedManually);
+
   const matchingExistingRoster = useMemo(() => {
+    if (pendingMultiClassImport || isPastedMultiClassActive) return null;
     const norm = normalizeClassLabel(classNameInput);
     if (!norm) return null;
     return sortedRosters.find((r) => normalizeClassLabel(r.className) === norm) || null;
-  }, [sortedRosters, classNameInput]);
+  }, [sortedRosters, classNameInput, pendingMultiClassImport, isPastedMultiClassActive]);
 
   if (!isOpen) return null;
 
   const triggerDownload = (content: string, filename: string, mimeType: string) => {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    downloadBlobFile(content, filename, mimeType, 1500);
   };
 
   const showStatus = (next: { type: "ok" | "err"; text: string } | null) => {
@@ -238,9 +238,9 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       return;
     }
 
-    // 2. If user pasted a multi-class list and didn't force a single class, run batch generation
+    // 2. If user pasted a multi-class list and didn't manually force a single class, run batch generation
     let normClass = normalizeClassLabel(classNameInput);
-    if ((!normClass || normClass.length < 2) && pastedMultiClassPreview && pastedMultiClassPreview.classes.length >= 2) {
+    if (isPastedMultiClassActive && pastedMultiClassPreview) {
       applyBatchMultiClassImport(
         pastedMultiClassPreview.classes,
         "testo incollato",
@@ -307,6 +307,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     setSelectedRosterId(generated.id);
     setNamesText("");
     setExistingClassMode("merge");
+    setClassNameEditedManually(false);
     setHasUnsavedVaultChanges(true);
     showStatus({ type: "ok", text: feedbackText });
   };
@@ -356,6 +357,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
     if (firstTouchedId) setSelectedRosterId(firstTouchedId);
     setPendingMultiClassImport(null);
     setNamesText("");
+    setClassNameEditedManually(false);
     setHasUnsavedVaultChanges(true);
 
     const emailNote =
@@ -392,6 +394,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       // Multi-class document (e.g. a single Word DOC/DOCX or CSV with all classes, names, and emails)
       if (multi.classes.length >= 2) {
         setNamesText("");
+        setClassNameEditedManually(false);
         setPendingMultiClassImport({
           sourceLabel: file.name,
           classes: multi.classes,
@@ -864,7 +867,10 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       ref={classNameInputRef}
                       type="text"
                       value={classNameInput}
-                      onChange={(e) => setClassNameInput(e.target.value)}
+                      onChange={(e) => {
+                        setClassNameInput(e.target.value);
+                        setClassNameEditedManually(e.target.value.trim().length > 0);
+                      }}
                       onBlur={() => {
                         const n = normalizeClassLabel(classNameInput);
                         if (n) setClassNameInput(n);
@@ -1070,7 +1076,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                   >
                     {pendingMultiClassImport
                       ? `Genera Codici Anonimi (${pendingMultiClassImport.classes.length} classi)`
-                      : !classNameInput.trim() && pastedMultiClassPreview
+                      : isPastedMultiClassActive && pastedMultiClassPreview
                       ? `Genera Codici Anonimi (${pastedMultiClassPreview.classes.length} classi)`
                       : matchingExistingRoster && existingClassMode === "merge"
                       ? `Aggiungi a ${matchingExistingRoster.className}`

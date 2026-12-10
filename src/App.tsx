@@ -61,6 +61,7 @@ import {
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { isAppleMobile } from "./utils";
+import { withPromiseTimeout } from "./utils/networkResilience";
 import {
   lazyWithRetry,
   isChunkOrModuleFetchError,
@@ -311,7 +312,11 @@ export default function App() {
         for (const docId of directIds) {
           if (!isStillCurrent()) return;
           try {
-            const snap = await getDoc(doc(dbFirestore, "docenti", docId));
+            const snap = await withPromiseTimeout(
+              getDoc(doc(dbFirestore, "docenti", docId)),
+              8_000,
+              "Timeout verifica ruolo docente."
+            );
             const snapRole = snap.data()?.role;
             if (snap.exists() && (snapRole === "admin" || snapRole === "teacher")) {
               isAuthorizedTeacher = true;

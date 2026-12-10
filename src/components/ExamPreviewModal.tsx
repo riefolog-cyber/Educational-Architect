@@ -26,6 +26,7 @@ import {
   type TtsVoiceName,
 } from "../utils/speechUtils";
 import { getAuthHeaders } from "../firebase";
+import { fetchWithAuthRetry } from "../utils/networkResilience";
 
 interface ExamPreviewModalProps {
   isOpen: boolean;
@@ -202,27 +203,24 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
       setLoadingTtsId(id);
       const controller = new AbortController();
       ttsAbortRef.current = controller;
-      const timeoutId = setTimeout(() => controller.abort(), 14000);
 
       try {
-        const headers = await getAuthHeaders();
-        if (!mountedRef.current || ttsReqSeqRef.current !== reqSeq) {
-          clearTimeout(timeoutId);
-          return;
-        }
-        const res = await fetch("/api/tts", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...headers,
+        const res = await fetchWithAuthRetry(
+          "/api/tts",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              text: cleanText,
+              voice: previewVoice,
+            }),
           },
-          body: JSON.stringify({
-            text: cleanText,
-            voice: previewVoice,
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
+          getAuthHeaders,
+          14_000,
+          controller.signal
+        );
         if (!mountedRef.current || ttsReqSeqRef.current !== reqSeq) return;
         const contentType = String(res.headers.get("content-type") || "").toLowerCase();
         if (!res.ok || !contentType.startsWith("audio/")) {
@@ -247,8 +245,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         ttsBlobCacheRef.current.set(cacheKey, blobUrl);
         playBlobUrl(blobUrl);
       } catch {
-        clearTimeout(timeoutId);
-        if (mountedRef.current && ttsReqSeqRef.current === reqSeq) {
+        if (mountedRef.current && ttsReqSeqRef.current === reqSeq && !controller.signal.aborted) {
           speakPreviewBrowserFallback(id, cleanText, reqSeq);
         }
       }

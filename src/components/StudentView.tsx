@@ -132,6 +132,7 @@ import {
   stripExamAnswers,
 } from "../utils/examSecurity";
 import {
+  fetchWithStudentRelayRetry,
   fetchWithTimeout,
   isRequestTimeoutError,
   isTransientProxyStatus,
@@ -285,16 +286,26 @@ async function requestRecoveryPlan(
       throw new DOMException("Richiesta annullata", "AbortError");
     }
     if (!jobId) {
-      const response = await fetchWithTimeout(
-        "/api/generate-recovery-plan",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        },
-        25_000,
-        signal
-      );
+      let response: Response;
+      try {
+        response = await fetchWithTimeout(
+          "/api/generate-recovery-plan",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          },
+          25_000,
+          signal
+        );
+      } catch (netErr: any) {
+        if (netErr?.name === "AbortError" || signal?.aborted) throw netErr;
+        if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
+          throw netErr || new Error("Connessione interrotta durante l'invio della richiesta del piano. Riprova.");
+        }
+        await sleepAbortable(Math.min(1500 * consecutiveNetErrors, 4500), signal);
+        continue;
+      }
       if (isTransientProxyStatus(response.status)) {
         if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
           throw new Error(`Servizio momentaneamente occupato (HTTP ${response.status}). Riprova tra qualche istante.`);
@@ -1106,25 +1117,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       const controller = new AbortController();
       ttsAbortRef.current = controller;
       setLoadingSpeechId(id);
-      let timedOut = false;
 
       try {
-        const timeoutId = setTimeout(() => {
-          timedOut = true;
-          controller.abort();
-        }, 14000);
-        const resp = await fetch("/api/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: cleanText,
-            pin: sessionPin,
-            voice: speechVoice,
-          }),
-          signal: controller.signal,
-        }).finally(() => clearTimeout(timeoutId));
+        const resp = await fetchWithTimeout(
+          "/api/tts",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: cleanText,
+              pin: sessionPin,
+              voice: speechVoice,
+            }),
+          },
+          14_000,
+          controller.signal
+        );
 
-        if (!mountedRef.current || (controller.signal.aborted && !timedOut) || ttsAbortRef.current !== controller) return;
+        if (!mountedRef.current || controller.signal.aborted || ttsAbortRef.current !== controller) return;
 
         const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
         if (!resp.ok || !contentType.startsWith("audio/")) {
@@ -1134,7 +1144,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
 
         const audioBlob = await resp.blob();
-        if (!mountedRef.current || (controller.signal.aborted && !timedOut) || ttsAbortRef.current !== controller) return;
+        if (!mountedRef.current || controller.signal.aborted || ttsAbortRef.current !== controller) return;
         if (!audioBlob || audioBlob.size < 44) {
           if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
           playBrowserSpeechFallback(cleanText, id);
@@ -1159,7 +1169,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
         playCachedOrBlobAudio(objectUrl, id, cleanText);
       } catch (err: any) {
-        if (!mountedRef.current || (err?.name === "AbortError" && !timedOut)) {
+        if (!mountedRef.current || (!isRequestTimeoutError(err) && (err?.name === "AbortError" || controller.signal.aborted))) {
           // Aborted intentionally by unmount, Stop, or switching question
           return;
         }
@@ -1380,6 +1390,30 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       return base;
     }
   }, [user?.isDirectAccess, readStudentSessionToken]);
+
+  const sendStudentRelayRequest = useCallback(
+    (
+      url: string,
+      init: Omit<RequestInit, "headers">,
+      timeoutMs: number,
+      pinOverride?: string,
+      options?: { forceRefresh?: boolean; signal?: AbortSignal }
+    ): Promise<Response> => {
+      const cleanPin = String(pinOverride || "").trim().toUpperCase();
+      return fetchWithStudentRelayRetry(url, init, {
+        getHeaders: (forceRefresh) => getStudentRelayHeaders(forceRefresh, cleanPin || undefined),
+        canRefreshAuth: !user?.isDirectAccess,
+        hasSessionToken: () => Boolean(cleanPin && readStudentSessionToken(cleanPin)),
+        clearSessionToken: () => {
+          if (cleanPin) clearStudentSessionToken(cleanPin);
+        },
+        forceInitialRefresh: Boolean(options?.forceRefresh),
+        timeoutMs,
+        externalSignal: options?.signal,
+      });
+    },
+    [getStudentRelayHeaders, user?.isDirectAccess, readStudentSessionToken, clearStudentSessionToken]
+  );
 
   const sessionFlagsContextRef = useRef({
     deferSolutionsSession,
@@ -1661,27 +1695,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           ...(lastClassNoticeAckAtRef.current ? { classNoticeAckAt: lastClassNoticeAckAtRef.current } : {}),
           enforceSessionToken: true,
         });
-        const sendRelay = async (forceRefresh: boolean) => {
-          const relayHeaders = await getStudentRelayHeaders(forceRefresh, targetPin);
-          return fetchWithTimeout(
-            "/api/live/heartbeat",
-            {
-              method: "POST",
-              headers: relayHeaders,
-              body: relayPayload,
-            },
-            10_000
-          );
-        };
-        let resp = await sendRelay(false);
-        if (resp.status === 401 && !user?.isDirectAccess) {
-          resp = await sendRelay(true);
-        }
-        // Self-heal if server rotated/restarted ephemeral session secret and rejected stored studentSessionToken
-        if (resp.status === 403 && readStudentSessionToken(targetPin)) {
-          clearStudentSessionToken(targetPin);
-          resp = await sendRelay(false);
-        }
+        const resp = await sendStudentRelayRequest(
+          "/api/live/heartbeat",
+          {
+            method: "POST",
+            body: relayPayload,
+          },
+          10_000,
+          targetPin
+        );
         if (!resp.ok) {
           console.warn("Live heartbeat relay rifiutato:", resp.status);
           return;
@@ -1698,7 +1720,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           saveStudentSessionToken(relayData.studentSessionToken, targetPin);
         }
         if (relayData?.firestoreAuthExpired && !user?.isDirectAccess) {
-          const retryResp = await sendRelay(true);
+          const retryResp = await sendStudentRelayRequest(
+            "/api/live/heartbeat",
+            {
+              method: "POST",
+              body: relayPayload,
+            },
+            10_000,
+            targetPin,
+            { forceRefresh: true }
+          );
           if (retryResp.ok) {
             relayData = (await retryResp.json().catch(() => null)) || relayData;
           }
@@ -1782,6 +1813,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         if (rSessionExpIso) {
           applyCollectiveSessionExpiry(rSessionExpIso);
         }
+        const rMaxExtIso = typeof relayData.maxExtendedExpiryIso === "string" ? relayData.maxExtendedExpiryIso.trim() : "";
+        let effectiveRelayMaxExt = sessionFlagsContextRef.current.sessionMaxExtendedExpiry;
+        if (rMaxExtIso && parseExamExpiryMs(rMaxExtIso) !== null) {
+          const nextMaxMs = parseExamExpiryMs(rMaxExtIso)!;
+          const prevMaxMs = effectiveRelayMaxExt ? parseExamExpiryMs(effectiveRelayMaxExt) : null;
+          if (prevMaxMs === null || nextMaxMs > prevMaxMs) {
+            effectiveRelayMaxExt = rMaxExtIso;
+            setSessionMaxExtendedExpiry(rMaxExtIso);
+          }
+        }
         if (relayData.sessionFlags && typeof relayData.sessionFlags === "object") {
           const rFlags = relayData.sessionFlags as Record<string, any>;
           if (typeof rFlags.allowQuestionReadAloud === "boolean") {
@@ -1824,7 +1865,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               autoReleaseSolutions: nextAutoRelease,
               expiry: baseExpiryIso,
               createdAt: ctx.sessionCreatedAt,
-              maxExtendedExpiry: ctx.sessionMaxExtendedExpiry,
+              maxExtendedExpiry: effectiveRelayMaxExt,
               studentClass: resolvedStudentClassRef.current,
               besExtraTimePercent: hasBaseExpiry ? ctx.besExtraTimePercent : 0,
               nowMs: Date.now() + serverClockOffsetMsRef.current,
@@ -2082,26 +2123,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       lockedAt: locked ? nowIso : "",
       lockId: locked ? (lockId || currentLockIdRef.current || undefined) : undefined,
     });
-    const sendLockRelay = async () => {
-      const relayHeaders = await getStudentRelayHeaders(false, pinToUse);
-      return fetchWithTimeout(
+    let lockRelaySyncedToFirestore = false;
+    try {
+      const r = await sendStudentRelayRequest(
         "/api/live/heartbeat",
         {
           method: "POST",
-          headers: relayHeaders,
           keepalive: true,
           body: lockBody,
         },
-        8_000
+        8_000,
+        pinToUse
       );
-    };
-    let lockRelaySyncedToFirestore = false;
-    try {
-      let r = await sendLockRelay();
-      if (r.status === 403 && readStudentSessionToken(pinToUse)) {
-        clearStudentSessionToken(pinToUse);
-        r = await sendLockRelay();
-      }
       if (r.ok) {
         const data = await r.json().catch(() => null);
         if (data?.studentSessionToken) {
@@ -2672,12 +2705,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         if (user?.email) {
           try {
             const liveDocId = getLiveStudentDocId(user.email, savedPin);
-            const relayHeaders = await getStudentRelayHeaders(false, savedPin);
-            const relayResp = await fetchWithTimeout(
+            const relayResp = await sendStudentRelayRequest(
               "/api/live/heartbeat",
               {
                 method: "POST",
-                headers: relayHeaders,
                 body: JSON.stringify({
                   pin: savedPin,
                   studentId: liveDocId,
@@ -2689,7 +2720,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   lockedAt: lockTimestampIsoRef.current || undefined,
                 }),
               },
-              3500
+              3500,
+              savedPin
             );
             if (relayResp.ok) {
               relayLockData = await relayResp.json().catch(() => null);
@@ -2858,30 +2890,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       try {
         const cleanPin = String(meta?.pin || sessionPin || "").trim().toUpperCase();
         const emailVal = String(meta?.studentEmail || user?.email || "").trim();
-        const sendRelay = async (forceRefresh: boolean) => {
-          const relayHeaders = await getStudentRelayHeaders(forceRefresh, cleanPin);
-          return fetchWithTimeout(
-            `/api/submissions/recovery-plan/${encodeURIComponent(subId)}`,
-            {
-              method: "PATCH",
-              headers: relayHeaders,
-              body: JSON.stringify({
-                pianoRecupero: clampedPlan,
-                pin: cleanPin,
-                studentEmail: emailVal,
-              }),
-            },
-            12_000
-          );
-        };
-        let resp = await sendRelay(false);
-        if (resp.status === 401 && !user?.isDirectAccess) {
-          resp = await sendRelay(true);
-        }
-        if (resp.status === 403 && cleanPin && readStudentSessionToken(cleanPin)) {
-          clearStudentSessionToken(cleanPin);
-          resp = await sendRelay(false);
-        }
+        const resp = await sendStudentRelayRequest(
+          `/api/submissions/recovery-plan/${encodeURIComponent(subId)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              pianoRecupero: clampedPlan,
+              pin: cleanPin,
+              studentEmail: emailVal,
+            }),
+          },
+          12_000,
+          cleanPin
+        );
         if (resp.ok) saved = true;
       } catch (relayErr) {
         console.warn("[RecoveryPlan] Fallback server non riuscito:", relayErr);
@@ -3657,12 +3678,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           if (user?.email) {
             try {
               const liveDocId = getLiveStudentDocId(user.email, formattedPin);
-              const relayHeaders = await getStudentRelayHeaders(false, formattedPin);
-              const probeResp = await fetchWithTimeout(
+              const probeResp = await sendStudentRelayRequest(
                 "/api/live/heartbeat",
                 {
                   method: "POST",
-                  headers: relayHeaders,
                   body: JSON.stringify({
                     pin: formattedPin,
                     studentId: liveDocId,
@@ -3681,7 +3700,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       : {}),
                   }),
                 },
-                3000
+                3000,
+                formattedPin
               );
               if (probeResp.ok) {
                 relayProbe = await probeResp.json().catch(() => null);
@@ -5095,35 +5115,26 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         try {
           setSavingStatus("Salvataggio alternativo nel registro tramite canale sicuro HTTPS...");
           const savePin = sessionPin || String(submissionData.Pin || "");
-          const sendViaRelay = async (forceRefresh: boolean) => {
-            const relayHeaders = await getStudentRelayHeaders(forceRefresh, savePin);
-            return fetchWithTimeout(
-              "/api/submissions/save",
-              {
-                method: "POST",
-                headers: relayHeaders,
-                body: JSON.stringify({ docId: targetDocId, submissionData }),
-              },
-              15_000
-            );
-          };
-          let restResp = await sendViaRelay(false);
-          // If the student's Firebase ID token expired during a long exam, refresh once and retry
-          if (restResp.status === 401 && !user?.isDirectAccess) {
-            restResp = await sendViaRelay(true);
-          }
-          // Self-heal if server restarted / rotated session secret and rejected stored studentSessionToken
-          if (restResp.status === 403 && readStudentSessionToken(savePin)) {
-            clearStudentSessionToken(savePin);
-            restResp = await sendViaRelay(false);
-          }
+          const restResp = await sendStudentRelayRequest(
+            "/api/submissions/save",
+            {
+              method: "POST",
+              body: JSON.stringify({ docId: targetDocId, submissionData }),
+            },
+            15_000,
+            savePin
+          );
           if (restResp.ok) {
             const restData = await restResp.json().catch(() => ({}));
             savedDocId = String(restData?.savedDocId || targetDocId);
           } else {
             const restErrData = await restResp.json().catch(() => ({}));
-            if (!lastSaveErr) {
-              lastSaveErr = new Error(restErrData?.error || `Errore salvataggio HTTP ${restResp.status}`);
+            const restErrMsg = typeof restErrData?.error === "string" ? restErrData.error.trim() : "";
+            if (restResp.status === 429 && /quota/i.test(restErrMsg)) {
+              markFirestoreLiveQuotaExceeded();
+              lastSaveErr = new Error(restErrMsg);
+            } else if (!lastSaveErr) {
+              lastSaveErr = new Error(restErrMsg || `Errore salvataggio HTTP ${restResp.status}`);
             }
           }
         } catch (restErr: any) {

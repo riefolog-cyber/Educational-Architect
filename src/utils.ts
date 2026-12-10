@@ -2367,3 +2367,28 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     }
   }
 }
+
+/**
+ * Triggers a safe browser file download from a Blob or string payload,
+ * always cleaning up the temporary anchor and revoking the Object URL.
+ */
+export function downloadBlobFile(
+  data: Blob | string,
+  filename: string,
+  mimeType = "application/octet-stream",
+  revokeDelayMs = 1500
+): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  try {
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    if (link.parentNode) link.parentNode.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), revokeDelayMs);
+  }
+}

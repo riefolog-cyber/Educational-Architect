@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { X, BookOpen, Layers, CheckCircle2, AlertCircle, ArrowRight, Loader2, Clapperboard, FileUp, FileText, Trash2, ShieldCheck, CopyPlus, Link2, Youtube } from "lucide-react";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS, type TranscriptFormat } from "../utils/transcriptParser";
 import { parseYoutubeUrl, formatYoutubeTimestamp } from "../utils/youtubeLink";
-import { fetchWithTimeout } from "../utils/networkResilience";
+import { fetchWithAuthRetry, fetchWithTimeout } from "../utils/networkResilience";
 import { validateExamKeysForLaunch } from "../utils/examSecurity";
 import { collectExamMultipleChoice, collectQuizOpenEnded, evaluateMcSelection, isWorkbookExamData, safeParseJson } from "../utils";
 import { getAuthHeaders } from "../firebase";
@@ -146,11 +146,10 @@ export default function AiExamGeneratorModal({
       if (!active) return;
       setLoadingYoutubeMeta(true);
       try {
-        const authHeaders = await getAuthHeaders();
-        if (!active || controller.signal.aborted) return;
-        const resp = await fetchWithTimeout(
+        const resp = await fetchWithAuthRetry(
           `/api/youtube-metadata?url=${encodeURIComponent(canonicalUrl)}`,
-          { headers: { Accept: "application/json", ...authHeaders } },
+          { headers: { Accept: "application/json" } },
+          getAuthHeaders,
           6_000,
           controller.signal
         );
@@ -425,25 +424,22 @@ export default function AiExamGeneratorModal({
         }
       }
 
-      const authHeaders = await getAuthHeaders();
-      if (signal.aborted) return;
-
       try {
         await fetchWithTimeout("/api/evaluate/warmup", {}, 4_000, signal);
       } catch {}
       if (signal.aborted) return;
 
-      let resp = await fetchWithTimeout(
+      let resp = await fetchWithAuthRetry(
         "/api/generate-exam",
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            ...authHeaders
           },
           body: JSON.stringify(payload),
         },
+        getAuthHeaders,
         hasYoutube ? 165_000 : 130_000,
         signal
       );
@@ -463,15 +459,15 @@ export default function AiExamGeneratorModal({
           includeOpenEnded: String(includeOpenEnded),
           difficulty
         });
-        resp = await fetchWithTimeout(
+        resp = await fetchWithAuthRetry(
           `/api/generate-exam?${queryParams.toString()}`,
           {
             method: "GET",
             headers: {
               "Accept": "application/json",
-              ...authHeaders
             },
           },
+          getAuthHeaders,
           130_000,
           signal
         );
@@ -492,22 +488,20 @@ export default function AiExamGeneratorModal({
       if (generateParallelVariant && data.formattedJson) {
         setLoadingStatus("Generazione variante parallela (Fila B) per prevenzione copie...");
         try {
-          const freshAuthHeaders = await getAuthHeaders();
-          if (signal.aborted) return;
-          const varResp = await fetchWithTimeout(
+          const varResp = await fetchWithAuthRetry(
             "/api/generate-variant",
             {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                ...freshAuthHeaders
               },
               body: JSON.stringify({
                 examJson: data.formattedJson,
                 title: data.title,
               }),
             },
+            getAuthHeaders,
             120_000,
             signal
           );

@@ -18,6 +18,7 @@ import {
   collectExamMultipleChoice,
   collectWorkbookFillInTheBlank,
   copyTextToClipboard,
+  downloadBlobFile,
   evaluateMcSelection,
   extractFibExpected,
   isValidNumericScore,
@@ -28,13 +29,13 @@ import { scrubPromptPii } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import { restoreExamFromTeacherSources } from "../utils/examSecurity";
 import { exportReviewSheetPdf } from "../utils/pdfExport";
-import { fetchWithTimeout } from "../utils/networkResilience";
+import { fetchWithAuthRetry } from "../utils/networkResilience";
 
 interface ExamItemAnalysisPanelProps {
   submissions: SavedSubmission[];
   examTitle?: string;
   blindGradingMode?: boolean;
-  getAuthHeaders?: () => Promise<Record<string, string>>;
+  getAuthHeaders?: (forceRefresh?: boolean) => Promise<Record<string, string>>;
   libraryExams?: Array<{ title?: string; examJson?: string }>;
   onGenerateRecoveryExam?: (prefill: AiModalPrefill) => void;
 }
@@ -186,9 +187,6 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
         }
 
         if (remainingForVault.length > 0 && !signal.aborted) {
-          const authHeaders = await resolveAuthHeaders();
-          if (signal.aborted) return;
-
           const unlockViaServer = async (
             sub: SavedSubmission,
             cacheKey: string,
@@ -200,13 +198,12 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
             let completedVaultRequest = false;
             try {
               const subClass = resolveSubmissionClass(sub);
-              const resp = await fetchWithTimeout(
+              const resp = await fetchWithAuthRetry(
                 "/api/session/unlock-solutions",
                 {
                   method: "POST",
                   headers: {
                     "Content-Type": "application/json",
-                    ...authHeaders,
                   },
                   body: JSON.stringify({
                     pin: String(sub.Pin).trim().toUpperCase(),
@@ -220,6 +217,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     tipo: sub.Tipo || "Quiz",
                   }),
                 },
+                resolveAuthHeaders,
                 15_000,
                 signal
               );
@@ -464,16 +462,13 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
         safeParseJson(activeSubmissions[0]?.Domande_Esame)?.title ||
         "Verifica di classe";
 
-      const authHeaders = await resolveAuthHeaders();
-      if (controller.signal.aborted) return;
-      const resp = await fetchWithTimeout(
+      const resp = await fetchWithAuthRetry(
         "/api/class-error-summary",
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
-            ...authHeaders,
           },
           body: JSON.stringify({
             examTitle: resolvedTitle,
@@ -481,6 +476,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
             weakItems: weakItemsPayload,
           }),
         },
+        resolveAuthHeaders,
         60_000,
         controller.signal
       );
@@ -551,16 +547,13 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
         safeParseJson(activeSubmissions[0]?.Domande_Esame)?.title ||
         "Verifica di classe";
 
-      const authHeaders = await resolveAuthHeaders();
-      if (controller.signal.aborted) return;
-      const resp = await fetchWithTimeout(
+      const resp = await fetchWithAuthRetry(
         "/api/teacher/generate-review-sheet",
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
-            ...authHeaders,
           },
           body: JSON.stringify({
             examTitle: resolvedTitle,
@@ -568,6 +561,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
             weakItems: weakItemsPayload,
           }),
         },
+        resolveAuthHeaders,
         60_000,
         controller.signal
       );
@@ -694,18 +688,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
       .replace(/[^a-z0-9]+/gi, "_")
       .replace(/^_+|_+$/g, "")
       .slice(0, 40) || "item_analysis";
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    try {
-      a.href = url;
-      a.download = `item_analysis_${slug}.csv`;
-      document.body.appendChild(a);
-      a.click();
-    } finally {
-      if (a.parentNode) a.parentNode.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    downloadBlobFile(csv, `item_analysis_${slug}.csv`, "text/csv;charset=utf-8;", 1000);
   };
 
   const displayedMatrixRows = (outcomeMatrix?.rows || []).filter((r) => {

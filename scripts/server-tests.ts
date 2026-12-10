@@ -8,6 +8,8 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { stripExamAnswers } from "../src/utils/examSecurity";
 import {
+  fetchWithAuthRetry,
+  fetchWithStudentRelayRetry,
   fetchWithTimeout,
   isRequestTimeoutError,
   isTransientProxyStatus,
@@ -4566,6 +4568,709 @@ async function main() {
         assert.equal(hbRes.data?.sessionFlags?.solutionsReleased, true);
         assert.equal(hbRes.data?.sessionFlags?.autoReleaseSolutions, false);
         assert.deepEqual(hbRes.data?.sessionFlags?.releasedClasses, ["3A", "3B"]);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Live Relay & Session Prepare: extend propaga maxExtendedExpiryIso su heartbeat e /api/session/prepare azzera metadati relay residui al riuso PIN", async () => {
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : String(input?.url || "");
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("/documents/active_sessions/REUSE1") && method === "PATCH") {
+          return new Response(JSON.stringify({ name: "projects/test/databases/(default)/documents/active_sessions/REUSE1" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        // 1. Seed a PIN with class_notice, sessionFlags, and individual student extend
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/REUSE1",
+          { action: "class_notice", classNotice: "Vecchio avviso", classNoticeAt: "2026-12-10T10:00:00.000Z" },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/REUSE1",
+          { action: "update_session_flags", flags: { solutionsReleased: true, allowQuestionReadAloud: true } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+
+        // Invalid extend date must return 400
+        const badExt = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/REUSE1",
+          { action: "extend", studentId: "stu_reuse_1", extendedExpiryIso: "invalid-date" },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(badExt.status, 400);
+
+        const extIso = "2026-12-10T12:40:00.000Z";
+        const okExt = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/REUSE1",
+          { action: "extend", studentId: "stu_reuse_1", extendedExpiryIso: extIso },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(okExt.status, 200);
+
+        // Heartbeat sees maxExtendedExpiryIso, classNotice, and sessionFlags
+        const hbBefore = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "REUSE1",
+          studentId: "stu_reuse_2",
+          studentName: "Rossi Elena",
+          studentEmail: "elena.rossi@scuola.it",
+          studentClass: "5A",
+          status: "in_progress",
+          answeredCount: 1,
+          totalQuestions: 3,
+        });
+        assert.equal(hbBefore.status, 200);
+        assert.equal(hbBefore.data?.maxExtendedExpiryIso, extIso);
+        assert.equal(hbBefore.data?.classNotice, "Vecchio avviso");
+        assert.equal(hbBefore.data?.sessionFlags?.solutionsReleased, true);
+
+        // 2. Teacher prepares a brand-new exam reusing the same PIN REUSE1 -> stale relay metadata MUST be wiped
+        const prepRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/session/prepare",
+          {
+            pin: "REUSE1",
+            sessionId: "run_reuse_fresh",
+            deferSolutions: true,
+            examData: {
+              title: "Nuova Verifica Riuso PIN",
+              multipleChoice: [
+                { id: "q1", question: "1+1?", options: ["1", "2", "3", "4"], correctIndex: 1, explanation: "2" },
+              ],
+              openEnded: [],
+            },
+          },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(prepRes.status, 200);
+
+        const hbAfter = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "REUSE1",
+          studentId: "stu_reuse_3",
+          studentName: "Verdi Marco",
+          studentEmail: "marco.verdi@scuola.it",
+          studentClass: "5A",
+          status: "in_progress",
+          answeredCount: 0,
+          totalQuestions: 1,
+        });
+        assert.equal(hbAfter.status, 200);
+        assert.equal(hbAfter.data?.maxExtendedExpiryIso, undefined);
+        assert.equal(hbAfter.data?.classNotice, undefined);
+        assert.equal(hbAfter.data?.sessionFlags, undefined);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Live Relay: GET /api/live/sessions applica overlay RAM di sessionFlags, proroghe e avviso classe anche se Firestore è indietro", async () => {
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : String(input?.url || "");
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("/documents/active_sessions?pageSize=") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              documents: [
+                {
+                  name: "projects/test/databases/(default)/documents/active_sessions/OVRLY1",
+                  fields: {
+                    pin: { stringValue: "OVRLY1" },
+                    title: { stringValue: "Verifica Overlay" },
+                    active: { booleanValue: true },
+                    expiry: { stringValue: "2026-12-10T11:00:00.000Z" },
+                    teacherEmail: { stringValue: "riefolog@gmail.com" },
+                    deferSolutions: { booleanValue: true },
+                    solutionsReleased: { booleanValue: false },
+                    allowQuestionReadAloud: { booleanValue: false },
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/OVRLY1",
+          { action: "update_session_flags", flags: { allowQuestionReadAloud: true, solutionsReleased: true, releasedClasses: ["4C"] } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/OVRLY1",
+          { action: "extend_session", expiry: "2026-12-10T11:20:00.000Z", maxExtendedExpiry: "2026-12-10T11:30:00.000Z" },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/OVRLY1",
+          { action: "class_notice", classNotice: "Consegna tra 5 minuti", classNoticeAt: "2026-12-10T11:15:00.000Z", classNoticeTargetClass: "4C" },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+
+        const listRes = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/sessions?force=1",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(listRes.status, 200);
+        const sess = (listRes.data?.sessions || []).find((s: any) => s.pin === "OVRLY1");
+        assert.ok(sess, "Sessione OVRLY1 deve essere restituita");
+        assert.equal(sess.allowQuestionReadAloud, true);
+        assert.equal(sess.solutionsReleased, true);
+        assert.deepEqual(sess.releasedClasses, ["4C"]);
+        assert.equal(sess.expiry, "2026-12-10T11:20:00.000Z");
+        assert.equal(sess.maxExtendedExpiry, "2026-12-10T11:30:00.000Z");
+        assert.equal(sess.classNotice, "Consegna tra 5 minuti");
+        assert.equal(sess.classNoticeTargetClass, "4C");
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("TTS Read-Aloud live toggle: invalidazione immediata cache composita e blocco fail-closed senza finestra stale di 15s", async () => {
+      let fsReadAloud = true;
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        allowQuestionReadAloud: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+      };
+
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("/documents/active_sessions/TTSLIVE") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              name: "projects/test/databases/(default)/documents/active_sessions/TTSLIVE",
+              fields: {
+                active: { booleanValue: true },
+                allowQuestionReadAloud: { booleanValue: fsReadAloud },
+                teacherEmail: { stringValue: "riefolog@gmail.com" },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        // 1. Initially allowed -> populates composite sessionAudioAuthCache["TTSLIVE:allowQuestionReadAloud"] = true
+        const initialRes = await httpJsonRequest(port, "POST", "/api/tts", {
+          pin: "TTSLIVE",
+          text: "Domanda uno della verifica.",
+        });
+        assert.notEqual(initialRes.status, 401);
+        assert.notEqual(initialRes.status, 403);
+
+        // 2. Teacher turns Read-Aloud OFF via live relay while Firestore doc still lags as true -> MUST immediately return 403
+        const toggleOff = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/TTSLIVE",
+          { action: "update_session_flags", flags: { allowQuestionReadAloud: false } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(toggleOff.status, 200);
+
+        const blockedRes = await httpJsonRequest(port, "POST", "/api/tts", {
+          pin: "TTSLIVE",
+          text: "Domanda due della verifica.",
+        });
+        assert.equal(blockedRes.status, 403, "Disattivazione live del Read-Aloud deve bloccare /api/tts immediatamente");
+
+        // 3. Teacher re-enables Read-Aloud via live relay while Firestore doc lags as false -> MUST immediately pass auth
+        fsReadAloud = false;
+        const toggleOn = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/TTSLIVE",
+          { action: "update_session_flags", flags: { allowQuestionReadAloud: true } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(toggleOn.status, 200);
+
+        const reEnabledRes = await httpJsonRequest(port, "POST", "/api/tts", {
+          pin: "TTSLIVE",
+          text: "Domanda tre della verifica.",
+        });
+        assert.notEqual(reEnabledRes.status, 401);
+        assert.notEqual(reEnabledRes.status, 403, "Riattivazione live del Read-Aloud deve sbloccare /api/tts senza attesa cache");
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("unlock-solutions live RAM overlay: rispetta rilascio, revoca e proroga scadenza da /api/live/action anche con Firestore in ritardo", async () => {
+      const sampleQuiz = {
+        title: "Quiz Live Unlock",
+        multipleChoice: [
+          {
+            id: "q1",
+            question: "Quanto fa 2 + 2?",
+            options: ["3", "4", "5", "6"],
+            correctIndex: 1,
+          },
+        ],
+      };
+
+      const prepRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/session/prepare",
+        {
+          examData: sampleQuiz,
+          pin: "UNLKRM",
+          sessionId: "sess-unlkrm-1",
+          deferSolutions: true,
+        },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(prepRes.status, 200);
+      assert.ok(prepRes.data?.encryptedAnswerKey);
+      assert.ok(prepRes.data?.sanitizedExam);
+
+      let fsAutoRelease = false;
+      let fsExpiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("/documents/active_sessions/UNLKRM") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              name: "projects/test/databases/(default)/documents/active_sessions/UNLKRM",
+              fields: {
+                active: { booleanValue: true },
+                sessionId: { stringValue: "sess-unlkrm-1" },
+                teacherEmail: { stringValue: "riefolog@gmail.com" },
+                deferSolutions: { booleanValue: true },
+                solutionsReleased: { booleanValue: false },
+                autoReleaseSolutions: { booleanValue: fsAutoRelease },
+                expiry: { stringValue: fsExpiry },
+                encryptedAnswerKey: { stringValue: prepRes.data.encryptedAnswerKey },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const baseUnlockPayload = {
+          pin: "UNLKRM",
+          sessionId: "sess-unlkrm-1",
+          encryptedAnswerKey: prepRes.data.encryptedAnswerKey,
+          examData: prepRes.data.sanitizedExam,
+          answers: { mc: { q1: 1 } },
+          tipo: "Quiz",
+        };
+
+        // 1. Initially locked -> 403
+        const lockedRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", baseUnlockPayload);
+        assert.equal(lockedRes.status, 403);
+
+        // 2. Teacher releases solutions via live relay while Firestore doc still reports solutionsReleased=false -> 200 unlocked
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/UNLKRM",
+          { action: "update_session_flags", flags: { solutionsReleased: true } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        const unlockedRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", baseUnlockPayload);
+        assert.equal(unlockedRes.status, 200);
+        assert.equal(unlockedRes.data?.unlocked, true);
+        assert.equal(unlockedRes.data?.resolvedDomande?.multipleChoice?.[0]?.correctIndex, 1);
+
+        // 3. Teacher re-hides solutions via live relay -> immediately 403 again
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/UNLKRM",
+          { action: "update_session_flags", flags: { solutionsReleased: false } },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        const reLockedRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", baseUnlockPayload);
+        assert.equal(reLockedRes.status, 403);
+
+        // 4. Auto-release enabled + Firestore expiry already past, but teacher extended deadline via live relay -> stays 403!
+        fsAutoRelease = true;
+        fsExpiry = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+        const futureExt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+        await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/UNLKRM",
+          { action: "extend_session", expiry: futureExt, maxExtendedExpiry: futureExt },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        const heldByExtRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", baseUnlockPayload);
+        assert.equal(heldByExtRes.status, 403, "Proroga scadenza live deve bloccare auto-rilascio soluzioni fino al nuovo termine");
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("LiveRelay 429 & Network Resilience: heartbeat su stanza attiva resta 200 sotto HTTP 429/timeout e unlock-solutions non restituisce mai 500", async () => {
+      // 1. Seed an active live room Q429RM via primary teacher action (livePinValidationCache remains empty)
+      const seedRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/Q429RM",
+        { action: "class_notice", classNotice: "Avviso test 429" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(seedRes.status, 200);
+
+      // Seed a second room NETRM1 for network-throw testing
+      const seedNetRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/NETRM1",
+        { action: "class_notice", classNotice: "Avviso test rete" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(seedNetRes.status, 200);
+
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/documents/active_sessions/Q429RM") || url.includes("/documents/active_sessions/NO429X")) {
+          return new Response(
+            JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }),
+            { status: 429, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (url.includes("/documents/active_sessions/NETRM1") || url.includes("/documents/active_sessions/NETERR")) {
+          throw new Error("ECONNRESET simulated network outage");
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        // Active room Q429RM must keep accepting heartbeats under Firestore 429 (NOT 404)
+        const hbActive429 = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "Q429RM",
+          studentId: "stu_q429_1",
+          studentEmail: "stu.q429@scuola.it",
+          studentName: "Studente Test",
+          studentClass: "3A",
+          status: "in_progress",
+        });
+        assert.equal(hbActive429.status, 200, "Stanza attiva in RAM deve restare raggiungibile anche con Firestore 429");
+        assert.equal(hbActive429.data?.ok, true);
+
+        // Unknown PIN NO429X under Firestore 429 must still fail closed with 404
+        const hbUnknown429 = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "NO429X",
+          studentId: "stu_unknown_1",
+          studentEmail: "stu.unk@scuola.it",
+          status: "in_progress",
+        });
+        assert.equal(hbUnknown429.status, 404, "PIN sconosciuto deve restare 404 anche sotto Firestore 429");
+
+        // Active room NETRM1 must keep accepting heartbeats under transient network error (status 0)
+        const hbActiveNet = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "NETRM1",
+          studentId: "stu_net_1",
+          studentEmail: "stu.net@scuola.it",
+          studentName: "Studente Rete",
+          studentClass: "3B",
+          status: "in_progress",
+        });
+        assert.equal(hbActiveNet.status, 200, "Stanza attiva in RAM deve sopravvivere a un errore di rete Firestore");
+
+        // unlock-solutions on network throw must return clean 403 (never unhandled 500)
+        const unlockNetErr = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", {
+          pin: "NETERR",
+          examData: { title: "Test", multipleChoice: [] },
+          tipo: "Quiz",
+        });
+        assert.equal(unlockNetErr.status, 403, "Errore di rete su fetchActiveSessionDoc deve restituire 403 fail-closed, mai 500");
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Network Resilience: fetchWithAuthRetry rinnova il token una sola volta su HTTP 401 e rispetta AbortSignal", async () => {
+      const seenAuth: string[] = [];
+      const refreshCalls: boolean[] = [];
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs = (init?.headers || {}) as Record<string, string>;
+        const auth = String(hdrs.Authorization || "");
+        seenAuth.push(auth);
+        assert.equal(hdrs["Content-Type"], "application/json", "Header esistenti devono essere preservati");
+        if (auth === "Bearer stale-token") {
+          return new Response(JSON.stringify({ error: "expired" }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch;
+
+      try {
+        const fakeGetAuth = async (forceRefresh = false) => {
+          refreshCalls.push(forceRefresh);
+          return { Authorization: forceRefresh ? "Bearer fresh-token" : "Bearer stale-token" };
+        };
+
+        const resp = await fetchWithAuthRetry(
+          "http://127.0.0.1/mock-auth-retry",
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+          fakeGetAuth,
+          5_000
+        );
+        assert.equal(resp.status, 200);
+        assert.deepEqual(refreshCalls, [false, true]);
+        assert.deepEqual(seenAuth, ["Bearer stale-token", "Bearer fresh-token"]);
+
+        // Aborted external signal must throw AbortError immediately without calling fetch
+        const ac = new AbortController();
+        ac.abort();
+        let aborted = false;
+        try {
+          await fetchWithAuthRetry(
+            "http://127.0.0.1/mock-auth-retry",
+            { method: "GET" },
+            fakeGetAuth,
+            5_000,
+            ac.signal
+          );
+        } catch (err: any) {
+          aborted = err?.name === "AbortError";
+        }
+        assert.equal(aborted, true, "Segnale già annullato deve lanciare AbortError");
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Network Resilience: fetchWithStudentRelayRetry gestisce 401 refresh, 403 stale token e recupero combinato", async () => {
+      const prevFetch = globalThis.fetch;
+      try {
+        // 1. Combined recovery: first call has expired Firebase token (401) AND stale session token (403 after refresh) -> succeeds on 3rd call
+        let authRefreshed = false;
+        let storedSessionToken = "v1.stale.sig";
+        const observed: Array<{ auth: string; tok: string }> = [];
+        globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          const hdrs = (init?.headers || {}) as Record<string, string>;
+          const auth = String(hdrs.Authorization || "");
+          const tok = String(hdrs["x-student-session-token"] || "");
+          observed.push({ auth, tok });
+          if (auth === "Bearer expired-student") {
+            return new Response(JSON.stringify({ error: "expired" }), { status: 401 });
+          }
+          if (tok === "v1.stale.sig") {
+            return new Response(JSON.stringify({ error: "stale session token" }), { status: 403 });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }) as typeof fetch;
+
+        const combinedResp = await fetchWithStudentRelayRetry(
+          "http://127.0.0.1/mock-student-relay",
+          { method: "POST", body: "{}" },
+          {
+            getHeaders: async (forceRefresh) => {
+              if (forceRefresh) authRefreshed = true;
+              const h: Record<string, string> = {
+                "Content-Type": "application/json",
+                Authorization: authRefreshed ? "Bearer fresh-student" : "Bearer expired-student",
+              };
+              if (storedSessionToken) h["x-student-session-token"] = storedSessionToken;
+              return h;
+            },
+            canRefreshAuth: true,
+            hasSessionToken: () => Boolean(storedSessionToken),
+            clearSessionToken: () => {
+              storedSessionToken = "";
+            },
+            timeoutMs: 5_000,
+          }
+        );
+        assert.equal(combinedResp.status, 200);
+        assert.equal(storedSessionToken, "", "Token di sessione scaduto deve essere rimosso dopo 403");
+        assert.deepEqual(observed, [
+          { auth: "Bearer expired-student", tok: "v1.stale.sig" },
+          { auth: "Bearer fresh-student", tok: "v1.stale.sig" },
+          { auth: "Bearer fresh-student", tok: "" },
+        ]);
+
+        // 2. Direct-access student (canRefreshAuth: false) must not retry 401
+        let directCalls = 0;
+        globalThis.fetch = (async () => {
+          directCalls++;
+          return new Response(JSON.stringify({ error: "unauth" }), { status: 401 });
+        }) as typeof fetch;
+        const directResp = await fetchWithStudentRelayRetry(
+          "http://127.0.0.1/mock-student-relay",
+          { method: "POST", body: "{}" },
+          {
+            getHeaders: async () => ({ "Content-Type": "application/json" }),
+            canRefreshAuth: false,
+            hasSessionToken: () => false,
+            timeoutMs: 5_000,
+          }
+        );
+        assert.equal(directResp.status, 401);
+        assert.equal(directCalls, 1, "Studente direct-access non deve ritentare 401");
+
+        // 3. forceInitialRefresh passes forceRefresh=true immediately and does not double-retry 401
+        const forceFlags: boolean[] = [];
+        globalThis.fetch = (async () => new Response("{}", { status: 401 })) as typeof fetch;
+        const forcedResp = await fetchWithStudentRelayRetry(
+          "http://127.0.0.1/mock-student-relay",
+          { method: "POST", body: "{}" },
+          {
+            getHeaders: async (forceRefresh) => {
+              forceFlags.push(forceRefresh);
+              return { "Content-Type": "application/json" };
+            },
+            canRefreshAuth: true,
+            forceInitialRefresh: true,
+            timeoutMs: 5_000,
+          }
+        );
+        assert.equal(forcedResp.status, 401);
+        assert.deepEqual(forceFlags, [true]);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Auth Refresh Parity: /api/session/unlock-solutions e /api/tts restituiscono 401 su token docente scaduto (preservando 403 per chiamanti non autorizzati)", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_auth401_1" },
+        deferSolutions: { booleanValue: true },
+        solutionsReleased: { booleanValue: false },
+        allowQuestionReadAloud: { booleanValue: false },
+      };
+
+      // 1. Expired teacher Bearer token on /api/session/unlock-solutions -> 401 (triggers fetchWithAuthRetry)
+      const unlockExpiredRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/session/unlock-solutions",
+        {
+          pin: "AUTH41",
+          sessionId: "run_auth401_1",
+          examData: { title: "Test", multipleChoice: [] },
+          tipo: "Quiz",
+        },
+        { Authorization: "Bearer expired-or-invalid-teacher-token" }
+      );
+      assert.equal(unlockExpiredRes.status, 401, "Token docente scaduto su unlock-solutions deve restituire 401");
+
+      // 2. Unauthenticated student on locked PIN -> still 403
+      const unlockStudentRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/session/unlock-solutions",
+        {
+          pin: "AUTH41",
+          sessionId: "run_auth401_1",
+          examData: { title: "Test", multipleChoice: [] },
+          tipo: "Quiz",
+        }
+      );
+      assert.equal(unlockStudentRes.status, 403, "Studente non autenticato su sessione bloccata deve restare 403");
+
+      // 3. Expired teacher Bearer token on /api/tts (no PIN) -> 401 (triggers fetchWithAuthRetry)
+      const ttsExpiredRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/tts",
+        { text: "Domanda di prova per anteprima voce.", voice: "Kore" },
+        { Authorization: "Bearer expired-or-invalid-teacher-token" }
+      );
+      assert.equal(ttsExpiredRes.status, 401, "Token docente scaduto su /api/tts senza PIN deve restituire 401");
+
+      // 4. Unauthenticated /api/tts without PIN or with disabled PIN -> still 403
+      const ttsNoAuthRes = await httpJsonRequest(port, "POST", "/api/tts", {
+        text: "Domanda di prova senza autorizzazione.",
+        voice: "Kore",
+      });
+      assert.equal(ttsNoAuthRes.status, 403, "/api/tts senza token né PIN deve restare 403");
+
+      const ttsDisabledPinRes = await httpJsonRequest(port, "POST", "/api/tts", {
+        text: "Domanda di prova con PIN disabilitato.",
+        pin: "AUTH41",
+        voice: "Kore",
+      });
+      assert.equal(ttsDisabledPinRes.status, 403, "/api/tts con PIN senza lettura abilitata deve restare 403");
+    });
+
+    await runTest("TTS Live RAM Fallback: /api/tts resta consentito su stanza live attiva durante un blip di rete Firestore", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_ttsnet_1" },
+        allowQuestionReadAloud: { booleanValue: false },
+      };
+
+      // Enable read-aloud live via update_session_flags so RAM room flag is true
+      const enableRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/action/TTSNET",
+        { action: "update_session_flags", flags: { allowQuestionReadAloud: true } },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(enableRes.status, 200);
+
+      // Simulate transient Firestore network failure on active_sessions/TTSNET
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/documents/active_sessions/TTSNET")) {
+          throw new Error("ECONNRESET simulated Firestore outage");
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const ttsDuringOutage = await httpJsonRequest(port, "POST", "/api/tts", {
+          text: "Domanda di prova durante breve interruzione Firestore.",
+          pin: "TTSNET",
+          voice: "Kore",
+        });
+        assert.notEqual(
+          ttsDuringOutage.status,
+          403,
+          "Stanza live con allowQuestionReadAloud=true in RAM deve restare autorizzata su /api/tts anche durante un errore di rete Firestore"
+        );
       } finally {
         globalThis.fetch = prevFetch;
       }

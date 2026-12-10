@@ -44,7 +44,7 @@ import { deriveStudentPseudonym } from "../utils/privacyPseudonym";
 import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping";
 import { addMinutesToExpiryIso, getEffectiveAutoReleaseDeadlineMs } from "../utils/deferredSolutions";
 import { sanitizeCsvCell } from "../utils/gradebookExport";
-import { fetchWithTimeout } from "../utils/networkResilience";
+import { fetchWithAuthRetry, fetchWithTimeout, withPromiseTimeout } from "../utils/networkResilience";
 import {
   computeZeroPiiRollCall,
   extractZeroPiiCodeFromEntity,
@@ -52,7 +52,7 @@ import {
   resolveZeroPiiDisplayName,
   type ZeroPiiResolvedEntry,
 } from "../utils/zeroPiiRoster";
-import { copyTextToClipboard } from "../utils";
+import { copyTextToClipboard, downloadBlobFile } from "../utils";
 import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAlert";
 import { parseExamExpiryMs } from "../utils/examTimeGate";
 import { collectExtendedSessionDeadlines } from "../utils/examExpiryGrading";
@@ -542,18 +542,12 @@ export default function ClassroomLiveMonitor({
   const fetchRelayStudents = async (opPin: string, options?: { ramOnly?: boolean }) => {
     try {
       const qs = options?.ramOnly ? "?ramOnly=1" : "";
-      const callRelay = async (forceRefresh: boolean) => {
-        const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetchWithTimeout(
-          `/api/live/students/${encodeURIComponent(opPin)}${qs}`,
-          { method: "GET", headers: authHeaders },
-          6_000
-        );
-      };
-      let resp = await callRelay(false);
-      if (resp.status === 401) {
-        resp = await callRelay(true);
-      }
+      const resp = await fetchWithAuthRetry(
+        `/api/live/students/${encodeURIComponent(opPin)}${qs}`,
+        { method: "GET" },
+        getAuthHeaders,
+        6_000
+      );
       if (!resp.ok) {
         console.warn("[LiveMonitor] Relay /api/live/students HTTP", resp.status);
         return false;
@@ -640,6 +634,9 @@ export default function ClassroomLiveMonitor({
           setActiveClassNotice(null);
         }
       }
+      if (data?.firestoreReadStatus === 429) {
+        markFsQuotaExceeded();
+      }
       if (mapped.length > 0) {
         setSnapshotError("");
       } else if (data?.firestoreReadOk === false && firestoreStudentsRef.current.length === 0) {
@@ -657,22 +654,16 @@ export default function ClassroomLiveMonitor({
     payload: Record<string, any>
   ): Promise<{ ok: boolean; firestoreSynced: boolean }> => {
     try {
-      const send = async (forceRefresh: boolean) => {
-        const authHeaders = await getAuthHeaders(forceRefresh);
-        return fetchWithTimeout(
-          `/api/live/action/${encodeURIComponent(opPin)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders },
-            body: JSON.stringify(payload),
-          },
-          12_000
-        );
-      };
-      let resp = await send(false);
-      if (resp.status === 401) {
-        resp = await send(true);
-      }
+      const resp = await fetchWithAuthRetry(
+        `/api/live/action/${encodeURIComponent(opPin)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+        getAuthHeaders,
+        12_000
+      );
       if (!resp.ok) {
         console.warn("[LiveMonitor] Relay action HTTP", resp.status, payload.action);
         return { ok: false, firestoreSynced: false };
@@ -700,7 +691,11 @@ export default function ClassroomLiveMonitor({
       const relayOkPromise = fetchRelayStudents(opPin, { ramOnly: firestoreLiveHealthyRef.current });
       if (dbFirestore) {
         const liveColRef = query(collection(dbFirestore, "active_sessions", opPin, "live_students"), limit(150));
-        const snap = await getDocs(liveColRef);
+        const snap = await withPromiseTimeout(
+          getDocs(liveColRef),
+          6_000,
+          "Timeout aggiornamento presenze Firestore."
+        );
         if (!mountedRef.current || activePinRef.current !== opPin) return;
         firestoreStudentsRef.current = mapLiveSnapshotDocs(snap, false);
         applyMergedLiveStudents();
@@ -1104,20 +1099,14 @@ export default function ClassroomLiveMonitor({
     ]);
     const rows = [headers, ...presentRows, ...absentRows];
     const csvContent = "\uFEFF" + rows.map((r) => r.join(";")).join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const safePinSlug = cleanPin.replace(/[^A-Za-z0-9_-]+/g, "_") || "sessione";
     const blindSuffix = blindLimMode ? "_cieco" : "";
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    try {
-      a.href = url;
-      a.download = `monitor_aula_${safePinSlug}${blindSuffix}_${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(a);
-      a.click();
-    } finally {
-      if (a.parentNode) a.parentNode.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    downloadBlobFile(
+      csvContent,
+      `monitor_aula_${safePinSlug}${blindSuffix}_${new Date().toISOString().slice(0, 10)}.csv`,
+      "text/csv;charset=utf-8;",
+      1000
+    );
   };
 
   const handleClearRoom = async () => {
@@ -1483,6 +1472,9 @@ export default function ClassroomLiveMonitor({
             });
             maxUpdated = true;
           } catch (syncMaxErr) {
+            if (isFirestoreQuotaExceededError(syncMaxErr)) {
+              markFsQuotaExceeded();
+            }
             console.warn("Aggiornamento maxExtendedExpiry sessione non riuscito (non bloccante):", syncMaxErr);
           }
         }
@@ -1599,6 +1591,29 @@ export default function ClassroomLiveMonitor({
     }
   };
 
+  const persistMonitorSessionDocAction = async (
+    opPin: string,
+    relayPayload: Record<string, any>,
+    firestorePatch: Record<string, any>
+  ) => {
+    const relayRes = await mirrorRelayAction(opPin, relayPayload);
+    let persistedAny = relayRes.ok;
+    if (dbFirestore && !relayRes.firestoreSynced && !isFsQuotaCoolingDown()) {
+      try {
+        await updateDoc(doc(dbFirestore, "active_sessions", opPin), firestorePatch);
+        persistedAny = true;
+      } catch (fsErr) {
+        if (isFirestoreQuotaExceededError(fsErr)) {
+          markFsQuotaExceeded();
+        }
+        if (!persistedAny) throw fsErr;
+      }
+    }
+    if (!persistedAny) {
+      throw new Error("errore di rete o sessione scaduta");
+    }
+  };
+
   const handleSendClassNotice = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = classNoticeInput.trim().slice(0, 280);
@@ -1610,31 +1625,20 @@ export default function ClassroomLiveMonitor({
     const targetCls = effectiveTarget === "ALL" ? "" : normalizeClassLabel(effectiveTarget).slice(0, 40);
     try {
       const nowIso = new Date().toISOString();
-      const relayNotice = await mirrorRelayAction(opPin, {
-        action: "class_notice",
-        classNotice: clean,
-        classNoticeAt: nowIso,
-        classNoticeTargetClass: targetCls,
-      });
-      let sentAny = relayNotice.ok;
-      if (dbFirestore && !relayNotice.firestoreSynced && !isFsQuotaCoolingDown()) {
-        try {
-          await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
-            classNotice: clean,
-            classNoticeAt: nowIso,
-            classNoticeTargetClass: targetCls,
-          });
-          sentAny = true;
-        } catch (fsErr) {
-          if (isFirestoreQuotaExceededError(fsErr)) {
-            markFsQuotaExceeded();
-          }
-          if (!sentAny) throw fsErr;
+      await persistMonitorSessionDocAction(
+        opPin,
+        {
+          action: "class_notice",
+          classNotice: clean,
+          classNoticeAt: nowIso,
+          classNoticeTargetClass: targetCls,
+        },
+        {
+          classNotice: clean,
+          classNoticeAt: nowIso,
+          classNoticeTargetClass: targetCls,
         }
-      }
-      if (!sentAny) {
-        throw new Error("errore di rete o sessione scaduta");
-      }
+      );
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       setActiveClassNotice({ text: clean, at: nowIso, targetClass: targetCls || undefined });
       setClassNoticeInput("");
@@ -1667,26 +1671,15 @@ export default function ClassroomLiveMonitor({
     setSendingClassNotice(true);
     setClassNoticeFeedback(null);
     try {
-      const relayClear = await mirrorRelayAction(opPin, { action: "clear_class_notice" });
-      let clearedAny = relayClear.ok;
-      if (dbFirestore && !relayClear.firestoreSynced && !isFsQuotaCoolingDown()) {
-        try {
-          await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
-            classNotice: "",
-            classNoticeAt: "",
-            classNoticeTargetClass: "",
-          });
-          clearedAny = true;
-        } catch (fsErr) {
-          if (isFirestoreQuotaExceededError(fsErr)) {
-            markFsQuotaExceeded();
-          }
-          if (!clearedAny) throw fsErr;
+      await persistMonitorSessionDocAction(
+        opPin,
+        { action: "clear_class_notice" },
+        {
+          classNotice: "",
+          classNoticeAt: "",
+          classNoticeTargetClass: "",
         }
-      }
-      if (!clearedAny) {
-        throw new Error("errore di rete o sessione scaduta");
-      }
+      );
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       setActiveClassNotice(null);
       setClassNoticeFeedback({

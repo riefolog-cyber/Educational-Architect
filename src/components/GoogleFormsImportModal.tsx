@@ -22,7 +22,7 @@ import {
 import { compressImageSource, fileToExamImage } from "../utils/imageData";
 import { validateExamKeysForLaunch } from "../utils/examSecurity";
 import { safeParseJson } from "../utils";
-import { fetchWithTimeout } from "../utils/networkResilience";
+import { fetchWithAuthRetry } from "../utils/networkResilience";
 import { getAuthHeaders } from "../firebase";
 
 interface GoogleFormsImportModalProps {
@@ -300,13 +300,10 @@ export default function GoogleFormsImportModal({
 
     setLoadingLink(true);
     try {
-      const authHeaders = await getAuthHeaders();
-      if (controller.signal.aborted) return;
-      const response = await fetchWithTimeout(
+      const response = await fetchWithAuthRetry(
         `/api/forms-import?url=${encodeURIComponent(value)}`,
-        {
-          headers: { Accept: "application/json", ...authHeaders },
-        },
+        { headers: { Accept: "application/json" } },
+        getAuthHeaders,
         35_000,
         controller.signal
       );
@@ -356,17 +353,14 @@ export default function GoogleFormsImportModal({
 
     setLoadingScript(true);
     try {
-      const authHeaders = await getAuthHeaders();
-      if (controller.signal.aborted) return;
       // Se il docente ha incollato anche il link del modulo nel campo principale,
       // l'app lo inoltra allo script (?form=ID) così uno standalone legge quel modulo.
       const formParam = link.trim();
       const suffix = formParam ? `&form=${encodeURIComponent(formParam)}` : "";
-      const response = await fetchWithTimeout(
+      const response = await fetchWithAuthRetry(
         `/api/forms-script?app=${encodeURIComponent(app)}${suffix}`,
-        {
-          headers: { Accept: "application/json", ...authHeaders },
-        },
+        { headers: { Accept: "application/json" } },
+        getAuthHeaders,
         35_000,
         controller.signal
       );

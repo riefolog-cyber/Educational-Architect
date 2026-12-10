@@ -2,6 +2,7 @@ import JSZip from "jszip";
 
 const MAX_ROSTER_DOC_BYTES = 5 * 1024 * 1024; // 5 MB local browser limit
 const MAX_ROSTER_TEXT_BYTES = 512 * 1024; // 512 KB for plain text / CSV
+const MAX_UNCOMPRESSED_XML_CHARS = 15 * 1024 * 1024; // 15M chars guard against oversized ZIP XML entries
 
 export type RosterFileFormat = "docx" | "doc-binary" | "doc-html" | "doc-rtf" | "odt" | "text";
 
@@ -828,6 +829,11 @@ export async function extractTextFromRosterFile(file: File): Promise<ExtractedRo
     const docxEntry = zip.file("word/document.xml");
     if (docxEntry) {
       const xml = await docxEntry.async("string");
+      if (xml.length > MAX_UNCOMPRESSED_XML_CHARS) {
+        throw new Error(
+          "Il documento Word compresso supera il limite di sicurezza locale. Esporta solo le tabelle alunni in CSV o TXT."
+        );
+      }
       const headerFiles = Object.keys(zip.files)
         .filter((name) => /^word\/header\d*\.xml$/i.test(name))
         .sort();
@@ -836,6 +842,7 @@ export async function extractTextFromRosterFile(file: File): Promise<ExtractedRo
         const entry = zip.file(hf);
         if (!entry) continue;
         const hXml = await entry.async("string");
+        if (hXml.length > 512 * 1024) continue;
         const hText = extractTextFromDocxXml(hXml).trim();
         if (hText) headerChunks.push(hText);
       }
@@ -848,6 +855,11 @@ export async function extractTextFromRosterFile(file: File): Promise<ExtractedRo
     const odtEntry = zip.file("content.xml");
     if (odtEntry) {
       const xml = await odtEntry.async("string");
+      if (xml.length > MAX_UNCOMPRESSED_XML_CHARS) {
+        throw new Error(
+          "Il documento ODT compresso supera il limite di sicurezza locale. Esporta solo l'elenco alunni in CSV o TXT."
+        );
+      }
       return { text: extractTextFromOdtXml(xml), format: "odt" };
     }
     throw new Error(

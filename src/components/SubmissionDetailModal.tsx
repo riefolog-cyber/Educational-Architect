@@ -40,7 +40,7 @@ import {
 } from "../utils";
 import { getAuthHeaders as defaultGetAuthHeaders } from "../firebase";
 import { restoreExamFromTeacherSources } from "../utils/examSecurity";
-import { fetchWithTimeout } from "../utils/networkResilience";
+import { fetchWithAuthRetry } from "../utils/networkResilience";
 import GradeCalculationReport from "./GradeCalculationReport";
 import {
   extractZeroPiiCodeFromEntity,
@@ -75,7 +75,7 @@ interface SubmissionDetailModalProps {
     newScore: number,
     newFeedback: string
   ) => Promise<void>;
-  getAuthHeaders?: () => Promise<Record<string, string>>;
+  getAuthHeaders?: (forceRefresh?: boolean) => Promise<Record<string, string>>;
   libraryExams?: Array<{ title?: string; examJson?: string }>;
   currentIndex?: number;
   totalCount?: number;
@@ -189,14 +189,12 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     const controller = new AbortController();
     (async () => {
       try {
-        const authHeaders = await resolveAuthHeaders();
-        if (cancelled) return;
         const isZeroPii = isZeroPiiSubmission(submission);
-        const resp = await fetchWithTimeout(
+        const resp = await fetchWithAuthRetry(
           "/api/submissions/verify-integrity",
           {
             method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               submission: {
                 id: submission.id,
@@ -216,6 +214,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               },
             }),
           },
+          resolveAuthHeaders,
           15_000,
           controller.signal
         );
@@ -290,16 +289,13 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     const controller = new AbortController();
     (async () => {
       try {
-        const authHeaders = await resolveAuthHeaders();
-        if (cancelled) return;
         const subClass = resolveSubmissionClass(submission);
-        const resp = await fetchWithTimeout(
+        const resp = await fetchWithAuthRetry(
           "/api/session/unlock-solutions",
           {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              ...authHeaders,
             },
             body: JSON.stringify({
               pin: String(submission.Pin).trim().toUpperCase(),
@@ -313,6 +309,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               tipo: submission.Tipo || "Quiz",
             }),
           },
+          resolveAuthHeaders,
           15_000,
           controller.signal
         );

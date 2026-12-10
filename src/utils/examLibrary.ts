@@ -6,6 +6,7 @@
  * one device (PC, tablet, phone) appear immediately on every other device.
  */
 
+import { downloadBlobFile } from "../utils";
 import {
   dbFirestore,
   handleFirestoreError,
@@ -1153,18 +1154,7 @@ export function libraryFilename(title: string, ext = "json"): string {
 
 /** Triggers a browser download of a text file (export to disk). */
 export function downloadTextFile(filename: string, text: string, mime = "application/json"): void {
-  const blob = new Blob([text], { type: `${mime};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  try {
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-  } finally {
-    if (a.parentNode) a.parentNode.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-  }
+  downloadBlobFile(text, filename, `${mime};charset=utf-8`, 2000);
 }
 
 /** Full-library backup payload (re-importable on another PC). */

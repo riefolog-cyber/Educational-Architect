@@ -4,6 +4,7 @@
 
 import { SavedSubmission } from "../types";
 import {
+  downloadBlobFile,
   isFibAnswerCorrect,
   getFibSentenceParts,
   extractBreakdownFromSubmission,
@@ -833,17 +834,7 @@ export async function exportSubmissionsZip(
   });
 
   const cleanZipName = sanitizeFilenameSlug(zipBaseName, "verifiche_classe");
-  const url = URL.createObjectURL(zipBlob);
-  const link = document.createElement("a");
-  try {
-    link.href = url;
-    link.download = `${cleanZipName}.zip`;
-    document.body.appendChild(link);
-    link.click();
-  } finally {
-    if (link.parentNode) link.parentNode.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  downloadBlobFile(zipBlob, `${cleanZipName}.zip`, "application/zip", 1000);
 
   return cleanZipName;
 }
