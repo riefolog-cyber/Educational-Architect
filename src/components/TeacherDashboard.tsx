@@ -1940,6 +1940,59 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     return patch;
   };
 
+  // Shared persistence helper for live session mutations: tries same-origin server relay first
+  // (updating RAM relay immediately for firewalled students and PATCHing Firestore server-side),
+  // falling back to direct Firestore client updateDoc only if server Firestore sync didn't succeed.
+  const persistActiveSessionAction = async (
+    cleanPin: string,
+    relayPayload: Record<string, any>,
+    firestorePatch: Record<string, any>
+  ) => {
+    let relayOk = false;
+    let relayFirestoreSynced = false;
+    try {
+      const sendRelay = async (forceRefresh: boolean) => {
+        const authHeaders = await getAuthHeaders(forceRefresh);
+        return fetchWithTimeout(
+          `/api/live/action/${encodeURIComponent(cleanPin)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify(relayPayload),
+          },
+          10_000
+        );
+      };
+      let resp = await sendRelay(false);
+      if (resp.status === 401) {
+        resp = await sendRelay(true);
+      }
+      if (resp.ok) {
+        const rData = await resp.json().catch(() => null);
+        relayOk = true;
+        relayFirestoreSynced = Boolean(rData?.firestoreSynced);
+      }
+    } catch {
+      // Fallback to direct Firestore client SDK below
+    }
+
+    let persistedAny = relayOk;
+    if (dbFirestore && !relayFirestoreSynced && !isClientFirestoreQuotaCoolingDown()) {
+      try {
+        await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), firestorePatch);
+        persistedAny = true;
+      } catch (fsErr) {
+        if (isFirestoreQuotaExceededError(fsErr)) {
+          noteClientFirestoreQuotaExceeded();
+        }
+        if (!persistedAny) throw fsErr;
+      }
+    }
+    if (!persistedAny) {
+      throw new Error("errore di rete o sessione scaduta");
+    }
+  };
+
   // Deferred Solutions Release: publish or re-hide exact solutions live (globally or per-class)
   // and persist unlocked/re-stripped solutions directly on matching submissions in Firestore.
   const handleToggleSolutionsReleased = async (
@@ -1950,7 +2003,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   ): Promise<boolean> => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
     const cleanClass = targetClass ? normalizeClassLabel(targetClass) : "";
-    if (!cleanPin || !dbFirestore) return false;
+    if (!cleanPin) return false;
     setTogglingSolutionsPin(cleanPin);
     try {
       const nowIso = new Date().toISOString();
@@ -1967,10 +2020,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         } else {
           nextReleasedClasses = nextReleasedClasses.filter((c) => c !== cleanClass);
         }
-        await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+        const classPatch: Record<string, any> = {
           releasedClasses: nextReleasedClasses,
           ...(nextReleased ? {} : { solutionsReleased: false }),
-        });
+        };
+        await persistActiveSessionAction(
+          cleanPin,
+          { action: "update_session_flags", flags: classPatch },
+          classPatch
+        );
         setActiveSessions((prev) =>
           prev.map((s) =>
             s.pin === cleanPin
@@ -1987,11 +2045,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         if (!nextReleased) {
           autoReleasedPinsRef.current.delete(`${cleanPin}_${sessionRun}`);
         }
-        await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
+        const globalPatch: Record<string, any> = {
           solutionsReleased: nextReleased,
           solutionsReleasedAt: nextReleased ? nowIso : "",
           ...(!nextReleased ? { releasedClasses: [], autoReleaseSolutions: false } : {}),
-        });
+        };
+        await persistActiveSessionAction(
+          cleanPin,
+          { action: "update_session_flags", flags: globalPatch },
+          globalPatch
+        );
         setActiveSessions((prev) =>
           prev.map((s) =>
             s.pin === cleanPin
@@ -2104,7 +2167,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Live toggle of automatic solutions publication at exam expiry during an active session
   const handleToggleAutoReleaseSolutions = async (targetPin: string, nextEnabled: boolean) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
-    if (!dbFirestore || !cleanPin || togglingAutoReleasePin === cleanPin) return;
+    if (!cleanPin || togglingAutoReleasePin === cleanPin) return;
     setTogglingAutoReleasePin(cleanPin);
     try {
       const existingSession = activeSessions.find((s) => s.pin === cleanPin);
@@ -2112,9 +2175,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       if (nextEnabled) {
         autoReleasedPinsRef.current.delete(`${cleanPin}_${sessionRun}`);
       }
-      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-        autoReleaseSolutions: nextEnabled,
-      });
+      const patch = { autoReleaseSolutions: nextEnabled };
+      await persistActiveSessionAction(cleanPin, { action: "update_session_flags", flags: patch }, patch);
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, autoReleaseSolutions: nextEnabled } : s))
       );
@@ -2134,12 +2196,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Live toggle of optional question read-aloud during an active exam session
   const handleToggleQuestionReadAloud = async (targetPin: string, nextEnabled: boolean) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
-    if (!dbFirestore || !cleanPin || togglingReadAloudPin === cleanPin) return;
+    if (!cleanPin || togglingReadAloudPin === cleanPin) return;
     setTogglingReadAloudPin(cleanPin);
     try {
-      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-        allowQuestionReadAloud: nextEnabled,
-      });
+      const patch = { allowQuestionReadAloud: nextEnabled };
+      await persistActiveSessionAction(cleanPin, { action: "update_session_flags", flags: patch }, patch);
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, allowQuestionReadAloud: nextEnabled } : s))
       );
@@ -2159,12 +2220,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Live toggle of AI Recovery Plan ("Docenza Tutor") during an active exam session
   const handleToggleRecoveryPlan = async (targetPin: string, nextEnabled: boolean) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
-    if (!dbFirestore || !cleanPin || togglingRecoveryPlanPin === cleanPin) return;
+    if (!cleanPin || togglingRecoveryPlanPin === cleanPin) return;
     setTogglingRecoveryPlanPin(cleanPin);
     try {
-      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-        allowRecoveryPlan: nextEnabled,
-      });
+      const patch = { allowRecoveryPlan: nextEnabled };
+      await persistActiveSessionAction(cleanPin, { action: "update_session_flags", flags: patch }, patch);
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, allowRecoveryPlan: nextEnabled } : s))
       );
@@ -2184,12 +2244,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Live toggle of D.M. 215/2026 No-AI open-ended grading mode (manual-only teacher grading)
   const handleToggleDisableAiOpenGrading = async (targetPin: string, nextDisabled: boolean) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
-    if (!dbFirestore || !cleanPin || togglingDisableAiOpenPin === cleanPin) return;
+    if (!cleanPin || togglingDisableAiOpenPin === cleanPin) return;
     setTogglingDisableAiOpenPin(cleanPin);
     try {
-      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-        disableAiOpenGrading: nextDisabled,
-      });
+      const patch = { disableAiOpenGrading: nextDisabled };
+      await persistActiveSessionAction(cleanPin, { action: "update_session_flags", flags: patch }, patch);
       setActiveSessions((prev) =>
         prev.map((s) => (s.pin === cleanPin ? { ...s, disableAiOpenGrading: nextDisabled } : s))
       );
@@ -2207,10 +2266,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   };
 
   // Collective classroom time extension (+5m / +10m): advances session `expiry` & `maxExtendedExpiry`
-  // in Firestore and local state, clearing auto-release lock guard so delayed auto-release waits cleanly.
+  // via server relay + Firestore and local state, clearing auto-release lock guard so delayed auto-release waits cleanly.
   const handleExtendSessionTime = async (targetPin: string, minutesToAdd: number) => {
     const cleanPin = (targetPin || "").trim().toUpperCase();
-    if (!cleanPin || !dbFirestore || minutesToAdd <= 0) return;
+    if (!cleanPin || minutesToAdd <= 0) return;
     setExtendingSessionPin(cleanPin);
     try {
       const existing = activeSessions.find((s) => s.pin === cleanPin);
@@ -2225,10 +2284,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           : existing?.expiry;
       const nextMaxExtendedExpiry = addMinutesToExpiryIso(maxAnchorIso, minutesToAdd);
 
-      await updateDoc(doc(dbFirestore, "active_sessions", cleanPin), {
-        expiry: nextExpiry,
-        maxExtendedExpiry: nextMaxExtendedExpiry,
-      });
+      await persistActiveSessionAction(
+        cleanPin,
+        {
+          action: "extend_session",
+          expiry: nextExpiry,
+          maxExtendedExpiry: nextMaxExtendedExpiry,
+        },
+        {
+          expiry: nextExpiry,
+          maxExtendedExpiry: nextMaxExtendedExpiry,
+        }
+      );
 
       autoReleasedPinsRef.current.delete(`${cleanPin}_${existing?.sessionId || ""}`);
 

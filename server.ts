@@ -2897,7 +2897,29 @@ interface LiveRelayStudent {
 const LIVE_RELAY_TTL_MS = 4 * 60 * 60 * 1000;
 const LIVE_RELAY_MAX_ROOMS = 100;
 const LIVE_RELAY_MAX_STUDENTS_PER_ROOM = 250;
-const liveRoomStore = new Map<string, { updatedAt: number; students: Map<string, LiveRelayStudent> }>();
+interface LiveRelaySessionFlags {
+  allowQuestionReadAloud?: boolean;
+  allowRecoveryPlan?: boolean;
+  disableAiOpenGrading?: boolean;
+  solutionsReleased?: boolean;
+  solutionsReleasedAt?: string;
+  releasedClasses?: string[];
+  autoReleaseSolutions?: boolean;
+}
+
+interface LiveRelayRoom {
+  updatedAt: number;
+  students: Map<string, LiveRelayStudent>;
+  classNotice?: string;
+  classNoticeAt?: string;
+  classNoticeTargetClass?: string;
+  classNoticeClearedAt?: string;
+  sessionExpiryIso?: string;
+  maxExtendedExpiryIso?: string;
+  sessionFlags?: LiveRelaySessionFlags;
+}
+
+const liveRoomStore = new Map<string, LiveRelayRoom>();
 const livePinValidationCache = new Map<string, { valid: boolean; exists: boolean; teacherEmail: string; expiresAt: number }>();
 
 function getFirestoreRestBaseUrl(): string | null {
@@ -3373,6 +3395,47 @@ async function patchFirestoreSessionMaxExtendedExpiry(
   }
 }
 
+async function patchFirestoreActiveSessionFields(
+  cleanPin: string,
+  fields: Record<string, any>,
+  authHeader: string,
+  quotaContext: string
+): Promise<{ ok: boolean; status: number }> {
+  if (isFirestoreRestQuotaCoolingDown()) return { ok: false, status: 429 };
+  const baseUrl = getFirestoreRestBaseUrl();
+  const fieldNames = Object.keys(fields);
+  if (!baseUrl || !authHeader || fieldNames.length === 0) return { ok: false, status: 0 };
+  const maskQuery = fieldNames
+    .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
+    .join("&");
+  const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}?${maskQuery}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: authHeader },
+      signal: controller.signal,
+      body: JSON.stringify({ fields }),
+    });
+    if (resp.status === 429) {
+      noteFirestoreRestQuotaStatus(429, quotaContext);
+    }
+    if (resp.ok) {
+      activeSessionDocCache.delete(cleanPin);
+      liveSessionsListCache.clear();
+      if ("allowQuestionReadAloud" in fields) {
+        sessionAudioAuthCache.delete(cleanPin);
+      }
+    }
+    return { ok: resp.ok, status: resp.status };
+  } catch {
+    return { ok: false, status: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function resolveAuthoritativeStudentClass(
   cleanPin: string,
   requestedClass: string,
@@ -3731,6 +3794,18 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       teacherNotice: nextRecord.teacherNotice || "",
       teacherNoticeAt: nextRecord.teacherNoticeAt || "",
       extendedExpiryIso: nextRecord.extendedExpiryIso || "",
+      ...(room.sessionExpiryIso ? { sessionExpiryIso: room.sessionExpiryIso } : {}),
+      ...(room.sessionFlags && Object.keys(room.sessionFlags).length > 0
+        ? { sessionFlags: room.sessionFlags }
+        : {}),
+      ...(room.classNotice !== undefined
+        ? {
+            classNotice: room.classNotice,
+            classNoticeAt: room.classNoticeAt || "",
+            classNoticeTargetClass: room.classNoticeTargetClass || "",
+            ...(room.classNoticeClearedAt ? { classNoticeClearedAt: room.classNoticeClearedAt } : {}),
+          }
+        : {}),
     });
   } catch (err: any) {
     console.warn("[LiveRelay] Heartbeat error:", err?.message || err);
@@ -3827,6 +3902,7 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
           restrictToAllowedClasses: parseFsBool(f.restrictToAllowedClasses),
           classNotice: parseFsString(f.classNotice) || undefined,
           classNoticeAt: parseFsString(f.classNoticeAt) || undefined,
+          classNoticeTargetClass: parseFsString(f.classNoticeTargetClass) || undefined,
         };
       });
       // Enforce multi-teacher isolation: secondary teachers only receive their own sessions
@@ -3931,6 +4007,16 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
       serverTimeMs: Date.now(),
       firestoreReadOk: ramOnly ? true : fsStudents !== null,
       firestoreReadStatus: fsRes.status,
+      ...(room?.classNotice !== undefined
+        ? {
+            classNotice: {
+              text: room.classNotice,
+              at: room.classNoticeAt || "",
+              targetClass: room.classNoticeTargetClass || "",
+              ...(room.classNoticeClearedAt ? { clearedAt: room.classNoticeClearedAt } : {}),
+            },
+          }
+        : {}),
       students: Array.from(mergedMap.values()).map((st) => {
         const {
           sessionTokenEnforced: _e,
@@ -3974,7 +4060,16 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
     firestoreLiveStudentsCache.delete(cleanPin);
 
     if (action === "clear_room") {
-      if (room) room.students.clear();
+      if (room) {
+        room.students.clear();
+        delete room.classNotice;
+        delete room.classNoticeAt;
+        delete room.classNoticeTargetClass;
+        delete room.classNoticeClearedAt;
+        delete room.sessionExpiryIso;
+        delete room.maxExtendedExpiryIso;
+        delete room.sessionFlags;
+      }
       livePinValidationCache.delete(cleanPin);
       activeSessionDocCache.delete(cleanPin);
       activeSessionPayloadCache.delete(cleanPin);
@@ -3994,6 +4089,173 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         );
       }
       return res.json({ ok: true, firestoreSynced: fsStudents !== null });
+    }
+
+    if (action === "class_notice") {
+      const cleanNotice = String(body.classNotice || "").trim().slice(0, 280);
+      if (!cleanNotice) {
+        return res.status(400).json({ error: "Testo avviso vuoto." });
+      }
+      const noticeAt = String(body.classNoticeAt || new Date().toISOString()).slice(0, 64);
+      const targetCls = String(body.classNoticeTargetClass || "").trim().slice(0, 40);
+      let targetRoom = room;
+      if (!targetRoom) {
+        pruneLiveRoomStore();
+        targetRoom = { updatedAt: Date.now(), students: new Map() };
+        liveRoomStore.set(cleanPin, targetRoom);
+      }
+      targetRoom.classNotice = cleanNotice;
+      targetRoom.classNoticeAt = noticeAt;
+      targetRoom.classNoticeTargetClass = targetCls;
+      delete targetRoom.classNoticeClearedAt;
+      targetRoom.updatedAt = Date.now();
+      const patchRes = await patchFirestoreActiveSessionFields(
+        cleanPin,
+        {
+          classNotice: { stringValue: cleanNotice },
+          classNoticeAt: { stringValue: noticeAt },
+          classNoticeTargetClass: { stringValue: targetCls },
+        },
+        authHeader,
+        "live_class_notice_patch"
+      );
+      if (patchRes.status === 401) {
+        return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+      }
+      return res.json({ ok: true, firestoreSynced: patchRes.ok, firestoreStatus: patchRes.status });
+    }
+
+    if (action === "clear_class_notice") {
+      const clearedAt = new Date().toISOString();
+      let targetRoom = room;
+      if (!targetRoom) {
+        pruneLiveRoomStore();
+        targetRoom = { updatedAt: Date.now(), students: new Map() };
+        liveRoomStore.set(cleanPin, targetRoom);
+      }
+      targetRoom.classNotice = "";
+      targetRoom.classNoticeAt = "";
+      targetRoom.classNoticeTargetClass = "";
+      targetRoom.classNoticeClearedAt = clearedAt;
+      targetRoom.updatedAt = Date.now();
+      const patchRes = await patchFirestoreActiveSessionFields(
+        cleanPin,
+        {
+          classNotice: { stringValue: "" },
+          classNoticeAt: { stringValue: "" },
+          classNoticeTargetClass: { stringValue: "" },
+        },
+        authHeader,
+        "live_class_notice_patch"
+      );
+      if (patchRes.status === 401) {
+        return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+      }
+      return res.json({ ok: true, firestoreSynced: patchRes.ok, firestoreStatus: patchRes.status });
+    }
+
+    if (action === "extend_session") {
+      const nextExpiry = String(body.expiry || "").trim().slice(0, 64);
+      const nextMax = String(body.maxExtendedExpiry || nextExpiry).trim().slice(0, 64);
+      const parsedExp = Date.parse(nextExpiry);
+      const parsedMax = Date.parse(nextMax);
+      if (!nextExpiry || !Number.isFinite(parsedExp) || !Number.isFinite(parsedMax)) {
+        return res.status(400).json({ error: "Scadenza sessione non valida." });
+      }
+      let targetRoom = room;
+      if (!targetRoom) {
+        pruneLiveRoomStore();
+        targetRoom = { updatedAt: Date.now(), students: new Map() };
+        liveRoomStore.set(cleanPin, targetRoom);
+      }
+      const prevExpMs = targetRoom.sessionExpiryIso ? Date.parse(targetRoom.sessionExpiryIso) : 0;
+      if (!Number.isFinite(prevExpMs) || parsedExp > prevExpMs) {
+        targetRoom.sessionExpiryIso = nextExpiry;
+      }
+      const prevMaxMs = targetRoom.maxExtendedExpiryIso ? Date.parse(targetRoom.maxExtendedExpiryIso) : 0;
+      if (!Number.isFinite(prevMaxMs) || parsedMax > prevMaxMs) {
+        targetRoom.maxExtendedExpiryIso = nextMax;
+      }
+      targetRoom.updatedAt = Date.now();
+      const patchRes = await patchFirestoreActiveSessionFields(
+        cleanPin,
+        {
+          expiry: { stringValue: targetRoom.sessionExpiryIso || nextExpiry },
+          maxExtendedExpiry: { stringValue: targetRoom.maxExtendedExpiryIso || nextMax },
+        },
+        authHeader,
+        "live_session_expiry_patch"
+      );
+      if (patchRes.status === 401) {
+        return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+      }
+      return res.json({ ok: true, firestoreSynced: patchRes.ok, firestoreStatus: patchRes.status });
+    }
+
+    if (action === "update_session_flags") {
+      const rawFlags = body.flags && typeof body.flags === "object" ? body.flags : {};
+      const nextFlags: LiveRelaySessionFlags = {};
+      const fsFields: Record<string, any> = {};
+
+      const boolKeys = [
+        "allowQuestionReadAloud",
+        "allowRecoveryPlan",
+        "disableAiOpenGrading",
+        "solutionsReleased",
+        "autoReleaseSolutions",
+      ] as const;
+      for (const k of boolKeys) {
+        if (typeof rawFlags[k] === "boolean") {
+          nextFlags[k] = rawFlags[k];
+          fsFields[k] = { booleanValue: rawFlags[k] };
+        }
+      }
+      if (typeof rawFlags.solutionsReleasedAt === "string") {
+        const cleanAt = rawFlags.solutionsReleasedAt.trim().slice(0, 64);
+        nextFlags.solutionsReleasedAt = cleanAt;
+        fsFields.solutionsReleasedAt = { stringValue: cleanAt };
+      }
+      if (Array.isArray(rawFlags.releasedClasses)) {
+        const cleanClasses = Array.from(
+          new Set(
+            rawFlags.releasedClasses
+              .map((c: unknown) => String(c || "").trim().slice(0, 40))
+              .filter((c: string) => c.length > 0)
+          )
+        ).slice(0, 30) as string[];
+        nextFlags.releasedClasses = cleanClasses;
+        fsFields.releasedClasses = {
+          arrayValue: {
+            values: cleanClasses.map((c) => ({ stringValue: c })),
+          },
+        };
+      }
+
+      if (Object.keys(fsFields).length === 0) {
+        return res.status(400).json({ error: "Nessun flag di sessione valido da aggiornare." });
+      }
+
+      let targetRoom = room;
+      if (!targetRoom) {
+        pruneLiveRoomStore();
+        targetRoom = { updatedAt: Date.now(), students: new Map() };
+        liveRoomStore.set(cleanPin, targetRoom);
+      }
+      targetRoom.sessionFlags = { ...(targetRoom.sessionFlags || {}), ...nextFlags };
+      targetRoom.updatedAt = Date.now();
+      if ("allowQuestionReadAloud" in nextFlags) {
+        sessionAudioAuthCache.delete(cleanPin);
+      }
+      const patchRes = await patchFirestoreActiveSessionFields(
+        cleanPin,
+        fsFields,
+        authHeader,
+        "live_session_flags_patch"
+      );
+      if (patchRes.status === 401) {
+        return res.status(401).json({ error: "Sessione docente scaduta: rinnovo autenticazione richiesto." });
+      }
+      return res.json({ ok: true, firestoreSynced: patchRes.ok, firestoreStatus: patchRes.status });
     }
 
     const studentId = String(body.studentId || "").trim();

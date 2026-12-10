@@ -53,8 +53,15 @@ function trackedFiles(): string[] {
 
 const offenders: Array<{ file: string; line: number; match: string }> = [];
 
+const PUBLIC_FORBIDDEN_DOC_RE = /\.(pdf|docx?|odt|rtf|csv|tsv|xlsx?|zpkey\.json)$/i;
+const publicDocOffenders: string[] = [];
+
 for (const file of trackedFiles()) {
-  if (ALLOWLIST.has(file.replace(/\\/g, "/"))) continue;
+  const norm = file.replace(/\\/g, "/");
+  if (norm.startsWith("public/") && PUBLIC_FORBIDDEN_DOC_RE.test(norm)) {
+    publicDocOffenders.push(norm);
+  }
+  if (ALLOWLIST.has(norm)) continue;
   let content: string;
   try {
     content = readFileSync(file, "utf8");
@@ -69,6 +76,17 @@ for (const file of trackedFiles()) {
       offenders.push({ file, line: i + 1, match: m[0] });
     }
   });
+}
+
+if (publicDocOffenders.length > 0) {
+  console.error(
+    "\n[check:secrets] Trovato/i file documento o elenco in public/ (verrebbero serviti pubblicamente senza autenticazione):\n"
+  );
+  for (const f of publicDocOffenders) {
+    console.error(`  - ${f}`);
+  }
+  console.error("\nRimuovi questi file da public/ prima di pubblicare l'app.\n");
+  process.exit(1);
 }
 
 if (offenders.length > 0) {
@@ -86,4 +104,4 @@ if (offenders.length > 0) {
   process.exit(1);
 }
 
-console.log("[check:secrets] OK: nessuna chiave API segreta trovata nei file tracciati.");
+console.log("[check:secrets] OK: nessuna chiave API segreta o documento sensibile in public/ trovato.");

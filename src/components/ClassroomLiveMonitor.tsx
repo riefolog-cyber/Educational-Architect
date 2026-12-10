@@ -626,6 +626,20 @@ export default function ClassroomLiveMonitor({
       }
       relayStudentsRef.current = mapped;
       applyMergedLiveStudents();
+      if (data?.classNotice && typeof data.classNotice === "object" && !firestoreLiveHealthyRef.current) {
+        const rText = typeof data.classNotice.text === "string" ? data.classNotice.text.trim() : "";
+        const rAt = typeof data.classNotice.at === "string" ? data.classNotice.at : "";
+        const rTarget = normalizeClassLabel(data.classNotice.targetClass) || undefined;
+        if (rText && rAt) {
+          setActiveClassNotice((prev) =>
+            prev && prev.at === rAt && prev.text === rText && prev.targetClass === rTarget
+              ? prev
+              : { text: rText, at: rAt, targetClass: rTarget }
+          );
+        } else if (rText === "" && typeof data.classNotice.clearedAt === "string") {
+          setActiveClassNotice(null);
+        }
+      }
       if (mapped.length > 0) {
         setSnapshotError("");
       } else if (data?.firestoreReadOk === false && firestoreStudentsRef.current.length === 0) {
@@ -919,15 +933,28 @@ export default function ClassroomLiveMonitor({
     return Array.from(clsSet).sort(compareClassLabels);
   }, [students]);
 
+  const activeMonitoredSession = sessions.find((s) => (s.pin || "").trim().toUpperCase() === cleanPin);
+
+  const noticeTargetClasses = useMemo(() => {
+    const clsSet = new Set<string>(distinctClasses);
+    if (Array.isArray(activeMonitoredSession?.allowedClasses)) {
+      for (const rawCls of activeMonitoredSession.allowedClasses) {
+        const c = normalizeClassLabel(rawCls);
+        if (c) clsSet.add(c);
+      }
+    }
+    return Array.from(clsSet).sort(compareClassLabels);
+  }, [distinctClasses, activeMonitoredSession?.allowedClasses]);
+
   // Ensure stale class targets/filters never remain stuck when switching sessions or after room changes
   useEffect(() => {
-    if (distinctClasses.length <= 1 || (classNoticeTargetClass !== "ALL" && !distinctClasses.includes(classNoticeTargetClass))) {
+    if (noticeTargetClasses.length <= 1 || (classNoticeTargetClass !== "ALL" && !noticeTargetClasses.includes(classNoticeTargetClass))) {
       setClassNoticeTargetClass("ALL");
     }
     if (classFilter !== "ALL" && !distinctClasses.includes(classFilter)) {
       setClassFilter("ALL");
     }
-  }, [distinctClasses, classNoticeTargetClass, classFilter]);
+  }, [distinctClasses, noticeTargetClasses, classNoticeTargetClass, classFilter]);
 
   const classBreakdown = useMemo(() => {
     return distinctClasses.map((cls) => {
@@ -1288,8 +1315,6 @@ export default function ClassroomLiveMonitor({
     }
   };
 
-  const activeMonitoredSession = sessions.find((s) => (s.pin || "").trim().toUpperCase() === cleanPin);
-
   const activeRollCall =
     activeMonitoredSession?.zeroPiiMode && zeroPiiLookupMap && zeroPiiLookupMap.size > 0
       ? computeZeroPiiRollCall(zeroPiiLookupMap, resolvedStudents, {
@@ -1577,19 +1602,39 @@ export default function ClassroomLiveMonitor({
   const handleSendClassNotice = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = classNoticeInput.trim().slice(0, 280);
-    if (!dbFirestore || !cleanPin || !clean || sendingClassNotice) return;
+    if (!cleanPin || !clean || sendingClassNotice) return;
     const opPin = cleanPin;
     setSendingClassNotice(true);
     setClassNoticeFeedback(null);
-    const effectiveTarget = distinctClasses.length > 1 ? classNoticeTargetClass : "ALL";
-    const targetCls = effectiveTarget === "ALL" ? "" : normalizeClassLabel(effectiveTarget);
+    const effectiveTarget = noticeTargetClasses.length > 1 ? classNoticeTargetClass : "ALL";
+    const targetCls = effectiveTarget === "ALL" ? "" : normalizeClassLabel(effectiveTarget).slice(0, 40);
     try {
       const nowIso = new Date().toISOString();
-      await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
+      const relayNotice = await mirrorRelayAction(opPin, {
+        action: "class_notice",
         classNotice: clean,
         classNoticeAt: nowIso,
         classNoticeTargetClass: targetCls,
       });
+      let sentAny = relayNotice.ok;
+      if (dbFirestore && !relayNotice.firestoreSynced && !isFsQuotaCoolingDown()) {
+        try {
+          await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
+            classNotice: clean,
+            classNoticeAt: nowIso,
+            classNoticeTargetClass: targetCls,
+          });
+          sentAny = true;
+        } catch (fsErr) {
+          if (isFirestoreQuotaExceededError(fsErr)) {
+            markFsQuotaExceeded();
+          }
+          if (!sentAny) throw fsErr;
+        }
+      }
+      if (!sentAny) {
+        throw new Error("errore di rete o sessione scaduta");
+      }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       setActiveClassNotice({ text: clean, at: nowIso, targetClass: targetCls || undefined });
       setClassNoticeInput("");
@@ -1617,16 +1662,31 @@ export default function ClassroomLiveMonitor({
   };
 
   const handleClearClassNotice = async () => {
-    if (!dbFirestore || !cleanPin || sendingClassNotice) return;
+    if (!cleanPin || sendingClassNotice) return;
     const opPin = cleanPin;
     setSendingClassNotice(true);
     setClassNoticeFeedback(null);
     try {
-      await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
-        classNotice: "",
-        classNoticeAt: "",
-        classNoticeTargetClass: "",
-      });
+      const relayClear = await mirrorRelayAction(opPin, { action: "clear_class_notice" });
+      let clearedAny = relayClear.ok;
+      if (dbFirestore && !relayClear.firestoreSynced && !isFsQuotaCoolingDown()) {
+        try {
+          await updateDoc(doc(dbFirestore, "active_sessions", opPin), {
+            classNotice: "",
+            classNoticeAt: "",
+            classNoticeTargetClass: "",
+          });
+          clearedAny = true;
+        } catch (fsErr) {
+          if (isFirestoreQuotaExceededError(fsErr)) {
+            markFsQuotaExceeded();
+          }
+          if (!clearedAny) throw fsErr;
+        }
+      }
+      if (!clearedAny) {
+        throw new Error("errore di rete o sessione scaduta");
+      }
       if (!mountedRef.current || activePinRef.current !== opPin) return;
       setActiveClassNotice(null);
       setClassNoticeFeedback({
@@ -2565,7 +2625,7 @@ export default function ClassroomLiveMonitor({
           </div>
 
           <form onSubmit={handleSendClassNotice} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            {distinctClasses.length > 1 && (
+            {noticeTargetClasses.length > 1 && (
               <select
                 value={classNoticeTargetClass}
                 onChange={(e) => setClassNoticeTargetClass(e.target.value)}
@@ -2573,7 +2633,7 @@ export default function ClassroomLiveMonitor({
                 title="Invia a tutti o solo a una classe specifica"
               >
                 <option value="ALL">Tutte le classi</option>
-                {distinctClasses.map((cls) => (
+                {noticeTargetClasses.map((cls) => (
                   <option key={cls} value={cls}>
                     Solo {cls}
                   </option>
@@ -2594,7 +2654,7 @@ export default function ClassroomLiveMonitor({
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 transition-colors"
             >
               {sendingClassNotice ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-              <span>{sendingClassNotice ? "Invio..." : classNoticeTargetClass !== "ALL" && distinctClasses.length > 1 ? `Invia a ${classNoticeTargetClass}` : "Invia a tutta la classe"}</span>
+              <span>{sendingClassNotice ? "Invio..." : classNoticeTargetClass !== "ALL" && noticeTargetClasses.length > 1 ? `Invia a ${classNoticeTargetClass}` : "Invia a tutta la classe"}</span>
             </button>
           </form>
 

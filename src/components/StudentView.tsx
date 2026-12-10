@@ -1381,6 +1381,84 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   }, [user?.isDirectAccess, readStudentSessionToken]);
 
+  const sessionFlagsContextRef = useRef({
+    deferSolutionsSession,
+    sessionReleasedClasses,
+    sessionAutoRelease,
+    expiryTime,
+    sessionCreatedAt,
+    sessionMaxExtendedExpiry,
+    besExtraTimePercent,
+  });
+  sessionFlagsContextRef.current = {
+    deferSolutionsSession,
+    sessionReleasedClasses,
+    sessionAutoRelease,
+    expiryTime,
+    sessionCreatedAt,
+    sessionMaxExtendedExpiry,
+    besExtraTimePercent,
+  };
+
+  // Shared collective session expiry updater used by both server heartbeat relay and Firestore onSnapshot.
+  const applyCollectiveSessionExpiry = useCallback((rawExpiryIso: string) => {
+    const parsedNextMs = rawExpiryIso ? parseExamExpiryMs(rawExpiryIso) : null;
+    if (parsedNextMs === null) return;
+    const prevBaseMs = lastBaseSessionExpiryMsRef.current;
+    if (prevBaseMs > 0 && parsedNextMs > prevBaseMs + 30_000) {
+      const deltaMs = parsedNextMs - prevBaseMs;
+      lastBaseSessionExpiryMsRef.current = parsedNextMs;
+      setExpiryTime((prevExpiry) => {
+        const prevMs = (prevExpiry ? parseExamExpiryMs(prevExpiry) : null) ?? prevBaseMs;
+        const extendedMs = Math.max(parsedNextMs, prevMs + deltaMs);
+        const extendedIso = new Date(extendedMs).toISOString();
+        if (besExpiryIsoRef.current) {
+          const oldBesMs = parseExamExpiryMs(besExpiryIsoRef.current);
+          if (oldBesMs !== null) {
+            besExpiryIsoRef.current = new Date(oldBesMs + deltaMs).toISOString();
+          }
+        }
+        if (activeScreenRef.current === "exam-space") {
+          const endStr = formatItalianDateTime(extendedMs, "time", "");
+          setInfractionToastMsg(`⏱️ Il docente ha prorogato la scadenza della prova alle ${endStr}.`);
+        }
+        return extendedIso;
+      });
+    } else {
+      if (prevBaseMs === 0 || parsedNextMs > prevBaseMs) {
+        lastBaseSessionExpiryMsRef.current = parsedNextMs;
+      }
+      setExpiryTime((prevExpiry) => {
+        const prevMs = (prevExpiry ? parseExamExpiryMs(prevExpiry) : null) ?? 0;
+        return parsedNextMs > prevMs ? rawExpiryIso : prevExpiry;
+      });
+    }
+  }, []);
+
+  // Shared deferred-solutions release/re-lock state updater used by both heartbeat relay and Firestore onSnapshot.
+  const applyDeferredSolutionsUnlockState = useCallback((readyForStudent: boolean, isDeferred: boolean) => {
+    setRemoteSolutionsReady(readyForStudent);
+    if (!readyForStudent && isDeferred) {
+      setSolutionsReleased(false);
+      setUnlockSolutionsError("");
+      setExamData((prevExam: any) => {
+        if (!prevExam || typeof prevExam !== "object") return prevExam;
+        return stripExamAnswers(prevExam).sanitizedExam;
+      });
+      setEvaluation((prevEval) => {
+        if (!prevEval) return prevEval;
+        const { gradeBreakdown: _omitGb, ...restEval } = prevEval as any;
+        return {
+          ...restEval,
+          deferredSolutionsLocked: true,
+          ...(prevEval.mainErrors && !String(prevEval.mainErrors).toLowerCase().includes("nascost")
+            ? { mainErrors: "Soluzioni e dettagli degli errori nascosti fino al rilascio da parte del docente." }
+            : {}),
+        };
+      });
+    }
+  }, []);
+
   // Live progress synchronization to Firestore + same-origin server relay for Teacher Dashboard
   const syncLiveProgress = useCallback(async (
     status: "waiting" | "in_progress" | "self_evaluating" | "submitted" = "in_progress",
@@ -1661,6 +1739,36 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             setInfractionToastMsg(`📩 Avviso del docente: ${rNoticeText}`);
           }
         }
+        if (typeof relayData.classNotice === "string") {
+          const rClassText = relayData.classNotice.trim();
+          const rClassAt = typeof relayData.classNoticeAt === "string" ? relayData.classNoticeAt : "";
+          const rClassTarget = normalizeClassLabel(relayData.classNoticeTargetClass);
+          const rClassClearedAt = typeof relayData.classNoticeClearedAt === "string" ? relayData.classNoticeClearedAt : "";
+          if (rClassText && rClassAt) {
+            setLatestActiveSessionBroadcast((prev) => {
+              const prevMs = prev?.at ? Date.parse(prev.at) : 0;
+              const nextMs = Date.parse(rClassAt);
+              if (Number.isFinite(prevMs) && Number.isFinite(nextMs) && prevMs > nextMs) return prev;
+              if (
+                prev &&
+                prev.at === rClassAt &&
+                prev.text === rClassText &&
+                (prev.targetClass || "") === rClassTarget
+              ) {
+                return prev;
+              }
+              return { text: rClassText, at: rClassAt, targetClass: rClassTarget || undefined };
+            });
+          } else if (rClassText === "" && rClassClearedAt) {
+            setLatestActiveSessionBroadcast((prev) => {
+              if (!prev) return null;
+              const prevMs = Date.parse(prev.at);
+              const clearMs = Date.parse(rClassClearedAt);
+              if (Number.isFinite(prevMs) && Number.isFinite(clearMs) && prevMs > clearMs) return prev;
+              return null;
+            });
+          }
+        }
         const rExtIso = typeof relayData.extendedExpiryIso === "string" ? relayData.extendedExpiryIso : "";
         if (rExtIso && !isNaN(new Date(rExtIso).getTime()) && rExtIso !== lastExtendedExpiryIsoRef.current) {
           lastExtendedExpiryIsoRef.current = rExtIso;
@@ -1669,6 +1777,60 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             const nextMs = new Date(rExtIso).getTime();
             return nextMs > prevMs ? rExtIso : prevExpiry;
           });
+        }
+        const rSessionExpIso = typeof relayData.sessionExpiryIso === "string" ? relayData.sessionExpiryIso : "";
+        if (rSessionExpIso) {
+          applyCollectiveSessionExpiry(rSessionExpIso);
+        }
+        if (relayData.sessionFlags && typeof relayData.sessionFlags === "object") {
+          const rFlags = relayData.sessionFlags as Record<string, any>;
+          if (typeof rFlags.allowQuestionReadAloud === "boolean") {
+            setAllowQuestionReadAloudSession(rFlags.allowQuestionReadAloud);
+          }
+          if (typeof rFlags.allowRecoveryPlan === "boolean") {
+            setAllowRecoveryPlanSession(rFlags.allowRecoveryPlan);
+          }
+          if (typeof rFlags.disableAiOpenGrading === "boolean") {
+            setDisableAiOpenGradingSession(rFlags.disableAiOpenGrading);
+          }
+          const ctx = sessionFlagsContextRef.current;
+          let nextAutoRelease = ctx.sessionAutoRelease;
+          if (typeof rFlags.autoReleaseSolutions === "boolean") {
+            nextAutoRelease = rFlags.autoReleaseSolutions;
+            setSessionAutoRelease(nextAutoRelease);
+          }
+          let nextReleasedClasses = ctx.sessionReleasedClasses;
+          if (Array.isArray(rFlags.releasedClasses)) {
+            nextReleasedClasses = parseAllowedClassList(rFlags.releasedClasses.join(","));
+            setSessionReleasedClasses((prev) =>
+              prev.length === nextReleasedClasses.length && prev.every((v, i) => v === nextReleasedClasses[i])
+                ? prev
+                : nextReleasedClasses
+            );
+          }
+          if (
+            typeof rFlags.solutionsReleased === "boolean" ||
+            Array.isArray(rFlags.releasedClasses) ||
+            typeof rFlags.autoReleaseSolutions === "boolean"
+          ) {
+            const hasBaseExpiry = lastBaseSessionExpiryMsRef.current > 0;
+            const baseExpiryIso = hasBaseExpiry
+              ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
+              : rSessionExpIso || ctx.expiryTime;
+            const readyForStudent = isDeferredUnlockedForStudent({
+              deferSolutions: ctx.deferSolutionsSession,
+              solutionsReleased: typeof rFlags.solutionsReleased === "boolean" ? rFlags.solutionsReleased : false,
+              releasedClasses: nextReleasedClasses,
+              autoReleaseSolutions: nextAutoRelease,
+              expiry: baseExpiryIso,
+              createdAt: ctx.sessionCreatedAt,
+              maxExtendedExpiry: ctx.sessionMaxExtendedExpiry,
+              studentClass: resolvedStudentClassRef.current,
+              besExtraTimePercent: hasBaseExpiry ? ctx.besExtraTimePercent : 0,
+              nowMs: Date.now() + serverClockOffsetMsRef.current,
+            });
+            applyDeferredSolutionsUnlockState(readyForStudent, ctx.deferSolutionsSession);
+          }
         }
         return Boolean(relayData.firestoreSynced);
       } catch {
@@ -1722,7 +1884,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         console.warn("Live progress sync skipped:", err);
       }
     }
-  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry, getStudentRelayHeaders]);
+  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry, getStudentRelayHeaders, applyCollectiveSessionExpiry, applyDeferredSolutionsUnlockState]);
 
   // Keeps the latest progress data available to the periodic heartbeat without
   // restarting the interval on every keystroke.
@@ -2478,6 +2640,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setAllowQuestionReadAloudSession(!!sessionData.allowQuestionReadAloud);
         setAllowRecoveryPlanSession(!!sessionData.allowRecoveryPlan);
         setDisableAiOpenGradingSession(!!sessionData.disableAiOpenGrading);
+        const restoredNoticeText = typeof sessionData.classNotice === "string" ? sessionData.classNotice.trim() : "";
+        const restoredNoticeAt = typeof sessionData.classNoticeAt === "string" ? sessionData.classNoticeAt : "";
+        const restoredNoticeTarget = normalizeClassLabel(sessionData.classNoticeTargetClass);
+        if (restoredNoticeText && restoredNoticeAt) {
+          setLatestActiveSessionBroadcast({
+            text: restoredNoticeText,
+            at: restoredNoticeAt,
+            targetClass: restoredNoticeTarget || undefined,
+          });
+        }
         setTeacherEmail(sessionData.teacherEmail || "sconosciuto");
         setSeverityPreset(normalizeSeverityPreset(sessionData.severityPreset));
         setSessionRunId(restoredRunId);
@@ -2843,39 +3015,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setSessionAutoRelease(!!d?.autoReleaseSolutions);
         const nextMaxExt = d?.maxExtendedExpiry ? String(d.maxExtendedExpiry) : null;
         setSessionMaxExtendedExpiry(nextMaxExt);
-        const parsedNextClassMs = d?.expiry ? parseExamExpiryMs(String(d.expiry)) : null;
-        if (parsedNextClassMs !== null) {
-          const nextClassExpiry = String(d.expiry);
-          const nextClassMs = parsedNextClassMs;
-          const prevBaseMs = lastBaseSessionExpiryMsRef.current;
-          if (prevBaseMs > 0 && nextClassMs > prevBaseMs + 30_000) {
-            const deltaMs = nextClassMs - prevBaseMs;
-            lastBaseSessionExpiryMsRef.current = nextClassMs;
-            setExpiryTime((prevExpiry) => {
-              const prevMs = (prevExpiry ? parseExamExpiryMs(prevExpiry) : null) ?? prevBaseMs;
-              const extendedMs = Math.max(nextClassMs, prevMs + deltaMs);
-              const extendedIso = new Date(extendedMs).toISOString();
-              if (besExpiryIsoRef.current) {
-                const oldBesMs = parseExamExpiryMs(besExpiryIsoRef.current);
-                if (oldBesMs !== null) {
-                  besExpiryIsoRef.current = new Date(oldBesMs + deltaMs).toISOString();
-                }
-              }
-              if (activeScreenRef.current === "exam-space") {
-                const endStr = formatItalianDateTime(extendedMs, "time", "");
-                setInfractionToastMsg(`⏱️ Il docente ha prorogato la scadenza della prova alle ${endStr}.`);
-              }
-              return extendedIso;
-            });
-          } else {
-            if (prevBaseMs === 0 || nextClassMs > prevBaseMs) {
-              lastBaseSessionExpiryMsRef.current = nextClassMs;
-            }
-            setExpiryTime((prevExpiry) => {
-              const prevMs = (prevExpiry ? parseExamExpiryMs(prevExpiry) : null) ?? 0;
-              return nextClassMs > prevMs ? nextClassExpiry : prevExpiry;
-            });
-          }
+        if (d?.expiry) {
+          applyCollectiveSessionExpiry(String(d.expiry));
         }
         const relCls = Array.isArray(d?.releasedClasses)
           ? parseAllowedClassList(d.releasedClasses.join(","))
@@ -2896,26 +3037,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           besExtraTimePercent: besExtraTimePercent,
           nowMs: Date.now() + serverClockOffsetMsRef.current,
         });
-        setRemoteSolutionsReady(readyForStudent);
-        if (!readyForStudent && d?.deferSolutions === true) {
-          setSolutionsReleased(false);
-          setUnlockSolutionsError("");
-          setExamData((prevExam: any) => {
-            if (!prevExam || typeof prevExam !== "object") return prevExam;
-            return stripExamAnswers(prevExam).sanitizedExam;
-          });
-          setEvaluation((prevEval) => {
-            if (!prevEval) return prevEval;
-            const { gradeBreakdown: _omitGb, ...restEval } = prevEval as any;
-            return {
-              ...restEval,
-              deferredSolutionsLocked: true,
-              ...(prevEval.mainErrors && !String(prevEval.mainErrors).toLowerCase().includes("nascost")
-                ? { mainErrors: "Soluzioni e dettagli degli errori nascosti fino al rilascio da parte del docente." }
-                : {}),
-            };
-          });
-        }
+        applyDeferredSolutionsUnlockState(readyForStudent, d?.deferSolutions === true);
       },
       (err) => {
         if (isFirestoreQuotaExceededError(err)) {
@@ -3472,6 +3594,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           setDeferSolutionsSession(isDeferred);
           setSolutionsReleased(isReleasedNow);
           setRemoteSolutionsReady(isReleasedNow);
+          const initNoticeText = typeof sessionData.classNotice === "string" ? sessionData.classNotice.trim() : "";
+          const initNoticeAt = typeof sessionData.classNoticeAt === "string" ? sessionData.classNoticeAt : "";
+          const initNoticeTarget = normalizeClassLabel(sessionData.classNoticeTargetClass);
+          if (initNoticeText && initNoticeAt) {
+            setLatestActiveSessionBroadcast({
+              text: initNoticeText,
+              at: initNoticeAt,
+              targetClass: initNoticeTarget || undefined,
+            });
+          } else {
+            setLatestActiveSessionBroadcast(null);
+          }
 
           setTeacherEmail(sessionData.teacherEmail || "sconosciuto");
           setSeverityPreset(normalizeSeverityPreset(sessionData.severityPreset));

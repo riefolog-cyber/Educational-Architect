@@ -139,21 +139,21 @@ service cloud.firestore {
         ]) &&
         data.pin is string && data.pin.size() > 0 && data.pin.size() <= 40 &&
         data.expiry is string && data.expiry.size() > 0 && data.expiry.size() <= 64 &&
-        (!('maxExtendedExpiry' in data) || (data.maxExtendedExpiry is string && data.maxExtendedExpiry.size() <= 64)) &&
+        (!('maxExtendedExpiry' in data) || data.maxExtendedExpiry == null || (data.maxExtendedExpiry is string && data.maxExtendedExpiry.size() <= 64)) &&
         data.teacherEmail is string && data.teacherEmail.size() > 0 && data.teacherEmail.size() <= 200 &&
         data.active is bool &&
         (!('hasExternalPayload' in data) || data.hasExternalPayload is bool) &&
         (!('archived' in data) || data.archived is bool) &&
-        (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 64)) &&
+        (!('archivedAt' in data) || data.archivedAt == null || (data.archivedAt is string && data.archivedAt.size() <= 64)) &&
         (!('title' in data) || (data.title is string && data.title.size() <= 300)) &&
-        (!('targetClass' in data) || (data.targetClass is string && data.targetClass.size() <= 40)) &&
+        (!('targetClass' in data) || data.targetClass == null || (data.targetClass is string && data.targetClass.size() <= 40)) &&
         (!('allowedClasses' in data) || isValidClassArray(data.allowedClasses)) &&
         (!('releasedClasses' in data) || isValidClassArray(data.releasedClasses)) &&
         (!('restrictToAllowedClasses' in data) || data.restrictToAllowedClasses is bool) &&
         (!('autoReleaseSolutions' in data) || data.autoReleaseSolutions is bool) &&
-        (!('classNotice' in data) || (data.classNotice is string && data.classNotice.size() <= 300)) &&
-        (!('classNoticeAt' in data) || (data.classNoticeAt is string && data.classNoticeAt.size() <= 64)) &&
-        (!('classNoticeTargetClass' in data) || (data.classNoticeTargetClass is string && data.classNoticeTargetClass.size() <= 40)) &&
+        (!('classNotice' in data) || data.classNotice == null || (data.classNotice is string && data.classNotice.size() <= 300)) &&
+        (!('classNoticeAt' in data) || data.classNoticeAt == null || (data.classNoticeAt is string && data.classNoticeAt.size() <= 64)) &&
+        (!('classNoticeTargetClass' in data) || data.classNoticeTargetClass == null || (data.classNoticeTargetClass is string && data.classNoticeTargetClass.size() <= 40)) &&
         (!('teacherId' in data) || (data.teacherId is string && data.teacherId.size() <= 128)) &&
         (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
         (!('backendUrl' in data) || (data.backendUrl is string && data.backendUrl.size() <= 200)) &&
@@ -175,7 +175,58 @@ service cloud.firestore {
         (!('unlockCode' in data) || (data.unlockCode is string && data.unlockCode.size() <= 64)) &&
         (!('data' in data) || data.data is map || (data.data is string && data.data.size() <= 650000)) &&
         (!('filaBData' in data) || data.filaBData is map || (data.filaBData is string && data.filaBData.size() <= 650000)) &&
-        (!('solutionsReleasedAt' in data) || (data.solutionsReleasedAt is string && data.solutionsReleasedAt.size() <= 64));
+        (!('solutionsReleasedAt' in data) || data.solutionsReleasedAt == null || (data.solutionsReleasedAt is string && data.solutionsReleasedAt.size() <= 64));
+    }
+
+    function isValidActiveSessionTeacherUpdate() {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return incoming() is map &&
+        changed.hasOnly([
+          'title', 'targetClass', 'allowedClasses', 'restrictToAllowedClasses',
+          'expiry', 'maxExtendedExpiry', 'hasExternalPayload', 'data',
+          'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions',
+          'solutionsReleased', 'releasedClasses', 'autoReleaseSolutions', 'solutionsReleasedAt', 'besOptions',
+          'mixFilaAB', 'filaBData', 'encryptedFilaBAnswerKey', 'filaBTitle',
+          'allowAudioAnswers', 'allowQuestionReadAloud', 'allowRecoveryPlan', 'disableAiOpenGrading', 'zeroPiiMode', 'severityPreset', 'unlockCode', 'active',
+          'classNotice', 'classNoticeAt', 'classNoticeTargetClass',
+          'archived', 'archivedAt',
+          'sessionId', 'backendUrl'
+        ]) &&
+        (!changed.hasAny(['expiry']) || (incoming().expiry is string && incoming().expiry.size() > 0 && incoming().expiry.size() <= 64)) &&
+        (!changed.hasAny(['maxExtendedExpiry']) || incoming().maxExtendedExpiry == null || (incoming().maxExtendedExpiry is string && incoming().maxExtendedExpiry.size() <= 64)) &&
+        (!changed.hasAny(['active']) || incoming().active is bool) &&
+        (!changed.hasAny(['hasExternalPayload']) || incoming().hasExternalPayload is bool) &&
+        (!changed.hasAny(['archived']) || incoming().archived is bool) &&
+        (!changed.hasAny(['archivedAt']) || incoming().archivedAt == null || (incoming().archivedAt is string && incoming().archivedAt.size() <= 64)) &&
+        (!changed.hasAny(['title']) || (incoming().title is string && incoming().title.size() <= 300)) &&
+        (!changed.hasAny(['targetClass']) || incoming().targetClass == null || (incoming().targetClass is string && incoming().targetClass.size() <= 40)) &&
+        (!changed.hasAny(['allowedClasses']) || isValidClassArray(incoming().allowedClasses)) &&
+        (!changed.hasAny(['releasedClasses']) || isValidClassArray(incoming().releasedClasses)) &&
+        (!changed.hasAny(['restrictToAllowedClasses']) || incoming().restrictToAllowedClasses is bool) &&
+        (!changed.hasAny(['autoReleaseSolutions']) || incoming().autoReleaseSolutions is bool) &&
+        (!changed.hasAny(['classNotice']) || incoming().classNotice == null || (incoming().classNotice is string && incoming().classNotice.size() <= 300)) &&
+        (!changed.hasAny(['classNoticeAt']) || incoming().classNoticeAt == null || (incoming().classNoticeAt is string && incoming().classNoticeAt.size() <= 64)) &&
+        (!changed.hasAny(['classNoticeTargetClass']) || incoming().classNoticeTargetClass == null || (incoming().classNoticeTargetClass is string && incoming().classNoticeTargetClass.size() <= 40)) &&
+        (!changed.hasAny(['sessionId']) || (incoming().sessionId is string && incoming().sessionId.size() <= 128)) &&
+        (!changed.hasAny(['backendUrl']) || (incoming().backendUrl is string && incoming().backendUrl.size() <= 200)) &&
+        (!changed.hasAny(['severityPreset']) || (incoming().severityPreset is string && incoming().severityPreset.size() <= 40)) &&
+        (!changed.hasAny(['encryptedAnswerKey']) || (incoming().encryptedAnswerKey is string && incoming().encryptedAnswerKey.size() <= 300000)) &&
+        (!changed.hasAny(['encryptedFilaBAnswerKey']) || (incoming().encryptedFilaBAnswerKey is string && incoming().encryptedFilaBAnswerKey.size() <= 300000)) &&
+        (!changed.hasAny(['filaBTitle']) || (incoming().filaBTitle is string && incoming().filaBTitle.size() <= 300)) &&
+        (!changed.hasAny(['randomizeQuestions']) || incoming().randomizeQuestions is bool) &&
+        (!changed.hasAny(['deferSolutions']) || incoming().deferSolutions is bool) &&
+        (!changed.hasAny(['solutionsReleased']) || incoming().solutionsReleased is bool) &&
+        (!changed.hasAny(['mixFilaAB']) || incoming().mixFilaAB is bool) &&
+        (!changed.hasAny(['allowAudioAnswers']) || incoming().allowAudioAnswers is bool) &&
+        (!changed.hasAny(['allowQuestionReadAloud']) || incoming().allowQuestionReadAloud is bool) &&
+        (!changed.hasAny(['allowRecoveryPlan']) || incoming().allowRecoveryPlan is bool) &&
+        (!changed.hasAny(['disableAiOpenGrading']) || incoming().disableAiOpenGrading is bool) &&
+        (!changed.hasAny(['zeroPiiMode']) || incoming().zeroPiiMode is bool) &&
+        (!changed.hasAny(['besOptions']) || incoming().besOptions is map) &&
+        (!changed.hasAny(['unlockCode']) || (incoming().unlockCode is string && incoming().unlockCode.size() <= 64)) &&
+        (!changed.hasAny(['data']) || incoming().data is map || (incoming().data is string && incoming().data.size() <= 650000)) &&
+        (!changed.hasAny(['filaBData']) || incoming().filaBData is map || (incoming().filaBData is string && incoming().filaBData.size() <= 650000)) &&
+        (!changed.hasAny(['solutionsReleasedAt']) || incoming().solutionsReleasedAt == null || (incoming().solutionsReleasedAt is string && incoming().solutionsReleasedAt.size() <= 64));
     }
 
     function isValidActiveSessionPayload(data) {
@@ -460,9 +511,14 @@ service cloud.firestore {
       allow get: if isValidId(sessionId);
       allow list: if isTeacher();
       allow create: if isTeacher() && isValidId(sessionId) && isValidActiveSession(incoming()) && isIncomingOwnerOrPrimaryTeacher(incoming().get('teacherEmail', ''));
-      allow update: if isTeacher() && isValidId(sessionId) && isValidActiveSession(incoming()) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', '')) && (
-        isIncomingOwnerOrPrimaryTeacher(incoming().get('teacherEmail', '')) ||
-        incoming().get('teacherEmail', '') == existing().get('teacherEmail', '')
+      allow update: if isTeacher() && isValidId(sessionId) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', '')) && (
+        isValidActiveSessionTeacherUpdate() ||
+        (
+          isValidActiveSession(incoming()) && (
+            isIncomingOwnerOrPrimaryTeacher(incoming().get('teacherEmail', '')) ||
+            incoming().get('teacherEmail', '') == existing().get('teacherEmail', '')
+          )
+        )
       );
       allow delete: if isTeacher() && isValidId(sessionId) && isOwnerOrPrimaryTeacher(existing().get('teacherEmail', ''));
 

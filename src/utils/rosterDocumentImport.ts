@@ -690,7 +690,7 @@ export function extractTextFromLegacyBinaryDoc(bytes: Uint8Array): string {
   const streams = readOle2StreamMap(bytes);
   if (!streams) {
     throw new Error(
-      "Formato .doc binario non riconosciuto. Aprì il file in Word/LibreOffice e salvalo come .docx oppure .txt."
+      "Formato .doc binario non riconosciuto. Apri il file in Word/LibreOffice e salvalo come .docx oppure .txt."
     );
   }
 

@@ -105,6 +105,8 @@ import { normalizeExamStructure, autoCorrectExamJSON, sanitizeFibQuestion } from
 import {
   extractTextFromDocxXml,
   extractTextFromHtmlDoc,
+  extractTextFromLegacyBinaryDoc,
+  extractTextFromOdtXml,
   extractTextFromRtf,
   inferClassNameFromFilename,
 } from "../src/utils/rosterDocumentImport";
@@ -6694,6 +6696,42 @@ test("CodeReview Round 2: resolveMatchingAllowedClass riconcilia prefissi Zero-P
   assert.equal(resolved.isDecoded, true);
   assert.equal(resolved.displayName, "Bianchi Luca");
   assert.equal(resolved.className, "4A INF");
+});
+
+test("rosterDocumentImport: extractTextFromOdtXml estrae tabelle multi-classe e extractTextFromLegacyBinaryDoc rifiuta binari non validi con messaggio chiaro", () => {
+  const odtXml = `
+    <office:text>
+      <text:h>3B_RELIGIONE (2)</text:h>
+      <table:table>
+        <table:table-row>
+          <table:table-cell><text:p>Alunno</text:p></table:table-cell>
+          <table:table-cell><text:p>Email</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell><text:p>Rossi<text:s text:c="1"/>Mario</text:p></table:table-cell>
+          <table:table-cell><text:p>mario.rossi@scuola.it</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell><text:p>Bianchi&apos;s Giulia</text:p></table:table-cell>
+          <table:table-cell><text:p>giulia.bianchi@scuola.it</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+    </office:text>
+  `;
+  const extracted = extractTextFromOdtXml(odtXml);
+  assert.ok(extracted.includes("3B_RELIGIONE (2)"));
+  assert.ok(extracted.includes("Rossi Mario\tmario.rossi@scuola.it"));
+  assert.ok(extracted.includes("Bianchi's Giulia\tgiulia.bianchi@scuola.it"));
+
+  const parsed = parseStudentRostersByClass(extracted);
+  assert.deepEqual(parsed.classes, [
+    { className: "3B", names: ["Rossi Mario", "Bianchi's Giulia"] },
+  ]);
+
+  assert.throws(
+    () => extractTextFromLegacyBinaryDoc(new Uint8Array([0x00, 0x01, 0x02, 0x03])),
+    /Apri il file in Word\/LibreOffice/
+  );
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

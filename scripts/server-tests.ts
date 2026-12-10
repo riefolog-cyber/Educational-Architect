@@ -4286,6 +4286,290 @@ async function main() {
       assert.ok(axiosIntegers.includes('"7"'));
       assert.ok(!axiosIntegers.includes("@anonimo.zeropii.local"));
     });
+
+    await runTest("Live Relay & Firestore Rules: class_notice / clear_class_notice propagano su relay + PATCH Firestore e regole consentono partial update", async () => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const rulesSrc = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"), "utf8");
+      assert.ok(
+        rulesSrc.includes("function isValidActiveSessionTeacherUpdate()"),
+        "firestore.rules deve definire isValidActiveSessionTeacherUpdate()"
+      );
+      assert.ok(
+        rulesSrc.includes("isValidActiveSessionTeacherUpdate() ||"),
+        "match /active_sessions deve usare isValidActiveSessionTeacherUpdate() per gli aggiornamenti parziali del docente"
+      );
+      assert.ok(
+        rulesSrc.includes("'classNotice', 'classNoticeAt', 'classNoticeTargetClass'"),
+        "isValidActiveSessionTeacherUpdate deve consentire classNotice, classNoticeAt e classNoticeTargetClass"
+      );
+
+      let lastSessionPatchUrl = "";
+      let lastSessionPatchBody: any = null;
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : String(input?.url || "");
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("/documents/active_sessions/CLSNTC") && method === "PATCH") {
+          lastSessionPatchUrl = url;
+          lastSessionPatchBody = init?.body ? JSON.parse(String(init.body)) : null;
+          return new Response(JSON.stringify({ name: "projects/test/databases/(default)/documents/active_sessions/CLSNTC" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        // 1. Teacher sends a targeted class notice
+        const noticeAt = "2026-12-10T10:15:00.000Z";
+        const sendRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/CLSNTC",
+          {
+            action: "class_notice",
+            classNotice: "Ultimi 10 minuti prima della consegna!",
+            classNoticeAt: noticeAt,
+            classNoticeTargetClass: "3B",
+          },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(sendRes.status, 200);
+        assert.equal(sendRes.data?.ok, true);
+        assert.equal(sendRes.data?.firestoreSynced, true);
+        assert.ok(lastSessionPatchUrl.includes("updateMask.fieldPaths=classNotice"));
+        assert.ok(lastSessionPatchUrl.includes("updateMask.fieldPaths=classNoticeAt"));
+        assert.ok(lastSessionPatchUrl.includes("updateMask.fieldPaths=classNoticeTargetClass"));
+        assert.equal(lastSessionPatchBody?.fields?.classNotice?.stringValue, "Ultimi 10 minuti prima della consegna!");
+        assert.equal(lastSessionPatchBody?.fields?.classNoticeTargetClass?.stringValue, "3B");
+
+        // 2. Student heartbeat receives the class broadcast via relay
+        const hbRes = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "CLSNTC",
+          studentId: "stu_clsntc_1",
+          studentName: "Rossi Mario",
+          studentEmail: "mario.rossi@scuola.it",
+          studentClass: "3B",
+          status: "in_progress",
+          answeredCount: 2,
+          totalQuestions: 5,
+        });
+        assert.equal(hbRes.status, 200);
+        assert.equal(hbRes.data?.classNotice, "Ultimi 10 minuti prima della consegna!");
+        assert.equal(hbRes.data?.classNoticeAt, noticeAt);
+        assert.equal(hbRes.data?.classNoticeTargetClass, "3B");
+
+        // 3. Teacher monitor GET /api/live/students/CLSNTC?ramOnly=1 also sees active classNotice
+        const listRes = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/students/CLSNTC?ramOnly=1",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(listRes.status, 200);
+        assert.equal(listRes.data?.classNotice?.text, "Ultimi 10 minuti prima della consegna!");
+        assert.equal(listRes.data?.classNotice?.targetClass, "3B");
+
+        // 4. Teacher clears the class notice
+        const clearRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/CLSNTC",
+          { action: "clear_class_notice" },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(clearRes.status, 200);
+        assert.equal(clearRes.data?.ok, true);
+        assert.equal(lastSessionPatchBody?.fields?.classNotice?.stringValue, "");
+
+        const hbAfterClear = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "CLSNTC",
+          studentId: "stu_clsntc_1",
+          studentName: "Rossi Mario",
+          studentEmail: "mario.rossi@scuola.it",
+          studentClass: "3B",
+          status: "in_progress",
+          answeredCount: 3,
+          totalQuestions: 5,
+          studentSessionToken: hbRes.data?.studentSessionToken,
+        });
+        assert.equal(hbAfterClear.status, 200);
+        assert.equal(hbAfterClear.data?.classNotice, "");
+        assert.ok(typeof hbAfterClear.data?.classNoticeClearedAt === "string" && hbAfterClear.data.classNoticeClearedAt.length > 0);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Live Relay: action extend_session proroga expiry/maxExtendedExpiry su Firestore e consegna sessionExpiryIso agli studenti via heartbeat", async () => {
+      let lastPatchUrl = "";
+      let lastPatchBody: any = null;
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : String(input?.url || "");
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("/documents/active_sessions/EXTSES") && method === "PATCH") {
+          lastPatchUrl = url;
+          lastPatchBody = init?.body ? JSON.parse(String(init.body)) : null;
+          return new Response(JSON.stringify({ name: "projects/test/databases/(default)/documents/active_sessions/EXTSES" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const nextExpiry = "2026-12-10T12:15:00.000Z";
+        const nextMax = "2026-12-10T12:25:00.000Z";
+        const extRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/EXTSES",
+          {
+            action: "extend_session",
+            expiry: nextExpiry,
+            maxExtendedExpiry: nextMax,
+          },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(extRes.status, 200);
+        assert.equal(extRes.data?.ok, true);
+        assert.equal(extRes.data?.firestoreSynced, true);
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=expiry"));
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=maxExtendedExpiry"));
+        assert.equal(lastPatchBody?.fields?.expiry?.stringValue, nextExpiry);
+        assert.equal(lastPatchBody?.fields?.maxExtendedExpiry?.stringValue, nextMax);
+
+        // Invalid date must be rejected with 400
+        const badRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/EXTSES",
+          { action: "extend_session", expiry: "not-a-date" },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(badRes.status, 400);
+
+        // Student heartbeat receives the collective sessionExpiryIso from relay
+        const hbRes = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "EXTSES",
+          studentId: "stu_ext_1",
+          studentName: "Verdi Anna",
+          studentEmail: "anna.verdi@scuola.it",
+          studentClass: "4A",
+          status: "in_progress",
+          answeredCount: 1,
+          totalQuestions: 5,
+        });
+        assert.equal(hbRes.status, 200);
+        assert.equal(hbRes.data?.sessionExpiryIso, nextExpiry);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Live Relay: action update_session_flags valida allowlist, aggiorna Firestore PATCH e propaga sessionFlags agli studenti via heartbeat", async () => {
+      let lastPatchUrl = "";
+      let lastPatchBody: any = null;
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : String(input?.url || "");
+        const method = String(init?.method || "GET").toUpperCase();
+        if (url.includes("/documents/active_sessions/FLGSES") && method === "PATCH") {
+          lastPatchUrl = url;
+          lastPatchBody = init?.body ? JSON.parse(String(init.body)) : null;
+          return new Response(JSON.stringify({ name: "projects/test/databases/(default)/documents/active_sessions/FLGSES" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        // 1. Unlisted / unauthorized fields only -> rejected with 400
+        const badRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/FLGSES",
+          {
+            action: "update_session_flags",
+            flags: { teacherEmail: "attacker@evil.it", pin: "HACKED" },
+          },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(badRes.status, 400);
+
+        // 2. Allowlisted live toggles + releasedClasses + unlisted field ignored
+        const releasedAt = "2026-12-10T11:45:00.000Z";
+        const okRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/action/FLGSES",
+          {
+            action: "update_session_flags",
+            flags: {
+              allowQuestionReadAloud: true,
+              allowRecoveryPlan: true,
+              disableAiOpenGrading: true,
+              solutionsReleased: true,
+              solutionsReleasedAt: releasedAt,
+              autoReleaseSolutions: false,
+              releasedClasses: [" 3A ", "3B", ""],
+              teacherEmail: "ignored@evil.it",
+            },
+          },
+          { Authorization: "Bearer test-primary-teacher-token" }
+        );
+        assert.equal(okRes.status, 200);
+        assert.equal(okRes.data?.ok, true);
+        assert.equal(okRes.data?.firestoreSynced, true);
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=allowQuestionReadAloud"));
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=allowRecoveryPlan"));
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=disableAiOpenGrading"));
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=solutionsReleased"));
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=solutionsReleasedAt"));
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=autoReleaseSolutions"));
+        assert.ok(lastPatchUrl.includes("updateMask.fieldPaths=releasedClasses"));
+        assert.ok(!lastPatchUrl.includes("teacherEmail"));
+        assert.equal(lastPatchBody?.fields?.allowQuestionReadAloud?.booleanValue, true);
+        assert.equal(lastPatchBody?.fields?.allowRecoveryPlan?.booleanValue, true);
+        assert.equal(lastPatchBody?.fields?.disableAiOpenGrading?.booleanValue, true);
+        assert.equal(lastPatchBody?.fields?.solutionsReleased?.booleanValue, true);
+        assert.equal(lastPatchBody?.fields?.solutionsReleasedAt?.stringValue, releasedAt);
+        assert.equal(lastPatchBody?.fields?.autoReleaseSolutions?.booleanValue, false);
+        assert.deepEqual(
+          lastPatchBody?.fields?.releasedClasses?.arrayValue?.values?.map((v: any) => v.stringValue),
+          ["3A", "3B"]
+        );
+        assert.equal(lastPatchBody?.fields?.teacherEmail, undefined);
+
+        // 3. Student heartbeat receives sanitized sessionFlags from RAM relay
+        const hbRes = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+          pin: "FLGSES",
+          studentId: "stu_flg_1",
+          studentName: "Bianchi Luca",
+          studentEmail: "luca.bianchi@scuola.it",
+          studentClass: "3A",
+          status: "in_progress",
+          answeredCount: 2,
+          totalQuestions: 5,
+        });
+        assert.equal(hbRes.status, 200);
+        assert.equal(hbRes.data?.sessionFlags?.allowQuestionReadAloud, true);
+        assert.equal(hbRes.data?.sessionFlags?.allowRecoveryPlan, true);
+        assert.equal(hbRes.data?.sessionFlags?.disableAiOpenGrading, true);
+        assert.equal(hbRes.data?.sessionFlags?.solutionsReleased, true);
+        assert.equal(hbRes.data?.sessionFlags?.autoReleaseSolutions, false);
+        assert.deepEqual(hbRes.data?.sessionFlags?.releasedClasses, ["3A", "3B"]);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));
