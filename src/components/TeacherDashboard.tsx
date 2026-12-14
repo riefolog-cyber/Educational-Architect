@@ -81,7 +81,6 @@ import {
   buildClassSummaries,
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
-import { exportSubmissionPdf, exportSubmissionsZip, exportBlankExamPaperPdf, exportExamLedgerPdf } from "../utils/pdfExport";
 import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, formatSelfAssessmentDisplay, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection, copyTextToClipboard, downloadBlobFile } from "../utils";
 import {
   deriveStudentPseudonym,
@@ -113,22 +112,35 @@ import {
   libraryFilename,
   ExamLibraryItem
 } from "../utils/examLibrary";
-import GoogleFormsImportModal from "./GoogleFormsImportModal";
-import ExamLibraryPanel from "./ExamLibraryPanel";
 import { TeacherActionSummaryBar } from "./TeacherActionSummaryBar";
-import { TeacherArchiveModal } from "./TeacherArchiveModal";
-import { TeacherAccessHelpModal } from "./TeacherAccessHelpModal";
 import { TeacherSubmissionsFilterBar } from "./TeacherSubmissionsFilterBar";
 import { TeacherChronologicalTable } from "./TeacherChronologicalTable";
-import { ElectronicRegisterExportModal } from "./ElectronicRegisterExportModal";
 import { chunkArray, countTodaySubmissions } from "../utils/archiveCleanup";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
+const ExamLibraryPanel = lazyWithRetry(() => import("./ExamLibraryPanel"), "exam_library");
 const AiExamGeneratorModal = lazyWithRetry(() => import("./AiExamGeneratorModal"), "ai_exam_gen");
 const ClassroomLiveMonitor = lazyWithRetry(() => import("./ClassroomLiveMonitor"), "live_monitor");
 const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "printable_report");
 const ExamItemAnalysisPanel = lazyWithRetry(() => import("./ExamItemAnalysisPanel"), "item_analysis");
 const SubmissionDetailModal = lazyWithRetry(() => import("./SubmissionDetailModal"), "submission_detail");
 const ExamPreviewModal = lazyWithRetry(() => import("./ExamPreviewModal"), "exam_preview");
+const GoogleFormsImportModal = lazyWithRetry(() => import("./GoogleFormsImportModal"), "google_forms_import");
+const ZeroPiiRosterModal = lazyWithRetry(
+  () => import("./ZeroPiiRosterModal").then((m) => ({ default: m.ZeroPiiRosterModal })),
+  "zero_pii_roster"
+);
+const ElectronicRegisterExportModal = lazyWithRetry(
+  () => import("./ElectronicRegisterExportModal").then((m) => ({ default: m.ElectronicRegisterExportModal })),
+  "electronic_register_export"
+);
+const TeacherArchiveModal = lazyWithRetry(
+  () => import("./TeacherArchiveModal").then((m) => ({ default: m.TeacherArchiveModal })),
+  "teacher_archive"
+);
+const TeacherAccessHelpModal = lazyWithRetry(
+  () => import("./TeacherAccessHelpModal").then((m) => ({ default: m.TeacherAccessHelpModal })),
+  "teacher_access_help"
+);
 import { isDeferredUnlockedForStudent, addMinutesToExpiryIso } from "../utils/deferredSolutions";
 import { parseExamExpiryMs } from "../utils/examTimeGate";
 import {
@@ -153,7 +165,6 @@ import {
   selectUnsubmittedExpiredLiveStudents,
   type LiveStudentExpirySnapshot,
 } from "../utils/examExpiryGrading";
-import ZeroPiiRosterModal from "./ZeroPiiRosterModal";
 import {
   ZeroPiiClassRoster,
   buildZeroPiiLookupMap,
@@ -3239,7 +3250,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       try {
         // Safe Protection: Check if this PIN is already active from a different teacher in Firestore and has not expired
         const docRef = doc(dbFirestore, "active_sessions", targetPin);
-        const currentSessionSnap = await getDoc(docRef);
+        const currentSessionSnap = await withPromiseTimeout(
+          getDoc(docRef),
+          10_000,
+          "Timeout verifica disponibilità PIN."
+        );
         if (currentSessionSnap.exists()) {
           const existingSession = currentSessionSnap.data();
           const hasNotExpired = existingSession.expiry ? (new Date(existingSession.expiry).getTime() > Date.now()) : true;
@@ -4333,7 +4348,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setFinalizingExpiredProgress({ current: 0, total: 1, label: "Verifica aula" });
 
     try {
-      const sessionSnap = await getDoc(doc(dbFirestore, "active_sessions", cleanPin));
+      const sessionSnap = await withPromiseTimeout(
+        getDoc(doc(dbFirestore, "active_sessions", cleanPin)),
+        10_000,
+        "Timeout lettura sessione da finalizzare."
+      );
       if (!sessionSnap.exists()) {
         if (!options?.autoTriggered) {
           showNotify("error", `Sessione PIN ${cleanPin} non trovata nel database.`, 4500);
@@ -4596,7 +4615,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         (sessionData.hasExternalPayload === true || (!sessionData.data && !sessionData.filaBData))
       ) {
         try {
-          const payloadSnap = await getDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam"));
+          const payloadSnap = await withPromiseTimeout(
+            getDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")),
+            10_000,
+            "Timeout lettura traccia esterna della sessione."
+          );
           if (payloadSnap.exists()) {
             const p = payloadSnap.data();
             effectiveSessionPayload = {
@@ -4646,7 +4669,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         const deterministicRef = doc(dbFirestore, "valutazioni", deterministicDocId);
 
         // O(1) point-read on the shared deterministic doc ID before invoking AI
-        const preEvalDocSnap = await getDoc(deterministicRef).catch(() => null);
+        const preEvalDocSnap = await withPromiseTimeout(
+          getDoc(deterministicRef),
+          8_000,
+          "Timeout verifica consegna esistente."
+        ).catch(() => null);
         if (preEvalDocSnap?.exists()) {
           skippedDuplicateCount++;
           continue;
@@ -4768,7 +4795,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         }
 
         // Re-check deterministic doc right before writing to guarantee zero duplicates
-        const preSaveDocSnap = await getDoc(deterministicRef).catch(() => null);
+        const preSaveDocSnap = await withPromiseTimeout(
+          getDoc(deterministicRef),
+          8_000,
+          "Timeout verifica duplicato prima del salvataggio."
+        ).catch(() => null);
         if (preSaveDocSnap?.exists()) {
           skippedDuplicateCount++;
           continue;
@@ -5258,6 +5289,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   // Export a student evaluation with metacognitive details to PDF
   const handleExportPDF = async (sub: SavedSubmission) => {
     try {
+      const { exportSubmissionPdf } = await import("../utils/pdfExport");
       await exportSubmissionPdf(sub, { blindMode: blindGradingMode });
     } catch (pdfErr) {
       console.error("PDF generation error:", pdfErr);
@@ -5289,6 +5321,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     try {
       const effectiveZipName = blindGradingMode ? `${zipBaseName}_cieco` : zipBaseName;
+      const { exportSubmissionsZip } = await import("../utils/pdfExport");
       await exportSubmissionsZip(
         subsToExport,
         effectiveZipName,
@@ -6700,6 +6733,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               return;
                             }
                             try {
+                              const { exportBlankExamPaperPdf } = await import("../utils/pdfExport");
                               await exportBlankExamPaperPdf(parsed, {
                                 title: materia.trim() || parsed.title || "Verifica",
                                 trackLabel: mixFilaAB ? "Fila A" : undefined,
@@ -7212,6 +7246,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                 return;
                               }
                               try {
+                                const { exportBlankExamPaperPdf } = await import("../utils/pdfExport");
                                 await exportBlankExamPaperPdf(parsedB, {
                                   title: filaBTitle || materia.trim() || "Verifica",
                                   trackLabel: "Fila B",
@@ -7711,6 +7746,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             </div>
 
             <div className="pt-2 border-t border-white/[0.07]">
+              <Suspense fallback={null}>
               <ExamLibraryPanel
                 library={library}
                 libraryLoading={libraryLoading}
@@ -7742,6 +7778,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 libraryImportRef={libraryImportRef}
                 onImportBackupFileChange={handleImportLibraryBackup}
               />
+              </Suspense>
             </div>
 
           </div>
@@ -9302,6 +9339,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       onClick={async (e) => {
                                         e.stopPropagation();
                                         try {
+                                          const { exportExamLedgerPdf } = await import("../utils/pdfExport");
                                           await exportExamLedgerPdf(exam.submissions, {
                                             examTitle: exam.title,
                                             pin: exam.pin,
@@ -9759,24 +9797,29 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       )}
 
       {/* Google Forms Import Modal */}
-      <GoogleFormsImportModal
-        isOpen={showFormsModal}
-        onClose={() => setShowFormsModal(false)}
-        defaultTitle={materia.trim() || undefined}
-        onApplyExam={(importedJson, importedTitle) => {
-          setLoadedLibraryItemId(null);
-          setJsonText(importedJson);
-          if (importedTitle) setMateria(importedTitle);
-          validateExamJSON(importedJson);
-          handleSaveToLibrary("Google Moduli", importedJson, importedTitle, { asNew: true });
-        }}
-      />
+      {showFormsModal && (
+        <Suspense fallback={null}>
+          <GoogleFormsImportModal
+            isOpen={showFormsModal}
+            onClose={() => setShowFormsModal(false)}
+            defaultTitle={materia.trim() || undefined}
+            onApplyExam={(importedJson, importedTitle) => {
+              setLoadedLibraryItemId(null);
+              setJsonText(importedJson);
+              if (importedTitle) setMateria(importedTitle);
+              validateExamJSON(importedJson);
+              handleSaveToLibrary("Google Moduli", importedJson, importedTitle, { asNew: true });
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Printable Report Modal */}
       {showPrintModal && (() => {
         const resolvedPrintableSub = printableSub
           ? decodedSubmissions.find((s) => s.id === printableSub.id) || printableSub
           : null;
+        const parsedPrintableExam = safeParseJson(resolvedPrintableSub?.Domande_Esame);
         return (
         <Suspense fallback={null}>
           <PrintableReportModal
@@ -9789,34 +9832,38 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             blindGradingMode={blindGradingMode}
             examTitle={
               resolvedPrintableSub?.Session_Titolo ||
-              safeParseJson(resolvedPrintableSub?.Domande_Esame)?.title ||
+              parsedPrintableExam?.title ||
               resolvedPrintableSub?.Tipo ||
               "Verifica Scolastica"
             }
-            examImages={safeParseJson(resolvedPrintableSub?.Domande_Esame)?.images}
+            examImages={parsedPrintableExam?.images}
           />
         </Suspense>
         );
       })()}
 
       {/* Zero-PII Local Roster & Encrypted Key Vault Modal */}
-      <ZeroPiiRosterModal
-        isOpen={showZeroPiiModal}
-        onClose={() => {
-          setShowZeroPiiModal(false);
-          setZeroPiiModalClassHint("");
-        }}
-        rosters={zeroPiiRosters}
-        onChangeRosters={(next) => {
-          setZeroPiiRosters(next);
-          saveZeroPiiSessionCache(next);
-        }}
-        onClearLocalKey={() => {
-          setZeroPiiRosters([]);
-          clearZeroPiiSessionCache();
-        }}
-        defaultClassName={zeroPiiModalClassHint || targetClass}
-      />
+      {showZeroPiiModal && (
+        <Suspense fallback={null}>
+          <ZeroPiiRosterModal
+            isOpen={showZeroPiiModal}
+            onClose={() => {
+              setShowZeroPiiModal(false);
+              setZeroPiiModalClassHint("");
+            }}
+            rosters={zeroPiiRosters}
+            onChangeRosters={(next) => {
+              setZeroPiiRosters(next);
+              saveZeroPiiSessionCache(next);
+            }}
+            onClearLocalKey={() => {
+              setZeroPiiRosters([]);
+              clearZeroPiiSessionCache();
+            }}
+            defaultClassName={zeroPiiModalClassHint || targetClass}
+          />
+        </Suspense>
+      )}
 
       {/* Pre-flight Student / BES Exam Preview Modal */}
       {showPreviewModal && (
@@ -9832,41 +9879,53 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       )}
 
       {/* Educational Access & Concurrency Help Modal */}
-      <TeacherAccessHelpModal
-        isOpen={showAccessHelpModal}
-        onClose={() => setShowAccessHelpModal(false)}
-      />
+      {showAccessHelpModal && (
+        <Suspense fallback={null}>
+          <TeacherAccessHelpModal
+            isOpen={showAccessHelpModal}
+            onClose={() => setShowAccessHelpModal(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Electronic Register Export Modal (Argo DidUP / ClasseViva / Axios / Standard) */}
-      <ElectronicRegisterExportModal
-        isOpen={Boolean(registerExportScope)}
-        onClose={() => setRegisterExportScope(null)}
-        submissions={registerExportScope?.submissions || []}
-        scopeLabel={registerExportScope?.scopeLabel || ""}
-        filenameBase={registerExportScope?.filenameBase || "registro_elettronico"}
-        blindMode={blindGradingMode}
-        zeroPiiLookupMap={zeroPiiLookupMap}
-        onOpenZeroPiiModal={() => setShowZeroPiiModal(true)}
-        onExportComplete={(msg) => showNotify("success", msg, 5000)}
-      />
+      {Boolean(registerExportScope) && (
+        <Suspense fallback={null}>
+          <ElectronicRegisterExportModal
+            isOpen={Boolean(registerExportScope)}
+            onClose={() => setRegisterExportScope(null)}
+            submissions={registerExportScope?.submissions || []}
+            scopeLabel={registerExportScope?.scopeLabel || ""}
+            filenameBase={registerExportScope?.filenameBase || "registro_elettronico"}
+            blindMode={blindGradingMode}
+            zeroPiiLookupMap={zeroPiiLookupMap}
+            onOpenZeroPiiModal={() => setShowZeroPiiModal(true)}
+            onExportComplete={(msg) => showNotify("success", msg, 5000)}
+          />
+        </Suspense>
+      )}
 
       {/* Archive & Cleanup Modal */}
-      <TeacherArchiveModal
-        isOpen={showArchiveModal}
-        onClose={() => setShowArchiveModal(false)}
-        teacherEmail={user?.email || ""}
-        submissions={submissions}
-        examOptions={examSummaries.map((ex) => ({
-          key: ex.key,
-          pin: ex.pin,
-          title: ex.title,
-          count: ex.submissions.length,
-          latestDate: formatItalianDateTime(ex.latestDate, "date", "N/D"),
-        }))}
-        activeSessions={activeSessions}
-        getExamKey={getSubmissionExamGroupKey}
-        onPurgeArchived={handlePurgeArchivedData}
-      />
+      {showArchiveModal && (
+        <Suspense fallback={null}>
+          <TeacherArchiveModal
+            isOpen={showArchiveModal}
+            onClose={() => setShowArchiveModal(false)}
+            teacherEmail={user?.email || ""}
+            submissions={submissions}
+            examOptions={examSummaries.map((ex) => ({
+              key: ex.key,
+              pin: ex.pin,
+              title: ex.title,
+              count: ex.submissions.length,
+              latestDate: formatItalianDateTime(ex.latestDate, "date", "N/D"),
+            }))}
+            activeSessions={activeSessions}
+            getExamKey={getSubmissionExamGroupKey}
+            onPurgeArchived={handlePurgeArchivedData}
+          />
+        </Suspense>
+      )}
 
       {/* Floating ZIP Export Progress Indicator */}
       {isExportingZip && zipProgress && (

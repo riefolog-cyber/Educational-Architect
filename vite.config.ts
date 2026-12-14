@@ -44,7 +44,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//, /^\/node_modules\//, /^\/@/, /^\/src\//],
           runtimeCaching: [
@@ -105,7 +105,6 @@ export default defineConfig(() => {
         'firebase/auth',
         'firebase/firestore',
         'lucide-react',
-        'motion/react',
         'jspdf',
         'jszip',
       ],
@@ -117,12 +116,16 @@ export default defineConfig(() => {
           // browser cache that survives between releases.
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return undefined;
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
             if (id.includes('firebase') || id.includes('@firebase')) return 'vendor-firebase';
-            if (id.includes('jspdf')) return 'vendor-jspdf';
-            if (id.includes('html2canvas') || id.includes('purify')) return 'vendor-pdf';
             if (id.includes('lucide-react')) return 'vendor-icons';
-            if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';
-            return 'vendor';
+            return undefined;
           },
         },
       },

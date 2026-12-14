@@ -2234,6 +2234,14 @@ const STRIP_WITH_CONTENT_TAGS = new Set([
   "template", "input", "textarea", "button", "select"
 ]);
 
+const STRIP_BLOCK_REGEXES = Array.from(STRIP_WITH_CONTENT_TAGS).map(
+  (tag) => new RegExp(`<\\s*${tag}\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>`, "gi")
+);
+
+const STRIP_SELF_REGEXES = Array.from(STRIP_WITH_CONTENT_TAGS).map(
+  (tag) => new RegExp(`<\\s*\\/?\\s*${tag}\\b[^>]*\\/?>`, "gi")
+);
+
 const VOID_AI_HTML_TAGS = new Set(["br", "hr"]);
 
 /**
@@ -2278,7 +2286,12 @@ export function sanitizeAiHtml(rawHtml: string): string {
           // Strip ASCII control characters & whitespace before protocol check
           const normalizedHref = rawHref.replace(/[\u0000-\u0020\u007f]+/g, "");
           if (/^(?:https?:\/\/|mailto:|#)/i.test(normalizedHref)) {
-            const escapedHref = rawHref.replace(/"/g, "&quot;");
+            const escapedHref = rawHref
+              .replace(/[\u0000-\u001f\u007f]+/g, "")
+              .replace(/"/g, "&quot;")
+              .replace(/'/g, "&#39;")
+              .replace(/</g, "&lt;")
+              .replace(/>/g, "&gt;");
             safeAttrs.push(`href="${escapedHref}"`);
             safeAttrs.push(`target="_blank"`);
             safeAttrs.push(`rel="noopener noreferrer"`);
@@ -2300,8 +2313,8 @@ export function sanitizeAiHtml(rawHtml: string): string {
     for (let inner = 0; inner < 6; inner++) {
       const innerPrev = working;
       working = working.replace(/<!--[\s\S]*?-->/g, "");
-      for (const tag of STRIP_WITH_CONTENT_TAGS) {
-        const blockRe = new RegExp(`<\\s*${tag}\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>`, "gi");
+      for (const blockRe of STRIP_BLOCK_REGEXES) {
+        blockRe.lastIndex = 0;
         working = working.replace(blockRe, "");
       }
       if (working === innerPrev) break;
@@ -2312,8 +2325,8 @@ export function sanitizeAiHtml(rawHtml: string): string {
       // 2b. Only once comments + paired dangerous tags + allowlist have converged,
       // strip any leftover unpaired/self-closing dangerous tags and re-verify convergence.
       const beforeUnpaired = working;
-      for (const tag of STRIP_WITH_CONTENT_TAGS) {
-        const selfRe = new RegExp(`<\\s*\\/?\\s*${tag}\\b[^>]*\\/?>`, "gi");
+      for (const selfRe of STRIP_SELF_REGEXES) {
+        selfRe.lastIndex = 0;
         working = working.replace(selfRe, "");
       }
       if (working === beforeUnpaired) {

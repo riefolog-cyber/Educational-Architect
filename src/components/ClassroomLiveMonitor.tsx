@@ -1121,7 +1121,11 @@ export default function ClassroomLiveMonitor({
       if (dbFirestore && !relayClear.firestoreSynced && !isFsQuotaCoolingDown()) {
         try {
           const liveColRef = query(collection(dbFirestore, "active_sessions", opPin, "live_students"), limit(150));
-          const snap = await getDocs(liveColRef);
+          const snap = await withPromiseTimeout(
+            getDocs(liveColRef),
+            12_000,
+            "Timeout lettura elenco aula durante lo svuotamento."
+          );
 
           if (!snap.empty) {
             // Delete in batches of 400 to respect Firestore batch limit of 500
@@ -1131,7 +1135,11 @@ export default function ClassroomLiveMonitor({
               const chunk = docs.slice(i, i + chunkSize);
               const batch = writeBatch(dbFirestore);
               chunk.forEach((d) => batch.delete(d.ref));
-              await batch.commit();
+              await withPromiseTimeout(
+                batch.commit(),
+                12_000,
+                "Timeout svuotamento aula su Firestore."
+              );
             }
           }
           clearedAny = true;

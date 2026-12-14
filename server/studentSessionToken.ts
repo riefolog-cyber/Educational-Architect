@@ -55,6 +55,9 @@ export function verifyStudentSessionToken(
   if (!cleanSecret || !cleanToken) {
     return { ok: false, reason: "missing_token" };
   }
+  if (cleanToken.length > 2048) {
+    return { ok: false, reason: "token_too_long" };
+  }
   const parts = cleanToken.split(".");
   if (parts.length !== 3 || parts[0] !== "v1") {
     return { ok: false, reason: "malformed_token" };

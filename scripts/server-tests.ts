@@ -16,6 +16,7 @@ import {
   withPromiseTimeout,
 } from "../src/utils/networkResilience";
 import { parseYoutubeUrl, formatYoutubeTimestamp } from "../src/utils/youtubeLink";
+import { verifyStudentSessionToken } from "../server/studentSessionToken";
 
 process.env.DISABLE_AUTO_LISTEN = "1";
 process.env.DISABLE_AI_CALLS = process.env.DISABLE_AI_CALLS || "1";
@@ -5273,6 +5274,216 @@ async function main() {
         );
       } finally {
         globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Security Hardening: isAllowedFormHost richiede HTTPS senza credenziali e sanitizeAiHtml protegge href", async () => {
+      const { isAllowedFormHost } = await import("../src/utils/googleFormsLink");
+      const { sanitizeAiHtml } = await import("../src/utils");
+
+      assert.equal(isAllowedFormHost("https://docs.google.com/forms/d/e/12345/viewform"), true);
+      assert.equal(isAllowedFormHost("https://forms.gle/abc123"), true);
+      assert.equal(isAllowedFormHost("http://docs.google.com/forms/d/e/12345/viewform"), false, "HTTP in chiaro deve essere rifiutato");
+      assert.equal(isAllowedFormHost("https://user:pass@docs.google.com/forms/d/e/12345/viewform"), false, "Credenziali nell'URL devono essere rifiutate");
+      assert.equal(isAllowedFormHost("https://169.254.169.254/latest/meta-data/"), false, "IP metadata deve essere rifiutato");
+      assert.equal(isAllowedFormHost("https://evil.example/docs.google.com"), false, "Host esterno deve essere rifiutato");
+
+      const cleanLink = sanitizeAiHtml(`<a href="https://example.com/?a='1'">Link</a>`);
+      assert.equal(cleanLink.includes(`rel="noopener noreferrer"`), true);
+      assert.equal(cleanLink.includes("&#39;"), true, "Apici singoli in href devono essere escapati");
+
+      const adversarial = sanitizeAiHtml(`<a href="https://example.com/?a='1'<script>alert(1)</script>">Link</a><img src=x onerror=alert(1)>`);
+      assert.equal(adversarial.includes("onerror"), false);
+      assert.equal(adversarial.includes("<script>"), false);
+      assert.equal(adversarial.includes("alert(1)"), false);
+
+      const ctrlHref = sanitizeAiHtml(`<a href="https://example.com/path\r\n\t?x=1">Ctrl</a>`);
+      assert.equal(ctrlHref.includes("\r"), false, "Caratteri di controllo in href devono essere rimossi");
+      assert.equal(ctrlHref.includes("\n"), false, "Newline in href devono essere rimossi");
+      assert.equal(ctrlHref.includes('href="https://example.com/path?x=1"'), true);
+    });
+
+    await runTest("Security Hardening: Google Forms OAuth impone cookie CSRF browser-bound e sanitizza req.query.error", async () => {
+      const prevId = process.env.GOOGLE_CLIENT_ID;
+      const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
+      const prevAppUrl = process.env.APP_URL;
+      process.env.GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com";
+      process.env.GOOGLE_CLIENT_SECRET = "test-oauth-secret-for-csrf-check";
+      process.env.APP_URL = "https://scuola.example.it";
+
+      const rawGet = (reqPath: string, headers: Record<string, string> = {}) =>
+        new Promise<{ status: number; location: string; setCookie: string }>((resolve, reject) => {
+          const req = http.request(
+            { hostname: "127.0.0.1", port, path: reqPath, method: "GET", headers },
+            (res) => {
+              res.resume();
+              res.on("end", () => {
+                const rawSetCookie = res.headers["set-cookie"];
+                const setCookie = Array.isArray(rawSetCookie) ? rawSetCookie.join("; ") : String(rawSetCookie || "");
+                resolve({
+                  status: res.statusCode || 0,
+                  location: String(res.headers.location || ""),
+                  setCookie,
+                });
+              });
+            }
+          );
+          req.on("error", reject);
+          req.end();
+        });
+
+      try {
+        // 1. /api/google/oauth/start issues HttpOnly; Secure; SameSite=None; Partitioned CSRF nonce cookie
+        const startRes = await rawGet(
+          "/api/google/oauth/start?url=https%3A%2F%2Fdocs.google.com%2Fforms%2Fd%2F1AbCdEfGhIjKlMnOpQrStUv%2Fedit"
+        );
+        assert.equal(startRes.status, 302);
+        assert.ok(startRes.location.startsWith("https://accounts.google.com/o/oauth2/v2/auth?"));
+        assert.ok(startRes.setCookie.includes("ea_gforms_oauth_nonce="), "Deve emettere cookie CSRF OAuth");
+        assert.ok(startRes.setCookie.includes("HttpOnly"), "Cookie CSRF OAuth deve essere HttpOnly");
+        assert.ok(startRes.setCookie.includes("Secure"), "Cookie CSRF OAuth su HTTPS deve essere Secure");
+        assert.ok(startRes.setCookie.includes("SameSite=None"), "Cookie CSRF OAuth su HTTPS deve usare SameSite=None");
+        assert.ok(startRes.setCookie.includes("Partitioned"), "Cookie CSRF OAuth su HTTPS deve essere Partitioned");
+
+        const authUrl = new URL(startRes.location);
+        const signedState = authUrl.searchParams.get("state") || "";
+        assert.ok(signedState.includes("."), "Lo state OAuth deve essere firmato");
+
+        // 2. Callback WITHOUT the browser-bound CSRF cookie MUST fail (blocks login/import CSRF)
+        const cbNoCookie = await rawGet(
+          `/api/google/oauth/callback?state=${encodeURIComponent(signedState)}&code=fake-auth-code`
+        );
+        assert.equal(cbNoCookie.status, 302);
+        assert.ok(cbNoCookie.location.startsWith("/?gforms_error="), "Callback senza cookie CSRF deve fallire");
+        assert.ok(decodeURIComponent(cbNoCookie.location).includes("scaduta o non è valida"));
+
+        // 3. Callback WITH a mismatched CSRF cookie MUST also fail
+        const cbWrongCookie = await rawGet(
+          `/api/google/oauth/callback?state=${encodeURIComponent(signedState)}&code=fake-auth-code`,
+          { Cookie: "ea_gforms_oauth_nonce=wrong-nonce-value" }
+        );
+        assert.equal(cbWrongCookie.status, 302);
+        assert.ok(cbWrongCookie.location.startsWith("/?gforms_error="), "Callback con nonce CSRF errato deve fallire");
+        assert.ok(decodeURIComponent(cbWrongCookie.location).includes("scaduta o non è valida"));
+
+        // 4. Adversarial req.query.error payload must NOT be reflected verbatim
+        const cbBadErr = await rawGet(
+          `/api/google/oauth/callback?error=${encodeURIComponent("evil <script>alert(1)</script> phishing message")}`
+        );
+        assert.equal(cbBadErr.status, 302);
+        assert.ok(cbBadErr.location.startsWith("/?gforms_error="));
+        const decodedErr = decodeURIComponent(cbBadErr.location);
+        assert.equal(decodedErr.includes("<script>"), false);
+        assert.equal(decodedErr.includes("phishing message"), false);
+        assert.ok(decodedErr.includes("(oauth_error)"), "Errore OAuth malformato deve essere normalizzato a oauth_error");
+      } finally {
+        if (prevId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+        else process.env.GOOGLE_CLIENT_ID = prevId;
+        if (prevSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+        else process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+        if (prevAppUrl === undefined) delete process.env.APP_URL;
+        else process.env.APP_URL = prevAppUrl;
+      }
+    });
+
+    await runTest("Security Hardening: /api/evaluate/status rifiuta path traversal e jobId oltre limite senza bloccare", async () => {
+      const encodedTraversal = await httpJsonRequest(port, "GET", "/api/evaluate/status/..%2F..%2Fetc%2Fpasswd");
+      assert.equal(encodedTraversal.status, 404);
+
+      const dotJob = await httpJsonRequest(port, "GET", "/api/evaluate/status/..invalid.job");
+      assert.equal(dotJob.status, 404);
+
+      const longId = "a".repeat(200);
+      const longRes = await httpJsonRequest(port, "GET", `/api/evaluate/status/${longId}`);
+      assert.equal(longRes.status, 404);
+      assert.equal(longRes.data?.error, "Job non trovato.");
+
+      const cacheHeader = await new Promise<string>((resolve, reject) => {
+        const req = http.request({ hostname: "127.0.0.1", port, path: `/api/evaluate/status/${longId}`, method: "GET" }, (res) => {
+          res.resume();
+          res.on("end", () => resolve(String(res.headers["cache-control"] || "")));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(cacheHeader.toLowerCase(), "no-store");
+    });
+
+    await runTest("Security Hardening: /api/google/status espone Cache-Control no-store e verifyStudentSessionToken rifiuta token sovradimensionati", async () => {
+      const statusRes = await new Promise<{ status: number; cacheControl: string; body: any }>((resolve, reject) => {
+        const req = http.request({ hostname: "127.0.0.1", port, path: "/api/google/status", method: "GET" }, (res) => {
+          let raw = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => { raw += chunk; });
+          res.on("end", () => {
+            let parsed: any = null;
+            try { parsed = JSON.parse(raw); } catch {}
+            resolve({
+              status: res.statusCode || 0,
+              cacheControl: String(res.headers["cache-control"] || ""),
+              body: parsed,
+            });
+          });
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(statusRes.status, 200);
+      assert.equal(statusRes.cacheControl.toLowerCase(), "no-store");
+      assert.equal(typeof statusRes.body?.configured, "boolean");
+      assert.equal(typeof statusRes.body?.redirectUri, "string");
+
+      const oversizedCheck = verifyStudentSessionToken("test-secret", `v1.${"A".repeat(2500)}.sig`);
+      assert.equal(oversizedCheck.ok, false);
+      if (!oversizedCheck.ok) {
+        assert.equal(oversizedCheck.reason, "token_too_long");
+      }
+    });
+
+    await runTest("Security Hardening: HSTS su HTTPS, cookie OAuth malformato senza URIError e state multi-segmento rifiutato", async () => {
+      const rawReq = (reqPath: string, headers: Record<string, string> = {}) =>
+        new Promise<{ status: number; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+          const req = http.request({ hostname: "127.0.0.1", port, path: reqPath, method: "GET", headers }, (res) => {
+            res.resume();
+            res.on("end", () => resolve({ status: res.statusCode || 0, headers: res.headers }));
+          });
+          req.on("error", reject);
+          req.end();
+        });
+
+      // 1. HSTS emitted on HTTPS proxied requests, omitted on plain HTTP
+      const httpHealth = await rawReq("/api/health");
+      assert.equal(httpHealth.status, 200);
+      assert.equal(httpHealth.headers["strict-transport-security"], undefined);
+
+      const httpsHealth = await rawReq("/api/health", { "x-forwarded-proto": "https" });
+      assert.equal(httpsHealth.status, 200);
+      assert.ok(String(httpsHealth.headers["strict-transport-security"] || "").includes("max-age=31536000"));
+
+      // 2. Malformed percent-encoding in OAuth nonce cookie & multi-dot state must redirect safely (never 500)
+      const prevId = process.env.GOOGLE_CLIENT_ID;
+      const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
+      const prevAppUrl = process.env.APP_URL;
+      process.env.GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com";
+      process.env.GOOGLE_CLIENT_SECRET = "test-oauth-secret-for-cookie-check";
+      process.env.APP_URL = "https://scuola.example.it";
+      try {
+        const badCookieCb = await rawReq(
+          "/api/google/oauth/callback?state=part1.part2.extra&code=fake",
+          {
+            Cookie: "ea_gforms_oauth_nonce=%E0%A4%A",
+            "X-Forwarded-For": "203.0.113.78",
+          }
+        );
+        assert.equal(badCookieCb.status, 302);
+        assert.ok(String(badCookieCb.headers.location || "").startsWith("/?gforms_error="));
+      } finally {
+        if (prevId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+        else process.env.GOOGLE_CLIENT_ID = prevId;
+        if (prevSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+        else process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+        if (prevAppUrl === undefined) delete process.env.APP_URL;
+        else process.env.APP_URL = prevAppUrl;
       }
     });
   } finally {

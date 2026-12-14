@@ -10,7 +10,7 @@ import {
   Scale,
   Volume2
 } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+export { PrivacyBannerBox } from "./PrivacyBannerBox";
 
 interface PrivacyInfoModalProps {
   isOpen: boolean;
@@ -30,26 +30,22 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen]);
 
+  if (!isOpen) return null;
+
   return (
-    <AnimatePresence>
-      {isOpen && (
-      <div 
-        id="privacy-modal-overlay"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Informativa privacy e correzione in cieco"
-        onClick={onClose}
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#06090F]/85 backdrop-blur-sm overflow-y-auto"
+    <div 
+      id="privacy-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Informativa privacy e correzione in cieco"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#06090F]/85 backdrop-blur-sm overflow-y-auto"
+    >
+      <div
+        id="privacy-modal-card"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[#111622] border border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto max-h-[90vh] flex flex-col text-left animate-fadeIn"
       >
-        <motion.div
-          id="privacy-modal-card"
-          initial={{ opacity: 0, scale: 0.96, y: 12 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.96, y: 12 }}
-          transition={{ duration: 0.2 }}
-          onClick={(e) => e.stopPropagation()}
-          className="bg-[#111622] border border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto max-h-[90vh] flex flex-col text-left"
-        >
           {/* Header */}
           <div className="bg-[#0B0F17] p-5 sm:p-6 border-b border-white/[0.08] flex items-start justify-between gap-4 shrink-0">
             <div className="flex items-center gap-3.5">
@@ -316,49 +312,9 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
               Ho capito
             </button>
           </div>
-        </motion.div>
       </div>
-      )}
-    </AnimatePresence>
+    </div>
   );
 }
 
-export function PrivacyBannerBox({ onOpenModal }: { onOpenModal: () => void }) {
-  return (
-    <button
-      type="button"
-      id="privacy-gdpr-banner"
-      onClick={onOpenModal}
-      className="w-full bg-[#111622] hover:bg-[#161D2C] border border-white/[0.08] hover:border-emerald-500/35 p-5 rounded-2xl text-left transition-colors duration-200 cursor-pointer group"
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
-            <span className="inline-flex items-center gap-1.5 text-[#D4A55A] font-medium">
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>D.M. 215/2026</span>
-            </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
-            <span>GDPR</span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
-            <span>AI Act</span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
-            <span>Garante 787/2026</span>
-          </div>
-          <h3 className="font-display text-base font-semibold text-white group-hover:text-emerald-300 transition-colors">
-            Privacy by Design e controllo esclusivo docente
-          </h3>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Pseudonimizzazione (<span className="text-slate-300 font-mono">STU-XXXXXX</span>), filtro anti-PII, microfono disattivato a livello di piattaforma, Correzione in Cieco e modalità opzionale{" "}
-            <strong className="text-slate-200 font-medium">Senza IA sulle domande aperte</strong>.
-          </p>
-        </div>
-
-        <div className="hidden sm:flex items-center gap-1 text-emerald-400 text-xs font-medium shrink-0 mt-0.5 group-hover:translate-x-0.5 transition-transform whitespace-nowrap">
-          <span>Dettagli</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </div>
-      </div>
-    </button>
-  );
-}
+export default PrivacyInfoModal;

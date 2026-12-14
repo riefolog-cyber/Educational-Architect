@@ -29,12 +29,19 @@ app.disable("x-powered-by");
 // Trust single reverse-proxy hop (Cloud Run / Nginx) so req.ip uses the proxy-appended IP
 // rather than trusting client-spoofed leading X-Forwarded-For entries.
 app.set("trust proxy", 1);
+// Use Node's flat querystring parser instead of qs extended nested-object parsing
+// (all API query params are flat scalars; eliminates bracket-object DoS/prototype edge cases).
+app.set("query parser", "simple");
 // Baseline iframe-safe security headers (no X-Frame-Options so AI Studio preview iframe works;
 // microphone is explicitly blocked at browser policy level — zero student voice capture).
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=()");
+  const fwdProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  if (req.secure || fwdProto === "https") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
   next();
 });
 const PORT = Number(process.env.PORT) || 3000;
@@ -773,15 +780,17 @@ export function withJobWatchdog<T>(promise: Promise<T>, ms: number, timeoutMessa
  * anche il JSON dell'esame (con le immagini) e pesa centinaia di KB. Senza
  * questa pulizia, dopo qualche classe su un'istanza piccola si arriva all'OOM.
  */
-const JOB_DISK_DIR = path.join(os.tmpdir(), "ea_eval_jobs");
+const JOB_DISK_DIR = path.resolve(os.tmpdir(), "ea_eval_jobs");
 try {
-  fs.mkdirSync(JOB_DISK_DIR, { recursive: true });
+  fs.mkdirSync(JOB_DISK_DIR, { recursive: true, mode: 0o700 });
 } catch {}
 
 function safeJobFilePath(jobId: string): string | null {
   const safeId = String(jobId || "").replace(/[^a-zA-Z0-9_-]/g, "");
-  if (!safeId || safeId !== jobId) return null;
-  return path.join(JOB_DISK_DIR, `${safeId}.json`);
+  if (!safeId || safeId !== jobId || safeId.length > 128) return null;
+  const resolved = path.resolve(JOB_DISK_DIR, `${safeId}.json`);
+  if (!resolved.startsWith(JOB_DISK_DIR + path.sep)) return null;
+  return resolved;
 }
 
 function persistJobSnapshot(job: EvaluationJob) {
@@ -797,16 +806,15 @@ function persistJobSnapshot(job: EvaluationJob) {
       error: job.error,
       createdAt: job.createdAt,
     };
-    fs.promises.writeFile(filePath, JSON.stringify(compact), "utf-8").catch(() => {});
+    fs.promises.writeFile(filePath, JSON.stringify(compact), { encoding: "utf-8", mode: 0o600 }).catch(() => {});
   } catch {}
 }
 
-function readPersistedJobSnapshot(jobId: string): Omit<EvaluationJob, "reqBody"> | null {
+async function readPersistedJobSnapshot(jobId: string): Promise<Omit<EvaluationJob, "reqBody"> | null> {
   const filePath = safeJobFilePath(jobId);
   if (!filePath) return null;
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const raw = fs.readFileSync(filePath, "utf-8");
+    const raw = await fs.promises.readFile(filePath, "utf-8");
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.createdAt !== "number") return null;
     if (Date.now() - parsed.createdAt > JOB_TTL_MS) {
@@ -908,7 +916,16 @@ const purgeJobsTimer = setInterval(() => purgeOldJobs(), 5 * 60 * 1000);
 if (typeof purgeJobsTimer.unref === "function") purgeJobsTimer.unref();
 
 // Hash mapping cache for preventing duplicate active evaluations from clicking submit twice or network drops
+const MAX_REQ_TO_JOB_CACHE_ENTRIES = 2000;
 const reqToJobCache = new Map<string, string>();
+
+function setReqToJobCache(reqHash: string, jobId: string): void {
+  if (!reqToJobCache.has(reqHash) && reqToJobCache.size >= MAX_REQ_TO_JOB_CACHE_ENTRIES) {
+    const oldestKey = reqToJobCache.keys().next().value;
+    if (oldestKey !== undefined) reqToJobCache.delete(oldestKey);
+  }
+  reqToJobCache.set(reqHash, jobId);
+}
 
 function getRequestHash(body: any): string {
   try {
@@ -4696,7 +4713,7 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
   };
 
   jobStore.set(jobId, job);
-  reqToJobCache.set(reqHash, jobId);
+  setReqToJobCache(reqHash, jobId);
   evaluationQueue.push(jobId);
   processQueue(); // trigger processing loop
 
@@ -4708,10 +4725,10 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
   return respondWithJobState(job);
 });
 
-app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, (req, res) => {
+app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const { jobId } = req.params;
-  const job = jobStore.get(jobId) || readPersistedJobSnapshot(jobId);
+  const job = jobStore.get(jobId) || (await readPersistedJobSnapshot(jobId));
 
   if (!job) {
     return res.status(404).json({ error: "Job non trovato." });
@@ -5718,7 +5735,7 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
   };
 
   jobStore.set(jobId, job);
-  reqToJobCache.set(reqHash, jobId);
+  setReqToJobCache(reqHash, jobId);
   recoveryQueue.push(jobId);
   processRecoveryQueue();
 
@@ -7596,19 +7613,29 @@ async function fetchFormPage(startUrl: string): Promise<{ html: string; finalUrl
   );
 }
 
-/** Fetches a JSON URL with a timeout; returns null on any failure. */
+/** Fetches a JSON URL with a timeout, no redirects, and a 5 MB byte cap; returns null on any failure. */
 async function fetchJsonQuietly(url: string, headers: Record<string, string> = {}): Promise<{ status: number; data: unknown } | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json", ...headers } });
-    let data: unknown = null;
+    const response = await fetch(url, {
+      redirect: "error",
+      signal: controller.signal,
+      headers: { Accept: "application/json", ...headers },
+    });
+    const MAX_JSON_BYTES = 5 * 1024 * 1024;
+    const declaredLen = Number(response.headers.get("content-length") || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_JSON_BYTES) {
+      return { status: response.status, data: null };
+    }
+    const bytes = await readResponseBytesWithLimit(response, MAX_JSON_BYTES);
+    if (!bytes) return { status: response.status, data: null };
     try {
-      data = await response.json();
+      const data = JSON.parse(new TextDecoder("utf-8").decode(bytes));
+      return { status: response.status, data };
     } catch {
       return { status: response.status, data: null };
     }
-    return { status: response.status, data };
   } catch {
     return null;
   } finally {
@@ -7675,6 +7702,7 @@ interface AppsScriptAnswer {
 
 function isAllowedAppsScriptHost(urlObj: URL): boolean {
   if (urlObj.protocol !== "https:") return false;
+  if (urlObj.username || urlObj.password) return false;
   const host = urlObj.hostname.toLowerCase();
   return (
     host === "script.google.com" ||
@@ -7972,6 +8000,7 @@ function isAllowedGoogleImageHost(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== "https:") return false;
+    if (u.username || u.password) return false;
     const h = u.hostname.toLowerCase();
     return (
       h === "forms.googleapis.com" ||
@@ -8054,25 +8083,79 @@ function googleCallbackUri(base: string): string {
   return `${base}/api/google/oauth/callback`;
 }
 
-/** `state` firmato: non serve memoria fra /start e /callback. */
-function signGoogleState(formId: string, secret: string): string {
-  const body = Buffer.from(JSON.stringify({ formId, ts: Date.now() }), "utf8").toString("base64url");
+const OAUTH_NONCE_COOKIE_NAME = "ea_gforms_oauth_nonce";
+
+function readCookieValue(req: express.Request, name: string): string {
+  const raw = String(req.headers.cookie || "");
+  if (!raw || raw.length > 8192) return "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      const val = part.slice(idx + 1).trim();
+      if (val.length > 512) return "";
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return "";
+      }
+    }
+  }
+  return "";
+}
+
+function buildOAuthNonceCookieHeader(value: string, maxAgeSec: number, isHttps: boolean): string {
+  const attrs = [
+    `${OAUTH_NONCE_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    "Path=/api/google/oauth",
+    `Max-Age=${maxAgeSec}`,
+    "HttpOnly",
+  ];
+  if (isHttps) {
+    attrs.push("Secure", "SameSite=None", "Partitioned");
+  } else {
+    attrs.push("SameSite=Lax");
+  }
+  return attrs.join("; ");
+}
+
+/** `state` firmato + legato a un nonce browser-bound contro CSRF OAuth. */
+function signGoogleState(formId: string, nonce: string, secret: string): string {
+  const body = Buffer.from(JSON.stringify({ formId, nonce, ts: Date.now() }), "utf8").toString("base64url");
   const mac = crypto.createHmac("sha256", secret).update(body).digest("base64url");
   return `${body}.${mac}`;
 }
 
-function verifyGoogleState(state: string, secret: string): { formId: string } | null {
-  const [body, mac] = (state || "").split(".");
+function verifyGoogleState(state: string, expectedNonce: string, secret: string): { formId: string } | null {
+  const cleanState = String(state || "");
+  if (!cleanState || cleanState.length > 2048 || !expectedNonce) return null;
+  const parts = cleanState.split(".");
+  if (parts.length !== 2) return null;
+  const [body, mac] = parts;
   if (!body || !mac) return null;
   const expected = crypto.createHmac("sha256", secret).update(body).digest("base64url");
   const given = Buffer.from(mac);
   const wanted = Buffer.from(expected);
   if (given.length !== wanted.length || !crypto.timingSafeEqual(given, wanted)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { formId?: unknown; ts?: unknown };
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
+      formId?: unknown;
+      nonce?: unknown;
+      ts?: unknown;
+    };
     const formId = typeof parsed.formId === "string" ? parsed.formId.trim() : "";
+    const stateNonce = typeof parsed.nonce === "string" ? parsed.nonce.trim() : "";
     const ts = Number(parsed.ts);
-    if (!formId || !Number.isFinite(ts) || Date.now() - ts > OAUTH_STATE_MAX_AGE_MS) return null;
+    if (!formId || !stateNonce || !Number.isFinite(ts) || Date.now() - ts > OAUTH_STATE_MAX_AGE_MS) return null;
+    const givenNonceBuf = Buffer.from(stateNonce);
+    const expectedNonceBuf = Buffer.from(expectedNonce);
+    if (
+      givenNonceBuf.length !== expectedNonceBuf.length ||
+      !crypto.timingSafeEqual(givenNonceBuf, expectedNonceBuf)
+    ) {
+      return null;
+    }
     return { formId };
   } catch {
     return null;
@@ -8155,7 +8238,7 @@ function explainFormsApiFailure(status: number, detail: string): string {
   return `Google Forms API ha risposto ${status}${detail ? `: ${detail}` : ""}.`;
 }
 
-app.get("/api/google/status", (req, res) => {
+app.get("/api/google/status", liveRelayRateLimiter, (req, res) => {
   const cfg = googleOAuthConfig();
   const base = publicBaseUrl(req);
   res.setHeader("Cache-Control", "no-store");
@@ -8186,12 +8269,16 @@ app.get("/api/google/oauth/start", teacherAiRateLimiter, (req, res) => {
     const formId = extractFormIdFromUrl(formUrl);
     if (!formId) throw new FormImportError("Link del modulo non riconosciuto: incolla il link docs.google.com/forms/… del modulo.", 400);
 
+    const nonce = crypto.randomBytes(16).toString("base64url");
+    const isHttps = base.startsWith("https://");
+    res.setHeader("Set-Cookie", buildOAuthNonceCookieHeader(nonce, Math.floor(OAUTH_STATE_MAX_AGE_MS / 1000), isHttps));
+
     const params = new URLSearchParams({
       client_id: cfg.clientId,
       redirect_uri: googleCallbackUri(base),
       response_type: "code",
       scope: `openid email ${GOOGLE_FORMS_SCOPE}`,
-      state: signGoogleState(formId, cfg.clientSecret),
+      state: signGoogleState(formId, nonce, cfg.clientSecret),
       prompt: "select_account",
       include_granted_scopes: "true",
     });
@@ -8205,7 +8292,12 @@ app.get("/api/google/oauth/start", teacherAiRateLimiter, (req, res) => {
 app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => {
   const base = publicBaseUrl(req);
   const cfg = googleOAuthConfig();
+  const isHttps = base.startsWith("https://");
+  const clearNonceCookie = () => {
+    res.setHeader("Set-Cookie", buildOAuthNonceCookieHeader("", 0, isHttps));
+  };
   const fail = (message: string) => {
+    clearNonceCookie();
     console.warn("[Forms OAuth]", message);
     return res.redirect(`/?${GOOGLE_IMPORT_ERROR_PARAM}=${encodeURIComponent(message)}`);
   };
@@ -8213,16 +8305,19 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
   if (!cfg.configured) return fail("L'accesso Google non è configurato su questo server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).");
   if (!base) return fail("URL pubblico dell'app non determinabile: imposta la variabile APP_URL.");
 
-  const googleError = String(req.query.error || "").trim();
-  if (googleError) {
+  const rawGoogleError = String(req.query.error || "").trim();
+  if (rawGoogleError) {
+    const safeGoogleError = /^[A-Za-z0-9_.-]{1,64}$/.test(rawGoogleError) ? rawGoogleError : "oauth_error";
     return fail(
-      googleError === "access_denied"
+      safeGoogleError === "access_denied"
         ? "Hai annullato l'accesso a Google. Premi di nuovo “Connetti Google” e scegli l'account che possiede il modulo."
-        : `Google ha rifiutato l'accesso (${googleError}). Se l'account è dell'istituto, l'amministratore può bloccare le app esterne: in quel caso usa un account personale o lo script.`
+        : `Google ha rifiutato l'accesso (${safeGoogleError}). Se l'account è dell'istituto, l'amministratore può bloccare le app esterne: in quel caso usa un account personale o lo script.`
     );
   }
 
-  const state = verifyGoogleState(String(req.query.state || ""), cfg.clientSecret);
+  const cookieNonce = readCookieValue(req, OAUTH_NONCE_COOKIE_NAME);
+  clearNonceCookie();
+  const state = verifyGoogleState(String(req.query.state || ""), cookieNonce, cfg.clientSecret);
   if (!state) {
     return fail("La richiesta di accesso è scaduta o non è valida: premi di nuovo “Connetti Google” nel riquadro dell'import.");
   }
@@ -8357,10 +8452,13 @@ async function startServer() {
           : "ephemeral /tmp secret file (WARNING: encrypted answer keys will not survive container restarts — set SESSION_SECRET)";
   console.log(` - Session vault key source: ${vaultSource}`);
 
-  // Guarantee that unhandled /api/* requests never return HTML
+  // Guarantee that unhandled /api/* requests always return structured 404 JSON (never SPA HTML)
+  // without reflecting untrusted URL paths or query strings.
   app.all("/api/*", (req, res) => {
-    console.error(`[CATCH-ALL API] Unhandled API request to ${req.originalUrl}`);
-    res.status(404).json({ error: `API endpoint no longer exists or unhandled method: ${req.method} ${req.originalUrl}` });
+    const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
+    console.warn(`[CATCH-ALL API] Unhandled ${req.method} ${safePath}`);
+    res.setHeader("Cache-Control", "no-store");
+    res.status(404).json({ error: "Endpoint API non trovato." });
   });
 
   if (!isProduction) {
@@ -8445,29 +8543,50 @@ async function startServer() {
     });
 
     app.use(vite.middlewares);
-    
+
     app.post("*", (req, res) => {
-      console.error(`[CATCH-ALL DEV] Unhandled POST request to ${req.originalUrl}`);
-      res.status(404).json({ error: `Not Found. Unhandled POST to ${req.originalUrl}` });
+      const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
+      console.warn(`[CATCH-ALL DEV] Unhandled POST ${safePath}`);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(404).json({ error: "Risorsa non trovata." });
     });
   } else {
     // Production Mode
-    const distPath = fs.existsSync(path.join(process.cwd(), "dist")) 
-      ? path.join(process.cwd(), "dist") 
+    const distPath = fs.existsSync(path.join(process.cwd(), "dist"))
+      ? path.join(process.cwd(), "dist")
       : process.cwd();
-      
+
     console.log(`[Educational Architect] Serving static production files from: ${distPath}`);
-    app.use(express.static(distPath));
-    
-    // Explicit API catch-all BEFORE SPA fallback so APIs never return index.html
+
+    app.use(
+      express.static(distPath, {
+        setHeaders(res, filePath) {
+          const normalized = filePath.replace(/\\/g, "/");
+          if (normalized.includes("/assets/")) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else if (
+            normalized.endsWith("/index.html") ||
+            normalized.endsWith("/sw.js") ||
+            normalized.endsWith("/registerSW.js") ||
+            normalized.endsWith("/manifest.webmanifest")
+          ) {
+            res.setHeader("Cache-Control", "no-cache");
+          }
+        },
+      })
+    );
+
     app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(distPath, "index.html"));
     });
-    
+
     // Catch-all for POST requests that fell through
     app.post("*", (req, res) => {
-      console.error(`[CATCH-ALL] Unhandled POST request to ${req.originalUrl}`);
-      res.status(404).json({ error: `Not Found. Unhandled POST to ${req.originalUrl}` });
+      const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
+      console.warn(`[CATCH-ALL] Unhandled POST ${safePath}`);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(404).json({ error: "Risorsa non trovata." });
     });
   }
 
@@ -8491,6 +8610,11 @@ async function startServer() {
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`[Educational Architect] Server listening at http://localhost:${PORT}`);
   });
+  // Keep-alive above 60s reverse-proxy idle timeout prevents intermittent 502 races;
+  // headersTimeout (> keepAliveTimeout) & requestTimeout mitigate slow-header/body exhaustion.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 180_000;
 
   let shuttingDown = false;
   const gracefulShutdown = (signal: string) => {

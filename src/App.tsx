@@ -27,10 +27,9 @@ import {
   KeyRound
 } from "lucide-react";
 
-const HERO_ATELIER_IMG = "/src/assets/images/hero_academic_atelier_1796575467549.jpg";
-const EMBLEM_ATELIER_IMG = "/src/assets/images/motif_blueprint_emblem_1796575465979.jpg";
+import HERO_ATELIER_IMG from "./assets/images/hero_academic_atelier_1796575467549.webp";
+import EMBLEM_ATELIER_IMG from "./assets/images/motif_blueprint_emblem_1796575465979.webp";
 
-import { motion, AnimatePresence } from "motion/react";
 import {
   auth,
   googleProvider,
@@ -49,7 +48,7 @@ import {
   wipeSharedPcStudentStorage,
   validateDirectStudentEmail,
 } from "./utils/clientStorage";
-import { PrivacyInfoModal, PrivacyBannerBox } from "./components/PrivacyInfoModal";
+import { PrivacyBannerBox } from "./components/PrivacyBannerBox";
 import { ZeroPiiGuideCard } from "./components/ZeroPiiGuideCard";
 import {
   buildZeroPiiSyntheticEmail,
@@ -72,6 +71,7 @@ import {
 // Code splitting: students load only the student bundle, teachers only the (much larger) dashboard bundle.
 const StudentView = lazyWithRetry(() => import("./components/StudentView"), "student");
 const TeacherDashboard = lazyWithRetry(() => import("./components/TeacherDashboard"), "teacher");
+const PrivacyInfoModal = lazyWithRetry(() => import("./components/PrivacyInfoModal"), "privacy-modal");
 
 // Helper to detect if user opened the link inside an in-app browser (WebView like WhatsApp, Classroom, etc.)
 function checkIsInAppBrowser(): boolean {
@@ -785,6 +785,9 @@ export default function App() {
               <img
                 src={EMBLEM_ATELIER_IMG}
                 alt="Emblema Educational Architect"
+                width={28}
+                height={28}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setEmblemImgFailed(true)}
                 className="w-7 h-7 rounded-md object-cover border border-white/[0.1] shrink-0"
@@ -866,16 +869,11 @@ export default function App() {
           </div>
         ) : (
           <main className="w-full flex-1 flex flex-col justify-start">
-            <AnimatePresence mode="wait">
               {/* Context A: Welcome Home & Access Workstation */}
               {activePane === "home" && (
-                <motion.div
+                <div
                   key="home"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className="w-full space-y-10"
+                  className="w-full space-y-10 animate-fadeIn"
                 >
                   {/* Alerts Stack (Browser / Mobile / Auth Errors) */}
                   {(inAppBrowserDetected || (appleMobileDetected && !inAppBrowserDetected) || authError) && (
@@ -973,6 +971,10 @@ export default function App() {
                           <img
                             src={HERO_ATELIER_IMG}
                             alt="Scrivania da studio scolastico con quaderno di verifica, compasso in ottone e lampada verde"
+                            width={1200}
+                            height={670}
+                            decoding="async"
+                            fetchPriority="high"
                             referrerPolicy="no-referrer"
                             onError={() => setHeroImgFailed(true)}
                             className="w-full h-full object-cover object-center lg:absolute lg:inset-0"
@@ -1547,18 +1549,14 @@ export default function App() {
                       />
                     </div>
                   </section>
-                </motion.div>
+                </div>
               )}
 
               {/* Context B: Active Student test workspace */}
               {activePane === "student" && user && (
-                <motion.div
+                <div
                   key="student"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className="w-full"
+                  className="w-full animate-fadeIn"
                 >
                   <LazyModuleErrorBoundary onBack={() => setActivePane("home")}>
                     <Suspense fallback={<LoadingScreen />}>
@@ -1571,18 +1569,14 @@ export default function App() {
                       />
                     </Suspense>
                   </LazyModuleErrorBoundary>
-                </motion.div>
+                </div>
               )}
 
               {/* Context C: Teacher controls database cockpit */}
               {activePane === "teacher" && user && role === "admin" && (
-                <motion.div
+                <div
                   key="teacher"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className="w-full"
+                  className="w-full animate-fadeIn"
                 >
                   <LazyModuleErrorBoundary onBack={() => setActivePane("home")}>
                     <Suspense fallback={<LoadingScreen />}>
@@ -1592,9 +1586,8 @@ export default function App() {
                       />
                     </Suspense>
                   </LazyModuleErrorBoundary>
-                </motion.div>
+                </div>
               )}
-            </AnimatePresence>
           </main>
         )}
       </div>
@@ -1623,10 +1616,14 @@ export default function App() {
       </footer>
 
       {/* Privacy & Blind Grading Explanatory Modal */}
-      <PrivacyInfoModal 
-        isOpen={showPrivacyModal} 
-        onClose={() => setShowPrivacyModal(false)} 
-      />
+      {showPrivacyModal && (
+        <Suspense fallback={null}>
+          <PrivacyInfoModal 
+            isOpen={showPrivacyModal} 
+            onClose={() => setShowPrivacyModal(false)} 
+          />
+        </Suspense>
+      )}
 
       {/* Google Workspace & Domain Troubleshooting Modal */}
       {showWorkspaceModal && (

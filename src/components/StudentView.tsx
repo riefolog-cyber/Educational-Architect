@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore, Suspense } from "react";
 export const __moduleReact = React;
 import { 
   collection, 
@@ -46,7 +46,8 @@ import {
   Download
 } from "lucide-react";
 
-import PrintableReportModal from "./PrintableReportModal";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "student_printable_report");
 
 const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null && val !== "";
 
@@ -2816,7 +2817,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         where("Email", "==", user.email),
         limit(30)
       );
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await withPromiseTimeout(
+        getDocs(q),
+        10_000,
+        "Timeout caricamento storico consegne."
+      );
       const byId = new Map<string, any>();
       querySnapshot.forEach((docSnap) => {
         byId.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
@@ -2831,7 +2836,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             where("Pseudo_Id", "==", zeroPiiCode),
             limit(30)
           );
-          const pseudoSnap = await getDocs(pseudoQ);
+          const pseudoSnap = await withPromiseTimeout(
+            getDocs(pseudoQ),
+            10_000,
+            "Timeout caricamento storico pseudonimo."
+          );
           pseudoSnap.forEach((docSnap) => {
             byId.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
           });
@@ -3373,7 +3382,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         // 1. Primary Check: Firestore (lightweight metadata first, then 1x external payload doc if split)
         try {
           const docRef = doc(dbFirestore, "active_sessions", formattedPin);
-          const docSnap = await getDoc(docRef);
+          const docSnap = await withPromiseTimeout(
+            getDoc(docRef),
+            10_000,
+            "Timeout verifica PIN sessione."
+          );
           if (docSnap.exists()) {
             sessionData = docSnap.data();
             if (
@@ -3381,7 +3394,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               sessionData.active &&
               (sessionData.hasExternalPayload === true || (!sessionData.data && !sessionData.examData && !sessionData.filaBData))
             ) {
-              const payloadSnap = await getDoc(doc(dbFirestore, "active_sessions", formattedPin, "payload", "exam"));
+              const payloadSnap = await withPromiseTimeout(
+                getDoc(doc(dbFirestore, "active_sessions", formattedPin, "payload", "exam")),
+                10_000,
+                "Timeout caricamento traccia verifica."
+              );
               if (payloadSnap.exists()) {
                 const p = payloadSnap.data();
                 sessionData = {
@@ -3429,7 +3446,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           if (dbFirestore && user?.email) {
             try {
               const liveDocId = getLiveStudentDocId(user.email, formattedPin);
-              const studentSnap = await getDoc(doc(dbFirestore, "active_sessions", formattedPin, "live_students", liveDocId));
+              const studentSnap = await withPromiseTimeout(
+                getDoc(doc(dbFirestore, "active_sessions", formattedPin, "live_students", liveDocId)),
+                8_000,
+                "Timeout recupero stato studente."
+              );
               if (studentSnap.exists()) {
                 cloudStudentData = studentSnap.data();
                 hydrateCloudLiveTelemetry(formattedPin, cloudStudentData);
@@ -3515,7 +3536,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         currentRunId
                       );
                 const detDocId = buildDeterministicSubmissionDocId(currentRunId, detPseudoId);
-                const detSnap = await getDoc(doc(dbFirestore, "valutazioni", detDocId));
+                const detSnap = await withPromiseTimeout(
+                  getDoc(doc(dbFirestore, "valutazioni", detDocId)),
+                  8_000,
+                  "Timeout verifica consegna esistente."
+                );
                 alreadySubmitted = detSnap.exists();
               } else {
                 const attemptsQuery = query(
@@ -3524,7 +3549,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   where("Email", "==", user?.email || ""),
                   limit(5)
                 );
-                const attemptsSnap = await getDocs(attemptsQuery);
+                const attemptsSnap = await withPromiseTimeout(
+                  getDocs(attemptsQuery),
+                  8_000,
+                  "Timeout verifica tentativi precedenti."
+                );
                 alreadySubmitted = !attemptsSnap.empty;
               }
               if (alreadySubmitted) {
@@ -9417,57 +9446,69 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       )}
 
       {/* Official Printable Report Modal */}
-      <PrintableReportModal
-        isOpen={showPrintModal}
-        onClose={() => setShowPrintModal(false)}
-        deferredSolutionsLocked={deferSolutionsSession && !solutionsReleased}
-        submission={{
-          Nome: user?.displayName || "Studente",
-          Email: user?.email || "",
-          Tipo: examType === "quiz" ? "Quiz" : "Workbook",
-          Pin: sessionPin,
-          ...(resolvedStudentClass ? { Classe: resolvedStudentClass } : {}),
-          Timestamp: new Date().toISOString(),
-          Voto_Suggerito: evaluation?.suggestedGrade || "",
-          Autovalutazione: studentSelfGrade,
-          AntiCopia_TabSwitch: behavior.tabSwitches,
-          AntiCopia_IncollaBloccato: behavior.pasteAttempts,
-          AntiCopia_SchermoDiviso: behavior.splitScreenAttempts || 0,
-          Full_Evaluation: evaluation,
-          Risposte_Studente: answers,
-          Domande_Esame: examData,
-          ...(activePlanHtml ? { Piano_Recupero: activePlanHtml } : {}),
-          Soluzioni_Differite: deferSolutionsSession && !solutionsReleased,
-          ...(assignedFilaRef.current ? { Assigned_Fila: assignedFilaRef.current } : {}),
-        }}
-        examTitle={examData?.title}
-        examImages={examData?.images}
-      />
+      {showPrintModal && (
+        <Suspense fallback={null}>
+          <PrintableReportModal
+            isOpen={showPrintModal}
+            onClose={() => setShowPrintModal(false)}
+            deferredSolutionsLocked={deferSolutionsSession && !solutionsReleased}
+            submission={{
+              Nome: user?.displayName || "Studente",
+              Email: user?.email || "",
+              Tipo: examType === "quiz" ? "Quiz" : "Workbook",
+              Pin: sessionPin,
+              ...(resolvedStudentClass ? { Classe: resolvedStudentClass } : {}),
+              Timestamp: new Date().toISOString(),
+              Voto_Suggerito: evaluation?.suggestedGrade || "",
+              Autovalutazione: studentSelfGrade,
+              AntiCopia_TabSwitch: behavior.tabSwitches,
+              AntiCopia_IncollaBloccato: behavior.pasteAttempts,
+              AntiCopia_SchermoDiviso: behavior.splitScreenAttempts || 0,
+              Full_Evaluation: evaluation,
+              Risposte_Studente: answers,
+              Domande_Esame: examData,
+              ...(activePlanHtml ? { Piano_Recupero: activePlanHtml } : {}),
+              Soluzioni_Differite: deferSolutionsSession && !solutionsReleased,
+              ...(assignedFilaRef.current ? { Assigned_Fila: assignedFilaRef.current } : {}),
+            }}
+            examTitle={examData?.title}
+            examImages={examData?.images}
+          />
+        </Suspense>
+      )}
 
       {/* Official Printable Report Modal for History Submissions */}
-      <PrintableReportModal
-        isOpen={!!printPastSub}
-        onClose={() => setPrintPastSub(null)}
-        deferredSolutionsLocked={Boolean(printPastSub?.Soluzioni_Differite) && !pastSessionSolutionsReleased[printPastSub?.id]}
-        submission={
-          printPastSub
-            ? {
-                ...printPastSub,
-                ...(unlockedPastSubmissions[printPastSub.id]?.examData
-                  ? { Domande_Esame: unlockedPastSubmissions[printPastSub.id].examData }
-                  : {}),
-                ...(unlockedPastSubmissions[printPastSub.id]?.mainErrors
-                  ? { Errori_Principali: unlockedPastSubmissions[printPastSub.id].mainErrors }
-                  : {}),
-              }
-            : null
-        }
-        examTitle={printPastSub?.Session_Titolo || safeParseJson(printPastSub?.Domande_Esame)?.title}
-        examImages={
-          (printPastSub && unlockedPastSubmissions[printPastSub.id]?.examData?.images) ||
-          safeParseJson(printPastSub?.Domande_Esame)?.images
-        }
-      />
+      {Boolean(printPastSub) && (() => {
+        const unlockedPrintExam = printPastSub ? unlockedPastSubmissions[printPastSub.id]?.examData : null;
+        const parsedPrintExam =
+          !printPastSub?.Session_Titolo || !unlockedPrintExam?.images
+            ? safeParseJson(printPastSub?.Domande_Esame)
+            : null;
+        return (
+        <Suspense fallback={null}>
+          <PrintableReportModal
+            isOpen={!!printPastSub}
+            onClose={() => setPrintPastSub(null)}
+            deferredSolutionsLocked={Boolean(printPastSub?.Soluzioni_Differite) && !pastSessionSolutionsReleased[printPastSub?.id]}
+            submission={
+              printPastSub
+                ? {
+                    ...printPastSub,
+                    ...(unlockedPrintExam
+                      ? { Domande_Esame: unlockedPrintExam }
+                      : {}),
+                    ...(unlockedPastSubmissions[printPastSub.id]?.mainErrors
+                      ? { Errori_Principali: unlockedPastSubmissions[printPastSub.id].mainErrors }
+                      : {}),
+                  }
+                : null
+            }
+            examTitle={printPastSub?.Session_Titolo || parsedPrintExam?.title}
+            examImages={unlockedPrintExam?.images || parsedPrintExam?.images}
+          />
+        </Suspense>
+        );
+      })()}
     </div>
   );
 }

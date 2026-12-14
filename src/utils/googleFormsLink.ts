@@ -88,10 +88,13 @@ const ALLOWED_FORM_HOSTS = ["docs.google.com", "forms.google.com", "forms.gle"];
 const FORM_LINK_ERROR =
   "Incolla il link del modulo Google (docs.google.com/forms/... oppure forms.gle/...).";
 
-/** True when the URL host is one Google serves forms from. */
+/** True when the URL is a clean HTTPS link on a host Google serves forms from. */
 export function isAllowedFormHost(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase();
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
     return ALLOWED_FORM_HOSTS.includes(host);
   } catch {
     return false;

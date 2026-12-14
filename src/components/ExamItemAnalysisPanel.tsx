@@ -28,7 +28,6 @@ import {
 import { scrubPromptPii } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import { restoreExamFromTeacherSources } from "../utils/examSecurity";
-import { exportReviewSheetPdf } from "../utils/pdfExport";
 import { fetchWithAuthRetry } from "../utils/networkResilience";
 
 interface ExamItemAnalysisPanelProps {
@@ -622,6 +621,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
         activeSubmissions[0]?.Session_Titolo ||
         safeParseJson(activeSubmissions[0]?.Domande_Esame)?.title ||
         "Verifica di classe";
+      const { exportReviewSheetPdf } = await import("../utils/pdfExport");
       await exportReviewSheetPdf(
         {
           ...reviewSheet,

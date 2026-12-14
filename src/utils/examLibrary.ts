@@ -18,6 +18,7 @@ import {
 import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, query, limit } from "firebase/firestore";
 import { sanitizeFibQuestion } from "./examStructureRepair";
 import { formatItalianDateTime, isWorkbookExamData } from "../utils";
+import { withPromiseTimeout } from "./networkResilience";
 
 export type LibraryExamType = "Quiz" | "Workbook";
 
@@ -528,7 +529,11 @@ export async function loadLibraryExamBody(
     return cached?.examJson || item.examJson || "{}";
   }
   try {
-    const bodySnap = await getDoc(doc(dbFirestore, "exam_library", item.id, "body", "content"));
+    const bodySnap = await withPromiseTimeout(
+      getDoc(doc(dbFirestore, "exam_library", item.id, "body", "content")),
+      10_000,
+      "Timeout lettura corpo verifica libreria."
+    );
     if (bodySnap.exists()) {
       const bodyData = bodySnap.data() as any;
       if (hasRealExamJsonBody(bodyData?.examJson)) {
@@ -544,7 +549,11 @@ export async function loadLibraryExamBody(
       }
     }
     // Fallback for legacy inline docs whose metadata was cached without body
-    const metaSnap = await getDoc(doc(dbFirestore, "exam_library", item.id));
+    const metaSnap = await withPromiseTimeout(
+      getDoc(doc(dbFirestore, "exam_library", item.id)),
+      10_000,
+      "Timeout lettura metadati verifica libreria."
+    );
     if (metaSnap.exists()) {
       const metaData = metaSnap.data() as any;
       if (hasRealExamJsonBody(metaData?.examJson)) {
@@ -653,7 +662,11 @@ export async function listLibraryExams(teacherEmail: string): Promise<ExamLibrar
 
     if (!quotaHit) {
       try {
-        const snap = await getDocs(query(collection(dbFirestore, "exam_library"), limit(250)));
+        const snap = await withPromiseTimeout(
+          getDocs(query(collection(dbFirestore, "exam_library"), limit(250))),
+          10_000,
+          "Timeout sincronizzazione libreria verifiche."
+        );
         const cloudIds = new Set<string>();
         const cloudCleanTitles = new Set<string>();
         const staleCloudIdsToPurge: string[] = [];
