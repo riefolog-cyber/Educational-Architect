@@ -15,6 +15,7 @@ import {
 import { parseGoogleFormsImport, type GoogleFormsImportResult } from "../utils/googleFormsImport";
 import {
   buildExamFromLinkedForm,
+  extractEditorFormIdFromUrl,
   normalizeQuestionImage,
   type LinkedFormPayload,
   type LinkedFormQuestion
@@ -24,6 +25,11 @@ import { validateExamKeysForLaunch } from "../utils/examSecurity";
 import { safeParseJson } from "../utils";
 import { fetchWithAuthRetry } from "../utils/networkResilience";
 import { getAuthHeaders } from "../firebase";
+import {
+  connectGoogleFormsAccount,
+  getCachedGoogleFormsSession,
+  clearCachedGoogleFormsSession,
+} from "../utils/googleFormsAuth";
 
 interface GoogleFormsImportModalProps {
   isOpen: boolean;
@@ -32,13 +38,17 @@ interface GoogleFormsImportModalProps {
   defaultTitle?: string;
 }
 
-const KIND_LABEL: Record<LinkedFormQuestion["kind"], string> = {
-  mc: "Crocette",
-  checkbox: "Caselle",
-  open: "Aperta",
-  scale: "Scala",
-  grid: "Griglia"
-};
+function kindBadgeLabel(q: LinkedFormQuestion): string {
+  if (q.kind === "grid") return "Griglia";
+  if (q.kind === "scale") return "Scala";
+  if (q.kind === "checkbox" || q.choiceType === "CHECKBOX") return "Caselle";
+  if (q.choiceType === "DROP_DOWN") return "Menu a tendina";
+  if (q.kind === "mc") return "Scelta multipla";
+  if (q.inputType === "date" || q.inputType === "datetime") return "Data";
+  if (q.inputType === "time") return "Ora";
+  if (q.shortAnswer) return "Testo breve";
+  return "Paragrafo";
+}
 
 /** The Web App /exec URL survives page reloads inside this browser only. */
 const SCRIPT_URL_STORAGE_KEY = "educational-architect.forms-webapp-url";
@@ -65,6 +75,11 @@ export default function GoogleFormsImportModal({
   const [linked, setLinked] = useState<LinkedFormPayload | null>(null);
   const [answers, setAnswers] = useState<Record<string, number | null>>({});
   const [loadingLink, setLoadingLink] = useState(false);
+  const [loadingGoogle, setLoadingGoogle] = useState(false);
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
+  const [googleSession, setGoogleSession] = useState<{ accessToken: string; email: string } | null>(() =>
+    getCachedGoogleFormsSession()
+  );
 
   const [scriptUrl, setScriptUrl] = useState(() => {
     try {
@@ -108,10 +123,13 @@ export default function GoogleFormsImportModal({
       fetchAbortRef.current?.abort();
       fetchAbortRef.current = null;
       setLoadingLink(false);
+      setLoadingGoogle(false);
+      setConnectingGoogle(false);
       setLoadingScript(false);
       setUploadingImageId(null);
       return;
     }
+    setGoogleSession(getCachedGoogleFormsSession());
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -278,8 +296,135 @@ export default function GoogleFormsImportModal({
     reader.readAsText(file);
   };
 
+  const readViaGoogleFormsApi = async (accessToken: string, formUrl: string) => {
+    if (loadingLink || loadingScript || loadingGoogle) return;
+    abortCsvReader();
+    linkedSeqRef.current++;
+    setUploadingImageId(null);
+    setError(null);
+    setResult(null);
+    setLinked(null);
+    setAnswers({});
+
+    const value = formUrl.trim();
+    if (!value) {
+      setError("Apri il tuo modulo Google in modifica e incolla il link (docs.google.com/forms/d/…/edit).");
+      return;
+    }
+
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+
+    setLoadingGoogle(true);
+    try {
+      const response = await fetchWithAuthRetry(
+        "/api/google/forms-direct",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ url: value, accessToken }),
+        },
+        getAuthHeaders,
+        35_000,
+        controller.signal
+      );
+      const data = await response.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        if (response.status === 401 && data?.authExpired) {
+          clearCachedGoogleFormsSession();
+          setGoogleSession(null);
+        }
+        throw new Error(data?.error || `Lettura da Google Forms non riuscita (errore ${response.status}).`);
+      }
+      const form: LinkedFormPayload | undefined = data?.form;
+      if (!form || !Array.isArray(form.questions) || form.questions.length === 0) {
+        throw new Error("Il modulo non contiene domande importabili.");
+      }
+      const compressed = await withCompressedImages(form);
+      if (controller.signal.aborted || !isOpenRef.current) return;
+      setLinked(compressed);
+      setAnswers(answersFromForm(form));
+    } catch (e: any) {
+      if (e?.name === "AbortError" || controller.signal.aborted || !isOpenRef.current) return;
+      setError(e?.message || "Lettura da Google Forms non riuscita.");
+    } finally {
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+        if (isOpenRef.current) setLoadingGoogle(false);
+      }
+    }
+  };
+
+  const handleConnectGoogleForms = async (autoReadCurrentLink = false) => {
+    if (connectingGoogle || loadingGoogle || loadingLink || loadingScript) return;
+    setError(null);
+    setConnectingGoogle(true);
+    try {
+      const session = await connectGoogleFormsAccount();
+      if (!isOpenRef.current) return;
+      setGoogleSession(session);
+      setConnectingGoogle(false);
+      if (autoReadCurrentLink && link.trim()) {
+        await readViaGoogleFormsApi(session.accessToken, link);
+      }
+    } catch (e: any) {
+      if (!isOpenRef.current) return;
+      const code = String(e?.code || "");
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        setError("Accesso Google annullato. Riprova quando vuoi per collegare Google Forms.");
+      } else if (code === "auth/popup-blocked") {
+        setError("Il browser ha bloccato il popup di accesso Google: consenti i popup per questo sito e riprova.");
+      } else if (code === "auth/unauthorized-domain") {
+        setError(
+          `Questo indirizzo (${window.location.hostname}) non è ancora tra i domini autorizzati del progetto Google/Firebase. Aggiungilo in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else {
+        setError(e?.message || "Impossibile collegare Google Forms. Riprova.");
+      }
+      setConnectingGoogle(false);
+    }
+  };
+
+  const handleDisconnectGoogleForms = () => {
+    clearCachedGoogleFormsSession();
+    setGoogleSession(null);
+  };
+
+  const handleGoogleDirectClick = async () => {
+    const trimmed = link.trim();
+    if (!trimmed) {
+      setError("Apri il tuo modulo Google in modifica e incolla il link (docs.google.com/forms/d/…/edit).");
+      return;
+    }
+    const idCheck = extractEditorFormIdFromUrl(trimmed);
+    if (idCheck.ok === false) {
+      const reason = "reason" in idCheck ? idCheck.reason : "invalid";
+      if (reason === "responder_link" || reason === "short_link") {
+        setError(
+          "Hai incollato il link pubblico per gli studenti (/d/e/… o forms.gle). Per leggere soluzioni e immagini con Google Forms, apri il modulo in modifica e copia l'URL dalla barra del browser (docs.google.com/forms/d/…/edit), oppure premi «Leggi solo link pubblico»."
+        );
+        return;
+      }
+      setError(
+        "Link del modulo Google non riconosciuto: apri il modulo in modifica e copia l'indirizzo docs.google.com/forms/d/…/edit dalla barra del browser."
+      );
+      return;
+    }
+    const existing = googleSession || getCachedGoogleFormsSession();
+    if (existing) {
+      await readViaGoogleFormsApi(existing.accessToken, trimmed);
+      return;
+    }
+    await handleConnectGoogleForms(true);
+  };
+
   const handleLinkRead = async () => {
-    if (loadingLink || loadingScript) return;
+    if (loadingLink || loadingScript || loadingGoogle) return;
     abortCsvReader();
     linkedSeqRef.current++;
     setUploadingImageId(null);
@@ -332,7 +477,7 @@ export default function GoogleFormsImportModal({
   };
 
   const handleScriptRead = async () => {
-    if (loadingLink || loadingScript) return;
+    if (loadingLink || loadingScript || loadingGoogle || connectingGoogle) return;
     abortCsvReader();
     linkedSeqRef.current++;
     setUploadingImageId(null);
@@ -408,6 +553,23 @@ export default function GoogleFormsImportModal({
     }
   };
 
+  const handleDirectImport = () => {
+    if (!linked) {
+      handleAnalyze();
+      return;
+    }
+    setError(null);
+    try {
+      const built = buildExamFromLinkedForm(linked, answers, { fallbackTitle: defaultTitle });
+      onApplyExam(built.examJson, built.title);
+      setResult(null);
+      onClose();
+    } catch (e: any) {
+      setResult(null);
+      setError(e?.message || "Importazione non riuscita.");
+    }
+  };
+
   const handleApply = () => {
     if (!result) return;
     onApplyExam(result.examJson, result.title);
@@ -468,8 +630,8 @@ export default function GoogleFormsImportModal({
               Importa da Google Moduli
             </h2>
             <p className="text-xs text-[#8E9AAE] mt-1 leading-relaxed">
-              Incolla il link del modulo: l'app legge domande e opzioni da sola. Le crocette diventano
-              domande a scelta multipla, le risposte libere diventano domande aperte.
+              Incolla il link del modulo: l&apos;app importa fedelmente sezioni, scelta multipla, caselle,
+              menu a tendina, griglie, scale lineari, date, immagini e testi così come creati su Google Moduli.
             </p>
           </div>
           <button
@@ -491,12 +653,58 @@ export default function GoogleFormsImportModal({
             className="hidden"
           />
 
-          {/* Link import: the primary path */}
-          <div className="rounded-2xl bg-slate-950/50 border border-white/10 p-3 space-y-2.5">
-            <p className="text-[10px] uppercase font-bold tracking-wider text-slate-400 flex items-center gap-1.5">
-              <Link2 className="w-3.5 h-3.5 text-teal-400" />
-              Link del modulo (consigliato)
-            </p>
+          {/* Primary path: Direct Google Forms import (private forms, answer keys, points & embedded images) */}
+          <div className="rounded-2xl bg-slate-950/50 border border-white/10 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] uppercase font-bold tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5" />
+                Importazione diretta Google Forms (consigliata)
+              </p>
+
+              {googleSession ? (
+                <div className="flex items-center gap-2 text-[10px]">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-medium">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {googleSession.email || "Google Forms connesso"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectGoogleForms(false)}
+                    disabled={connectingGoogle || loadingGoogle}
+                    className="text-slate-400 hover:text-slate-200 underline cursor-pointer disabled:opacity-40"
+                  >
+                    Cambia account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDisconnectGoogleForms}
+                    disabled={connectingGoogle || loadingGoogle}
+                    className="text-slate-500 hover:text-red-300 cursor-pointer disabled:opacity-40"
+                  >
+                    Scollega
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleConnectGoogleForms(false)}
+                  disabled={connectingGoogle || loadingGoogle || loadingLink || loadingScript}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-[#1F1F1F] border border-slate-300 text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {connectingGoogle ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                  ) : (
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                    </svg>
+                  )}
+                  <span>{connectingGoogle ? "Connessione…" : "Connetti Google Forms"}</span>
+                </button>
+              )}
+            </div>
 
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -512,40 +720,87 @@ export default function GoogleFormsImportModal({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    void handleLinkRead();
+                    if (googleSession) {
+                      void handleGoogleDirectClick();
+                    } else {
+                      void handleLinkRead();
+                    }
                   }
                 }}
-                placeholder="https://docs.google.com/forms/d/e/…/viewform"
-                className="flex-1 px-3 py-2 bg-slate-950/60 border border-white/10 rounded-xl text-slate-200 text-[11px] font-mono outline-none focus:border-teal-500"
+                placeholder="https://docs.google.com/forms/d/…/edit"
+                className="flex-1 px-3 py-2 bg-slate-950/60 border border-white/10 rounded-xl text-slate-200 text-[11px] font-mono outline-none focus:border-emerald-500"
               />
               <button
                 type="button"
-                onClick={() => void handleLinkRead()}
-                disabled={loadingLink || loadingScript || !link.trim()}
-                className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+                onClick={() => void handleGoogleDirectClick()}
+                disabled={loadingGoogle || connectingGoogle || loadingLink || loadingScript || !link.trim()}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                {loadingLink ? (
+                {loadingGoogle || connectingGoogle ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Link2 className="w-3.5 h-3.5" />
+                  <FileUp className="w-3.5 h-3.5" />
                 )}
-                {loadingLink ? "Leggo…" : "Leggi il modulo"}
+                {loadingGoogle
+                  ? "Importo…"
+                  : googleSession
+                  ? "Importa con soluzioni"
+                  : "Connetti e importa"}
               </button>
             </div>
 
-            <ol className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[10px] text-slate-400 leading-snug">
-              <li>1. In Google Moduli: <b className="text-slate-300">Invia</b> → copia il link con “Chiunque abbia il link”.</li>
-              <li>2. Incollalo qui e premi <b className="text-slate-300">Leggi il modulo</b>.</li>
-              <li>
-                3. {linked?.keySource ? "Verifica le corrette già segnate, poi" : "Segna la corretta di ogni crocetta, poi"} <b className="text-slate-300">Analizza modulo</b>.
-              </li>
-            </ol>
-            <p className="text-[10px] text-slate-500 leading-relaxed">
-              {linked?.keySource
-                ? "Le risposte corrette sono state lette automaticamente (chiave ufficiale del modulo Quiz): controlla che siano quelle giuste prima di confermare."
-                : "Le risposte corrette non sono nella pagina pubblica del modulo: le indichi qui una volta sola, oppure attiva la chiave automatica col riquadro \"Script privato (Web App)\" qui sotto."}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <p className="text-[10px] text-slate-400 leading-relaxed">
+                Apri il modulo su Google Moduli, copia il link <code className="text-slate-300">/forms/d/…/edit</code> dalla barra degli indirizzi e premi <b className="text-slate-200">{googleSession ? "Importa con soluzioni" : "Connetti e importa"}</b>: legge domande, risposte corrette, punteggi e immagini (anche di moduli privati).
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleLinkRead()}
+                disabled={loadingLink || loadingScript || loadingGoogle || !link.trim()}
+                className="text-[10px] font-semibold text-teal-400 hover:text-teal-300 underline cursor-pointer disabled:opacity-40 shrink-0"
+              >
+                {loadingLink ? "Lettura link pubblico…" : "Oppure leggi solo link pubblico (senza accesso Google)"}
+              </button>
+            </div>
+
+            {link.trim() && (() => {
+              const check = extractEditorFormIdFromUrl(link);
+              if (check.ok === false && "reason" in check && (check.reason === "responder_link" || check.reason === "short_link")) {
+                return (
+                  <p className="text-[10px] text-amber-200/90 bg-amber-500/10 border border-amber-500/25 rounded-xl px-2.5 py-1.5 leading-relaxed">
+                    Questo sembra un link pubblico per gli studenti (<code>/d/e/…</code> o <code>forms.gle</code>): usa{" "}
+                    <b className="text-amber-100">Leggi solo link pubblico</b> qui sopra, oppure apri il modulo in modifica e incolla l&apos;indirizzo{" "}
+                    <code className="text-amber-100">/forms/d/…/edit</code> per importare anche soluzioni e immagini.
+                  </p>
+                );
+              }
+              return null;
+            })()}
           </div>
+
+          {error && (
+            <div className="space-y-2">
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+
+              {/non è pubblico|richiede l'accesso/i.test(error) && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-100 space-y-1.5">
+                  <p className="font-bold">Come rendere il modulo leggibile (una volta sola):</p>
+                  <ol className="list-decimal pl-5 space-y-1 text-amber-100/90 leading-relaxed">
+                    <li>In Google Moduli premi <b>Pubblica</b> (o <b>Invia</b>) e, sotto <b>Gestisci</b>, scegli <b>Chiunque abbia il link</b>.</li>
+                    <li>Impostazioni → <b>Risposte</b>: “Raccogli indirizzi email” su <b>Non raccogliere</b> o “Rispondente” (non “Verificato”) e disattiva <b>Limita a 1 risposta</b>.</li>
+                    <li>Se il tuo account è Workspace, disattiva <b>Limita agli utenti di …</b> (se è grigio, serve l&apos;ok dell&apos;amministratore).</li>
+                    <li>Le domande con <b>caricamento file</b> obbligano sempre all&apos;accesso: vanno rimosse per questo modulo.</li>
+                  </ol>
+                  <p className="text-amber-100/80">
+                    Prova il link in una finestra anonima: se si apre senza chiedere l&apos;account, l&apos;import funzionerà.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Read form: review and mark correct answers */}
           {linked && (
@@ -566,15 +821,21 @@ export default function GoogleFormsImportModal({
                       </span>
                     ) : null}
                     {choiceQuestions.length > 0 && (
-                      <span
-                        className={`ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-mono font-bold ${
-                          unkeyedChoiceCount === 0
-                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                            : "bg-amber-500/15 text-amber-200 border border-amber-500/30"
-                        }`}
-                      >
-                        Chiavi crocette: {keyedChoiceCount}/{choiceQuestions.length}
-                      </span>
+                      keyedChoiceCount > 0 ? (
+                        <span
+                          className={`ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-mono font-bold ${
+                            unkeyedChoiceCount === 0
+                              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                              : "bg-amber-500/15 text-amber-200 border border-amber-500/30"
+                          }`}
+                        >
+                          Chiavi quiz: {keyedChoiceCount}/{choiceQuestions.length}
+                        </span>
+                      ) : (
+                        <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-semibold bg-teal-500/15 text-teal-200 border border-teal-500/30">
+                          Questionario fedele (opzioni interattive)
+                        </span>
+                      )
                     )}
                     {linked.description ? " · descrizione disponibile" : ""}
                   </p>
@@ -582,7 +843,7 @@ export default function GoogleFormsImportModal({
                 <button
                   type="button"
                   onClick={resetAll}
-                  disabled={loadingLink || loadingScript || imageBusy}
+                  disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
                   className="text-[10px] text-slate-400 hover:text-red-300 font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-40"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -614,8 +875,16 @@ export default function GoogleFormsImportModal({
                 </ul>
               )}
 
-              <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+              {linked.description && (
+                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-white/10 text-[11px] text-slate-300 leading-relaxed whitespace-pre-line">
+                  {linked.description}
+                </div>
+              )}
+
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                 {linked.questions.map((q, i) => {
+                  const prevSection = i > 0 ? linked.questions[i - 1].section : undefined;
+                  const showSectionHeader = Boolean(q.section && q.section !== prevSection);
                   const isChoice = (q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2;
                   const hasChoiceKey =
                     isChoice &&
@@ -623,19 +892,103 @@ export default function GoogleFormsImportModal({
                     (answers[q.id] as number) >= 0 &&
                     (answers[q.id] as number) < q.options.length;
                   return (
-                    <div
-                      key={q.id}
-                      className={`p-2 rounded-xl bg-slate-950/60 border space-y-1.5 ${
-                        isChoice && !hasChoiceKey ? "border-amber-500/35" : "border-white/10"
-                      }`}
-                    >
-                      <div className="flex items-start gap-1.5">
-                        <span className="text-[10px] font-mono text-slate-500 pt-0.5">{i + 1}.</span>
-                        <p className="text-[11px] text-slate-200 leading-snug flex-1">{q.question}</p>
-                        <span className="shrink-0 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border border-white/10 text-slate-400">
-                          {KIND_LABEL[q.kind]}
-                        </span>
-                      </div>
+                    <React.Fragment key={q.id}>
+                      {showSectionHeader && (
+                        <div className="px-2.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-0.5">
+                          <p className="text-[11px] font-bold text-emerald-300">{q.section}</p>
+                          {q.sectionDescription && (
+                            <p className="text-[10px] text-slate-300 leading-relaxed whitespace-pre-line">
+                              {q.sectionDescription}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {q.introBlocks && q.introBlocks.length > 0 && (
+                        <div className="space-y-1.5">
+                          {q.introBlocks.map((blk, bIdx) => (
+                            <div
+                              key={bIdx}
+                              className="px-2.5 py-2 rounded-xl bg-sky-500/8 border border-sky-500/20 space-y-0.5"
+                            >
+                              {blk.title && (
+                                <p className="text-[11px] font-semibold text-sky-200 whitespace-pre-line">
+                                  {blk.title}
+                                </p>
+                              )}
+                              {blk.body && (
+                                <p className="text-[10px] text-slate-300 leading-relaxed whitespace-pre-line">
+                                  {blk.body}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div
+                        className={`p-2 rounded-xl bg-slate-950/60 border space-y-1.5 ${
+                          isChoice && !hasChoiceKey && keyedChoiceCount > 0 ? "border-amber-500/35" : "border-white/10"
+                        }`}
+                      >
+                        <div className="flex items-start gap-1.5">
+                          <span className="text-[10px] font-mono text-slate-500 pt-0.5">{i + 1}.</span>
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <p className="text-[11px] text-slate-200 leading-snug whitespace-pre-line">
+                              {q.question}
+                              {q.required && <span className="text-rose-400 font-bold ml-1">*</span>}
+                            </p>
+                            {q.description && (
+                              <p className="text-[10px] text-slate-400 leading-relaxed whitespace-pre-line">
+                                {q.description}
+                              </p>
+                            )}
+                            {q.kind === "grid" && q.grid && q.grid.rows.length > 0 && q.grid.columns.length > 0 && (
+                              <div className="overflow-x-auto rounded-lg border border-white/10 bg-slate-900/70 mt-1">
+                                <table className="w-full border-collapse text-left text-[10px]">
+                                  <thead>
+                                    <tr className="border-b border-white/10 bg-slate-950/60">
+                                      <th className="py-1.5 px-2 text-slate-400 font-semibold">
+                                        Griglia ({q.grid.rows.length} righe)
+                                      </th>
+                                      {q.grid.columns.map((col, ci) => (
+                                        <th key={ci} className="py-1.5 px-1.5 text-center text-slate-300 font-semibold whitespace-nowrap">
+                                          {col}
+                                        </th>
+                                      ))}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {q.grid.rows.slice(0, 5).map((r, ri) => (
+                                      <tr key={ri} className="border-b border-white/5 last:border-b-0">
+                                        <td className="py-1 px-2 text-slate-300">{r}</td>
+                                        {q.grid!.columns.map((_, ci) => (
+                                          <td key={ci} className="py-1 px-1.5 text-center">
+                                            <span
+                                              className={`inline-block w-3 h-3 ${
+                                                q.grid?.type === "CHECKBOX" ? "rounded-sm" : "rounded-full"
+                                              } border border-slate-500`}
+                                            />
+                                          </td>
+                                        ))}
+                                      </tr>
+                                    ))}
+                                    {q.grid.rows.length > 5 && (
+                                      <tr>
+                                        <td colSpan={q.grid.columns.length + 1} className="py-1 px-2 text-slate-500 italic">
+                                          … e altre {q.grid.rows.length - 5} righe (tutte interattive in anteprima e prova)
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                          <span className="shrink-0 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border border-white/10 text-slate-400">
+                            {kindBadgeLabel(q)}
+                          </span>
+                        </div>
 
                       {(() => {
                         const safeImage = normalizeQuestionImage(q.image);
@@ -703,22 +1056,29 @@ export default function GoogleFormsImportModal({
                               </button>
                             );
                           })}
+                          {q.hasOther && (
+                            <span className="text-[10px] px-1.5 py-1 rounded-lg border border-dashed border-white/15 text-slate-400 italic">
+                              + Altro…
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => clearAnswer(q.id)}
+                            title="Nessuna chiave quiz: resta una scelta interattiva fedele a Google Moduli"
                             className={`text-[10px] px-1.5 py-1 rounded-lg border transition-colors cursor-pointer ${
                               typeof answers[q.id] !== "number" || (answers[q.id] as number) < 0
-                                ? "bg-amber-500/20 text-amber-200 border-amber-400/50 font-bold"
-                                : "border-white/10 text-slate-400 hover:text-amber-200 hover:border-amber-500/40"
+                                ? "bg-teal-500/15 text-teal-200 border-teal-400/45 font-semibold"
+                                : "border-white/10 text-slate-400 hover:text-teal-200 hover:border-teal-500/40"
                             }`}
                           >
-                            Nessuna (aperta)
+                            Senza chiave
                           </button>
                         </div>
                       )}
 
-                      {q.note && <p className="text-[10px] text-amber-200/80 italic pl-4">{q.note}</p>}
-                    </div>
+                      {q.note && <p className="text-[10px] text-amber-200/80 italic pl-4 whitespace-pre-line">{q.note}</p>}
+                      </div>
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -769,7 +1129,7 @@ export default function GoogleFormsImportModal({
                 <button
                   type="button"
                   onClick={() => void handleScriptRead()}
-                  disabled={loadingScript || loadingLink || !scriptUrl.trim()}
+                  disabled={loadingScript || loadingLink || loadingGoogle || connectingGoogle || !scriptUrl.trim()}
                   className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
                 >
                   {loadingScript ? (
@@ -825,7 +1185,7 @@ export default function GoogleFormsImportModal({
                     <button
                       type="button"
                       onClick={resetAll}
-                      disabled={loadingLink || loadingScript || imageBusy}
+                      disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
                       className="text-[11px] text-slate-400 hover:text-red-300 font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -855,30 +1215,6 @@ export default function GoogleFormsImportModal({
               </p>
             </div>
           </details>
-
-          {error && (
-            <div className="space-y-2">
-              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-
-              {/non è pubblico|richiede l'accesso/i.test(error) && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-100 space-y-1.5">
-                  <p className="font-bold">Come rendere il modulo leggibile (una volta sola):</p>
-                  <ol className="list-decimal pl-5 space-y-1 text-amber-100/90 leading-relaxed">
-                    <li>In Google Moduli premi <b>Pubblica</b> (o <b>Invia</b>) e, sotto <b>Gestisci</b>, scegli <b>Chiunque abbia il link</b>.</li>
-                    <li>Impostazioni → <b>Risposte</b>: “Raccogli indirizzi email” su <b>Non raccogliere</b> o “Rispondente” (non “Verificato”) e disattiva <b>Limita a 1 risposta</b>.</li>
-                    <li>Se il tuo account è Workspace, disattiva <b>Limita agli utenti di …</b> (se è grigio, serve l'ok dell'amministratore).</li>
-                    <li>Le domande con <b>caricamento file</b> obbligano sempre all'accesso: vanno rimosse per questo modulo.</li>
-                  </ol>
-                  <p className="text-amber-100/80">
-                    Prova il link in una finestra anonima: se si apre senza chiedere l'account, l'import funzionerà.
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
 
           {result && (
             <div className="p-4 rounded-2xl bg-teal-500/5 border border-teal-500/25 space-y-3">
@@ -941,22 +1277,45 @@ export default function GoogleFormsImportModal({
             Annulla
           </button>
           {!result ? (
-            <button
-              type="button"
-              onClick={handleAnalyze}
-              disabled={!hasInput || loadingLink || loadingScript || imageBusy}
-              className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Analizza modulo
-            </button>
+            linked ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleAnalyze}
+                  disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-teal-300 border border-teal-500/30 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Riepilogo
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDirectImport}
+                  disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+                >
+                  Importa direttamente nell&apos;editor
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={handleAnalyze}
+                disabled={!hasInput || loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Analizza modulo
+              </button>
+            )
           ) : (
             <button
               type="button"
               onClick={handleApply}
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
             >
-              Importa nell'editor
+              Importa nell&apos;editor
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}

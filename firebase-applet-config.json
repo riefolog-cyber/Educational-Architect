@@ -3,8 +3,10 @@
   "appId": "1:576507441824:web:69717f485fdc55767ccfc5",
   "apiKey": "AIzaSyAntmQ6lPUABelscIBNuKzgLbiLytY37VA",
   "authDomain": "optical-forge-28gvj.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-4db8361d-bec5-4272-8745-7e754ebbb5e8",
   "storageBucket": "optical-forge-28gvj.firebasestorage.app",
   "messagingSenderId": "576507441824",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "576507441824-ghhd942pstt5i36aa5f9a28fi8qp8bti.apps.googleusercontent.com",
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-4db8361d-bec5-4272-8745-7e754ebbb5e8"
 }

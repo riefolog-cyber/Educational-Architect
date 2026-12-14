@@ -69,6 +69,7 @@ interface LiveStudentData {
   currentProgressPercent: number;
   tabSwitches: number;
   pasteAttempts: number;
+  splitScreenAttempts?: number;
   lastHeartbeat: string;
   lastHeartbeatServerMs?: number;
   status: "waiting" | "in_progress" | "self_evaluating" | "submitted" | "offline";
@@ -510,6 +511,7 @@ export default function ClassroomLiveMonitor({
           studentClass: newer.studentClass || older.studentClass,
           tabSwitches: Math.max(prev.tabSwitches || 0, r.tabSwitches || 0),
           pasteAttempts: Math.max(prev.pasteAttempts || 0, r.pasteAttempts || 0),
+          splitScreenAttempts: Math.max(prev.splitScreenAttempts || 0, r.splitScreenAttempts || 0),
           answeredCount: Math.max(prev.answeredCount || 0, r.answeredCount || 0),
           status: prev.status === "submitted" || r.status === "submitted" ? "submitted" : newer.status,
           locked: mergedLocked,
@@ -525,8 +527,8 @@ export default function ClassroomLiveMonitor({
     }
     const merged = Array.from(byId.values());
     merged.sort((a, b) => {
-      const aAlerts = a.tabSwitches + a.pasteAttempts;
-      const bAlerts = b.tabSwitches + b.pasteAttempts;
+      const aAlerts = a.tabSwitches + a.pasteAttempts + (a.splitScreenAttempts || 0);
+      const bAlerts = b.tabSwitches + b.pasteAttempts + (b.splitScreenAttempts || 0);
       if (bAlerts !== aAlerts) return bAlerts - aAlerts;
       return a.studentName.localeCompare(b.studentName);
     });
@@ -595,6 +597,7 @@ export default function ClassroomLiveMonitor({
           currentProgressPercent: Number(row.currentProgressPercent) || 0,
           tabSwitches: Number(row.tabSwitches) || 0,
           pasteAttempts: Number(row.pasteAttempts) || 0,
+          splitScreenAttempts: Number(row.splitScreenAttempts) || 0,
           lastHeartbeat: row.lastHeartbeat || new Date().toISOString(),
           lastHeartbeatServerMs: rowServerHbMs,
           status: row.status || "in_progress",
@@ -888,7 +891,9 @@ export default function ClassroomLiveMonitor({
   const lockedCount = resolvedStudents.filter(s => s.locked).length;
   const offlineCount = resolvedStudents.filter(s => s.status === "offline" && !s.locked).length;
   const alertsCount = resolvedStudents.filter(
-    s => (s.status !== "offline" || s.locked) && (s.locked || s.tabSwitches > 0 || s.pasteAttempts > 0)
+    s =>
+      (s.status !== "offline" || s.locked) &&
+      (s.locked || s.tabSwitches > 0 || s.pasteAttempts > 0 || (s.splitScreenAttempts || 0) > 0)
   ).length;
   const isStudentStuck = (s: LiveStudentData) => {
     if (s.status === "offline" || s.status === "submitted" || s.locked) return false;
@@ -1012,7 +1017,12 @@ export default function ClassroomLiveMonitor({
       if (filter === "stuck") return isStudentStuck(s);
       if (filter === "in_progress") return s.status === "in_progress" || s.status === "self_evaluating";
       if (filter === "submitted") return s.status === "submitted";
-      if (filter === "alerts") return (s.status !== "offline" || s.locked) && (s.locked || s.tabSwitches > 0 || s.pasteAttempts > 0);
+      if (filter === "alerts") {
+        return (
+          (s.status !== "offline" || s.locked) &&
+          (s.locked || s.tabSwitches > 0 || s.pasteAttempts > 0 || (s.splitScreenAttempts || 0) > 0)
+        );
+      }
       if (filter === "offline") return s.status === "offline" && !s.locked;
       return s.status !== "offline" || s.locked || s.id === noticeTargetId || (connectedCount === 0 && offlineCount > 0);
     })
@@ -1021,8 +1031,8 @@ export default function ClassroomLiveMonitor({
       if (a.locked && !b.locked) return -1;
       if (!a.locked && b.locked) return 1;
       // 2. Active alerts
-      const aAlerts = a.tabSwitches > 0 || a.pasteAttempts > 0 ? 1 : 0;
-      const bAlerts = b.tabSwitches > 0 || b.pasteAttempts > 0 ? 1 : 0;
+      const aAlerts = a.tabSwitches > 0 || a.pasteAttempts > 0 || (a.splitScreenAttempts || 0) > 0 ? 1 : 0;
+      const bAlerts = b.tabSwitches > 0 || b.pasteAttempts > 0 || (b.splitScreenAttempts || 0) > 0 ? 1 : 0;
       if (bAlerts !== aAlerts) return bAlerts - aAlerts;
       // 3. Alphabetical (respect blind LIM mode so order doesn't reveal surname)
       return getMonitorName(a).localeCompare(getMonitorName(b));
@@ -1042,6 +1052,7 @@ export default function ClassroomLiveMonitor({
       "Progresso %",
       "Uscite Pagina",
       "Incolla Bloccati",
+      "Split / Schermo Intero",
       "Bloccato",
       "Motivo Blocco",
       "Ingresso Aula",
@@ -1075,6 +1086,7 @@ export default function ClassroomLiveMonitor({
         `${Math.min(100, Math.max(0, s.currentProgressPercent || 0))}%`,
         String(Math.max(0, Number(s.tabSwitches) || 0)),
         String(Math.max(0, Number(s.pasteAttempts) || 0)),
+        String(Math.max(0, Number(s.splitScreenAttempts) || 0)),
         s.locked ? "SI" : "NO",
         sanitizeCsvCell(blindLimMode ? (s.locked ? "Modalita LIM cieca" : "") : s.lockReason || ""),
         sanitizeCsvCell(s.joinedAt && Number.isFinite(Date.parse(s.joinedAt)) ? new Date(s.joinedAt).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : ""),
@@ -1090,6 +1102,7 @@ export default function ClassroomLiveMonitor({
       "0",
       "0",
       "0%",
+      "0",
       "0",
       "0",
       "NO",
@@ -3222,7 +3235,8 @@ export default function ClassroomLiveMonitor({
           <div className="divide-y divide-white/5">
             {filteredStudents.map((student) => {
               const isOffline = student.status === "offline";
-              const hasAlerts = !isOffline && (student.tabSwitches > 0 || student.pasteAttempts > 0);
+              const splitAttempts = student.splitScreenAttempts || 0;
+              const hasAlerts = !isOffline && (student.tabSwitches > 0 || student.pasteAttempts > 0 || splitAttempts > 0);
               const percent = Math.min(100, Math.max(0, student.currentProgressPercent || 0));
               const track = progressChangedAtRef.current[student.id];
               const stagnantMs = track ? currentTime - track.changedAt : 0;
@@ -3473,9 +3487,13 @@ export default function ClassroomLiveMonitor({
                           <div className="px-2.5 py-1 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-[11px] font-semibold flex items-center gap-1.5">
                             <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
                             <span>
-                              {student.tabSwitches > 0 && `${student.tabSwitches} uscite`}
-                              {student.tabSwitches > 0 && student.pasteAttempts > 0 && ", "}
-                              {student.pasteAttempts > 0 && `${student.pasteAttempts} incolla bloccati`}
+                              {[
+                                student.tabSwitches > 0 ? `${student.tabSwitches} uscite` : "",
+                                student.pasteAttempts > 0 ? `${student.pasteAttempts} incolla bloccati` : "",
+                                splitAttempts > 0 ? `${splitAttempts} split/schermo intero` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(", ")}
                             </span>
                           </div>
                         )

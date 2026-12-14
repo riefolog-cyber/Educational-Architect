@@ -1424,10 +1424,29 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                         {oeEntries.length > 0 ? (
                           <div className="space-y-2">
                             <p className="text-[10px] font-bold text-slate-500 uppercase border-b border-white/5 pb-1">
-                              Domande Aperte
+                              Domande Aperte &amp; Quesiti Strutturati
                             </p>
                             {oeEntries.map((entry: any, idx: number) => {
                               const ansText = entry.answer || "Assente";
+                              const displayAns = ansText === "[VUOTO]" ? "[Nessuna risposta valida]" : ansText;
+                              const isMultilineAns = displayAns.includes("\n");
+                              const qMeta = entry.question;
+                              const itemBadgeLabel =
+                                Array.isArray(qMeta?.grid?.rows) && qMeta.grid.rows.length > 0
+                                  ? `GRIGLIA ${idx + 1}`
+                                  : Array.isArray(qMeta?.choice?.options) && qMeta.choice.options.length > 0
+                                  ? String(qMeta.choice.type || "").toUpperCase() === "CHECKBOX"
+                                    ? `CASELLE DI CONTROLLO ${idx + 1}`
+                                    : String(qMeta.choice.type || "").toUpperCase() === "DROP_DOWN"
+                                    ? `ELENCO A DISCESA ${idx + 1}`
+                                    : `SCELTA ${idx + 1}`
+                                  : qMeta?.scale && Number.isFinite(Number(qMeta.scale.low))
+                                  ? `SCALA ${idx + 1}`
+                                  : qMeta?.inputType === "date" || qMeta?.inputType === "time" || qMeta?.inputType === "datetime"
+                                  ? `DATA / ORA ${idx + 1}`
+                                  : qMeta?.shortAnswer === true
+                                  ? `RISPOSTA BREVE ${idx + 1}`
+                                  : `DOMANDA APERTA ${idx + 1}`;
                               const hasEvaluation = Boolean(entry.detail && isValidNumericScore(entry.detail.score));
                               const score = hasEvaluation
                                 ? Number(String(entry.detail.score).trim().replace(",", "."))
@@ -1439,7 +1458,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                 <div key={entry.id ?? idx} className="p-3 bg-slate-950/60 border border-white/5 rounded-xl space-y-2">
                                   <div className="flex items-center justify-between gap-2">
                                     <p className="font-bold text-slate-300 font-mono text-[10px]">
-                                      DOMANDA APERTA {idx + 1}
+                                      {itemBadgeLabel}
                                     </p>
                                     {!isEditing && (
                                       <button
@@ -1454,11 +1473,22 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                     )}
                                   </div>
                                   {entry.question?.question && (
-                                    <p className="text-slate-300 text-[11px] mb-1">{entry.question.question}</p>
+                                    <p className="text-slate-300 text-[11px] mb-1 whitespace-pre-line">{entry.question.question}</p>
                                   )}
-                                  <p className="text-slate-400 italic">
-                                    Risposta studente: &ldquo;{ansText === "[VUOTO]" ? "[Nessuna risposta valida]" : ansText}&rdquo;
-                                  </p>
+                                  {isMultilineAns ? (
+                                    <div className="p-2.5 bg-slate-900/70 border border-white/5 rounded-lg space-y-1">
+                                      <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">
+                                        Risposta studente:
+                                      </p>
+                                      <div className="text-[11px] text-slate-200 whitespace-pre-line leading-relaxed">
+                                        {displayAns}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <p className="text-slate-400 italic whitespace-pre-line">
+                                      Risposta studente: &ldquo;{displayAns}&rdquo;
+                                    </p>
+                                  )}
 
                                   {isEditing ? (
                                     <div className="p-3 bg-slate-900 border border-amber-500/30 rounded-lg space-y-2">

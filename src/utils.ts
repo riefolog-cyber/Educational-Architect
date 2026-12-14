@@ -1,6 +1,8 @@
 /**
  * Utility functions for Educational Architect
  */
+import { evaluateSplitScreenGeometry, type SplitScreenDetection } from "./utils/antiCheat";
+export type { SplitScreenDetection };
 
 /**
  * Safely decodes an HTML numeric character reference into a printable Unicode character,
@@ -1540,12 +1542,7 @@ export function detectGradeDiscrepancy(sub: any, tolerance = 0.3): boolean {
   }
 }
 
-export interface SplitScreenDetection {
-  isSplit: boolean;
-  reason?: string;
-  ratio: number;
-  mode?: "vertical" | "horizontal" | "floating";
-}
+// SplitScreenDetection is exported from ./utils/antiCheat and re-exported above.
 
 // ---- Anti-cheat severity presets (chosen by the teacher at session activation) ----
 export type SeverityPreset = "tollerante" | "normale" | "rigido";
@@ -1781,65 +1778,19 @@ export function detectSplitScreenStatus(): SplitScreenDetection {
   // Check if student is actively focusing an input or textarea (virtual keyboard on mobile decreases innerHeight)
   const activeEl = document.activeElement;
   const isInputFocused = isEditableElement(activeEl);
-  // Keep extending the grace window while the student is typing.
+  // Keep extending the grace window while the student is typing on mobile touch devices.
   if (isInputFocused) markEditableInteraction();
 
-  const screenH = window.screen.availHeight || window.screen.height || 1;
-  const screenW = window.screen.availWidth || window.screen.width || 1;
-  const innerH = window.innerHeight || 1;
-  const innerW = window.innerWidth || 1;
-
-  const heightRatio = innerH / screenH;
-  const widthRatio = innerW / screenW;
-
-  const isPortrait = screenH >= screenW;
-
-  // If no input is focused (e.g. before starting exam, or reading questions/MCQ)
-  // and no keyboard was used a moment ago, a significant reduction in window
-  // dimensions indicates split-screen / multi-window.
-  // iPhone/iPod are excluded from geometry-only detection: iOS phones cannot show
-  // two apps side by side, so a shorter viewport there is only browser chrome or
-  // the keyboard. iPad/Android/desktop keep full detection.
-  const canUseGeometry = !isInputFocused && !isKeyboardViewportShiftActive() && !isIPhone();
-
-  if (canUseGeometry) {
-    // 1. Vertical split screen (typical mobile Android portrait: WhatsApp on top, test app on bottom)
-    // In normal mobile mode, innerH / screenH is typically >= 0.78 even with browser address bar.
-    // In split screen, innerH / screenH drops to ~0.35 - 0.60.
-    if (isPortrait && heightRatio < 0.62) {
-      return {
-        isSplit: true,
-        reason: `Altezza visuale ridotta al ${Math.round(heightRatio * 100)}% dello schermo. Rilevata suddivisione schermo verticale (Split Screen / Multi-Finestra).`,
-        ratio: heightRatio,
-        mode: "vertical"
-      };
-    }
-
-    // 2. Horizontal split screen (side-by-side apps in landscape or tablet/desktop)
-    if (!isPortrait && widthRatio < 0.62) {
-      return {
-        isSplit: true,
-        reason: `Larghezza visuale ridotta al ${Math.round(widthRatio * 100)}% dello schermo. Rilevata suddivisione schermo orizzontale (Split Screen affiancato).`,
-        ratio: widthRatio,
-        mode: "horizontal"
-      };
-    }
-
-    // 3. Floating window / Pop-up view / Picture-in-picture view
-    if (heightRatio < 0.68 && widthRatio < 0.68) {
-      return {
-        isSplit: true,
-        reason: `Finestra ridotta (${Math.round(widthRatio * 100)}% x ${Math.round(heightRatio * 100)}%). Rilevata finestra ridotta o fluttuante.`,
-        ratio: Math.min(heightRatio, widthRatio),
-        mode: "floating"
-      };
-    }
-  }
-
-  return {
-    isSplit: false,
-    ratio: isPortrait ? heightRatio : widthRatio
-  };
+  return evaluateSplitScreenGeometry({
+    screenW: window.screen.availWidth || window.screen.width || 1,
+    screenH: window.screen.availHeight || window.screen.height || 1,
+    innerW: window.innerWidth || 1,
+    innerH: window.innerHeight || 1,
+    isMobileTouch: isMobileTouchDevice(),
+    isIPhone: isIPhone(),
+    isInputFocused,
+    isKeyboardShiftActive: isKeyboardViewportShiftActive(),
+  });
 }
 
 /**

@@ -170,36 +170,24 @@ import {
   UNSPECIFIED_CLASS_LABEL,
 } from "../utils/classGrouping";
 import { isDeferredUnlockedForStudent, getEffectiveAutoReleaseDeadlineMs } from "../utils/deferredSolutions";
-import { normalizeQuestionImage } from "../utils/googleFormsLink";
+import {
+  formatChoiceAnswerText,
+  formatGridAnswerText,
+  normalizeQuestionImage,
+  parseChoiceAnswerText,
+  parseGridAnswerText,
+  type ExamChoiceType,
+} from "../utils/googleFormsLink";
+
+import {
+  isValidRemoteUnlockForCurrentLock,
+  isNativeFormPickerElement,
+  shouldBlockBeforeInputType,
+  isCopyCutStrictlyInsideEditable,
+} from "../utils/antiCheat";
 
 function getLiveStudentDocId(email?: string | null, targetPin?: string | null): string {
   return deriveStudentPseudonym(email || "anonimo", String(targetPin || "").trim().toUpperCase());
-}
-
-/**
- * Verifies that a Firestore or server-relay payload represents an EXPLICIT
- * teacher unlock for the student's current lock (never a missing `locked` field
- * or an older unlock from a prior incident).
- */
-function isValidRemoteUnlockForCurrentLock(
-  data: any,
-  localLockedAtMs: number,
-  localLockId: string,
-  lastSeenUnlockId: string | null
-): boolean {
-  if (!data || data.locked === true || data.lockState === "locked") return false;
-  if (data.locked !== false || data.lockState !== "unlocked") return false;
-  const rId = typeof data.remoteUnlockId === "string" ? data.remoteUnlockId.trim() : "";
-  if (!rId) return false;
-  const unlockedLockId = typeof data.unlockedLockId === "string" ? data.unlockedLockId.trim() : "";
-  if (unlockedLockId && localLockId) {
-    return unlockedLockId === localLockId;
-  }
-  const unlockedAtMs = data.unlockedAt ? Date.parse(String(data.unlockedAt)) : NaN;
-  if (!isNaN(unlockedAtMs) && localLockedAtMs > 0) {
-    return unlockedAtMs >= localLockedAtMs - 3000;
-  }
-  return lastSeenUnlockId !== null && rId !== lastSeenUnlockId;
 }
 
 export interface MissingQuestionItem {
@@ -1321,7 +1309,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   // preserve existing joinedAt and never regress tabSwitches/pasteAttempts after a reload,
   // otherwise Firestore security rules reject updates with permission-denied.
   const joinedAtBySessionRef = useRef<Record<string, string>>({});
-  const infractionFloorBySessionRef = useRef<Record<string, { tabSwitches: number; pasteAttempts: number }>>({});
+  const infractionFloorBySessionRef = useRef<
+    Record<string, { tabSwitches: number; pasteAttempts: number; splitScreenAttempts: number }>
+  >({});
 
   const hydrateCloudLiveTelemetry = useCallback(
     (targetPin: string, cloudData: any) => {
@@ -1341,19 +1331,34 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       const cloudTabs = Number.isFinite(Number(cloudData.tabSwitches)) ? Math.max(0, Math.floor(Number(cloudData.tabSwitches))) : 0;
       const cloudPastes = Number.isFinite(Number(cloudData.pasteAttempts)) ? Math.max(0, Math.floor(Number(cloudData.pasteAttempts))) : 0;
-      const prevFloor = infractionFloorBySessionRef.current[joinedKey] || { tabSwitches: 0, pasteAttempts: 0 };
+      const cloudSplits = Number.isFinite(Number(cloudData.splitScreenAttempts))
+        ? Math.max(0, Math.floor(Number(cloudData.splitScreenAttempts)))
+        : 0;
+      const prevFloor = infractionFloorBySessionRef.current[joinedKey] || {
+        tabSwitches: 0,
+        pasteAttempts: 0,
+        splitScreenAttempts: 0,
+      };
       const nextFloor = {
         tabSwitches: Math.max(prevFloor.tabSwitches, cloudTabs),
         pasteAttempts: Math.max(prevFloor.pasteAttempts, cloudPastes),
+        splitScreenAttempts: Math.max(prevFloor.splitScreenAttempts, cloudSplits),
       };
       infractionFloorBySessionRef.current[joinedKey] = nextFloor;
 
-      if (nextFloor.tabSwitches > 0 || nextFloor.pasteAttempts > 0) {
+      if (nextFloor.tabSwitches > 0 || nextFloor.pasteAttempts > 0 || nextFloor.splitScreenAttempts > 0) {
         setBehavior((prev) => {
           const nextTab = Math.max(prev.tabSwitches, nextFloor.tabSwitches);
           const nextPaste = Math.max(prev.pasteAttempts, nextFloor.pasteAttempts);
-          if (nextTab === prev.tabSwitches && nextPaste === prev.pasteAttempts) return prev;
-          return { ...prev, tabSwitches: nextTab, pasteAttempts: nextPaste };
+          const nextSplit = Math.max(prev.splitScreenAttempts, nextFloor.splitScreenAttempts);
+          if (
+            nextTab === prev.tabSwitches &&
+            nextPaste === prev.pasteAttempts &&
+            nextSplit === prev.splitScreenAttempts
+          ) {
+            return prev;
+          }
+          return { ...prev, tabSwitches: nextTab, pasteAttempts: nextPaste, splitScreenAttempts: nextSplit };
         });
       }
     },
@@ -1494,6 +1499,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
   }, []);
 
+  const latestAnswersRef = useRef(answers);
+  latestAnswersRef.current = answers;
+
   // Live progress synchronization to Firestore + same-origin server relay for Teacher Dashboard
   const syncLiveProgress = useCallback(async (
     status: "waiting" | "in_progress" | "self_evaluating" | "submitted" = "in_progress",
@@ -1509,7 +1517,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     if (!targetPin || !user?.email) return;
     const activeType = override?.examType || examType;
     const activeData = override?.examData || examData;
-    const activeAns = override?.answers || answers;
+    const activeAns = override?.answers || latestAnswersRef.current;
     const activeRunId = override?.runId ?? sessionRunId;
     const liveDocId = getLiveStudentDocId(user.email, targetPin);
     const docRef = dbFirestore ? doc(dbFirestore, "active_sessions", targetPin, "live_students", liveDocId) : null;
@@ -1597,7 +1605,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         };
       }
 
-      const floor = infractionFloorBySessionRef.current[joinedKey] || { tabSwitches: 0, pasteAttempts: 0 };
+      const floor = infractionFloorBySessionRef.current[joinedKey] || {
+        tabSwitches: 0,
+        pasteAttempts: 0,
+        splitScreenAttempts: 0,
+      };
       const safeTabSwitches = Math.min(
         10000,
         Math.max(0, Math.floor(behavior.tabSwitches || 0), floor.tabSwitches, reconciled?.tabSwitches || 0)
@@ -1606,9 +1618,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         10000,
         Math.max(0, Math.floor(behavior.pasteAttempts || 0), floor.pasteAttempts, reconciled?.pasteAttempts || 0)
       );
+      const safeSplitScreenAttempts = Math.min(
+        10000,
+        Math.max(0, Math.floor(behavior.splitScreenAttempts || 0), floor.splitScreenAttempts)
+      );
       infractionFloorBySessionRef.current[joinedKey] = {
         tabSwitches: safeTabSwitches,
         pasteAttempts: safePasteAttempts,
+        splitScreenAttempts: safeSplitScreenAttempts,
       };
 
       const activeAssignedFila = reconciled?.assignedFila || assignedFilaRef.current || assignedFila;
@@ -1673,6 +1690,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           currentProgressPercent: initialPayload.currentProgressPercent,
           tabSwitches: initialPayload.tabSwitches,
           pasteAttempts: initialPayload.pasteAttempts,
+          splitScreenAttempts: infractionFloorBySessionRef.current[joinedKey]?.splitScreenAttempts || 0,
           joinedAt: initialPayload.joinedAt,
           sessionRunId: initialPayload.sessionRunId,
           status: initialPayload.status,
@@ -1926,7 +1944,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         console.warn("Live progress sync skipped:", err);
       }
     }
-  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, answers, behavior.tabSwitches, behavior.pasteAttempts, assignedFila, hydrateCloudLiveTelemetry, getStudentRelayHeaders, applyCollectiveSessionExpiry, applyDeferredSolutionsUnlockState]);
+  }, [dbFirestore, sessionPin, sessionRunId, user?.email, user?.displayName, resolvedStudentClass, examType, examData, behavior.tabSwitches, behavior.pasteAttempts, behavior.splitScreenAttempts, assignedFila, hydrateCloudLiveTelemetry, sendStudentRelayRequest, applyCollectiveSessionExpiry, applyDeferredSolutionsUnlockState]);
 
   // Keeps the latest progress data available to the periodic heartbeat without
   // restarting the interval on every keystroke.
@@ -2027,6 +2045,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const fullscreenLockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveTimeRef = useRef<number | null>(null);
 
+  // Anti-cheat strictness chosen by the teacher at session activation
+  const [severityPreset, setSeverityPreset] = useState<SeverityPreset>("normale");
+  const sev = SEVERITY_PRESETS[severityPreset];
+  const sevRef = useRef(sev);
+  sevRef.current = sev;
+
   const closeFullscreenExit = useCallback(() => {
     if (fullscreenLockTimerRef.current) {
       clearTimeout(fullscreenLockTimerRef.current);
@@ -2034,6 +2058,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }
     if (fullscreenExitTimeRef.current) {
       const duration = Math.max(1, Math.round((Date.now() - fullscreenExitTimeRef.current) / 1000));
+      const maxFsSec = sevRef.current.avvisoMaxSec;
       fullscreenExitTimeRef.current = null;
       setBehavior(prev => {
         const logs = [...prev.infractionsLog];
@@ -2053,16 +2078,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         };
       });
 
-      // Se l'uscita supera i 10 secondi su PC desktop, la prova si blocca e serve lo sblocco del docente
-      if (duration > 10 && !isMobileTouchDevice()) {
-        applyExamLockRef.current(`Uscita da schermo intero superiore a 10s (${duration}s)`);
+      // Se l'uscita raggiunge la soglia del preset su PC desktop, la prova si blocca e serve lo sblocco del docente
+      if (duration >= maxFsSec && !isMobileTouchDevice() && !lockedRef.current) {
+        applyExamLockRef.current(`Uscita da schermo intero superiore a ${maxFsSec}s (${duration}s)`);
       }
     }
   }, []);
-
-  // Anti-cheat strictness chosen by the teacher at session activation
-  const [severityPreset, setSeverityPreset] = useState<SeverityPreset>("normale");
-  const sev = SEVERITY_PRESETS[severityPreset];
   // First warning of the session gets a didactic (non-punitive) preamble
   const firstInfractionShownRef = useRef(false);
 
@@ -2172,19 +2193,28 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
   const applyExamLock = useCallback((reason: string, existingLockId?: string, existingTimestampIso?: string) => {
     if (lockedRef.current) return;
-    if (isInteractingWithInAppDialogRef.current) {
-      console.warn("applyExamLock ignorato: lo studente sta consultando un dialogo didattico interno dell'applicazione.");
-      return;
-    }
-    const nowMs = Date.now();
-    const tsIso = existingTimestampIso || new Date(nowMs).toISOString();
+    // Use server-adjusted clock when stamping lockedAt so drifted school PC clocks
+    // never reject a real teacher unlock (unlockedAt >= localLockedAtMs - 3000).
+    const serverNowMs = Date.now() + serverClockOffsetMsRef.current;
+    const tsIso = existingTimestampIso || new Date(serverNowMs).toISOString();
     const parsedMs = Date.parse(tsIso);
-    const nextLockId = existingLockId || `lk_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
+    const nextLockId = existingLockId || `lk_${serverNowMs}_${Math.random().toString(36).slice(2, 7)}`;
     lockedRef.current = true;
     lockReasonRef.current = reason;
     currentLockIdRef.current = nextLockId;
     lockTimestampIsoRef.current = tsIso;
-    lockAppliedAtRef.current = !isNaN(parsedMs) ? parsedMs : nowMs;
+    lockAppliedAtRef.current = !isNaN(parsedMs) ? parsedMs : serverNowMs;
+    // Blur active element so a locked student cannot keep typing or submit via Enter behind the overlay
+    try {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    } catch {}
+    if (fullscreenLockTimerRef.current) {
+      clearTimeout(fullscreenLockTimerRef.current);
+      fullscreenLockTimerRef.current = null;
+    }
+    setIsFullscreenBlocked(false);
+    setIsSplitScreenBlocked(false);
+    setInfractionModalMsg(null);
     setExamLocked(true);
     setLockReason(reason);
     persistExamLock(true, reason, undefined, nextLockId, tsIso);
@@ -2250,6 +2280,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     if (!cleanPin) return;
     const liveDocId = getLiveStudentDocId(user.email, cleanPin);
     const studentDocRef = doc(dbFirestore, "active_sessions", cleanPin, "live_students", liveDocId);
+    // Track initialization per lock episode so Lock #2, #3, etc. always re-broadcast
+    // missing Firestore lock writes and strictly validate teacher unlocks.
+    let initializedForThisLock = false;
     const unsubscribe = onSnapshot(
       studentDocRef,
       (snap) => {
@@ -2293,11 +2326,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         const remoteId = data?.remoteUnlockId;
         const currentId = remoteId ? String(remoteId).trim() : "";
         const isDocLocked = data?.locked === true || data?.lockState === "locked";
-        if (remoteUnlockSeenRef.current === null) {
-          // First snapshot: NEVER release a restored/active local lock unless Firestore contains
-          // an EXPLICIT teacher unlock (remoteUnlockId + unlocked state) strictly newer than this lock.
-          remoteUnlockSeenRef.current = currentId;
-          const freshlyAppliedLocalLock = Date.now() - lockAppliedAtRef.current < 5000;
+        const serverNowMs = Date.now() + serverClockOffsetMsRef.current;
+
+        if (!initializedForThisLock) {
+          initializedForThisLock = true;
+          const prevSeenUnlockId = remoteUnlockSeenRef.current;
+          const freshlyAppliedLocalLock =
+            lockAppliedAtRef.current > 0 && Math.abs(serverNowMs - lockAppliedAtRef.current) < 4000;
+
           if (lockedRef.current) {
             if (
               !freshlyAppliedLocalLock &&
@@ -2305,28 +2341,49 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 data,
                 lockAppliedAtRef.current,
                 currentLockIdRef.current,
-                remoteUnlockSeenRef.current
+                prevSeenUnlockId
               )
             ) {
+              remoteUnlockSeenRef.current = currentId;
               releaseExamLockRef.current("remote");
-            } else if (!isDocLocked) {
-              // Local lock was not yet written to Firestore (e.g. instant F5 after lock): re-broadcast it now
+              return;
+            }
+            if (currentId) {
+              remoteUnlockSeenRef.current = currentId;
+            } else if (remoteUnlockSeenRef.current === null) {
+              remoteUnlockSeenRef.current = "";
+            }
+            if (!isDocLocked) {
+              // Local lock was not yet written to Firestore (e.g. instant F5 or 2nd lock): re-broadcast it now
               void syncLockState(true, lockReasonRef.current, cleanPin, currentLockIdRef.current, lockTimestampIsoRef.current);
             }
-          } else if (isDocLocked && activeScreenRef.current !== "results") {
-            // Student reloaded or cleared local storage while locked in Firestore: restore lock immediately
-            applyExamLockRef.current(
-              data?.lockReason || "Prova precedentemente bloccata dal sistema o dal docente",
-              undefined,
-              typeof data?.lockedAt === "string" && data.lockedAt ? data.lockedAt : undefined
-            );
+          } else {
+            if (remoteUnlockSeenRef.current === null) {
+              remoteUnlockSeenRef.current = currentId;
+            }
+            if (isDocLocked && activeScreenRef.current !== "results") {
+              applyExamLockRef.current(
+                data?.lockReason || "Prova precedentemente bloccata dal sistema o dal docente",
+                undefined,
+                typeof data?.lockedAt === "string" && data.lockedAt ? data.lockedAt : undefined
+              );
+            }
           }
           return;
         }
-        if (currentId && currentId !== remoteUnlockSeenRef.current && !isDocLocked && data?.lockState === "unlocked") {
-          // Explicit teacher action (new remoteUnlockId) lifts the lock.
+
+        if (
+          lockedRef.current &&
+          isValidRemoteUnlockForCurrentLock(
+            data,
+            lockAppliedAtRef.current,
+            currentLockIdRef.current,
+            remoteUnlockSeenRef.current
+          )
+        ) {
+          // Explicit teacher action (new remoteUnlockId matching/newer than current lock) lifts the lock.
           remoteUnlockSeenRef.current = currentId;
-          if (lockedRef.current) releaseExamLockRef.current("remote");
+          releaseExamLockRef.current("remote");
         } else if (!lockedRef.current && isDocLocked && activeScreenRef.current !== "results") {
           applyExamLockRef.current(
             data?.lockReason || "Prova bloccata dal docente",
@@ -2346,11 +2403,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     );
     return () => unsubscribe();
   }, [sessionPin, user?.email, examLocked, activeScreen]);
-  const latestAnswersRef = useRef(answers);
   const latestPinRef = useRef(sessionPin);
-  useEffect(() => {
-    latestAnswersRef.current = answers;
-  }, [answers]);
   useEffect(() => {
     latestPinRef.current = sessionPin;
   }, [sessionPin]);
@@ -3918,10 +3971,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       if (Date.now() - lastOrientationRef.current < sev.orientationBlackoutMs) {
         return;
       }
-      // Soft keyboard grace: while the student is typing (or the keyboard is
-      // closing and the viewport has not been restored yet) the page height is
-      // legitimately shorter. Never flag it, and clear a pending false positive.
-      if (isKeyboardViewportShiftActive()) {
+      // Soft keyboard grace (MOBILE ONLY): while typing on a touch screen,
+      // the virtual keyboard legitimately shrinks viewport HEIGHT. Never suppress
+      // desktop split-screen or tablet horizontal side-by-side splits.
+      if (isMobileTouchDevice() && isKeyboardViewportShiftActive() && status.mode !== "horizontal") {
+        splitHitsRef.current = 0;
+        setIsSplitScreenBlocked(false);
+        return;
+      }
+
+      if (lockedRef.current) {
         splitHitsRef.current = 0;
         setIsSplitScreenBlocked(false);
         return;
@@ -3990,7 +4049,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     lastUserInteractionAtRef.current = Date.now();
 
     const scheduleLeave = (reason: string, source: "visibility" | "blur") => {
-      if (isInteractingWithInAppDialogRef.current) return;
+      if (lockedRef.current) return;
+      // Transient in-app modal focus transitions can briefly fire window.blur,
+      // but NEVER hide the tab (document.hidden).
+      if (source === "blur" && isInteractingWithInAppDialogRef.current) return;
       if (leaveTimeRef.current || graceTimer) return;
       const leaveStartedAt = Date.now();
       const idleMs = leaveStartedAt - lastUserInteractionAtRef.current;
@@ -4006,7 +4068,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       lockTimerFiredForCurrentLeave = false;
 
       graceTimer = setTimeout(() => {
-        if (isInteractingWithInAppDialogRef.current) {
+        if (lockedRef.current || (source === "blur" && isInteractingWithInAppDialogRef.current && !document.hidden)) {
           graceTimer = null;
           pendingLeaveStartedAt = null;
           leaveIsAutoSleep = false;
@@ -4078,22 +4140,6 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     };
 
     const handleReturn = () => {
-      if (isInteractingWithInAppDialogRef.current) {
-        leaveTimeRef.current = null;
-        pendingLeaveStartedAt = null;
-        leaveIsAutoSleep = false;
-        lockTimerFiredForCurrentLeave = false;
-        if (graceTimer) {
-          clearTimeout(graceTimer);
-          graceTimer = null;
-        }
-        if (pageLeaveLockTimer) {
-          clearTimeout(pageLeaveLockTimer);
-          pageLeaveLockTimer = null;
-        }
-        return;
-      }
-
       if (leaveTimeRef.current) {
         const duration = Math.round((Date.now() - leaveTimeRef.current) / 1000);
         const wasAutoSleep = leaveIsAutoSleep;
@@ -4179,13 +4225,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     // Window Blur (Crucial for split-screen or dual monitors on desktop PC!)
     const handleWindowBlur = () => {
-      // If student is interacting with an in-app dialog (e.g. missing questions guidance)
-      if (isInteractingWithInAppDialogRef.current) return;
+      if (lockedRef.current) return;
       // If document still actually has focus (e.g. internal click/focus shift)
       if (typeof document !== "undefined" && document.hasFocus && document.hasFocus()) return;
 
       const isDualScreenOrTiled = !document.hidden && document.visibilityState === "visible";
       if (isDualScreenOrTiled) {
+        // Ignore transient focus loss from in-app dialog transitions or OS-native form pickers
+        // (<select> dropdowns, <input type="date|time|datetime-local">) while the tab stays visible.
+        if (isInteractingWithInAppDialogRef.current) return;
+        if (isNativeFormPickerElement(document.activeElement as any)) return;
         handleLeave("Click su secondo monitor o applicazione affiancata (perdita del focus visivo)", "blur");
       } else {
         handleLeave("Perdita focus finestra (interazione con altra app affiancata o barra di sistema)", "blur");
@@ -4198,7 +4247,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     // Fullscreen change listener
     const handleFullscreenChange = () => {
-      if (isInteractingWithInAppDialogRef.current) return;
+      if (lockedRef.current) return;
       if (!isAppFullScreen()) {
         // Mobile browsers exit fullscreen automatically when the phone screen sleeps or keyboard opens:
         // never hard-lock mobile devices on fullscreen exit.
@@ -4212,13 +4261,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
         triggerInfraction("uscita_schermo_intero", "Uscita dalla modalità a schermo intero su PC o monitor");
 
-        // Arm 10-second timer: se l'uscita supera i 10 secondi, la prova si blocca e serve lo sblocco del docente
+        // Arm preset-aligned timer: se l'uscita supera sev.avvisoMaxSec, la prova si blocca e serve lo sblocco del docente
+        const maxFsSec = sev.avvisoMaxSec;
         if (fullscreenLockTimerRef.current) {
           clearTimeout(fullscreenLockTimerRef.current);
         }
         fullscreenLockTimerRef.current = setTimeout(() => {
-          if (!isAppFullScreen() && fullscreenExitTimeRef.current) {
-            const currentDur = Math.max(10, Math.round((Date.now() - fullscreenExitTimeRef.current) / 1000));
+          if (!isAppFullScreen() && fullscreenExitTimeRef.current && !lockedRef.current) {
+            const currentDur = Math.max(maxFsSec, Math.round((Date.now() - fullscreenExitTimeRef.current) / 1000));
             setBehavior(prev => {
               const logs = [...prev.infractionsLog];
               for (let i = logs.length - 1; i >= 0; i--) {
@@ -4226,16 +4276,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   logs[i] = {
                     ...logs[i],
                     durationSeconds: currentDur,
-                    details: `Uscita dalla modalità a schermo intero superiore a 10s (${currentDur}s)`,
+                    details: `Uscita dalla modalità a schermo intero superiore a ${maxFsSec}s (${currentDur}s)`,
                   };
                   break;
                 }
               }
               return { ...prev, infractionsLog: logs };
             });
-            applyExamLockRef.current(`Uscita da schermo intero superiore a 10s (${currentDur}s fuori schermo)`);
+            applyExamLockRef.current(`Uscita da schermo intero superiore a ${maxFsSec}s (${currentDur}s fuori schermo)`);
           }
-        }, 10000);
+        }, maxFsSec * 1000);
 
         // The exam must always go back to fullscreen: try immediately.
         // Chrome allows a programmatic re-entry right after an exit;
@@ -4257,19 +4307,30 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       triggerInfraction("copia_incolla", "Tentativo di incollare testo disattivato. Scrivi le tue risposte manualmente.");
     };
 
+    const handleBeforeInput = (e: Event) => {
+      const inputEv = e as InputEvent;
+      if (shouldBlockBeforeInputType(inputEv?.inputType)) {
+        e.preventDefault();
+        triggerInfraction(
+          "copia_incolla",
+          inputEv.inputType === "insertFromDrop"
+            ? "Tentativo di trascinamento testo dall'esterno (Drag & Drop)"
+            : "Tentativo di incollare testo disattivato. Scrivi le tue risposte manualmente."
+        );
+      }
+    };
+
     const handleCopy = (e: ClipboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inField = !!target?.closest?.('input, textarea, [contenteditable="true"]');
-      if (!inField) {
+      const selection = typeof window !== "undefined" && typeof window.getSelection === "function" ? window.getSelection() : null;
+      if (!isCopyCutStrictlyInsideEditable(e.target, selection)) {
         e.preventDefault();
         triggerInfraction("copia_incolla", "Tentativo di copiare il testo della prova o delle domande");
       }
     };
 
     const handleCut = (e: ClipboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inField = !!target?.closest?.('input, textarea, [contenteditable="true"]');
-      if (!inField) {
+      const selection = typeof window !== "undefined" && typeof window.getSelection === "function" ? window.getSelection() : null;
+      if (!isCopyCutStrictlyInsideEditable(e.target, selection)) {
         e.preventDefault();
       }
     };
@@ -4284,7 +4345,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     };
 
     const handleContextMenu = (e: MouseEvent) => {
-      // Inside text inputs/textareas, allow normal text interactions; block outside
+      // Block context menu everywhere to prevent right-click Paste/Copy,
+      // but only log a right-click infraction outside student answer inputs.
       const target = e.target as HTMLElement | null;
       const inField = !!target?.closest?.('input, textarea, [contenteditable="true"]');
       e.preventDefault();
@@ -4294,6 +4356,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // While the exam is hard-locked, block all keyboard input so focused fields/buttons behind the overlay cannot be used
+      if (lockedRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
       const isCmdOrCtrl = e.ctrlKey || e.metaKey;
 
       // 1. DevTools & Source inspection
@@ -4367,6 +4436,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
     document.addEventListener("paste", handlePaste);
+    document.addEventListener("beforeinput", handleBeforeInput, true);
     document.addEventListener("copy", handleCopy);
     document.addEventListener("cut", handleCut);
     document.addEventListener("drop", handleDrop);
@@ -4401,6 +4471,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         clearTimeout(pageLeaveLockTimer);
         pageLeaveLockTimer = null;
       }
+      // Reset transient departure refs so effect re-runs (e.g. severityPreset sync)
+      // never leave scheduleLeave permanently stuck.
+      leaveTimeRef.current = null;
+      fullscreenExitTimeRef.current = null;
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("blur", handleWindowBlur);
       window.removeEventListener("focus", handleWindowFocus);
@@ -4408,6 +4482,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
       document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
       document.removeEventListener("paste", handlePaste);
+      document.removeEventListener("beforeinput", handleBeforeInput, true);
       document.removeEventListener("copy", handleCopy);
       document.removeEventListener("cut", handleCut);
       document.removeEventListener("drop", handleDrop);
@@ -4725,28 +4800,104 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     if (examType === "quiz") {
       const mcList = collectExamMultipleChoice(examData);
+      const oeList = collectQuizOpenEnded(examData);
+      const hasExplicitRequiredFlags = [...mcList, ...oeList].some(
+        (item: any) => typeof item?.required === "boolean"
+      );
+      const isOptionalFormQuestion = (item: any) =>
+        hasExplicitRequiredFlags && item?.required === false;
+
       mcList.forEach((q: any, idx: number) => {
+        if (isOptionalFormQuestion(q)) return;
         if (!hasMcAnswer(answers.mc?.[q.id])) {
           missing.push({
             id: q.id || `mc_${idx}`,
             label: `Domanda ${idx + 1}`,
             type: "mc",
-            domandaTipoLabel: "Scelta multipla",
+            domandaTipoLabel: String(q?.choiceType || "").toUpperCase() === "DROP_DOWN" ? "Elenco a discesa" : "Scelta multipla",
             domandaText: q.question || "",
+            ...(q.sectionTitle ? { sectionTitle: q.sectionTitle } : {}),
             anchorId: `q_mc_${q.id || idx}`,
           });
         }
       });
 
-      const oeList = collectQuizOpenEnded(examData);
       oeList.forEach((q: any, idx: number) => {
-        if (!(answers.oe[q.id] || "").trim()) {
+        if (isOptionalFormQuestion(q)) return;
+        const val = answers.oe[q.id] || "";
+        const gridRows: string[] = Array.isArray(q?.grid?.rows) ? q.grid.rows : [];
+        const gridCols: string[] = Array.isArray(q?.grid?.columns) ? q.grid.columns : [];
+        const choiceOpts: string[] = Array.isArray(q?.choice?.options) ? q.choice.options : [];
+
+        if (gridRows.length > 0 && gridCols.length > 0) {
+          const parsedGrid = parseGridAnswerText(val, gridRows, gridCols);
+          const answeredCount = Object.keys(parsedGrid).length;
+          if (answeredCount < gridRows.length) {
+            const missingRows = gridRows.length - answeredCount;
+            missing.push({
+              id: q.id || `oe_${idx}`,
+              label: `Griglia ${mcList.length + idx + 1}`,
+              type: "oe",
+              domandaTipoLabel:
+                answeredCount > 0
+                  ? `Griglia (mancano ${missingRows}/${gridRows.length} righe)`
+                  : `Griglia (${gridRows.length} righe)`,
+              domandaText: q.question || "",
+              ...(q.sectionTitle ? { sectionTitle: q.sectionTitle } : {}),
+              anchorId: `q_oe_${q.id || idx}`,
+            });
+          }
+          return;
+        }
+
+        if (choiceOpts.length > 0) {
+          const cType: ExamChoiceType =
+            String(q?.choice?.type || "").toUpperCase() === "CHECKBOX"
+              ? "CHECKBOX"
+              : String(q?.choice?.type || "").toUpperCase() === "DROP_DOWN"
+              ? "DROP_DOWN"
+              : "RADIO";
+          const parsedChoice = parseChoiceAnswerText(val, choiceOpts, cType, q?.choice?.hasOther === true);
+          const hasSelection =
+            parsedChoice.selected.length > 0 ||
+            (parsedChoice.otherSelected && parsedChoice.otherText.trim().length > 0);
+          if (!hasSelection) {
+            missing.push({
+              id: q.id || `oe_${idx}`,
+              label: `Domanda ${mcList.length + idx + 1}`,
+              type: "oe",
+              domandaTipoLabel:
+                cType === "CHECKBOX"
+                  ? "Caselle di controllo"
+                  : cType === "DROP_DOWN"
+                  ? "Elenco a discesa"
+                  : "Scelta multipla",
+              domandaText: q.question || "",
+              ...(q.sectionTitle ? { sectionTitle: q.sectionTitle } : {}),
+              anchorId: `q_oe_${q.id || idx}`,
+            });
+          }
+          return;
+        }
+
+        if (!val.trim()) {
+          const tipoLabel =
+            q?.scale && Number.isFinite(Number(q.scale.low))
+              ? "Scala"
+              : q?.inputType === "date" || q?.inputType === "datetime"
+              ? "Data"
+              : q?.inputType === "time"
+              ? "Ora"
+              : q?.shortAnswer === true
+              ? "Risposta breve"
+              : "Domanda aperta";
           missing.push({
             id: q.id || `oe_${idx}`,
-            label: `Domanda Aperta ${mcList.length + idx + 1}`,
+            label: `${tipoLabel} ${mcList.length + idx + 1}`,
             type: "oe",
-            domandaTipoLabel: "Domanda aperta",
+            domandaTipoLabel: tipoLabel,
             domandaText: q.question || "",
+            ...(q.sectionTitle ? { sectionTitle: q.sectionTitle } : {}),
             anchorId: `q_oe_${q.id || idx}`,
           });
         }
@@ -4888,12 +5039,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
   const handleCloseMissingModal = () => {
     setShowMissingQuestionsModal(false);
-    scheduleDialogInteractionEnd(2000);
+    isInteractingWithInAppDialogRef.current = true;
+    scheduleDialogInteractionEnd(1000);
   };
 
   const handleJumpToMissingQuestion = (anchorId: string) => {
     setShowMissingQuestionsModal(false);
-    scheduleDialogInteractionEnd(2500);
+    isInteractingWithInAppDialogRef.current = true;
+    scheduleDialogInteractionEnd(1200);
     setTimeout(() => {
       const el = document.getElementById(anchorId);
       if (el) {
@@ -4911,6 +5064,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   };
 
   const handleSubmitQuizPrompt = () => {
+    if (lockedRef.current) return;
     const gate = getCurrentEarlySubmitGate();
     timerUiStore.update({ earlySubmitGate: gate });
     if (gate.locked) {
@@ -4919,10 +5073,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       });
       return;
     }
-    // Flag dialog interaction so anti-cheat listeners never lock the exam during validation
-    isInteractingWithInAppDialogRef.current = true;
     const missing = getMissingQuestions();
     if (missing.length > 0) {
+      // Short focus-transition grace only (1.2s), NEVER disabling anti-cheat while the modal sits open.
+      isInteractingWithInAppDialogRef.current = true;
+      scheduleDialogInteractionEnd(1200);
       setMissingQuestionsList(missing);
       setShowMissingQuestionsModal(true);
       return;
@@ -5689,6 +5844,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const isAutoExpired = Boolean(options?.autoExpired);
     const autoRetryAttempt = Number(options?.autoRetryAttempt || 0);
     if (submittingEvalRef.current) return;
+    if (lockedRef.current && !isAutoExpired) return;
     const gate = getCurrentEarlySubmitGate();
     timerUiStore.update({ earlySubmitGate: gate });
     if (!isAutoExpired && gate.locked && !gate.isExpired) {
@@ -7584,33 +7740,129 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   </span>
                 )}
               </div>
-              <h2 className="text-xl sm:text-2xl font-display font-bold text-white">
+              <h2 className="text-xl sm:text-2xl font-display font-bold text-white whitespace-pre-line">
                 {examType === "quiz" ? (examData?.title || "Test Valutativo") : (examData?.title || "Workbook Inattivo")}
               </h2>
+              {typeof examData?.description === "string" && examData.description.trim() && (
+                <p className="mt-2.5 max-w-2xl mx-auto text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-line text-left bg-slate-950/40 border border-white/5 rounded-xl px-4 py-3">
+                  {examData.description}
+                </p>
+              )}
             </div>
 
             {(() => {
               const navItems: Array<{ num: number; anchorId: string; answered: boolean; shortType: string }> = [];
               if (examType === "quiz") {
-                const navMc = collectExamMultipleChoice(examData);
-                const navOe = collectQuizOpenEnded(examData);
+                const isOpenItemAnswered = (q: any): boolean => {
+                  const val = answers.oe[q.id] || "";
+                  const gridRows: string[] = Array.isArray(q?.grid?.rows) ? q.grid.rows : [];
+                  const gridCols: string[] = Array.isArray(q?.grid?.columns) ? q.grid.columns : [];
+                  if (gridRows.length > 0 && gridCols.length > 0) {
+                    const parsed = parseGridAnswerText(val, gridRows, gridCols);
+                    return Object.keys(parsed).length >= gridRows.length;
+                  }
+                  const choiceOpts: string[] = Array.isArray(q?.choice?.options) ? q.choice.options : [];
+                  if (choiceOpts.length > 0) {
+                    const cType: ExamChoiceType =
+                      String(q?.choice?.type || "").toUpperCase() === "CHECKBOX"
+                        ? "CHECKBOX"
+                        : String(q?.choice?.type || "").toUpperCase() === "DROP_DOWN"
+                        ? "DROP_DOWN"
+                        : "RADIO";
+                    const parsed = parseChoiceAnswerText(val, choiceOpts, cType, q?.choice?.hasOther === true);
+                    return parsed.selected.length > 0 || (parsed.otherSelected && parsed.otherText.trim().length > 0);
+                  }
+                  return Boolean(val.trim());
+                };
+                const openShortType = (q: any): string => {
+                  if (Array.isArray(q?.choice?.options) && q.choice.options.length > 0) {
+                    const ct = String(q?.choice?.type || "").toUpperCase();
+                    if (ct === "CHECKBOX") return "Caselle di controllo";
+                    if (ct === "DROP_DOWN") return "Elenco a discesa";
+                    return "Scelta multipla";
+                  }
+                  if (Array.isArray(q?.grid?.rows) && q.grid.rows.length > 0) return "Griglia";
+                  if (q?.scale && Number.isFinite(Number(q.scale.low))) return "Scala";
+                  if (q?.inputType === "date" || q?.inputType === "datetime") return "Data";
+                  if (q?.inputType === "time") return "Ora";
+                  if (q?.shortAnswer === true) return "Risposta breve";
+                  return "Domanda aperta";
+                };
+                const quizSections = Array.isArray(examData?.sections) ? examData.sections : [];
+                const useStructuredQuiz = quizSections.length > 0 || examData?.preserveOrder === true;
+                if (useStructuredQuiz) {
+                  const pushOrderedBucket = (mcList: any[], oeList: any[]) => {
+                    const combined = [
+                      ...mcList.map((q: any, idx: number) => ({
+                        type: "mc" as const,
+                        q,
+                        idx,
+                        order: Number.isFinite(Number(q?.order)) ? Number(q.order) : idx,
+                        tie: idx,
+                      })),
+                      ...oeList.map((q: any, idx: number) => ({
+                        type: "oe" as const,
+                        q,
+                        idx,
+                        order: Number.isFinite(Number(q?.order)) ? Number(q.order) : mcList.length + idx,
+                        tie: mcList.length + idx,
+                      })),
+                    ].sort((a, b) => a.order - b.order || a.tie - b.tie);
+                    combined.forEach((entry) => {
+                      if (entry.type === "mc") {
+                        navItems.push({
+                          num: navItems.length + 1,
+                          anchorId: `q_mc_${entry.q.id || entry.idx}`,
+                          answered: hasMcAnswer(answers.mc?.[entry.q.id]),
+                          shortType: "Scelta multipla",
+                        });
+                      } else {
+                        navItems.push({
+                          num: navItems.length + 1,
+                          anchorId: `q_oe_${entry.q.id || entry.idx}`,
+                          answered: isOpenItemAnswered(entry.q),
+                          shortType: openShortType(entry.q),
+                        });
+                      }
+                    });
+                  };
+                  if (quizSections.length > 0) {
+                    const rootMc = Array.isArray(examData?.multipleChoice) ? examData.multipleChoice : [];
+                    const rootOe = Array.isArray(examData?.openEnded) ? examData.openEnded : [];
+                    if (rootMc.length > 0 || rootOe.length > 0) pushOrderedBucket(rootMc, rootOe);
+                    quizSections.forEach((sec: any) => {
+                      pushOrderedBucket(
+                        Array.isArray(sec?.multipleChoice) ? sec.multipleChoice : [],
+                        Array.isArray(sec?.openEnded) ? sec.openEnded : []
+                      );
+                    });
+                  } else {
+                    pushOrderedBucket(
+                      Array.isArray(examData?.multipleChoice) ? examData.multipleChoice : [],
+                      Array.isArray(examData?.openEnded) ? examData.openEnded : []
+                    );
+                  }
+                } else {
+                  const navMc = collectExamMultipleChoice(examData);
+                  const navOe = collectQuizOpenEnded(examData);
+                  navMc.forEach((q: any, idx: number) => {
+                    navItems.push({
+                      num: navItems.length + 1,
+                      anchorId: `q_mc_${q.id || idx}`,
+                      answered: hasMcAnswer(answers.mc?.[q.id]),
+                      shortType: "Scelta multipla",
+                    });
+                  });
+                  navOe.forEach((q: any, idx: number) => {
+                    navItems.push({
+                      num: navItems.length + 1,
+                      anchorId: `q_oe_${q.id || idx}`,
+                      answered: isOpenItemAnswered(q),
+                      shortType: openShortType(q),
+                    });
+                  });
+                }
                 const navRq = Array.isArray(examData?.reflectionQuestions) ? examData.reflectionQuestions : [];
-                navMc.forEach((q: any, idx: number) => {
-                  navItems.push({
-                    num: navItems.length + 1,
-                    anchorId: `q_mc_${q.id || idx}`,
-                    answered: hasMcAnswer(answers.mc?.[q.id]),
-                    shortType: "Scelta multipla",
-                  });
-                });
-                navOe.forEach((q: any, idx: number) => {
-                  navItems.push({
-                    num: navItems.length + 1,
-                    anchorId: `q_oe_${q.id || idx}`,
-                    answered: Boolean((answers.oe[q.id] || "").trim()),
-                    shortType: "Domanda aperta",
-                  });
-                });
                 navRq.forEach((q: any, idx: number) => {
                   navItems.push({
                     num: navItems.length + 1,
@@ -7746,105 +7998,660 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             })()}
 
             {examType === "quiz" ? (
-              // QUIZ Workspace layout (supports both flat root Quiz and sectioned Quiz)
+              // QUIZ Workspace layout (supports classic Quiz, ordered Google Forms Quiz, and sectioned Quiz)
               (() => {
                 const quizMcList = collectExamMultipleChoice(examData);
                 const quizOeList = collectQuizOpenEnded(examData);
                 const quizRqList = Array.isArray(examData?.reflectionQuestions) ? examData.reflectionQuestions : [];
-                return (
-              <div className="space-y-8">
-                {/* MCQ Question List */}
-                {quizMcList.length > 0 && (
-                  <div className="space-y-6">
-                    <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase bg-white/5 px-4 py-2 rounded-xl inline-block border border-white/5">
-                      SEZIONE A: Scelta Multipla
-                    </h3>
+                const quizSections = Array.isArray(examData?.sections) ? examData.sections : [];
+                const useStructuredQuiz = quizSections.length > 0 || examData?.preserveOrder === true;
 
-                    <div className="space-y-6 text-left">
-                      {quizMcList.map((q: any, qIdx: number) => {
-                        const userSel = answers.mc[q.id];
-                        return (
-                          <div key={q.id || qIdx} id={`q_mc_${q.id || qIdx}`} className="p-5 bg-slate-950/30 border border-white/5 rounded-2xl space-y-4 transition-all">
-                            <p className="font-medium text-slate-200">
-                              <span className="text-emerald-400 font-bold mr-2">{qIdx + 1}.</span>
-                              {q.question}
-                              {renderSpeakButton(
-                                `${q.question}. ${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
-                                `quiz_mc_${q.id || qIdx}`
-                              )}
-                              <QuestionMeta q={q} />
+                const renderQuizIntroBlocks = (q: any, keyPrefix: string) => {
+                  const blocks = Array.isArray(q?.introBlocks) ? q.introBlocks : [];
+                  if (blocks.length === 0) return null;
+                  return (
+                    <div className="space-y-2.5 mb-3">
+                      {blocks.map((blk: any, bIdx: number) => (
+                        <div
+                          key={`${keyPrefix}_blk_${bIdx}`}
+                          className="p-4 rounded-2xl bg-sky-500/8 border border-sky-500/20 space-y-1.5 text-left"
+                        >
+                          {typeof blk?.title === "string" && blk.title.trim() && (
+                            <p className="text-sm font-bold text-sky-200 whitespace-pre-line">
+                              {blk.title}
                             </p>
-                            <QuestionFigure src={examData?.images?.[q.id]} />
-                            <div className="grid grid-cols-1 gap-2.5 pl-2">
+                          )}
+                          {typeof blk?.body === "string" && blk.body.trim() && (
+                            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-line">
+                              {blk.body}
+                              {renderSpeakButton(
+                                `${blk?.title ? `${blk.title}. ` : ""}${blk.body}`,
+                                `${keyPrefix}_blk_${bIdx}`
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                };
+
+                const renderQuizMcItem = (q: any, qIdx: number, displayNum: number) => {
+                  const userSel = answers.mc[q.id];
+                  const itemKey = q.id || qIdx;
+                  const isDropdownMc = String(q?.choiceType || "").toUpperCase() === "DROP_DOWN";
+                  return (
+                    <div key={`mc_${itemKey}`}>
+                      {renderQuizIntroBlocks(q, `mc_${itemKey}`)}
+                      <div id={`q_mc_${itemKey}`} className="p-5 bg-slate-950/30 border border-white/5 rounded-2xl space-y-4 transition-all">
+                        <div className="space-y-2">
+                          <p className="font-medium text-slate-200 whitespace-pre-line">
+                            <span className="text-emerald-400 font-bold mr-2">{displayNum}.</span>
+                            {q.question}
+                            {q.required === true && (
+                              <span className="text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
+                            )}
+                            {renderSpeakButton(
+                              `${q.question}. ${q.description ? `${q.description}. ` : ""}${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
+                              `quiz_mc_${itemKey}`
+                            )}
+                            <QuestionMeta q={q} />
+                          </p>
+                          {typeof q.description === "string" && q.description.trim() && (
+                            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed whitespace-pre-line pl-3 border-l-2 border-teal-500/30">
+                              {q.description}
+                            </p>
+                          )}
+                        </div>
+                        <QuestionFigure src={examData?.images?.[q.id]} />
+                        {isDropdownMc ? (
+                          <div className="pl-2 max-w-md">
+                            <select
+                              value={typeof userSel === "number" && userSel >= 0 ? String(userSel) : ""}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                if (raw !== "") handleSelectMC(q.id, Number(raw));
+                              }}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/15 text-sm text-white focus:outline-none focus:border-teal-400 transition-colors cursor-pointer"
+                            >
+                              <option value="">Seleziona un&apos;opzione…</option>
                               {(q.options || []).map((opt: string, optIdx: number) => (
-                                <button
-                                  key={optIdx}
-                                  onClick={() => handleSelectMC(q.id, optIdx)}
-                                  className={`p-3.5 rounded-xl border text-left text-sm transition-all flex items-center justify-between group ${
-                                    userSel === optIdx
-                                      ? "bg-teal-500/10 border-teal-500 text-white font-medium"
-                                      : "bg-slate-900/60 border-white/5 text-slate-400 hover:border-white/20 hover:text-slate-300"
+                                <option key={optIdx} value={String(optIdx)}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 gap-2.5 pl-2">
+                            {(q.options || []).map((opt: string, optIdx: number) => (
+                              <button
+                                key={optIdx}
+                                type="button"
+                                onClick={() => handleSelectMC(q.id, optIdx)}
+                                className={`p-3.5 rounded-xl border text-left text-sm transition-all flex items-center justify-between gap-3 group cursor-pointer ${
+                                  userSel === optIdx
+                                    ? "bg-teal-500/10 border-teal-500 text-white font-medium"
+                                    : "bg-slate-900/60 border-white/5 text-slate-400 hover:border-white/20 hover:text-slate-300"
+                                }`}
+                              >
+                                <span className="whitespace-pre-line">{opt}</span>
+                                <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                  userSel === optIdx
+                                    ? "border-teal-400 bg-teal-400/20 text-teal-400"
+                                    : "border-slate-700 group-hover:border-slate-500"
+                                }`}>
+                                  {userSel === optIdx && <div className="w-1.5 h-1.5 bg-teal-400 rounded-full" />}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                };
+
+                const renderQuizOeItem = (q: any, qIdx: number, displayNum: number) => {
+                  const savedValue = answers.oe[q.id] || "";
+                  const wordCount = savedValue.trim() ? savedValue.trim().split(/\s+/).length : 0;
+                  const itemKey = q.id || qIdx;
+                  const isShort = q?.shortAnswer === true;
+                  const choiceOptions: string[] = Array.isArray(q?.choice?.options) ? q.choice.options : [];
+                  const hasChoice = choiceOptions.length > 0;
+                  const choiceType: ExamChoiceType =
+                    String(q?.choice?.type || "").toUpperCase() === "CHECKBOX"
+                      ? "CHECKBOX"
+                      : String(q?.choice?.type || "").toUpperCase() === "DROP_DOWN"
+                      ? "DROP_DOWN"
+                      : "RADIO";
+                  const choiceHasOther = q?.choice?.hasOther === true && choiceType !== "DROP_DOWN";
+                  const choiceState = hasChoice
+                    ? parseChoiceAnswerText(savedValue, choiceOptions, choiceType, choiceHasOther)
+                    : { selected: [], otherSelected: false, otherText: "" };
+
+                  const gridRows: string[] = Array.isArray(q?.grid?.rows) ? q.grid.rows : [];
+                  const gridCols: string[] = Array.isArray(q?.grid?.columns) ? q.grid.columns : [];
+                  const hasGrid = !hasChoice && gridRows.length > 0 && gridCols.length > 0;
+                  const isGridCheckbox = String(q?.grid?.type || "").toUpperCase() === "CHECKBOX";
+                  const scaleLow = Number(q?.scale?.low);
+                  const scaleHigh = Number(q?.scale?.high);
+                  const hasScale =
+                    !hasChoice &&
+                    !hasGrid &&
+                    Boolean(q?.scale) &&
+                    Number.isInteger(scaleLow) &&
+                    Number.isInteger(scaleHigh) &&
+                    scaleHigh >= scaleLow &&
+                    scaleHigh - scaleLow <= 12;
+                  const nativeInputType =
+                    !hasChoice && !hasGrid && !hasScale && (q?.inputType === "date" || q?.inputType === "time" || q?.inputType === "datetime")
+                      ? (q.inputType as "date" | "time" | "datetime")
+                      : null;
+
+                  const gridSelections = hasGrid ? parseGridAnswerText(savedValue, gridRows, gridCols) : {};
+                  const answeredGridRows = hasGrid ? Object.keys(gridSelections).length : 0;
+
+                  const handleGridToggle = (rIdx: number, cIdx: number) => {
+                    const next: Record<number, number[]> = { ...gridSelections };
+                    const prevCols = Array.isArray(next[rIdx]) ? next[rIdx] : [];
+                    if (isGridCheckbox) {
+                      if (prevCols.includes(cIdx)) {
+                        const filtered = prevCols.filter((c) => c !== cIdx);
+                        if (filtered.length > 0) next[rIdx] = filtered;
+                        else delete next[rIdx];
+                      } else {
+                        next[rIdx] = [...prevCols, cIdx].sort((a, b) => a - b);
+                      }
+                    } else {
+                      next[rIdx] = [cIdx];
+                    }
+                    handleInputOE(q.id, formatGridAnswerText(next, gridRows, gridCols));
+                  };
+
+                  const handleChoiceOptionClick = (optLabel: string) => {
+                    if (choiceType === "CHECKBOX") {
+                      const already = choiceState.selected.includes(optLabel);
+                      const nextSelected = already
+                        ? choiceState.selected.filter((item) => item !== optLabel)
+                        : [...choiceState.selected, optLabel];
+                      handleInputOE(
+                        q.id,
+                        formatChoiceAnswerText(
+                          { ...choiceState, selected: nextSelected },
+                          "CHECKBOX"
+                        )
+                      );
+                    } else {
+                      handleInputOE(
+                        q.id,
+                        formatChoiceAnswerText(
+                          { selected: [optLabel], otherSelected: false, otherText: "" },
+                          choiceType
+                        )
+                      );
+                    }
+                  };
+
+                  const handleChoiceOtherToggle = () => {
+                    if (choiceType === "CHECKBOX") {
+                      const nextOther = !choiceState.otherSelected;
+                      handleInputOE(
+                        q.id,
+                        formatChoiceAnswerText(
+                          {
+                            ...choiceState,
+                            otherSelected: nextOther,
+                            otherText: nextOther ? choiceState.otherText : "",
+                          },
+                          "CHECKBOX"
+                        )
+                      );
+                    } else {
+                      handleInputOE(
+                        q.id,
+                        formatChoiceAnswerText(
+                          { selected: [], otherSelected: true, otherText: choiceState.otherText },
+                          "RADIO"
+                        )
+                      );
+                    }
+                  };
+
+                  const handleChoiceOtherTextChange = (textVal: string) => {
+                    handleInputOE(
+                      q.id,
+                      formatChoiceAnswerText(
+                        choiceType === "CHECKBOX"
+                          ? { ...choiceState, otherSelected: true, otherText: textVal }
+                          : { selected: [], otherSelected: true, otherText: textVal },
+                        choiceType
+                      )
+                    );
+                  };
+
+                  const oeSpeechText = hasChoice
+                    ? `${String(q.question || "")}. ${q.description ? `${q.description}. ` : ""}${choiceOptions.map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`
+                    : `${String(q.question || "")}${q.description ? `. ${q.description}` : ""}`;
+
+                  return (
+                    <div key={`oe_${itemKey}`}>
+                      {renderQuizIntroBlocks(q, `oe_${itemKey}`)}
+                      <div id={`q_oe_${itemKey}`} className="p-5 bg-slate-950/30 border border-white/5 rounded-2xl space-y-4 transition-all">
+                        <div className="space-y-2">
+                          <p className="font-medium text-slate-200 whitespace-pre-line">
+                            <span className="text-emerald-400 font-bold mr-2">{displayNum}.</span>
+                            {q.question}
+                            {q.required === true && (
+                              <span className="text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
+                            )}
+                            {renderSpeakButton(oeSpeechText, `quiz_oe_${itemKey}`)}
+                            <QuestionMeta q={q} />
+                          </p>
+                          {typeof q.description === "string" && q.description.trim() && (
+                            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed whitespace-pre-line pl-3 border-l-2 border-emerald-500/30">
+                              {q.description}
+                            </p>
+                          )}
+                        </div>
+                        <QuestionFigure src={examData?.images?.[q.id]} />
+
+                        {hasChoice ? (
+                          choiceType === "DROP_DOWN" ? (
+                            <div className="pl-2 max-w-md">
+                              <select
+                                value={choiceState.selected[0] || ""}
+                                onChange={(e) => handleInputOE(q.id, e.target.value)}
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/15 text-sm text-white focus:outline-none focus:border-teal-400 transition-colors cursor-pointer"
+                              >
+                                <option value="">Seleziona un&apos;opzione…</option>
+                                {choiceOptions.map((opt, optIdx) => (
+                                  <option key={optIdx} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5 pl-1">
+                              {choiceOptions.map((opt, optIdx) => {
+                                const isSelected = choiceState.selected.includes(opt);
+                                const isCheckbox = choiceType === "CHECKBOX";
+                                return (
+                                  <button
+                                    key={optIdx}
+                                    type="button"
+                                    role={isCheckbox ? "checkbox" : "radio"}
+                                    aria-checked={isSelected}
+                                    onClick={() => handleChoiceOptionClick(opt)}
+                                    className={`w-full p-3.5 rounded-xl border text-left text-sm transition-all flex items-center gap-3 group cursor-pointer ${
+                                      isSelected
+                                        ? "bg-teal-500/12 border-teal-400/70 text-white font-medium"
+                                        : "bg-slate-900/60 border-white/10 text-slate-300 hover:border-white/25 hover:text-white"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-5 h-5 ${
+                                        isCheckbox ? "rounded-md" : "rounded-full"
+                                      } border-2 flex items-center justify-center shrink-0 transition-all ${
+                                        isSelected
+                                          ? "border-teal-400 bg-teal-500/20"
+                                          : "border-slate-600 group-hover:border-slate-400"
+                                      }`}
+                                    >
+                                      {isSelected &&
+                                        (isCheckbox ? (
+                                          <span className="text-[11px] font-bold text-teal-300 leading-none">✓</span>
+                                        ) : (
+                                          <span className="w-2.5 h-2.5 rounded-full bg-teal-400" />
+                                        ))}
+                                    </span>
+                                    <span className="whitespace-pre-line flex-1">{opt}</span>
+                                  </button>
+                                );
+                              })}
+
+                              {choiceHasOther && (
+                                <div
+                                  className={`p-3 rounded-xl border transition-all flex flex-wrap items-center gap-3 ${
+                                    choiceState.otherSelected
+                                      ? "bg-teal-500/12 border-teal-400/70"
+                                      : "bg-slate-900/60 border-white/10"
                                   }`}
                                 >
-                                  <span>{opt}</span>
-                                  <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                                    userSel === optIdx
-                                      ? "border-teal-400 bg-teal-400/20 text-teal-400"
-                                      : "border-slate-700 group-hover:border-slate-500"
-                                  }`}>
-                                    {userSel === optIdx && <div className="w-1.5 h-1.5 bg-teal-400 rounded-full" />}
-                                  </div>
-                                </button>
-                              ))}
+                                  <button
+                                    type="button"
+                                    role={choiceType === "CHECKBOX" ? "checkbox" : "radio"}
+                                    aria-checked={choiceState.otherSelected}
+                                    onClick={handleChoiceOtherToggle}
+                                    className="inline-flex items-center gap-3 text-sm text-slate-300 hover:text-white cursor-pointer"
+                                  >
+                                    <span
+                                      className={`w-5 h-5 ${
+                                        choiceType === "CHECKBOX" ? "rounded-md" : "rounded-full"
+                                      } border-2 flex items-center justify-center shrink-0 ${
+                                        choiceState.otherSelected
+                                          ? "border-teal-400 bg-teal-500/20"
+                                          : "border-slate-600"
+                                      }`}
+                                    >
+                                      {choiceState.otherSelected &&
+                                        (choiceType === "CHECKBOX" ? (
+                                          <span className="text-[11px] font-bold text-teal-300 leading-none">✓</span>
+                                        ) : (
+                                          <span className="w-2.5 h-2.5 rounded-full bg-teal-400" />
+                                        ))}
+                                    </span>
+                                    <span>Altro:</span>
+                                  </button>
+                                  <input
+                                    type="text"
+                                    value={choiceState.otherText}
+                                    onFocus={() => {
+                                      if (!choiceState.otherSelected) handleChoiceOtherToggle();
+                                    }}
+                                    onChange={(e) => handleChoiceOtherTextChange(e.target.value)}
+                                    placeholder="Specifica la tua risposta..."
+                                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-950/70 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-teal-400"
+                                  />
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Open Ended Question List */}
-                {quizOeList.length > 0 && (
-                  <div className="space-y-6 pt-4 border-t border-white/5">
-                    <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase bg-white/5 px-4 py-2 rounded-xl inline-block border border-white/5">
-                      SEZIONE B: Domande Aperte
-                    </h3>
-
-                    <div className="space-y-6 text-left">
-                      {quizOeList.map((q: any, qIdx: number) => {
-                        const savedValue = answers.oe[q.id] || "";
-                        const wordCount = savedValue.trim() ? savedValue.trim().split(/\s+/).length : 0;
-                        return (
-                          <div key={q.id || qIdx} id={`q_oe_${q.id || qIdx}`} className="space-y-3 transition-all rounded-2xl p-2 -m-2">
-                            <p className="font-medium text-slate-200">
-                              <span className="text-emerald-400 font-bold mr-2">
-                                {quizMcList.length + qIdx + 1}.
+                          )
+                        ) : hasGrid ? (
+                          <div className="space-y-2.5">
+                            <div className="overflow-x-auto rounded-2xl border border-white/10 bg-slate-950/55">
+                              <table className="w-full border-collapse text-left">
+                                <thead>
+                                  <tr className="border-b border-white/10 bg-slate-900/70">
+                                    <th
+                                      scope="col"
+                                      className="py-3 px-3.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 min-w-[200px] sm:min-w-[260px]"
+                                    >
+                                      Voce
+                                    </th>
+                                    {gridCols.map((col, cIdx) => (
+                                      <th
+                                        key={cIdx}
+                                        scope="col"
+                                        className="py-3 px-2.5 text-center text-xs font-semibold text-slate-200 min-w-[92px] align-bottom"
+                                      >
+                                        {col}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {gridRows.map((rowLabel, rIdx) => {
+                                    const rowSelected = gridSelections[rIdx] || [];
+                                    return (
+                                      <tr
+                                        key={rIdx}
+                                        className={`border-b border-white/5 last:border-b-0 transition-colors ${
+                                          rIdx % 2 === 0 ? "bg-white/[0.015]" : "bg-transparent"
+                                        } hover:bg-teal-500/[0.04]`}
+                                      >
+                                        <th
+                                          scope="row"
+                                          className="py-3 px-3.5 text-xs sm:text-sm font-normal text-slate-200 leading-snug"
+                                        >
+                                          {rowLabel}
+                                        </th>
+                                        {gridCols.map((colLabel, cIdx) => {
+                                          const checked = rowSelected.includes(cIdx);
+                                          return (
+                                            <td key={cIdx} className="py-2.5 px-2 text-center align-middle">
+                                              <button
+                                                type="button"
+                                                role={isGridCheckbox ? "checkbox" : "radio"}
+                                                aria-checked={checked}
+                                                aria-label={`${rowLabel} — ${colLabel}`}
+                                                onClick={() => handleGridToggle(rIdx, cIdx)}
+                                                className="inline-flex items-center justify-center w-9 h-9 rounded-xl hover:bg-white/5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                                              >
+                                                <span
+                                                  className={`w-5 h-5 ${
+                                                    isGridCheckbox ? "rounded-md" : "rounded-full"
+                                                  } border-2 flex items-center justify-center transition-all ${
+                                                    checked
+                                                      ? "border-teal-400 bg-teal-500/20 shadow-[0_0_10px_rgba(45,212,191,0.28)]"
+                                                      : "border-slate-600 bg-slate-900/70 hover:border-slate-400"
+                                                  }`}
+                                                >
+                                                  {checked &&
+                                                    (isGridCheckbox ? (
+                                                      <span className="text-[11px] font-bold text-teal-300 leading-none">✓</span>
+                                                    ) : (
+                                                      <span className="w-2.5 h-2.5 rounded-full bg-teal-400" />
+                                                    ))}
+                                                </span>
+                                              </button>
+                                            </td>
+                                          );
+                                        })}
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
+                              <span
+                                className={
+                                  answeredGridRows >= gridRows.length
+                                    ? "text-emerald-400 font-semibold"
+                                    : "text-amber-300/90 font-medium"
+                                }
+                              >
+                                {answeredGridRows} / {gridRows.length} righe compilate
+                                {answeredGridRows >= gridRows.length ? " ✓" : ""}
                               </span>
-                              {q.question}
-                              {renderSpeakButton(String(q.question || ""), `quiz_oe_${q.id || qIdx}`)}
-                              <QuestionMeta q={q} />
-                            </p>
-                            <QuestionFigure src={examData?.images?.[q.id]} />
-                            <div className="space-y-1.5">
-                              <textarea
-                                value={savedValue}
-                                onChange={(e) => handleInputOE(q.id, e.target.value)}
-                                placeholder="Scrivi qui i dettagli..."
-                                className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-white/10 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
-                              />
-                              <div className="flex justify-between items-center text-xs text-slate-500 px-1">
-                                <span>Severità brevità attiva</span>
-                                <span className={wordCount >= 15 ? "text-emerald-400 font-medium" : "text-slate-500"}>
-                                  {wordCount} parole {wordCount < 15 && "(minimo consigliato: 15-20 per la sufficienza)"}
-                                </span>
+                              {answeredGridRows > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleInputOE(q.id, "")}
+                                  className="text-slate-400 hover:text-red-300 underline cursor-pointer"
+                                >
+                                  Azzera griglia
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ) : hasScale ? (
+                          <div className="p-4 rounded-2xl bg-slate-950/55 border border-white/10 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              {q.scale?.lowLabel && (
+                                <span className="text-xs text-slate-400 font-medium">{q.scale.lowLabel}</span>
+                              )}
+                              <div className="flex items-center justify-center gap-2 sm:gap-3 flex-wrap mx-auto">
+                                {Array.from({ length: scaleHigh - scaleLow + 1 }, (_, i) => scaleLow + i).map((val) => {
+                                  const selected = savedValue.trim() === String(val);
+                                  return (
+                                    <button
+                                      key={val}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={selected}
+                                      onClick={() => handleInputOE(q.id, String(val))}
+                                      className={`w-10 h-10 rounded-full border-2 font-mono font-bold text-sm transition-all cursor-pointer flex items-center justify-center ${
+                                        selected
+                                          ? "border-teal-400 bg-teal-500/20 text-white shadow-[0_0_12px_rgba(45,212,191,0.3)]"
+                                          : "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500 hover:text-white"
+                                      }`}
+                                    >
+                                      {val}
+                                    </button>
+                                  );
+                                })}
                               </div>
+                              {q.scale?.highLabel && (
+                                <span className="text-xs text-slate-400 font-medium">{q.scale.highLabel}</span>
+                              )}
+                            </div>
+                          </div>
+                        ) : nativeInputType ? (
+                          <div className="pl-1 max-w-xs">
+                            <input
+                              type={nativeInputType === "datetime" ? "datetime-local" : nativeInputType}
+                              value={savedValue}
+                              onChange={(e) => handleInputOE(q.id, e.target.value)}
+                              className="w-full px-3.5 py-2.5 bg-slate-950/60 border border-white/15 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500 transition-colors"
+                            />
+                          </div>
+                        ) : isShort ? (
+                          <div className="pl-1 max-w-xl">
+                            <input
+                              type="text"
+                              value={savedValue}
+                              onChange={(e) => handleInputOE(q.id, e.target.value)}
+                              placeholder="La tua risposta"
+                              className="w-full px-4 py-3 bg-slate-950/60 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors text-sm select-text"
+                            />
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <textarea
+                              value={savedValue}
+                              onChange={(e) => handleInputOE(q.id, e.target.value)}
+                              placeholder="Scrivi qui i dettagli..."
+                              className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-white/10 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
+                            />
+                            <div className="flex justify-between items-center text-xs text-slate-500 px-1">
+                              <span>Severità brevità attiva</span>
+                              <span className={wordCount >= 15 ? "text-emerald-400 font-medium" : "text-slate-500"}>
+                                {wordCount} parole {wordCount < 15 && "(minimo consigliato: 15-20 per la sufficienza)"}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                };
+
+                const sortBucketEntries = (mcList: any[], oeList: any[]) =>
+                  [
+                    ...mcList.map((q: any, idx: number) => ({
+                      type: "mc" as const,
+                      q,
+                      idx,
+                      order: Number.isFinite(Number(q?.order)) ? Number(q.order) : idx,
+                      tie: idx,
+                    })),
+                    ...oeList.map((q: any, idx: number) => ({
+                      type: "oe" as const,
+                      q,
+                      idx,
+                      order: Number.isFinite(Number(q?.order)) ? Number(q.order) : mcList.length + idx,
+                      tie: mcList.length + idx,
+                    })),
+                  ].sort((a, b) => a.order - b.order || a.tie - b.tie);
+
+                let runningNum = 0;
+
+                return (
+              <div className="space-y-8">
+                {useStructuredQuiz ? (
+                  quizSections.length > 0 ? (
+                    <div className="space-y-8 text-left">
+                      {(() => {
+                        const rootMc = Array.isArray(examData?.multipleChoice) ? examData.multipleChoice : [];
+                        const rootOe = Array.isArray(examData?.openEnded) ? examData.openEnded : [];
+                        if (rootMc.length === 0 && rootOe.length === 0) return null;
+                        const entries = sortBucketEntries(rootMc, rootOe);
+                        return (
+                          <div className="space-y-6">
+                            {entries.map((entry) => {
+                              runningNum += 1;
+                              return entry.type === "mc"
+                                ? renderQuizMcItem(entry.q, entry.idx, runningNum)
+                                : renderQuizOeItem(entry.q, entry.idx, runningNum);
+                            })}
+                          </div>
+                        );
+                      })()}
+
+                      {quizSections.map((sec: any, sIdx: number) => {
+                        const secMc = Array.isArray(sec?.multipleChoice) ? sec.multipleChoice : [];
+                        const secOe = Array.isArray(sec?.openEnded) ? sec.openEnded : [];
+                        const entries = sortBucketEntries(secMc, secOe);
+                        if (entries.length === 0 && !sec?.title && !sec?.description) return null;
+                        return (
+                          <div key={`quiz_sec_${sIdx}`} className="p-5 bg-slate-950/25 border border-white/10 rounded-2xl space-y-5">
+                            <div className="border-b border-white/10 pb-3 space-y-1.5">
+                              <span className="text-[10px] font-mono uppercase tracking-wider text-teal-400">
+                                Sezione {sIdx + 1} di {quizSections.length}
+                              </span>
+                              {sec?.title && (
+                                <h3 className="text-base sm:text-lg font-display font-bold text-white whitespace-pre-line">
+                                  {sec.title}
+                                </h3>
+                              )}
+                              {typeof sec?.description === "string" && sec.description.trim() && (
+                                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-line">
+                                  {sec.description}
+                                  {renderSpeakButton(
+                                    `${sec?.title ? `${sec.title}. ` : ""}${sec.description}`,
+                                    `quiz_sec_desc_${sIdx}`
+                                  )}
+                                </p>
+                              )}
+                            </div>
+                            <div className="space-y-5">
+                              {entries.map((entry) => {
+                                runningNum += 1;
+                                return entry.type === "mc"
+                                  ? renderQuizMcItem(entry.q, entry.idx, runningNum)
+                                  : renderQuizOeItem(entry.q, entry.idx, runningNum);
+                              })}
                             </div>
                           </div>
                         );
                       })}
                     </div>
-                  </div>
+                  ) : (
+                    <div className="space-y-6 text-left">
+                      {sortBucketEntries(
+                        Array.isArray(examData?.multipleChoice) ? examData.multipleChoice : [],
+                        Array.isArray(examData?.openEnded) ? examData.openEnded : []
+                      ).map((entry) => {
+                        runningNum += 1;
+                        return entry.type === "mc"
+                          ? renderQuizMcItem(entry.q, entry.idx, runningNum)
+                          : renderQuizOeItem(entry.q, entry.idx, runningNum);
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <>
+                    {/* MCQ Question List */}
+                    {quizMcList.length > 0 && (
+                      <div className="space-y-6">
+                        <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase bg-white/5 px-4 py-2 rounded-xl inline-block border border-white/5">
+                          SEZIONE A: Scelta Multipla
+                        </h3>
+
+                        <div className="space-y-6 text-left">
+                          {quizMcList.map((q: any, qIdx: number) => renderQuizMcItem(q, qIdx, qIdx + 1))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Open Ended Question List */}
+                    {quizOeList.length > 0 && (
+                      <div className="space-y-6 pt-4 border-t border-white/5">
+                        <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase bg-white/5 px-4 py-2 rounded-xl inline-block border border-white/5">
+                          SEZIONE B: Domande Aperte
+                        </h3>
+
+                        <div className="space-y-6 text-left">
+                          {quizOeList.map((q: any, qIdx: number) =>
+                            renderQuizOeItem(q, qIdx, quizMcList.length + qIdx + 1)
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {/* Fallback Reflection Questions if present at root in Quiz */}
@@ -7860,7 +8667,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const wordCount = savedValue.trim() ? savedValue.trim().split(/\s+/).length : 0;
                         return (
                           <div key={q.id || qIdx} id={`q_rq_${q.id || qIdx}`} className="space-y-3 transition-all rounded-2xl p-2 -m-2">
-                            <p className="font-medium text-slate-200">
+                            <p className="font-medium text-slate-200 whitespace-pre-line">
                               <span className="text-teal-400 font-bold mr-2">
                                 {quizMcList.length + quizOeList.length + qIdx + 1}.
                               </span>
@@ -9065,7 +9872,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             Sui computer fissi e postazioni PC scolastiche la prova deve svolgersi esclusivamente a <b>Schermo Intero</b> per garantire la regolarità del test ed impedire l'accesso ad altre finestre o applicazioni.
             <br />
             <span className="text-rose-300 font-semibold mt-1.5 inline-block">
-              Attenzione: hai 10 secondi per rientrare a schermo intero. Oltre i 10 secondi la prova si bloccherà e richiederà lo sblocco del docente.
+              Attenzione: hai {sev.avvisoMaxSec} secondi per rientrare a schermo intero. Oltre i {sev.avvisoMaxSec} secondi la prova si bloccherà e richiederà lo sblocco del docente.
             </span>
           </p>
           <div className="p-3 bg-[#111622] border border-white/[0.08] rounded-xl text-xs text-[#C6D0DF] font-mono mb-6 max-w-md">

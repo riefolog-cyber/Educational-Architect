@@ -4,7 +4,10 @@
  * Run with: npm run test:server
  */
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { stripExamAnswers } from "../src/utils/examSecurity";
 import {
@@ -5485,6 +5488,356 @@ async function main() {
         if (prevAppUrl === undefined) delete process.env.APP_URL;
         else process.env.APP_URL = prevAppUrl;
       }
+    });
+
+    await runTest("Google Forms Direct Import: /api/google/forms-direct verifica auth docente, supporta /u/1/d/, importa soluzioni e gestisce 401", async () => {
+      // 1. Requires teacher auth (401 without Bearer)
+      const noTeacherAuth = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/google/forms-direct",
+        { url: "https://docs.google.com/forms/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit", accessToken: "ya29.test-forms-token" },
+        { "X-Forwarded-For": "203.0.113.79" }
+      );
+      assert.equal(noTeacherAuth.status, 401);
+
+      // 2. Requires client Google Forms access token (401 authExpired)
+      const noFormsToken = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/google/forms-direct",
+        { url: "https://docs.google.com/forms/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit" },
+        { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.79" }
+      );
+      assert.equal(noFormsToken.status, 401);
+      assert.equal(noFormsToken.data?.authExpired, true);
+
+      // 3. Rejects responder /d/e/1FAIpQLS... link with clear guidance (400)
+      const responderRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/google/forms-direct",
+        {
+          url: "https://docs.google.com/forms/d/e/1FAIpQLSfExampleResponderId12345/viewform",
+          accessToken: "ya29.test-forms-token",
+        },
+        {
+          Authorization: "Bearer test-primary-teacher-token",
+          "X-Forwarded-For": "203.0.113.79",
+        }
+      );
+      assert.equal(responderRes.status, 400);
+      assert.ok(String(responderRes.data?.error || "").includes("/edit"));
+
+      // 4. Imports multi-account /forms/u/1/d/<ID>/edit form with quiz answer key via mocked Forms API
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const u = String(input || "");
+        if (u.startsWith("https://forms.googleapis.com/v1/forms/")) {
+          const authHdr = String((init?.headers as any)?.Authorization || "");
+          if (authHdr === "Bearer ya29.expired-token") {
+            return new Response(JSON.stringify({ error: { message: "Invalid Credentials" } }), {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          assert.equal(authHdr, "Bearer ya29.valid-forms-token");
+          return new Response(
+            JSON.stringify({
+              formId: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+              info: { title: "Verifica di Storia", description: "Modulo personale di prova" },
+              items: [
+                {
+                  itemId: "q1",
+                  title: "In che anno è caduto l'Impero Romano d'Occidente?",
+                  questionItem: {
+                    question: {
+                      required: true,
+                      grading: {
+                        pointValue: 2,
+                        correctAnswers: { answers: [{ value: "476 d.C." }] },
+                      },
+                      choiceQuestion: {
+                        type: "RADIO",
+                        options: [{ value: "410 d.C." }, { value: "476 d.C." }, { value: "1453 d.C." }],
+                      },
+                    },
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const okRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/google/forms-direct",
+          {
+            url: "https://docs.google.com/forms/u/1/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit",
+            accessToken: "ya29.valid-forms-token",
+          },
+          {
+            Authorization: "Bearer test-primary-teacher-token",
+            "X-Forwarded-For": "203.0.113.79",
+          }
+        );
+        assert.equal(okRes.status, 200);
+        assert.equal(okRes.data?.ok, true);
+        assert.equal(okRes.data?.form?.title, "Verifica di Storia");
+        assert.equal(okRes.data?.form?.keySource, "api");
+        assert.equal(okRes.data?.form?.keyedCount, 1);
+        assert.equal(okRes.data?.form?.questions?.[0]?.correctIndex, 1);
+        assert.equal(okRes.data?.form?.questions?.[0]?.points, 2);
+
+        // 5. Expired Google Forms token returns 401 with authExpired: true
+        const expiredRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/google/forms-direct",
+          {
+            url: "https://docs.google.com/forms/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit",
+            accessToken: "ya29.expired-token",
+          },
+          {
+            Authorization: "Bearer test-primary-teacher-token",
+            "X-Forwarded-For": "203.0.113.79",
+          }
+        );
+        assert.equal(expiredRes.status, 401);
+        assert.equal(expiredRes.data?.authExpired, true);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("JSON Body Parser Hardening: richieste JSON con Content-Encoding gzip vengono rifiutate (415)", async () => {
+      const compressedRes = await originalFetch(`http://127.0.0.1:${port}/api/google/forms-direct`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Encoding": "gzip",
+          "X-Forwarded-For": "203.0.113.80",
+        },
+        body: Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]),
+      });
+      assert.equal(compressedRes.status, 415);
+    });
+
+    await runTest("Vault & Forms Direct Hardening: nessun file chiave su /tmp e nessun leak di errori di rete grezzi su /api/google/forms-direct", async () => {
+      assert.equal(fs.existsSync(path.join(os.tmpdir(), "ea_session_secret.key")), false);
+
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = String(input);
+        if (url.startsWith("https://forms.googleapis.com/v1/forms/")) {
+          assert.equal(init?.redirect, "error", "Google Forms fetch must disallow redirects with Bearer token");
+          throw new Error("getaddrinfo ENOTFOUND internal.secret.host.local");
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const errRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/google/forms-direct",
+          {
+            url: "https://docs.google.com/forms/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit",
+            accessToken: "ya29.valid-forms-token",
+          },
+          {
+            Authorization: "Bearer test-primary-teacher-token",
+            "X-Forwarded-For": "203.0.113.81",
+          }
+        );
+        assert.equal(errRes.status, 502);
+        assert.equal(String(errRes.data?.error || "").includes("internal.secret.host.local"), false);
+        assert.equal(String(errRes.data?.error || "").includes("ENOTFOUND"), false);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Anti-Cheat Cold-Server Unlock Tombstone: lo sblocco docente resiste al reload studente anche se la postazione non era in RAM", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_tombstone_1" },
+      };
+
+      const pin = "TOMB01";
+      const oldLockIso = new Date(Date.now() - 20_000).toISOString();
+
+      // 1. Teacher clicks "Sblocca" when the student is NOT yet in server RAM (e.g. cold container restart)
+      const teacherUnlock = await httpJsonRequest(
+        port,
+        "POST",
+        `/api/live/action/${pin}`,
+        { action: "unlock", studentId: "stu_cold_1", remoteUnlockId: "u_cold_1" },
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(teacherUnlock.status, 200);
+
+      // 2. Reloading student sends heartbeat still reporting the OLD lock -> server MUST keep unlocked and deliver remoteUnlockId
+      const staleReloadHb = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin,
+        studentId: "stu_cold_1",
+        studentName: "Studente Cold",
+        studentEmail: "cold@scuola.it",
+        locked: true,
+        lockId: "lk_old_1",
+        lockedAt: oldLockIso,
+        lockReason: "Assenza prolungata",
+        status: "in_progress",
+      });
+      assert.equal(staleReloadHb.status, 200);
+      assert.equal(staleReloadHb.data?.locked, false, "Il reload con blocco vecchio non deve sovrascrivere lo sblocco docente");
+      assert.equal(staleReloadHb.data?.remoteUnlockId, "u_cold_1");
+
+      // 3. Later, a genuinely NEW infraction lock occurs (>3s after unlock) -> server MUST apply the new lock
+      const futureLockIso = new Date(Date.now() + 15_000).toISOString();
+      const newLockHb = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/heartbeat",
+        {
+          pin,
+          studentId: "stu_cold_1",
+          studentName: "Studente Cold",
+          studentEmail: "cold@scuola.it",
+          locked: true,
+          lockId: "lk_new_2",
+          lockedAt: futureLockIso,
+          lockReason: "Secondo abbandono pagina",
+          status: "in_progress",
+        },
+        { "x-student-session-token": staleReloadHb.data.studentSessionToken }
+      );
+      assert.equal(newLockHb.status, 200);
+      assert.equal(newLockHb.data?.locked, true, "Un nuovo blocco successivo allo sblocco deve essere applicato");
+      assert.equal(newLockHb.data?.remoteUnlockId, "");
+    });
+
+    await runTest("Express Error Handler & Forms 5xx Hygiene: 415/400 JSON no-store senza leak e upstream 5xx Google Forms normalizzato", async () => {
+      // 1. Compressed JSON returns structured JSON 415 with Cache-Control: no-store
+      const gzipRes = await originalFetch(`http://127.0.0.1:${port}/api/google/forms-direct`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Encoding": "gzip",
+          "X-Forwarded-For": "203.0.113.83",
+        },
+        body: Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]),
+      });
+      assert.equal(gzipRes.status, 415);
+      assert.equal(gzipRes.headers.get("cache-control"), "no-store");
+      const gzipJson = await gzipRes.json();
+      assert.equal(gzipJson?.error, "Codifica richiesta non supportata");
+
+      // 2. Malformed JSON returns structured JSON 400 with Cache-Control: no-store and no raw SyntaxError details
+      const badJsonRes = await originalFetch(`http://127.0.0.1:${port}/api/google/forms-direct`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "203.0.113.83",
+        },
+        body: "{broken-json",
+      });
+      assert.equal(badJsonRes.status, 400);
+      assert.equal(badJsonRes.headers.get("cache-control"), "no-store");
+      const badJson = await badJsonRes.json();
+      assert.equal(badJson?.error, "Richiesta JSON non valida");
+      assert.equal("details" in (badJson || {}), false);
+
+      // 3. Upstream Google Forms 5xx detail is never echoed verbatim to the client
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = String(input);
+        if (url.startsWith("https://forms.googleapis.com/v1/forms/")) {
+          return new Response(
+            JSON.stringify({
+              error: { message: "INTERNAL_UPSTREAM_BACKEND_NODE_42\nstack: secret-trace" },
+            }),
+            { status: 503, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const upRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/google/forms-direct",
+          {
+            url: "https://docs.google.com/forms/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit",
+            accessToken: "ya29.valid-forms-token",
+          },
+          {
+            Authorization: "Bearer test-primary-teacher-token",
+            "X-Forwarded-For": "203.0.113.83",
+          }
+        );
+        assert.equal(upRes.status, 502);
+        assert.equal(String(upRes.data?.error || "").includes("INTERNAL_UPSTREAM_BACKEND_NODE_42"), false);
+        assert.equal(String(upRes.data?.error || "").includes("secret-trace"), false);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    await runTest("Live Monitor Split-Screen Telemetry: splitScreenAttempts è inoltrato e protetto in modo monotonico", async () => {
+      mockSessionDocFields = {
+        active: { booleanValue: true },
+        teacherEmail: { stringValue: "riefolog@gmail.com" },
+        sessionId: { stringValue: "run_split_1" },
+      };
+
+      const pin = "SPLIT1";
+      const hb1 = await httpJsonRequest(port, "POST", "/api/live/heartbeat", {
+        pin,
+        studentId: "stu_split_1",
+        studentName: "Studente Split",
+        studentEmail: "split@scuola.it",
+        splitScreenAttempts: 3,
+        status: "in_progress",
+      });
+      assert.equal(hb1.status, 200);
+      assert.ok(hb1.data?.studentSessionToken);
+
+      // A lower subsequent splitScreenAttempts must never decrement the server-side counter
+      const hb2 = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/live/heartbeat",
+        {
+          pin,
+          studentId: "stu_split_1",
+          studentName: "Studente Split",
+          studentEmail: "split@scuola.it",
+          splitScreenAttempts: 1,
+          status: "in_progress",
+        },
+        { "x-student-session-token": hb1.data.studentSessionToken }
+      );
+      assert.equal(hb2.status, 200);
+
+      const listRes = await httpJsonRequest(
+        port,
+        "GET",
+        `/api/live/students/${pin}?ramOnly=1`,
+        undefined,
+        { Authorization: "Bearer test-primary-teacher-token" }
+      );
+      assert.equal(listRes.status, 200);
+      const stu = (listRes.data?.students || []).find((s: any) => s.id === "stu_split_1");
+      assert.ok(stu, "Studente presente nel relay live");
+      assert.equal(stu.splitScreenAttempts, 3, "Il contatore splitScreenAttempts deve essere monotonico");
     });
   } finally {
     globalThis.fetch = originalFetch;

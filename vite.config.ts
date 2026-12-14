@@ -4,9 +4,33 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+// jsPDF only dynamically imports html2canvas, canvg, and dompurify inside doc.html() / doc.svg(),
+// which this app never uses (all PDFs use pure vector/text drawing). Stubbing these unused
+// optional imports eliminates ~360 KB of dead chunks and removes dompurify from the client bundle.
+const UNUSED_JSPDF_OPTIONALS = new Set(['html2canvas', 'canvg', 'dompurify']);
+function stubUnusedJsPdfOptionals() {
+  return {
+    name: 'stub-unused-jspdf-optionals',
+    enforce: 'pre' as const,
+    resolveId(source: string) {
+      if (UNUSED_JSPDF_OPTIONALS.has(source)) {
+        return `\0virtual:unused-jspdf-${source}`;
+      }
+      return null;
+    },
+    load(id: string) {
+      if (id.startsWith('\0virtual:unused-jspdf-')) {
+        return 'export default {};';
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
+      stubUnusedJsPdfOptionals(),
       react(),
       tailwindcss(),
       VitePWA({
@@ -45,6 +69,9 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
+          // Teacher-only PDF/ZIP export chunks (~475 KB) are loaded lazily on demand;
+          // excluding them from SW precache cuts initial classroom Wi-Fi download size.
+          globIgnores: ['**/jspdf*.js', '**/jszip*.js', '**/*unused-jspdf*.js'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//, /^\/node_modules\//, /^\/@/, /^\/src\//],
           runtimeCaching: [

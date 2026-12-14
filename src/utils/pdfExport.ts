@@ -527,10 +527,21 @@ export function createSubmissionPdfDoc(
 
       oeEntries.forEach((entry: any, idx: number) => {
         const ansText = entry.answer || "Assente";
-        const questionText = entry.question?.question || `Quesito Aperto ${idx + 1}`;
+        const qMeta = entry.question;
+        const itemLabel =
+          Array.isArray(qMeta?.grid?.rows) && qMeta.grid.rows.length > 0
+            ? `Griglia ${idx + 1}`
+            : Array.isArray(qMeta?.choice?.options) && qMeta.choice.options.length > 0
+            ? `Quesito a scelta ${idx + 1}`
+            : qMeta?.scale && Number.isFinite(Number(qMeta.scale.low))
+            ? `Scala ${idx + 1}`
+            : qMeta?.inputType === "date" || qMeta?.inputType === "time" || qMeta?.inputType === "datetime"
+            ? `Data/Ora ${idx + 1}`
+            : `Domanda Aperta ${idx + 1}`;
+        const questionText = entry.question?.question || `Quesito ${idx + 1}`;
 
         checkPageBreak(25);
-        writeText(`Domanda Aperta ${idx + 1}: ${questionText}`, 9, true, [15, 23, 42], 15);
+        writeText(`${itemLabel}: ${questionText}`, 9, true, [15, 23, 42], 15);
         currentY += 1;
 
         const oeImg = resolveSafePdfRasterImage(domandeObj?.images?.[entry.id]);
@@ -543,7 +554,16 @@ export function createSubmissionPdfDoc(
         }
 
         const displayAnsText = ansText === "[VUOTO]" ? "Risposta non compilata o lasciata vuota (scena muta)" : ansText;
-        writeText(`"Risposta dello studente: ${displayAnsText}"`, 8.5, false, [71, 85, 105], 15);
+        if (displayAnsText.includes("\n")) {
+          writeText("Risposta dello studente:", 8.5, true, [71, 85, 105], 15);
+          for (const ansLine of displayAnsText.split(/\r?\n/)) {
+            const trimmedLine = ansLine.trim();
+            if (!trimmedLine) continue;
+            writeText(trimmedLine, 8.5, false, [71, 85, 105], 18);
+          }
+        } else {
+          writeText(`"Risposta dello studente: ${displayAnsText}"`, 8.5, false, [71, 85, 105], 15);
+        }
         currentY += 1.5;
 
         if (entry.detail && isValidNumericScore(entry.detail.score)) {
@@ -845,20 +865,15 @@ export interface BlankExamPaperOptions {
   includeTeacherKeyPage?: boolean;
 }
 
-/**
- * Generates a clean, printable A4 blank exam worksheet PDF (with an optional
- * detached final teacher answer-key page) suitable for offline classroom testing
- * or BES/DSA paper accommodations.
- */
-export async function exportBlankExamPaperPdf(
+export function createBlankExamPaperPdfDoc(
   examObj: any,
+  jsPDFConstructor: any,
   options?: BlankExamPaperOptions
-): Promise<void> {
+) {
   if (!examObj || typeof examObj !== "object") {
     throw new Error("Struttura verifica non valida per l'esportazione PDF.");
   }
-  const { jsPDF } = await import("jspdf");
-  const doc = new jsPDF();
+  const doc = new jsPDFConstructor();
   const pageHeight = 278;
   const title = String(options?.title || examObj.title || "Verifica Scritta").trim();
   const trackLabel = String(options?.trackLabel || "").trim();
@@ -880,7 +895,9 @@ export async function exportBlankExamPaperPdf(
       doc.setDrawColor(226, 232, 240);
       doc.line(15, 13, 195, 13);
       currentY = 20;
+      return true;
     }
+    return false;
   };
 
   const writeWrapped = (
@@ -927,6 +944,19 @@ export async function exportBlankExamPaperPdf(
     currentY += 4;
   };
 
+  const renderIntroBlocks = (q: any) => {
+    if (!Array.isArray(q?.introBlocks) || q.introBlocks.length === 0) return;
+    for (const blk of q.introBlocks) {
+      const bTitle = typeof blk?.title === "string" ? blk.title.trim() : "";
+      const bBody = typeof blk?.body === "string" ? blk.body.trim() : "";
+      if (!bTitle && !bBody) continue;
+      checkBreak(12);
+      if (bTitle) writeWrapped(bTitle, 9.5, true, [30, 64, 175], 16, 4.6);
+      if (bBody) writeWrapped(bBody, 8.8, false, [71, 85, 105], 16, 4.4);
+      currentY += 1.5;
+    }
+  };
+
   // Header Banner
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(203, 213, 225);
@@ -951,75 +981,236 @@ export async function exportBlankExamPaperPdf(
   doc.text("Cognome e Nome: _______________________________  Classe: ______  Data: ____/____/______", 20, 39.5);
   currentY = 49;
 
+  if (typeof examObj.description === "string" && examObj.description.trim()) {
+    writeWrapped(examObj.description.trim(), 9.2, false, [51, 65, 85], 15, 4.6);
+    currentY += 3;
+  }
+
   const mcKeyEntries: Array<{ num: number; question: string; letter: string; text: string }> = [];
   const fibKeyEntries: Array<{ num: number; answer: string }> = [];
   let mcCounter = 0;
   let fibCounter = 0;
+  let unifiedCounter = 0;
+
+  const renderSingleMc = (q: any, displayNum?: number) => {
+    mcCounter++;
+    const numToShow = displayNum ?? mcCounter;
+    renderIntroBlocks(q);
+    checkBreak(20);
+    const reqMark = q?.required === true ? " (obbligatoria)" : "";
+    writeWrapped(`${numToShow}. ${String(q?.question || "")}${reqMark}`, 10, true, [15, 23, 42], 15, 4.8);
+    if (typeof q?.description === "string" && q.description.trim()) {
+      writeWrapped(q.description.trim(), 8.8, false, [100, 116, 139], 18, 4.3);
+    }
+    renderQuestionImage(q?.id);
+    const opts = Array.isArray(q?.options) ? q.options : [];
+    opts.forEach((opt: string, oIdx: number) => {
+      const letter = pdfOptionLabel(oIdx);
+      writeWrapped(`[  ] ${letter}) ${String(opt)}`, 9.5, false, [51, 65, 85], 20, 4.6);
+    });
+    const mcEval = evaluateMcSelection(q, 0);
+    const correctIdx = mcEval.hasCorrectKey && mcEval.correctIndex !== null ? mcEval.correctIndex : null;
+    if (correctIdx !== null) {
+      mcKeyEntries.push({
+        num: numToShow,
+        question: String(q?.question || ""),
+        letter: pdfOptionLabel(correctIdx),
+        text: String(opts[correctIdx] || ""),
+      });
+    }
+    currentY += 3;
+  };
+
+  const renderGridTable = (rows: string[], cols: string[], gridType: string) => {
+    const tableX = 15;
+    const tableW = 180;
+    const colCount = Math.min(cols.length, 8);
+    const visibleCols = cols.slice(0, colCount);
+    const colW = Math.min(26, Math.max(15, Math.floor((tableW * 0.56) / Math.max(1, colCount))));
+    const rowLabelW = tableW - colW * colCount;
+    const marker = gridType === "CHECKBOX" ? "[  ]" : "(  )";
+
+    const drawGridHeader = () => {
+      const headerFontSize = colCount >= 5 ? 7.2 : 8;
+      doc.setFont("Helvetica", "bold");
+      doc.setFontSize(headerFontSize);
+      const colHeaderLines = visibleCols.map((c) => doc.splitTextToSize(sanitizePdfText(c), colW - 2));
+      const maxHeaderLines = Math.max(1, ...colHeaderLines.map((l) => l.length));
+      const headerH = Math.max(7.5, maxHeaderLines * 3.6 + 2.5);
+      checkBreak(headerH + 8);
+
+      doc.setFillColor(241, 245, 249);
+      doc.setDrawColor(203, 213, 225);
+      doc.rect(tableX, currentY, tableW, headerH, "FD");
+      doc.setTextColor(30, 41, 59);
+      doc.text("Voce", tableX + 2, currentY + 4.5);
+
+      visibleCols.forEach((_c, cIdx) => {
+        const cx = tableX + rowLabelW + cIdx * colW;
+        doc.line(cx, currentY, cx, currentY + headerH);
+        const lines = colHeaderLines[cIdx];
+        lines.forEach((line: string, lIdx: number) => {
+          doc.text(line, cx + colW / 2, currentY + 4 + lIdx * 3.5, { align: "center" });
+        });
+      });
+      currentY += headerH;
+    };
+
+    drawGridHeader();
+
+    rows.forEach((rowLabel, rIdx) => {
+      doc.setFont("Helvetica", "normal");
+      doc.setFontSize(8.5);
+      const labelText = sanitizePdfText(`${rIdx + 1}. ${rowLabel}`);
+      const wrappedLabel: string[] = doc.splitTextToSize(labelText, rowLabelW - 4);
+      const rowH = Math.max(6.8, wrappedLabel.length * 4 + 2.2);
+
+      if (checkBreak(rowH + 2)) {
+        drawGridHeader();
+        doc.setFont("Helvetica", "normal");
+        doc.setFontSize(8.5);
+      }
+
+      if (rIdx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(tableX, currentY, tableW, rowH, "F");
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.rect(tableX, currentY, tableW, rowH, "S");
+
+      doc.setTextColor(15, 23, 42);
+      wrappedLabel.forEach((line: string, lIdx: number) => {
+        doc.text(line, tableX + 2, currentY + 4.4 + lIdx * 4);
+      });
+
+      visibleCols.forEach((_c, cIdx) => {
+        const cx = tableX + rowLabelW + cIdx * colW;
+        doc.line(cx, currentY, cx, currentY + rowH);
+        doc.setTextColor(100, 116, 139);
+        doc.text(marker, cx + colW / 2, currentY + rowH / 2 + 1.2, { align: "center" });
+      });
+      currentY += rowH;
+    });
+    currentY += 3.5;
+  };
+
+  const renderSingleOpenOrStructured = (oe: any, displayNum: number) => {
+    renderIntroBlocks(oe);
+    checkBreak(20);
+    const reqMark = oe?.required === true ? " (obbligatoria)" : "";
+    writeWrapped(`${displayNum}. ${String(oe?.question || "")}${reqMark}`, 10, true, [15, 23, 42], 15, 4.8);
+    if (typeof oe?.description === "string" && oe.description.trim()) {
+      writeWrapped(oe.description.trim(), 8.8, false, [100, 116, 139], 18, 4.3);
+    }
+    renderQuestionImage(oe?.id);
+
+    const gridRows: string[] = Array.isArray(oe?.grid?.rows) ? oe.grid.rows : [];
+    const gridCols: string[] = Array.isArray(oe?.grid?.columns) ? oe.grid.columns : [];
+    if (gridRows.length > 0 && gridCols.length > 0) {
+      renderGridTable(gridRows, gridCols, String(oe.grid.type || "RADIO").toUpperCase());
+      return;
+    }
+
+    const choiceOpts: string[] = Array.isArray(oe?.choice?.options) ? oe.choice.options : [];
+    if (choiceOpts.length > 0) {
+      const cType = String(oe.choice.type || "RADIO").toUpperCase();
+      const box = cType === "CHECKBOX" ? "[  ]" : "(  )";
+      choiceOpts.forEach((opt: string) => {
+        writeWrapped(`${box} ${String(opt)}`, 9.5, false, [51, 65, 85], 20, 4.6);
+      });
+      if (oe.choice.hasOther === true) {
+        writeWrapped(`${box} Altro: ____________________________________________`, 9.5, false, [51, 65, 85], 20, 4.8);
+      }
+      currentY += 2.5;
+      return;
+    }
+
+    if (oe?.scale && Number.isFinite(Number(oe.scale.low)) && Number.isFinite(Number(oe.scale.high))) {
+      const low = Math.round(Number(oe.scale.low));
+      const high = Math.min(low + 10, Math.round(Number(oe.scale.high)));
+      const nums: string[] = [];
+      for (let v = low; v <= high; v++) nums.push(`( ${v} )`);
+      const lowLbl = oe.scale.lowLabel ? `${oe.scale.lowLabel}   ` : "";
+      const highLbl = oe.scale.highLabel ? `   ${oe.scale.highLabel}` : "";
+      writeWrapped(`${lowLbl}${nums.join("   ")}${highLbl}`, 9.3, false, [51, 65, 85], 18, 5);
+      currentY += 2.5;
+      return;
+    }
+
+    if (oe?.inputType === "date") {
+      writeWrapped("Data:   ____  /  ____  /  ________", 9.5, false, [51, 65, 85], 18, 5);
+      currentY += 2.5;
+      return;
+    }
+    if (oe?.inputType === "time") {
+      writeWrapped("Ora:   ____  :  ____", 9.5, false, [51, 65, 85], 18, 5);
+      currentY += 2.5;
+      return;
+    }
+    if (oe?.inputType === "datetime") {
+      writeWrapped("Data e ora:   ____ / ____ / ________   alle   ____ : ____", 9.5, false, [51, 65, 85], 18, 5);
+      currentY += 2.5;
+      return;
+    }
+
+    drawWritingLines(oe?.shortAnswer === true ? 2 : 5);
+  };
 
   const renderMcBlock = (mcList: any[], sectionHeading?: string) => {
     if (!Array.isArray(mcList) || mcList.length === 0) return;
     checkBreak(14);
     writeWrapped(sectionHeading || "SEZIONE A - DOMANDE A SCELTA MULTIPLA", 10.5, true, [30, 41, 59], 15, 5.2);
     currentY += 2;
-    mcList.forEach((q: any) => {
-      mcCounter++;
-      checkBreak(20);
-      writeWrapped(`${mcCounter}. ${String(q?.question || "")}`, 10, true, [15, 23, 42], 15, 4.8);
-      renderQuestionImage(q?.id);
-      const opts = Array.isArray(q?.options) ? q.options : [];
-      opts.forEach((opt: string, oIdx: number) => {
-        const letter = pdfOptionLabel(oIdx);
-        writeWrapped(`[  ] ${letter}) ${String(opt)}`, 9.5, false, [51, 65, 85], 20, 4.6);
-      });
-      const mcEval = evaluateMcSelection(q, 0);
-      const correctIdx = mcEval.hasCorrectKey && mcEval.correctIndex !== null ? mcEval.correctIndex : null;
-      if (correctIdx !== null) {
-        mcKeyEntries.push({
-          num: mcCounter,
-          question: String(q?.question || ""),
-          letter: pdfOptionLabel(correctIdx),
-          text: String(opts[correctIdx] || ""),
-        });
-      }
-      currentY += 3;
-    });
+    mcList.forEach((q: any) => renderSingleMc(q));
   };
 
-  if (Array.isArray(examObj.multipleChoice) && examObj.multipleChoice.length > 0) {
-    renderMcBlock(examObj.multipleChoice, "PARTE OGGETTIVA - SCELTA MULTIPLA");
-  }
+  const preserveOrder = examObj.preserveOrder === true && !isWorkbook;
 
-  if (Array.isArray(examObj.fillInTheBlank) && examObj.fillInTheBlank.length > 0) {
-    checkBreak(14);
-    writeWrapped("COMPLETAMENTO TERMINI (GENERALE):", 10, true, [30, 41, 59], 15, 5);
-    currentY += 1.5;
-    examObj.fillInTheBlank.forEach((fib: any) => {
-      fibCounter++;
-      const resolvedAns = extractFibExpected(fib);
-      const { before, after } = getFibSentenceParts(fib?.sentence || "", resolvedAns);
-      const maskedSentence = `${fibCounter}. ${before} ________________ ${after}`;
-      writeWrapped(maskedSentence, 9.5, false, [30, 41, 59], 17, 4.8);
-      renderQuestionImage(fib?.id);
-      fibKeyEntries.push({
-        num: fibCounter,
-        answer: resolvedAns || "N/D",
-      });
+  if (preserveOrder) {
+    const rootCombined = [
+      ...(Array.isArray(examObj.multipleChoice) ? examObj.multipleChoice.map((q: any, i: number) => ({ kind: "mc" as const, q, order: typeof q?.order === "number" ? q.order : i })) : []),
+      ...(Array.isArray(examObj.openEnded) ? examObj.openEnded.map((q: any, i: number) => ({ kind: "oe" as const, q, order: typeof q?.order === "number" ? q.order : 10000 + i })) : []),
+    ].sort((a, b) => a.order - b.order);
+    rootCombined.forEach((item) => {
+      unifiedCounter++;
+      if (item.kind === "mc") renderSingleMc(item.q, unifiedCounter);
+      else renderSingleOpenOrStructured(item.q, unifiedCounter);
+    });
+  } else {
+    if (Array.isArray(examObj.multipleChoice) && examObj.multipleChoice.length > 0) {
+      renderMcBlock(examObj.multipleChoice, "PARTE OGGETTIVA - SCELTA MULTIPLA");
+    }
+
+    if (Array.isArray(examObj.fillInTheBlank) && examObj.fillInTheBlank.length > 0) {
+      checkBreak(14);
+      writeWrapped("COMPLETAMENTO TERMINI (GENERALE):", 10, true, [30, 41, 59], 15, 5);
       currentY += 1.5;
-    });
-    currentY += 2;
-  }
+      examObj.fillInTheBlank.forEach((fib: any) => {
+        fibCounter++;
+        const resolvedAns = extractFibExpected(fib);
+        const { before, after } = getFibSentenceParts(fib?.sentence || "", resolvedAns);
+        const maskedSentence = `${fibCounter}. ${before} ________________ ${after}`;
+        writeWrapped(maskedSentence, 9.5, false, [30, 41, 59], 17, 4.8);
+        renderQuestionImage(fib?.id);
+        fibKeyEntries.push({
+          num: fibCounter,
+          answer: resolvedAns || "N/D",
+        });
+        currentY += 1.5;
+      });
+      currentY += 2;
+    }
 
-  const rootOpenEnded = Array.isArray(examObj.openEnded) ? examObj.openEnded : [];
-  if (rootOpenEnded.length > 0) {
-    checkBreak(16);
-    writeWrapped("DOMANDE A RISPOSTA APERTA", 10.5, true, [30, 41, 59], 15, 5.2);
-    currentY += 2;
-    rootOpenEnded.forEach((oe: any, idx: number) => {
-      checkBreak(24);
-      writeWrapped(`${idx + 1}. ${String(oe?.question || "")}`, 10, true, [15, 23, 42], 15, 4.8);
-      renderQuestionImage(oe?.id);
-      drawWritingLines(5);
-    });
+    const rootOpenEnded = Array.isArray(examObj.openEnded) ? examObj.openEnded : [];
+    if (rootOpenEnded.length > 0) {
+      const hasStructuredRoot = rootOpenEnded.some((oe: any) => oe?.choice || oe?.grid || oe?.scale || oe?.inputType);
+      checkBreak(16);
+      writeWrapped(hasStructuredRoot ? "QUESITI E DOMANDE APERTE" : "DOMANDE A RISPOSTA APERTA", 10.5, true, [30, 41, 59], 15, 5.2);
+      currentY += 2;
+      rootOpenEnded.forEach((oe: any, idx: number) => {
+        renderSingleOpenOrStructured(oe, idx + 1);
+      });
+    }
   }
 
   const rootReflections = Array.isArray(examObj.reflectionQuestions) ? examObj.reflectionQuestions : [];
@@ -1041,45 +1232,60 @@ export async function exportBlankExamPaperPdf(
     writeWrapped(`SEZIONE ${sIdx + 1}: ${String(sec?.title || "Modulo")}`, 11, true, [5, 122, 85], 15, 5.4);
     currentY += 1;
 
+    if (typeof sec?.description === "string" && sec.description.trim()) {
+      writeWrapped(sec.description.trim(), 9.2, false, [71, 85, 105], 15, 4.6);
+      currentY += 2;
+    }
+
     if (sec?.sintesi) {
       writeWrapped(String(sec.sintesi), 9.5, false, [51, 65, 85], 15, 4.6);
       currentY += 2.5;
     }
 
-    if (Array.isArray(sec?.multipleChoice) && sec.multipleChoice.length > 0) {
-      renderMcBlock(sec.multipleChoice, `Scelta multipla - Sezione ${sIdx + 1}`);
-    }
+    if (preserveOrder) {
+      const secCombined = [
+        ...(Array.isArray(sec?.multipleChoice) ? sec.multipleChoice.map((q: any, i: number) => ({ kind: "mc" as const, q, order: typeof q?.order === "number" ? q.order : i })) : []),
+        ...(Array.isArray(sec?.openEnded) ? sec.openEnded.map((q: any, i: number) => ({ kind: "oe" as const, q, order: typeof q?.order === "number" ? q.order : 10000 + i })) : []),
+      ].sort((a, b) => a.order - b.order);
+      secCombined.forEach((item) => {
+        unifiedCounter++;
+        if (item.kind === "mc") renderSingleMc(item.q, unifiedCounter);
+        else renderSingleOpenOrStructured(item.q, unifiedCounter);
+      });
+    } else {
+      if (Array.isArray(sec?.multipleChoice) && sec.multipleChoice.length > 0) {
+        renderMcBlock(sec.multipleChoice, `Scelta multipla - Sezione ${sIdx + 1}`);
+      }
 
-    if (Array.isArray(sec?.fillInTheBlank) && sec.fillInTheBlank.length > 0) {
-      checkBreak(14);
-      writeWrapped("Completamento termini (Fill-in-the-Blank):", 10, true, [30, 41, 59], 15, 5);
-      currentY += 1.5;
-      sec.fillInTheBlank.forEach((fib: any) => {
-        fibCounter++;
-        const resolvedAns = extractFibExpected(fib);
-        const { before, after } = getFibSentenceParts(fib?.sentence || "", resolvedAns);
-        const maskedSentence = `${fibCounter}. ${before} ________________ ${after}`;
-        writeWrapped(maskedSentence, 9.5, false, [30, 41, 59], 17, 4.8);
-        renderQuestionImage(fib?.id);
-        fibKeyEntries.push({
-          num: fibCounter,
-          answer: resolvedAns || "N/D",
-        });
+      if (Array.isArray(sec?.fillInTheBlank) && sec.fillInTheBlank.length > 0) {
+        checkBreak(14);
+        writeWrapped("Completamento termini (Fill-in-the-Blank):", 10, true, [30, 41, 59], 15, 5);
         currentY += 1.5;
-      });
-      currentY += 2;
-    }
+        sec.fillInTheBlank.forEach((fib: any) => {
+          fibCounter++;
+          const resolvedAns = extractFibExpected(fib);
+          const { before, after } = getFibSentenceParts(fib?.sentence || "", resolvedAns);
+          const maskedSentence = `${fibCounter}. ${before} ________________ ${after}`;
+          writeWrapped(maskedSentence, 9.5, false, [30, 41, 59], 17, 4.8);
+          renderQuestionImage(fib?.id);
+          fibKeyEntries.push({
+            num: fibCounter,
+            answer: resolvedAns || "N/D",
+          });
+          currentY += 1.5;
+        });
+        currentY += 2;
+      }
 
-    if (Array.isArray(sec?.openEnded) && sec.openEnded.length > 0) {
-      checkBreak(14);
-      writeWrapped("Domande aperte:", 10, true, [30, 41, 59], 15, 5);
-      currentY += 1;
-      sec.openEnded.forEach((oe: any, oIdx: number) => {
-        checkBreak(22);
-        writeWrapped(`${oIdx + 1}. ${String(oe?.question || "")}`, 10, true, [15, 23, 42], 15, 4.8);
-        renderQuestionImage(oe?.id);
-        drawWritingLines(5);
-      });
+      if (Array.isArray(sec?.openEnded) && sec.openEnded.length > 0) {
+        const hasStructuredSec = sec.openEnded.some((oe: any) => oe?.choice || oe?.grid || oe?.scale || oe?.inputType);
+        checkBreak(14);
+        writeWrapped(hasStructuredSec ? "Quesiti della sezione:" : "Domande aperte:", 10, true, [30, 41, 59], 15, 5);
+        currentY += 1;
+        sec.openEnded.forEach((oe: any, oIdx: number) => {
+          renderSingleOpenOrStructured(oe, oIdx + 1);
+        });
+      }
     }
 
     if (Array.isArray(sec?.reflectionQuestions) && sec.reflectionQuestions.length > 0) {
@@ -1118,6 +1324,22 @@ export async function exportBlankExamPaperPdf(
     }
   }
 
+  return doc;
+}
+
+/**
+ * Generates a clean, printable A4 blank exam worksheet PDF (with an optional
+ * detached final teacher answer-key page) suitable for offline classroom testing
+ * or BES/DSA paper accommodations.
+ */
+export async function exportBlankExamPaperPdf(
+  examObj: any,
+  options?: BlankExamPaperOptions
+): Promise<void> {
+  const { jsPDF } = await import("jspdf");
+  const doc = createBlankExamPaperPdfDoc(examObj, jsPDF, options);
+  const title = String(options?.title || examObj?.title || "Verifica Scritta").trim();
+  const trackLabel = String(options?.trackLabel || "").trim();
   const slug = (title || "traccia_verifica")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")

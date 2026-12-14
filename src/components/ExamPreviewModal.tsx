@@ -361,95 +361,271 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
     );
   };
 
+  const renderIntroBlocks = (q: any) => {
+    const blocks = Array.isArray(q?.introBlocks) ? q.introBlocks : [];
+    if (blocks.length === 0) return null;
+    return (
+      <div className="space-y-1.5 mb-2">
+        {blocks.map((blk: any, bIdx: number) => (
+          <div
+            key={bIdx}
+            className="p-2.5 rounded-xl bg-sky-500/8 border border-sky-500/20 space-y-1"
+          >
+            {typeof blk?.title === "string" && blk.title.trim() && (
+              <p className="text-xs font-bold text-sky-200 whitespace-pre-line">{blk.title}</p>
+            )}
+            {typeof blk?.body === "string" && blk.body.trim() && (
+              <p className="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line">{blk.body}</p>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   const renderMcCard = (q: any, idx: number, prefixLabel: string) => {
     const opts: string[] = Array.isArray(q?.options) ? q.options : [];
     const speakId = `preview_mc_${prefixLabel}_${q?.id ?? idx}`;
-    const mcSpeechText = `${q?.question || ""}. ${opts
+    const mcSpeechText = `${q?.question || ""}. ${q?.description ? `${q.description}. ` : ""}${opts
       .map((opt, i) => `Opzione ${i < 26 ? String.fromCharCode(65 + i) : i + 1}: ${opt}`)
       .join(". ")}`;
     return (
-      <div
-        key={q?.id ?? `${prefixLabel}_${idx}`}
-        className="p-3.5 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2.5"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-xs sm:text-sm font-semibold text-white leading-snug">
-            <span className="text-teal-400 font-mono mr-1.5">{prefixLabel}{idx + 1}.</span>
-            {q?.question || "Domanda"}
-          </p>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {renderSpeakButton(speakId, mcSpeechText)}
-            {q?.weight && Number(q.weight) !== 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
-                Peso ×{q.weight}
-              </span>
-            )}
-          </div>
-        </div>
-        {renderImageBlock(q?.id)}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-          {opts.map((opt, oIdx) => {
-            const evalRes = showTeacherKey ? evaluateMcSelection(q, oIdx) : null;
-            const isCorrect = Boolean(evalRes?.hasCorrectKey && evalRes.isCorrect);
-            return (
-              <div
-                key={oIdx}
-                className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
-                  isCorrect
-                    ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-200 font-semibold"
-                    : "bg-slate-900/80 border-white/5 text-slate-300"
-                }`}
-              >
-                <span className="font-mono text-[10px] text-slate-400 shrink-0">
-                  {oIdx < 26 ? String.fromCharCode(65 + oIdx) : String(oIdx + 1)}.
+      <div key={q?.id ?? `${prefixLabel}_${idx}`}>
+        {renderIntroBlocks(q)}
+        <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+              <p className="text-xs sm:text-sm font-semibold text-white leading-snug whitespace-pre-line">
+                <span className="text-teal-400 font-mono mr-1.5">{prefixLabel}{idx + 1}.</span>
+                {q?.question || "Domanda"}
+                {q?.required === true && (
+                  <span className="text-rose-400 font-bold ml-1" title="Domanda obbligatoria">*</span>
+                )}
+              </p>
+              {typeof q?.description === "string" && q.description.trim() && (
+                <p className="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line pl-1 border-l-2 border-teal-500/30">
+                  {q.description}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {renderSpeakButton(speakId, mcSpeechText)}
+              {q?.weight && Number(q.weight) !== 1 && (
+                <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
+                  Peso ×{q.weight}
                 </span>
-                <span className="flex-1">{opt}</span>
-                {isCorrect && <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-              </div>
-            );
-          })}
-        </div>
-        {showTeacherKey && typeof q?.explanation === "string" && q.explanation.trim() && (
-          <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-100">
-            <span className="font-bold text-emerald-300">Spiegazione: </span>
-            {q.explanation}
+              )}
+            </div>
           </div>
-        )}
+          {renderImageBlock(q?.id)}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {opts.map((opt, oIdx) => {
+              const evalRes = showTeacherKey ? evaluateMcSelection(q, oIdx) : null;
+              const isCorrect = Boolean(evalRes?.hasCorrectKey && evalRes.isCorrect);
+              return (
+                <div
+                  key={oIdx}
+                  className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+                    isCorrect
+                      ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-200 font-semibold"
+                      : "bg-slate-900/80 border-white/5 text-slate-300"
+                  }`}
+                >
+                  <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                    {oIdx < 26 ? String.fromCharCode(65 + oIdx) : String(oIdx + 1)}.
+                  </span>
+                  <span className="flex-1 whitespace-pre-line">{opt}</span>
+                  {isCorrect && <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                </div>
+              );
+            })}
+          </div>
+          {showTeacherKey && typeof q?.explanation === "string" && q.explanation.trim() && (
+            <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-100 whitespace-pre-line">
+              <span className="font-bold text-emerald-300">Spiegazione: </span>
+              {q.explanation}
+            </div>
+          )}
+        </div>
       </div>
     );
   };
 
   const renderOpenCard = (q: any, idx: number, badge: string, scopePrefix = "root") => {
     const speakId = `preview_open_${scopePrefix}_${badge}_${q?.id ?? idx}`;
+    const choiceOptions: string[] = Array.isArray(q?.choice?.options) ? q.choice.options : [];
+    const hasChoice = choiceOptions.length > 0;
+    const choiceType = String(q?.choice?.type || "").toUpperCase();
+    const isChoiceCheckbox = choiceType === "CHECKBOX";
+    const isChoiceDropdown = choiceType === "DROP_DOWN";
+    const choiceHasOther = q?.choice?.hasOther === true && !isChoiceDropdown;
+
+    const gridRows: string[] = Array.isArray(q?.grid?.rows) ? q.grid.rows : [];
+    const gridCols: string[] = Array.isArray(q?.grid?.columns) ? q.grid.columns : [];
+    const hasGrid = !hasChoice && gridRows.length > 0 && gridCols.length > 0;
+    const isGridCheckbox = String(q?.grid?.type || "").toUpperCase() === "CHECKBOX";
+    const scaleLow = Number(q?.scale?.low);
+    const scaleHigh = Number(q?.scale?.high);
+    const hasScale =
+      !hasChoice &&
+      !hasGrid &&
+      Boolean(q?.scale) &&
+      Number.isInteger(scaleLow) &&
+      Number.isInteger(scaleHigh) &&
+      scaleHigh >= scaleLow &&
+      scaleHigh - scaleLow <= 12;
+    const nativeInputType =
+      !hasChoice && !hasGrid && !hasScale && (q?.inputType === "date" || q?.inputType === "time" || q?.inputType === "datetime")
+        ? (q.inputType as "date" | "time" | "datetime")
+        : null;
+
     return (
-      <div
-        key={q?.id ?? `${badge}_${idx}`}
-        className="p-3.5 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-xs sm:text-sm font-semibold text-white leading-snug">
-            <span className="text-[#D4A55A] font-mono mr-1.5">{badge} {idx + 1}.</span>
-            {q?.question || "Quesito aperto"}
-          </p>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {renderSpeakButton(speakId, String(q?.question || ""))}
-            {q?.weight && Number(q.weight) !== 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
-                Peso ×{q.weight}
-              </span>
-            )}
+      <div key={q?.id ?? `${badge}_${idx}`}>
+        {renderIntroBlocks(q)}
+        <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+              <p className="text-xs sm:text-sm font-semibold text-white leading-snug whitespace-pre-line">
+                <span className="text-[#D4A55A] font-mono mr-1.5">{badge} {idx + 1}.</span>
+                {q?.question || "Quesito aperto"}
+                {q?.required === true && (
+                  <span className="text-rose-400 font-bold ml-1" title="Domanda obbligatoria">*</span>
+                )}
+              </p>
+              {typeof q?.description === "string" && q.description.trim() && (
+                <p className="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line pl-1 border-l-2 border-[#D4A55A]/35">
+                  {q.description}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {renderSpeakButton(speakId, `${String(q?.question || "")}${q?.description ? `. ${q.description}` : ""}`)}
+              {q?.weight && Number(q.weight) !== 1 && (
+                <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
+                  Peso ×{q.weight}
+                </span>
+              )}
+            </div>
           </div>
+          {renderImageBlock(q?.id)}
+          {hasChoice ? (
+            isChoiceDropdown ? (
+              <div className="space-y-1.5">
+                <div className="max-w-xs px-3 py-2 rounded-xl bg-slate-900/80 border border-white/15 text-xs text-slate-400 flex items-center justify-between">
+                  <span>Seleziona un&apos;opzione…</span>
+                  <span className="text-[10px]">▾</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {choiceOptions.map((opt, oIdx) => (
+                    <span
+                      key={oIdx}
+                      className="px-2 py-0.5 rounded-lg bg-slate-900/70 border border-white/10 text-[11px] text-slate-300"
+                    >
+                      {opt}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {choiceOptions.map((opt, oIdx) => (
+                  <div
+                    key={oIdx}
+                    className="px-3 py-2 rounded-xl bg-slate-900/80 border border-white/5 text-xs text-slate-200 flex items-center gap-2.5"
+                  >
+                    <span
+                      className={`inline-block w-4 h-4 shrink-0 ${
+                        isChoiceCheckbox ? "rounded" : "rounded-full"
+                      } border-2 border-slate-500 bg-slate-950/70`}
+                    />
+                    <span className="whitespace-pre-line">{opt}</span>
+                  </div>
+                ))}
+                {choiceHasOther && (
+                  <div className="px-3 py-2 rounded-xl bg-slate-900/60 border border-dashed border-white/10 text-xs text-slate-400 flex items-center gap-2.5">
+                    <span
+                      className={`inline-block w-4 h-4 shrink-0 ${
+                        isChoiceCheckbox ? "rounded" : "rounded-full"
+                      } border-2 border-slate-600 bg-slate-950/70`}
+                    />
+                    <span className="italic">Altro: …</span>
+                  </div>
+                )}
+              </div>
+            )
+          ) : hasGrid ? (
+            <div className="overflow-x-auto rounded-xl border border-white/10 bg-slate-900/60">
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-white/10 bg-slate-950/60">
+                    <th className="py-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400 min-w-[160px]">
+                      Voce
+                    </th>
+                    {gridCols.map((col, cIdx) => (
+                      <th key={cIdx} className="py-2 px-2 text-center text-[11px] font-semibold text-slate-200 min-w-[78px]">
+                        {col}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {gridRows.map((rowLabel, rIdx) => (
+                    <tr
+                      key={rIdx}
+                      className={`border-b border-white/5 last:border-b-0 ${
+                        rIdx % 2 === 0 ? "bg-white/[0.015]" : "bg-transparent"
+                      }`}
+                    >
+                      <td className="py-2 px-3 text-xs text-slate-200 leading-snug">{rowLabel}</td>
+                      {gridCols.map((_, cIdx) => (
+                        <td key={cIdx} className="py-2 px-2 text-center align-middle">
+                          <span
+                            className={`inline-block w-4 h-4 ${
+                              isGridCheckbox ? "rounded" : "rounded-full"
+                            } border-2 border-slate-600 bg-slate-950/70`}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : hasScale ? (
+            <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10 flex flex-wrap items-center justify-between gap-2">
+              {q.scale?.lowLabel && <span className="text-[11px] text-slate-400">{q.scale.lowLabel}</span>}
+              <div className="flex items-center gap-2 mx-auto flex-wrap">
+                {Array.from({ length: scaleHigh - scaleLow + 1 }, (_, i) => scaleLow + i).map((val) => (
+                  <span
+                    key={val}
+                    className="w-8 h-8 rounded-full border border-slate-600 bg-slate-950/70 text-xs font-mono font-bold text-slate-300 inline-flex items-center justify-center"
+                  >
+                    {val}
+                  </span>
+                ))}
+              </div>
+              {q.scale?.highLabel && <span className="text-[11px] text-slate-400">{q.scale.highLabel}</span>}
+            </div>
+          ) : nativeInputType ? (
+            <div className="max-w-xs h-9 rounded-xl bg-slate-900/70 border border-white/10 px-3 py-2 text-[11px] text-slate-400 font-mono flex items-center">
+              {nativeInputType === "date"
+                ? "gg / mm / aaaa"
+                : nativeInputType === "time"
+                ? "hh : mm"
+                : "gg / mm / aaaa  hh : mm"}
+            </div>
+          ) : (
+            <div className={`${q?.shortAnswer ? "h-9" : "h-14"} rounded-xl bg-slate-900/70 border border-dashed border-white/10 px-3 py-2 text-[11px] text-slate-500 italic`}>
+              {q?.shortAnswer ? "Risposta breve..." : "Area di risposta scritta..."}
+            </div>
+          )}
+          {showTeacherKey && typeof q?.criteria === "string" && q.criteria.trim() && (
+            <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 whitespace-pre-line">
+              <span className="font-bold text-amber-300">Criteri di valutazione docente: </span>
+              {q.criteria}
+            </div>
+          )}
         </div>
-        {renderImageBlock(q?.id)}
-        <div className="h-14 rounded-xl bg-slate-900/70 border border-dashed border-white/10 px-3 py-2 text-[11px] text-slate-500 italic">
-          Area di risposta scritta...
-        </div>
-        {showTeacherKey && typeof q?.criteria === "string" && q.criteria.trim() && (
-          <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200">
-            <span className="font-bold text-amber-300">Criteri di valutazione docente: </span>
-            {q.criteria}
-          </div>
-        )}
       </div>
     );
   };
@@ -678,37 +854,70 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               </ul>
             </div>
           )}
-          {rootMc.length > 0 && (
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>Scelta multipla ({rootMc.length})</span>
-              </p>
-              <div className="space-y-2.5">
-                {rootMc.map((q, idx) => renderMcCard(q, idx, "D"))}
-              </div>
+          {typeof displayData?.description === "string" && displayData.description.trim() && (
+            <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-white/10 text-xs text-slate-300 leading-relaxed whitespace-pre-line">
+              {displayData.description}
             </div>
           )}
 
-          {rootFib.length > 0 && (
+          {displayData?.preserveOrder === true && (rootMc.length > 0 || rootOe.length > 0) ? (
             <div className="space-y-2.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-teal-300">
-                Completamento Testo ({rootFib.length})
-              </p>
-              <div className="space-y-2">{rootFib.map((f, idx) => renderFibCard(f, idx))}</div>
+              {[
+                ...rootMc.map((item, idx) => ({
+                  type: "mc" as const,
+                  item,
+                  order: Number.isFinite(Number(item?.order)) ? Number(item.order) : idx,
+                  tie: idx,
+                })),
+                ...rootOe.map((item, idx) => ({
+                  type: "oe" as const,
+                  item,
+                  order: Number.isFinite(Number(item?.order)) ? Number(item.order) : rootMc.length + idx,
+                  tie: rootMc.length + idx,
+                })),
+              ]
+                .sort((a, b) => a.order - b.order || a.tie - b.tie)
+                .map((entry, idx) =>
+                  entry.type === "mc"
+                    ? renderMcCard(entry.item, idx, "D")
+                    : renderOpenCard(entry.item, idx, "D")
+                )}
             </div>
-          )}
+          ) : (
+            <>
+              {rootMc.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>Scelta multipla ({rootMc.length})</span>
+                  </p>
+                  <div className="space-y-2.5">
+                    {rootMc.map((q, idx) => renderMcCard(q, idx, "D"))}
+                  </div>
+                </div>
+              )}
 
-          {rootOe.length > 0 && (
-            <div className="space-y-2.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#E6C282] flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5" />
-                <span>Domande Aperte ({rootOe.length})</span>
-              </p>
-              <div className="space-y-2.5">
-                {rootOe.map((q, idx) => renderOpenCard(q, idx, "Aperta"))}
-              </div>
-            </div>
+              {rootFib.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-teal-300">
+                    Completamento Testo ({rootFib.length})
+                  </p>
+                  <div className="space-y-2">{rootFib.map((f, idx) => renderFibCard(f, idx))}</div>
+                </div>
+              )}
+
+              {rootOe.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#E6C282] flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Domande Aperte ({rootOe.length})</span>
+                  </p>
+                  <div className="space-y-2.5">
+                    {rootOe.map((q, idx) => renderOpenCard(q, idx, "Aperta"))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           {rootRq.length > 0 && (
@@ -729,6 +938,23 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             const secRq: any[] = Array.isArray(sec?.reflectionQuestions) ? sec.reflectionQuestions : [];
             const secGlossary: any[] = Array.isArray(sec?.glossary) ? sec.glossary : [];
             const secChecklist: string[] = Array.isArray(sec?.checklist) ? sec.checklist : [];
+            const useOrderedSec = displayData?.preserveOrder === true && (secMc.length > 0 || secOe.length > 0);
+            const orderedSecItems = useOrderedSec
+              ? [
+                  ...secMc.map((item, idx) => ({
+                    type: "mc" as const,
+                    item,
+                    order: Number.isFinite(Number(item?.order)) ? Number(item.order) : idx,
+                    tie: idx,
+                  })),
+                  ...secOe.map((item, idx) => ({
+                    type: "oe" as const,
+                    item,
+                    order: Number.isFinite(Number(item?.order)) ? Number(item.order) : secMc.length + idx,
+                    tie: secMc.length + idx,
+                  })),
+                ].sort((a, b) => a.order - b.order || a.tie - b.tie)
+              : [];
 
             return (
               <div
@@ -737,11 +963,16 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               >
                 <div className="border-b border-white/10 pb-2">
                   <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
-                    Sezione {sIdx + 1}
+                    Sezione {sIdx + 1} di {sections.length}
                   </span>
-                  <h4 className="text-sm sm:text-base font-bold text-white">
+                  <h4 className="text-sm sm:text-base font-bold text-white whitespace-pre-line">
                     {sec?.title || `Modulo ${sIdx + 1}`}
                   </h4>
+                  {typeof sec?.description === "string" && sec.description.trim() && (
+                    <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-line mt-1.5">
+                      {sec.description}
+                    </p>
+                  )}
                 </div>
 
                 {typeof sec?.sintesi === "string" && sec.sintesi.trim() && (
@@ -763,22 +994,34 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                   </div>
                 )}
 
-                {secMc.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Scelta Multipla ({secMc.length})
-                    </p>
-                    {secMc.map((q, mIdx) => renderMcCard(q, mIdx, `S${sIdx + 1}.`))}
+                {useOrderedSec ? (
+                  <div className="space-y-2.5">
+                    {orderedSecItems.map((entry, idx) =>
+                      entry.type === "mc"
+                        ? renderMcCard(entry.item, idx, `S${sIdx + 1}.`)
+                        : renderOpenCard(entry.item, idx, `S${sIdx + 1}.`, `s${sIdx}`)
+                    )}
                   </div>
-                )}
+                ) : (
+                  <>
+                    {secMc.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Scelta Multipla ({secMc.length})
+                        </p>
+                        {secMc.map((q, mIdx) => renderMcCard(q, mIdx, `S${sIdx + 1}.`))}
+                      </div>
+                    )}
 
-                {secOe.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Domande Aperte ({secOe.length})
-                    </p>
-                    {secOe.map((q, oIdx) => renderOpenCard(q, oIdx, "Aperta", `s${sIdx}`))}
-                  </div>
+                    {secOe.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Domande Aperte ({secOe.length})
+                        </p>
+                        {secOe.map((q, oIdx) => renderOpenCard(q, oIdx, "Aperta", `s${sIdx}`))}
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {secRq.length > 0 && (

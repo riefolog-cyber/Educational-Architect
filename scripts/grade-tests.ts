@@ -13,6 +13,13 @@ import {
 } from "../src/utils/offlineReceipt";
 import { createFirestoreQuotaCircuit } from "../server/firestoreQuota";
 import {
+  evaluateSplitScreenGeometry,
+  isValidRemoteUnlockForCurrentLock,
+  isNativeFormPickerElement,
+  shouldBlockBeforeInputType,
+  isCopyCutStrictlyInsideEditable,
+} from "../src/utils/antiCheat";
+import {
   buildArchiveJsonPayload,
   buildArchiveSummaryCsv,
   chunkArray,
@@ -201,9 +208,13 @@ import {
   parseFormHtml,
   parseFormsApiForm,
   applyFormDataAnswerKey,
+  formatChoiceAnswerText,
+  formatGridAnswerText,
+  parseChoiceAnswerText,
+  parseGridAnswerText,
 } from "../src/utils/googleFormsLink";
 import { buildLinkedFormFromApi } from "../src/utils/googleFormsApi";
-import { sanitizePdfText, createSubmissionPdfDoc, createReviewSheetPdfDoc } from "../src/utils/pdfExport";
+import { sanitizePdfText, createSubmissionPdfDoc, createReviewSheetPdfDoc, createBlankExamPaperPdfDoc } from "../src/utils/pdfExport";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS } from "../src/utils/transcriptParser";
 import { parseGoogleFormsImport } from "../src/utils/googleFormsImport";
 import {
@@ -6734,5 +6745,638 @@ test("rosterDocumentImport: extractTextFromOdtXml estrae tabelle multi-classe e 
   );
 });
 
+test("Google Forms Formatting Fidelity: preserva a capo, descrizioni, blocchi testo, sezioni, griglie, scale e ordine esatto restando Quiz", () => {
+  const apiPayload = {
+    info: {
+      title: "Verifica di Letteratura",
+      description: "Leggi con attenzione.\nTempo: 45 minuti.\n\nBuon lavoro!",
+    },
+    items: [
+      {
+        itemId: "txt_intro",
+        title: "Brano di riferimento",
+        description: "Nel mezzo del cammin di nostra vita\nmi ritrovai per una selva oscura.",
+        textItem: {},
+      },
+      {
+        itemId: "q_short",
+        title: "Autore dell'opera",
+        description: "Indica nome e cognome.",
+        questionItem: {
+          question: {
+            required: true,
+            textQuestion: { paragraph: false },
+          },
+        },
+      },
+      {
+        itemId: "q_mc1",
+        title: "Analizza i versi:\n1) Che metro è usato?\n2) Qual è la rima?",
+        description: "Scegli una sola risposta.",
+        questionItem: {
+          question: {
+            required: true,
+            choiceQuestion: {
+              type: "RADIO",
+              options: [{ value: "Endecasillabi a rima incatenata" }, { value: "Settenari liberi" }],
+            },
+            grading: {
+              pointValue: 2,
+              correctAnswers: { answers: [{ value: "Endecasillabi a rima incatenata" }] },
+              whenRight: { text: "Esatto!\nTerzina dantesca ABA BCB." },
+            },
+          },
+        },
+      },
+      {
+        itemId: "sec_2",
+        title: "Sezione 2: Analisi e valutazione",
+        description: "Rispondi a tutte le righe della griglia\ne indica il livello sulla scala.",
+        pageBreakItem: {},
+      },
+      {
+        itemId: "q_grid",
+        title: "Associa i personaggi",
+        description: "Per ogni riga scegli la cantica.",
+        questionGroupItem: {
+          grid: {
+            columns: {
+              type: "RADIO",
+              options: [{ value: "Inferno" }, { value: "Purgatorio" }, { value: "Paradiso" }],
+            },
+          },
+          questions: [
+            { rowQuestion: { title: "Caronte" } },
+            { rowQuestion: { title: "Catone" } },
+          ],
+        },
+      },
+      {
+        itemId: "q_scale",
+        title: "Quanto hai trovato chiaro il testo?",
+        questionItem: {
+          question: {
+            scaleQuestion: { low: 1, high: 5, lowLabel: "Poco", highLabel: "Molto" },
+          },
+        },
+      },
+    ],
+  };
+
+  const linked = buildLinkedFormFromApi(apiPayload, {
+    sourceUrl: "https://docs.google.com/forms/d/1TestFormattingId12345/edit",
+  });
+  assert.ok(linked);
+  assert.equal(linked.description, "Leggi con attenzione.\nTempo: 45 minuti.\n\nBuon lavoro!");
+  assert.equal(linked.questions.length, 4);
+  assert.deepEqual(linked.questions[0].introBlocks, [
+    {
+      title: "Brano di riferimento",
+      body: "Nel mezzo del cammin di nostra vita\nmi ritrovai per una selva oscura.",
+    },
+  ]);
+  assert.equal(linked.questions[0].shortAnswer, true);
+  assert.equal(linked.questions[0].description, "Indica nome e cognome.");
+  assert.equal(linked.questions[1].question, "Analizza i versi:\n1) Che metro è usato?\n2) Qual è la rima?");
+  assert.equal(linked.questions[1].explanation, "Esatto!\nTerzina dantesca ABA BCB.");
+  assert.equal(linked.questions[2].section, "Sezione 2: Analisi e valutazione");
+  assert.equal(
+    linked.questions[2].sectionDescription,
+    "Rispondi a tutte le righe della griglia\ne indica il livello sulla scala."
+  );
+
+  const built = buildExamFromLinkedForm(linked);
+  const exam = JSON.parse(built.examJson);
+  assert.equal(isWorkbookExamData(exam), false, "Un modulo Google con sezioni deve restare Quiz");
+  assert.equal(exam.preserveOrder, true);
+  assert.equal(exam.description, "Leggi con attenzione.\nTempo: 45 minuti.\n\nBuon lavoro!");
+  assert.equal(exam.sections.length, 2);
+  assert.equal(exam.sections[0].openEnded[0].order, 1);
+  assert.equal(exam.sections[0].openEnded[0].shortAnswer, true);
+  assert.equal(exam.sections[0].multipleChoice[0].order, 2);
+  assert.equal(exam.sections[0].multipleChoice[0].explanation, "Esatto!\nTerzina dantesca ABA BCB.");
+  assert.equal(exam.sections[1].title, "Sezione 2: Analisi e valutazione");
+  assert.equal(
+    exam.sections[1].description,
+    "Rispondi a tutte le righe della griglia\ne indica il livello sulla scala."
+  );
+  assert.deepEqual(exam.sections[1].openEnded[0].grid, {
+    rows: ["Caronte", "Catone"],
+    columns: ["Inferno", "Purgatorio", "Paradiso"],
+    type: "RADIO",
+  });
+  assert.equal(exam.sections[1].openEnded[0].description, "Per ogni riga scegli la cantica.");
+  assert.equal(exam.sections[1].openEnded[0].criteria, undefined);
+  assert.deepEqual(exam.sections[1].openEnded[1].scale, {
+    low: 1,
+    high: 5,
+    lowLabel: "Poco",
+    highLabel: "Molto",
+  });
+  assert.equal(exam.sections[1].openEnded[1].criteria, undefined);
+
+  // Lossless grid serialization & parsing round-trip (RADIO + CHECKBOX)
+  const staiRows = ["Mi sento calmo", "Mi sento sicuro", "Sono teso → molto"];
+  const staiCols = ["1 = Per nulla", "2 = Un po'", "3 = Abbastanza", "4 = Moltissimo"];
+  const serialized = formatGridAnswerText({ 0: [1], 2: [0, 3] }, staiRows, staiCols);
+  assert.equal(
+    serialized,
+    "1. Mi sento calmo → 2 = Un po'\n3. Sono teso → molto → 1 = Per nulla | 4 = Moltissimo"
+  );
+  const reparsed = parseGridAnswerText(serialized, staiRows, staiCols);
+  assert.deepEqual(reparsed, { 0: [1], 2: [0, 3] });
+});
+
+test("Google Forms Questionnaire Fidelity: ungraded RADIO (Sì/No), CHECKBOX+Other, DROP_DOWN, date/time & required stay native interactive controls", () => {
+  const apiSurvey = {
+    info: { title: "Questionario Orientamento" },
+    items: [
+      {
+        itemId: "sec4",
+        title: "Identità, maturità, adattabilità e autonomia",
+        description: "Domande per valutare identità, maturità, adattabilità e autonomia.",
+        pageBreakItem: {},
+      },
+      {
+        itemId: "q_yn",
+        title: "Hai interessi ed impegni extrascolastici?",
+        questionItem: {
+          question: {
+            required: true,
+            choiceQuestion: {
+              type: "RADIO",
+              options: [{ value: "Sì" }, { value: "No" }],
+            },
+          },
+        },
+      },
+      {
+        itemId: "q_cb",
+        title: "Quali attività pratichi?",
+        questionItem: {
+          question: {
+            choiceQuestion: {
+              type: "CHECKBOX",
+              options: [{ value: "Sport" }, { value: "Musica" }, { isOther: true }],
+            },
+          },
+        },
+      },
+      {
+        itemId: "q_dd",
+        title: "Classe frequentata",
+        questionItem: {
+          question: {
+            required: true,
+            choiceQuestion: {
+              type: "DROP_DOWN",
+              options: [{ value: "3A" }, { value: "4A" }, { value: "5A" }],
+            },
+          },
+        },
+      },
+      {
+        itemId: "q_date",
+        title: "Data di compilazione",
+        questionItem: {
+          question: { dateQuestion: { includeYear: true } },
+        },
+      },
+      {
+        itemId: "q_time",
+        title: "Orario preferito",
+        questionItem: {
+          question: { timeQuestion: {} },
+        },
+      },
+    ],
+  };
+
+  const linked = buildLinkedFormFromApi(apiSurvey, {
+    sourceUrl: "https://docs.google.com/forms/d/1SurveyTest1234567890/edit",
+  });
+  assert.ok(linked);
+  const built = buildExamFromLinkedForm(linked);
+  assert.equal(built.warnings.length, 0, "Nessun warning fasullo per domande di questionario senza chiave");
+  const exam = JSON.parse(built.examJson);
+  assert.equal(isWorkbookExamData(exam), false);
+  assert.equal(exam.sections.length, 1);
+  assert.equal(exam.sections[0].title, "Identità, maturità, adattabilità e autonomia");
+  assert.equal(exam.sections[0].description, "Domande per valutare identità, maturità, adattabilità e autonomia.");
+
+  const oe = exam.sections[0].openEnded;
+  assert.equal(oe.length, 5);
+  assert.deepEqual(oe[0].choice, { options: ["Sì", "No"], type: "RADIO" });
+  assert.equal(oe[0].required, true);
+  assert.equal(oe[0].criteria, undefined);
+  assert.deepEqual(oe[1].choice, { options: ["Sport", "Musica"], type: "CHECKBOX", hasOther: true });
+  assert.equal(oe[1].criteria, undefined);
+  assert.deepEqual(oe[2].choice, { options: ["3A", "4A", "5A"], type: "DROP_DOWN" });
+  assert.equal(oe[2].required, true);
+  assert.equal(oe[3].inputType, "date");
+  assert.equal(oe[3].criteria, undefined);
+  assert.equal(oe[4].inputType, "time");
+  assert.equal(oe[4].criteria, undefined);
+
+  // Round-trip choice answer serialization & parsing
+  const radioSerialized = formatChoiceAnswerText({ selected: ["Sì"], otherSelected: false, otherText: "" }, "RADIO");
+  assert.equal(radioSerialized, "Sì");
+  assert.deepEqual(parseChoiceAnswerText(radioSerialized, ["Sì", "No"], "RADIO", false), {
+    selected: ["Sì"],
+    otherSelected: false,
+    otherText: "",
+  });
+
+  const cbSerialized = formatChoiceAnswerText(
+    { selected: ["Sport"], otherSelected: true, otherText: "Teatro" },
+    "CHECKBOX"
+  );
+  assert.equal(cbSerialized, "Sport\nAltro: Teatro");
+  assert.deepEqual(parseChoiceAnswerText(cbSerialized, ["Sport", "Musica"], "CHECKBOX", true), {
+    selected: ["Sport"],
+    otherSelected: true,
+    otherText: "Teatro",
+  });
+});
+
+test("autoCorrectExamJSON: preserva Quiz/Moduli a sezioni con choice, grid, scale, inputType, required e preserveOrder", () => {
+  const sectionedFormQuiz = {
+    title: "Questionario STAI",
+    description: "Istruzioni generali",
+    preserveOrder: true,
+    sections: [
+      {
+        id: "sec_1",
+        title: "Sezione 1 - Identità",
+        description: "Compila i dati",
+        openEnded: [
+          {
+            id: "q_choice",
+            question: "Hai interessi extrascolastici?",
+            required: true,
+            choice: { type: "RADIO", options: ["Sì", "No"] },
+          },
+          {
+            id: "q_grid",
+            question: "PARTE 1 - Come ti senti",
+            required: true,
+            grid: {
+              type: "RADIO",
+              rows: ["Mi sento calmo", "Mi sento sicuro"],
+              columns: ["1 = Per nulla", "2 = Un po'"],
+            },
+          },
+          {
+            id: "q_date",
+            question: "Data",
+            required: false,
+            inputType: "date",
+          },
+          {
+            id: "q_scale",
+            question: "Livello di fiducia",
+            scale: { low: 1, high: 5, lowLabel: "Basso", highLabel: "Alto", kind: "linear" },
+          },
+        ],
+      },
+    ],
+  };
+
+  const res = autoCorrectExamJSON(JSON.stringify(sectionedFormQuiz));
+  assert.equal(res.success, true);
+  assert.equal(res.detectedType, "Quiz", "Un modulo a sezioni senza campi Workbook deve restare Quiz");
+  const repaired: any = res.correctedObj;
+  assert.equal(repaired.preserveOrder, true);
+  assert.equal(repaired.description, "Istruzioni generali");
+  assert.equal(Array.isArray(repaired.sections), true);
+  assert.equal(repaired.sections.length, 1);
+  assert.equal(repaired.sections[0].title, "Sezione 1 - Identità");
+  assert.equal(repaired.sections[0].description, "Compila i dati");
+  assert.equal(repaired.sections[0].openEnded.length, 4);
+  assert.deepEqual(repaired.sections[0].openEnded[0].choice, { type: "RADIO", options: ["Sì", "No"] });
+  assert.equal(repaired.sections[0].openEnded[0].required, true);
+  assert.deepEqual(repaired.sections[0].openEnded[1].grid, {
+    type: "RADIO",
+    rows: ["Mi sento calmo", "Mi sento sicuro"],
+    columns: ["1 = Per nulla", "2 = Un po'"],
+  });
+  assert.equal(repaired.sections[0].openEnded[2].inputType, "date");
+  assert.equal(repaired.sections[0].openEnded[2].required, false);
+  assert.deepEqual(repaired.sections[0].openEnded[3].scale, {
+    low: 1,
+    high: 5,
+    lowLabel: "Basso",
+    highLabel: "Alto",
+    kind: "linear",
+  });
+});
+
+test("buildExamPreviewSummary: stima durata realistica per questionari con griglie, scelte, scale e risposte brevi", () => {
+  const surveyExam = {
+    title: "Questionario Orientamento",
+    sections: [
+      {
+        id: "sec_1",
+        title: "Sezione 1",
+        openEnded: [
+          ...Array.from({ length: 10 }, (_, i) => ({
+            id: `c_${i}`,
+            question: `Scelta ${i + 1}`,
+            choice: { type: "RADIO", options: ["Sì", "No"] },
+          })),
+          {
+            id: "g_1",
+            question: "STAI 20 righe",
+            grid: {
+              type: "RADIO",
+              rows: Array.from({ length: 20 }, (_, i) => `Riga ${i + 1}`),
+              columns: ["1", "2", "3", "4"],
+            },
+          },
+          { id: "d_1", question: "Data", inputType: "date" },
+        ],
+      },
+    ],
+  };
+
+  const summary = buildExamPreviewSummary(surveyExam);
+  assert.equal(summary.examType, "Quiz");
+  assert.equal(summary.openEndedCount, 12);
+  // 10 * 0.75 (7.5) + 20 * 0.25 (5) + 0.5 = 13 min (instead of old 12 * 5 = 60 min!)
+  assert.equal(summary.estimatedMinutes, 13);
+});
+
+test("pdfExport: createBlankExamPaperPdfDoc stampa fedelmente griglie, scelte con Altro, scale, date, descrizioni e sezioni", () => {
+  const texts: string[] = [];
+  let rectCount = 0;
+  let lineCount = 0;
+  class FakeJsPDF {
+    setFont() {}
+    setFontSize() {}
+    setTextColor() {}
+    setDrawColor() {}
+    setFillColor() {}
+    addPage() {}
+    roundedRect() { rectCount++; }
+    rect() { rectCount++; }
+    line() { lineCount++; }
+    addImage() {}
+    splitTextToSize(str: string) {
+      return String(str).split(/\r?\n/);
+    }
+    text(str: string | string[]) {
+      if (Array.isArray(str)) texts.push(...str.map(String));
+      else texts.push(String(str));
+    }
+  }
+
+  const formExam = {
+    title: "Questionario STAI",
+    description: "Istruzioni introduttive del questionario",
+    preserveOrder: true,
+    sections: [
+      {
+        id: "sec_1",
+        title: "Sezione 1 - Identita",
+        description: "Compila ogni voce con sincerita.",
+        openEnded: [
+          {
+            id: "q_choice",
+            order: 1,
+            required: true,
+            question: "Hai interessi extrascolastici?",
+            choice: { type: "CHECKBOX", options: ["Sport", "Musica"], hasOther: true },
+          },
+          {
+            id: "q_grid",
+            order: 2,
+            required: true,
+            question: "PARTE 1 - Come ti senti adesso",
+            introBlocks: [{ title: "Nota", body: "Rispondi spontaneamente." }],
+            grid: {
+              type: "RADIO",
+              rows: ["Mi sento calmo", "Mi sento sicuro"],
+              columns: ["1 = Per nulla", "2 = Un po'"],
+            },
+          },
+          {
+            id: "q_scale",
+            order: 3,
+            question: "Quanto sei soddisfatto?",
+            scale: { low: 1, high: 4, lowLabel: "Per nulla", highLabel: "Moltissimo" },
+          },
+          {
+            id: "q_date",
+            order: 4,
+            question: "Data compilazione",
+            inputType: "date",
+          },
+        ],
+      },
+    ],
+  };
+
+  createBlankExamPaperPdfDoc(formExam, FakeJsPDF, { includeTeacherKeyPage: false });
+  const joined = texts.join("\n");
+  assert.ok(joined.includes("Istruzioni introduttive del questionario"));
+  assert.ok(joined.includes("Compila ogni voce con sincerita."));
+  assert.ok(joined.includes("1. Hai interessi extrascolastici? (obbligatoria)"));
+  assert.ok(joined.includes("[  ] Sport"));
+  assert.ok(joined.includes("[  ] Altro:"));
+  assert.ok(joined.includes("Rispondi spontaneamente."));
+  assert.ok(joined.includes("1. Mi sento calmo"));
+  assert.ok(joined.includes("2. Mi sento sicuro"));
+  assert.ok(joined.includes("(  )"));
+  assert.ok(joined.includes("Per nulla   ( 1 )   ( 2 )   ( 3 )   ( 4 )   Moltissimo"));
+  assert.ok(joined.includes("Data:   ____  /  ____  /  ________"));
+  assert.ok(rectCount >= 4, "La griglia deve disegnare celle vettoriali");
+  assert.ok(lineCount >= 4, "La griglia deve disegnare separatori di colonna");
+});
+
+test("Anti-Cheat Audit: evaluateSplitScreenGeometry rileva split-screen su desktop/tablet anche durante digitazione e protegge tastiera mobile", () => {
+  // Desktop PC with textarea focused + horizontal 50% split-screen -> MUST trigger
+  const desktopSideBySide = evaluateSplitScreenGeometry({
+    screenW: 1920,
+    screenH: 1080,
+    innerW: 940,
+    innerH: 1000,
+    isMobileTouch: false,
+    isIPhone: false,
+    isInputFocused: true,
+    isKeyboardShiftActive: true,
+  });
+  assert.equal(desktopSideBySide.isSplit, true);
+  assert.equal(desktopSideBySide.mode, "horizontal");
+
+  // Desktop PC with textarea focused + floating reduced window (65% x 60%) -> MUST trigger floating
+  const desktopFloating = evaluateSplitScreenGeometry({
+    screenW: 1920,
+    screenH: 1080,
+    innerW: 1250,
+    innerH: 650,
+    isMobileTouch: false,
+    isIPhone: false,
+    isInputFocused: true,
+    isKeyboardShiftActive: true,
+  });
+  assert.equal(desktopFloating.isSplit, true);
+  assert.equal(desktopFloating.mode, "floating");
+
+  // Android portrait phone typing with soft keyboard reducing height to 50% -> NO false positive
+  const androidKeyboard = evaluateSplitScreenGeometry({
+    screenW: 412,
+    screenH: 915,
+    innerW: 412,
+    innerH: 450,
+    isMobileTouch: true,
+    isIPhone: false,
+    isInputFocused: true,
+    isKeyboardShiftActive: true,
+  });
+  assert.equal(androidKeyboard.isSplit, false);
+
+  // Android portrait phone NOT typing with vertical split-screen -> MUST trigger
+  const androidVerticalSplit = evaluateSplitScreenGeometry({
+    screenW: 412,
+    screenH: 915,
+    innerW: 412,
+    innerH: 450,
+    isMobileTouch: true,
+    isIPhone: false,
+    isInputFocused: false,
+    isKeyboardShiftActive: false,
+  });
+  assert.equal(androidVerticalSplit.isSplit, true);
+  assert.equal(androidVerticalSplit.mode, "vertical");
+
+  // Landscape tablet typing while in side-by-side split-screen (width 50%) -> MUST STILL trigger
+  const tabletSideBySide = evaluateSplitScreenGeometry({
+    screenW: 1280,
+    screenH: 800,
+    innerW: 620,
+    innerH: 420,
+    isMobileTouch: true,
+    isIPhone: false,
+    isInputFocused: true,
+    isKeyboardShiftActive: true,
+  });
+  assert.equal(tabletSideBySide.isSplit, true);
+  assert.equal(tabletSideBySide.mode, "horizontal");
+
+  // iPhone never triggers geometry-only split
+  const iphone = evaluateSplitScreenGeometry({
+    screenW: 390,
+    screenH: 844,
+    innerW: 390,
+    innerH: 400,
+    isMobileTouch: true,
+    isIPhone: true,
+    isInputFocused: false,
+    isKeyboardShiftActive: false,
+  });
+  assert.equal(iphone.isSplit, false);
+});
+
+test("Anti-Cheat Audit: isValidRemoteUnlockForCurrentLock blocca replay di vecchi sblocchi e valida il 2° ciclo blocco/sblocco", () => {
+  const tLock1 = Date.parse("2026-12-14T10:00:00.000Z");
+  const tUnlock1 = "2026-12-14T10:01:00.000Z";
+  const tLock2 = Date.parse("2026-12-14T10:05:00.000Z");
+  const tUnlock2 = "2026-12-14T10:06:00.000Z";
+
+  // Valid unlock for Lock #1
+  assert.equal(
+    isValidRemoteUnlockForCurrentLock(
+      { locked: false, lockState: "unlocked", remoteUnlockId: "u_1", unlockedAt: tUnlock1 },
+      tLock1,
+      "lk_1",
+      ""
+    ),
+    true
+  );
+
+  // Stale unlock from Lock #1 MUST NOT unlock Lock #2 (both because timestamp is older and ID already seen)
+  assert.equal(
+    isValidRemoteUnlockForCurrentLock(
+      { locked: false, lockState: "unlocked", remoteUnlockId: "u_1", unlockedAt: tUnlock1 },
+      tLock2,
+      "lk_2",
+      "u_1"
+    ),
+    false
+  );
+  assert.equal(
+    isValidRemoteUnlockForCurrentLock(
+      { locked: false, lockState: "unlocked", remoteUnlockId: "u_1", unlockedAt: tUnlock1 },
+      tLock2,
+      "lk_2",
+      null
+    ),
+    false
+  );
+
+  // Fresh unlock for Lock #2 with new remoteUnlockId & newer timestamp -> accepted
+  assert.equal(
+    isValidRemoteUnlockForCurrentLock(
+      { locked: false, lockState: "unlocked", remoteUnlockId: "u_2", unlockedAt: tUnlock2 },
+      tLock2,
+      "lk_2",
+      "u_1"
+    ),
+    true
+  );
+
+  // Already-seen remoteUnlockId must never unlock again even if unlockedLockId matches
+  assert.equal(
+    isValidRemoteUnlockForCurrentLock(
+      { locked: false, lockState: "unlocked", remoteUnlockId: "u_2", unlockedLockId: "lk_2", unlockedAt: tUnlock2 },
+      tLock2,
+      "lk_2",
+      "u_2"
+    ),
+    false
+  );
+});
+
+test("Anti-Cheat Audit: native form picker guard, beforeinput paste/drop blocking, e copy/cut editable-only", () => {
+  // Native picker controls that can fire transient window.blur on OS popup
+  assert.equal(isNativeFormPickerElement({ tagName: "SELECT" }), true);
+  assert.equal(isNativeFormPickerElement({ tagName: "INPUT", type: "date" }), true);
+  assert.equal(isNativeFormPickerElement({ tagName: "INPUT", type: "time" }), true);
+  assert.equal(isNativeFormPickerElement({ tagName: "INPUT", type: "datetime-local" }), true);
+  assert.equal(isNativeFormPickerElement({ tagName: "INPUT", type: "text" }), false);
+  assert.equal(isNativeFormPickerElement({ tagName: "TEXTAREA" }), false);
+  assert.equal(isNativeFormPickerElement({ tagName: "DIV" }), false);
+
+  // beforeinput blocking
+  assert.equal(shouldBlockBeforeInputType("insertFromPaste"), true);
+  assert.equal(shouldBlockBeforeInputType("insertFromPasteAsQuotation"), true);
+  assert.equal(shouldBlockBeforeInputType("insertFromDrop"), true);
+  assert.equal(shouldBlockBeforeInputType("insertText"), false);
+  assert.equal(shouldBlockBeforeInputType("deleteContentBackward"), false);
+
+  // copy/cut editable guard
+  const editableEl = {
+    nodeType: 1,
+    closest: (sel: string) => (sel.includes("textarea") ? editableEl : null),
+  } as any;
+  const questionEl = {
+    nodeType: 1,
+    closest: () => null,
+  } as any;
+  assert.equal(isCopyCutStrictlyInsideEditable(editableEl, { isCollapsed: true } as any), true);
+  assert.equal(isCopyCutStrictlyInsideEditable(questionEl, { isCollapsed: true } as any), false);
+  assert.equal(
+    isCopyCutStrictlyInsideEditable(editableEl, {
+      isCollapsed: false,
+      toString: () => "Domanda segreta",
+      anchorNode: questionEl,
+      focusNode: editableEl,
+    } as any),
+    false
+  );
+});
+
 console.log(`\n${passed} test superati, ${failed} falliti.`);
 process.exit(failed > 0 ? 1 : 0);
+
+

@@ -27,11 +27,12 @@ export interface ExamCorrectionResult {
 }
 
 /**
- * Preserves didactic metadata (weight, grading criteria) through
- * normalization. Weight 1 (default) is omitted to keep JSON lean.
+ * Preserves didactic and interactive question metadata (weight, grading criteria,
+ * Google Forms choice/grid/scale/inputType/required/shortAnswer/description/introBlocks/order)
+ * through normalization. Weight 1 (default) is omitted to keep JSON lean.
  */
-function preservedDidacticFields(q: any): { weight?: number; criteria?: string } {
-  const out: { weight?: number; criteria?: string } = {};
+function preservedDidacticFields(q: any): Record<string, any> {
+  const out: Record<string, any> = {};
   const w = Number(q?.weight ?? q?.peso);
   if (Number.isFinite(w) && w > 0 && w !== 1) out.weight = w;
   const c =
@@ -41,6 +42,66 @@ function preservedDidacticFields(q: any): { weight?: number; criteria?: string }
         ? q.criteri.trim()
         : "";
   if (c) out.criteria = c;
+
+  if (typeof q?.description === "string" && q.description.trim()) {
+    out.description = q.description.trim();
+  }
+  if (typeof q?.required === "boolean") {
+    out.required = q.required;
+  }
+  if (q?.shortAnswer === true) {
+    out.shortAnswer = true;
+  }
+  if (q?.inputType === "date" || q?.inputType === "time" || q?.inputType === "datetime") {
+    out.inputType = q.inputType;
+  }
+  const rawChoiceType = String(q?.choiceType || "").toUpperCase();
+  if (rawChoiceType === "RADIO" || rawChoiceType === "DROP_DOWN" || rawChoiceType === "CHECKBOX") {
+    out.choiceType = rawChoiceType;
+  }
+  if (typeof q?.order === "number" && Number.isFinite(q.order)) {
+    out.order = q.order;
+  }
+  if (q?.choice && typeof q.choice === "object" && Array.isArray(q.choice.options) && q.choice.options.length > 0) {
+    const ct = String(q.choice.type || "RADIO").toUpperCase();
+    out.choice = {
+      type: ct === "CHECKBOX" || ct === "DROP_DOWN" ? ct : "RADIO",
+      options: q.choice.options.map((o: any) => String(o ?? "").trim()).filter(Boolean),
+      ...(q.choice.hasOther === true ? { hasOther: true } : {}),
+    };
+  }
+  if (
+    q?.grid &&
+    typeof q.grid === "object" &&
+    Array.isArray(q.grid.rows) &&
+    q.grid.rows.length > 0 &&
+    Array.isArray(q.grid.columns) &&
+    q.grid.columns.length > 0
+  ) {
+    out.grid = {
+      type: String(q.grid.type || "RADIO").toUpperCase() === "CHECKBOX" ? "CHECKBOX" : "RADIO",
+      rows: q.grid.rows.map((r: any) => String(r ?? "").trim()).filter(Boolean),
+      columns: q.grid.columns.map((col: any) => String(col ?? "").trim()).filter(Boolean),
+    };
+  }
+  if (q?.scale && typeof q.scale === "object" && Number.isFinite(Number(q.scale.low)) && Number.isFinite(Number(q.scale.high))) {
+    out.scale = {
+      low: Number(q.scale.low),
+      high: Number(q.scale.high),
+      ...(typeof q.scale.lowLabel === "string" && q.scale.lowLabel.trim() ? { lowLabel: q.scale.lowLabel.trim() } : {}),
+      ...(typeof q.scale.highLabel === "string" && q.scale.highLabel.trim() ? { highLabel: q.scale.highLabel.trim() } : {}),
+      ...(q.scale.kind === "rating" || q.scale.kind === "linear" ? { kind: q.scale.kind } : {}),
+    };
+  }
+  if (Array.isArray(q?.introBlocks) && q.introBlocks.length > 0) {
+    const cleanBlocks = q.introBlocks
+      .filter((b: any) => b && typeof b === "object" && (String(b.title || "").trim() || String(b.body || "").trim()))
+      .map((b: any) => ({
+        ...(typeof b.title === "string" && b.title.trim() ? { title: b.title.trim() } : {}),
+        ...(typeof b.body === "string" && b.body.trim() ? { body: b.body.trim() } : {}),
+      }));
+    if (cleanBlocks.length > 0) out.introBlocks = cleanBlocks;
+  }
   return out;
 }
 
@@ -831,10 +892,60 @@ export function autoCorrectExamJSON(rawText: string, defaultSubject = ""): ExamC
     }
   }
 
-  // Determine if Workbook or Quiz
+  // Determine if Workbook or Quiz (sectioned Google Forms Quizzes have sections[]
+  // with openEnded/multipleChoice/description and NO Workbook markers like sintesi/fillInTheBlank/reflectionQuestions)
+  const rawCandidateSections =
+    !Array.isArray(parsed) && parsed && typeof parsed === "object"
+      ? parsed.sections || parsed.sezioni || parsed.capitoli || parsed.parts
+      : null;
+  const hasWorkbookRootSignals =
+    !Array.isArray(parsed) &&
+    parsed &&
+    typeof parsed === "object" &&
+    (parsed.fillInTheBlank !== undefined || parsed.reflectionQuestions !== undefined);
+  const hasWorkbookSectionSignals =
+    Array.isArray(rawCandidateSections) &&
+    rawCandidateSections.some(
+      (s: any) =>
+        s &&
+        typeof s === "object" &&
+        (s.sintesi !== undefined ||
+          s.summary !== undefined ||
+          s.fillInTheBlank !== undefined ||
+          s.completamento !== undefined ||
+          s.cloze !== undefined ||
+          s.frasi !== undefined ||
+          s.reflectionQuestions !== undefined ||
+          s.riflessione !== undefined ||
+          s.domandeRiflessione !== undefined ||
+          s.glossary !== undefined ||
+          s.glossario !== undefined ||
+          s.checklist !== undefined)
+    );
+  const hasQuizSectionSignals =
+    Array.isArray(rawCandidateSections) &&
+    rawCandidateSections.some(
+      (s: any) =>
+        s &&
+        typeof s === "object" &&
+        (Array.isArray(s.openEnded) ||
+          Array.isArray(s.domandeAperte) ||
+          Array.isArray(s.multipleChoice) ||
+          Array.isArray(s.sceltaMultipla) ||
+          typeof s.description === "string")
+    );
+  const isSectionedQuiz =
+    Array.isArray(rawCandidateSections) &&
+    rawCandidateSections.length > 0 &&
+    !hasWorkbookRootSignals &&
+    !hasWorkbookSectionSignals &&
+    (hasQuizSectionSignals || parsed?.preserveOrder === true);
   const isWorkbookDetected =
-    (!Array.isArray(parsed) && (parsed.sections || parsed.sezioni || parsed.capitoli || parsed.parts)) ||
-    (Array.isArray(parsed) && parsed.length > 0 && parsed[0] && (parsed[0].sintesi || parsed[0].fillInTheBlank || parsed[0].completamento || parsed[0].reflectionQuestions));
+    (!Array.isArray(parsed) && Boolean(rawCandidateSections) && !isSectionedQuiz) ||
+    (Array.isArray(parsed) &&
+      parsed.length > 0 &&
+      parsed[0] &&
+      (parsed[0].sintesi || parsed[0].fillInTheBlank || parsed[0].completamento || parsed[0].reflectionQuestions));
 
   // --- REPAIR WORKBOOK ---
   if (isWorkbookDetected) {
@@ -1282,8 +1393,51 @@ export function autoCorrectExamJSON(rawText: string, defaultSubject = ""): ExamC
     }
   }
 
+  // Case 5: Sectioned Quiz (e.g., imported Google Form with multiple pages/sections)
+  let normalizedQuizSections: any[] | undefined;
+  let totalSectionMcCount = 0;
+  let totalSectionOpenCount = 0;
+  if (isSectionedQuiz && Array.isArray(rawCandidateSections)) {
+    normalizedQuizSections = [];
+    rawCandidateSections.forEach((sec: any, sIdx: number) => {
+      if (!sec || typeof sec !== "object") return;
+      const beforeMcLen = mcList.length;
+      const beforeOpenLen = openList.length;
+
+      const secMc = sec.multipleChoice || sec.sceltaMultipla || sec.crocette;
+      if (Array.isArray(secMc)) {
+        secMc.forEach((item: any, idx: number) => processQuestionItem({ ...item, type: "multipleChoice" }, idx));
+      }
+      const secOpen = sec.openEnded || sec.domandeAperte || sec.aperte;
+      if (Array.isArray(secOpen)) {
+        secOpen.forEach((item: any, idx: number) => processQuestionItem({ ...item, type: "openEnded" }, idx));
+      }
+
+      const sectionMcItems = mcList.splice(beforeMcLen);
+      const sectionOpenItems = openList.splice(beforeOpenLen);
+      totalSectionMcCount += sectionMcItems.length;
+      totalSectionOpenCount += sectionOpenItems.length;
+
+      const secTitle = String(sec.title || sec.titolo || sec.nome || `Sezione ${sIdx + 1}`).trim();
+      const secDesc = typeof sec.description === "string" && sec.description.trim() ? sec.description.trim() : undefined;
+      normalizedQuizSections!.push({
+        ...(typeof sec.id === "string" && sec.id.trim() ? { id: sec.id.trim() } : { id: `sec_${sIdx + 1}` }),
+        title: secTitle,
+        ...(secDesc ? { description: secDesc } : {}),
+        ...(sectionMcItems.length > 0 ? { multipleChoice: sectionMcItems } : {}),
+        ...(sectionOpenItems.length > 0 ? { openEnded: sectionOpenItems } : {}),
+      });
+    });
+    if (normalizedQuizSections.length > 0) {
+      changes.push(`Preservate ${normalizedQuizSections.length} sezioni del Quiz/Modulo con tutti i campi interattivi.`);
+    }
+  }
+
+  const totalQuizMc = mcList.length + totalSectionMcCount;
+  const totalQuizOpen = openList.length + totalSectionOpenCount;
+
   // If nothing was extracted, check if object keys themselves represent questions
-  if (mcList.length === 0 && openList.length === 0) {
+  if (totalQuizMc === 0 && totalQuizOpen === 0) {
     return {
       success: false,
       correctedJson: "",
@@ -1301,10 +1455,17 @@ export function autoCorrectExamJSON(rawText: string, defaultSubject = ""): ExamC
   }
 
   const sanitizedQuizImages = sanitizeImagesMap(parsed?.images);
+  const quizDescription =
+    !Array.isArray(parsed) && typeof parsed?.description === "string" && parsed.description.trim()
+      ? parsed.description.trim()
+      : undefined;
   const finalQuiz: QuizExam = {
     title,
-    multipleChoice: mcList.length > 0 ? mcList : undefined,
-    openEnded: openList.length > 0 ? openList : undefined,
+    ...(quizDescription ? { description: quizDescription } : {}),
+    ...(!Array.isArray(parsed) && parsed?.preserveOrder === true ? { preserveOrder: true } : {}),
+    ...(mcList.length > 0 ? { multipleChoice: mcList } : {}),
+    ...(openList.length > 0 ? { openEnded: openList } : {}),
+    ...(normalizedQuizSections && normalizedQuizSections.length > 0 ? { sections: normalizedQuizSections } : {}),
     ...(sanitizedQuizImages ? { images: sanitizedQuizImages } : {}),
   };
   normalizeExamStructure(finalQuiz);
@@ -1314,10 +1475,14 @@ export function autoCorrectExamJSON(rawText: string, defaultSubject = ""): ExamC
   const breakdownParts = [];
   if (vfCount > 0) breakdownParts.push(`${vfCount} Vero/Falso`);
   if (mcCount > 0) breakdownParts.push(`${mcCount} Scelta Multipla`);
-  const mcDesc = breakdownParts.length > 0 ? breakdownParts.join(" e ") : `${mcList.length} domande a scelta multipla`;
+  const mcDesc = breakdownParts.length > 0 ? breakdownParts.join(" e ") : `${totalQuizMc} domande a scelta multipla`;
   const quizWarningSuffix =
     quizMissingKeyWarnings.length > 0
       ? ` ⚠️ Attenzione: ${quizMissingKeyWarnings.length} domanda/e prive di chiave corretta sono state impostate temporaneamente su opzione A (indice 0): verifica le risposte corrette prima di attivare la sessione.`
+      : "";
+  const sectionSuffix =
+    normalizedQuizSections && normalizedQuizSections.length > 0
+      ? ` suddivise in ${normalizedQuizSections.length} sezioni`
       : "";
 
   return {
@@ -1330,6 +1495,6 @@ export function autoCorrectExamJSON(rawText: string, defaultSubject = ""): ExamC
     ...(quizMissingKeyWarnings.length > 0
       ? { warnings: quizMissingKeyWarnings, missingAnswerKeysCount: quizMissingKeyWarnings.length }
       : {}),
-    summaryNotice: `Struttura Quiz corretta automaticamente! Configurate ${mcList.length} domande a risposta chiusa (${mcDesc}) e ${openList.length} domande a risposta aperta.${quizWarningSuffix}`,
+    summaryNotice: `Struttura Quiz corretta automaticamente! Configurate ${totalQuizMc} domande a risposta chiusa (${mcDesc}) e ${totalQuizOpen} domande a risposta aperta/strutturata${sectionSuffix}.${quizWarningSuffix}`,
   };
 }

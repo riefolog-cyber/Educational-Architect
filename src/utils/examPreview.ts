@@ -67,8 +67,26 @@ export function buildExamPreviewSummary(examData: any): ExamPreviewSummary {
   );
 
   const totalItems = mcList.length + fibList.length + oeList.length + rqList.length;
+  const openEndedMinutes = oeList.reduce((acc: number, q: any) => {
+    if (Array.isArray(q?.grid?.rows) && q.grid.rows.length > 0) {
+      return acc + Math.max(1, q.grid.rows.length * 0.25);
+    }
+    if (Array.isArray(q?.choice?.options) && q.choice.options.length > 0) {
+      return acc + 0.75;
+    }
+    if (q?.scale && Number.isFinite(Number(q.scale.low))) {
+      return acc + 0.5;
+    }
+    if (q?.inputType === "date" || q?.inputType === "time" || q?.inputType === "datetime") {
+      return acc + 0.5;
+    }
+    if (q?.shortAnswer === true) {
+      return acc + 1.5;
+    }
+    return acc + 5;
+  }, 0);
   const rawMinutes = Math.round(
-    mcList.length * 1.5 + fibList.length * 1.5 + oeList.length * 5 + rqList.length * 6
+    mcList.length * 1.5 + fibList.length * 1.5 + openEndedMinutes + rqList.length * 6
   );
   const estimatedMinutes = totalItems > 0 ? Math.max(5, rawMinutes) : 0;
 

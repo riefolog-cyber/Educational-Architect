@@ -27,22 +27,249 @@ export type LinkedFormKeySource = "api" | "script";
 /** Which import route produced the payload (drives the hints in the modal). */
 export type LinkedFormOrigin = "link" | "script" | "google";
 
+export interface LinkedFormIntroBlock {
+  title?: string;
+  body?: string;
+}
+
+export type ExamChoiceType = "RADIO" | "CHECKBOX" | "DROP_DOWN";
+
+export interface ExamChoiceDefinition {
+  options: string[];
+  type: ExamChoiceType;
+  hasOther?: boolean;
+}
+
+export interface ExamGridDefinition {
+  rows: string[];
+  columns: string[];
+  type?: "RADIO" | "CHECKBOX";
+}
+
+export interface ExamScaleDefinition {
+  low: number;
+  high: number;
+  lowLabel?: string;
+  highLabel?: string;
+}
+
+export type ExamInputType = "date" | "time" | "datetime";
+
 export interface LinkedFormQuestion {
   /** Google entry id — stable, used as the review key. */
   id: string;
   kind: LinkedQuestionKind;
   question: string;
+  /** Subtitle / instructions / context written under the question in Google Forms. */
+  description?: string;
   options: string[];
+  /** Native Google Forms choice control type (`RADIO`, `CHECKBOX`, `DROP_DOWN`). */
+  choiceType?: ExamChoiceType;
+  /** True when the Google Forms choice question includes an editable "Altro..." option. */
+  hasOther?: boolean;
   required: boolean;
   section?: string;
+  /** Unique section key so distinct Google Form page breaks never merge accidentally. */
+  sectionId?: string;
+  /** Description text written on the Google Form section header (`pageBreakItem`). */
+  sectionDescription?: string;
+  /** Standalone text/instruction blocks (`textItem`) placed immediately before this question. */
+  introBlocks?: LinkedFormIntroBlock[];
+  /** Original 1-based position in the Google Form so MC & open questions stay in exact order. */
+  order?: number;
   /** Extra information shown under the question and used as grading criteria. */
   note?: string;
+  /** Answer feedback / explanation read from Google Forms quiz grading when available. */
+  explanation?: string;
+  /** True for Google Forms single-line short answers (vs multi-line paragraph answers). */
+  shortAnswer?: boolean;
+  /** Native HTML input type for Google Forms date/time questions. */
+  inputType?: ExamInputType;
+  /** Structured metadata for Google Forms grid questions. */
+  grid?: ExamGridDefinition;
+  /** Structured metadata for Google Forms linear scale / rating questions. */
+  scale?: ExamScaleDefinition;
   /** Correct option (0-based) read from the answer key, when available. */
   correctIndex?: number;
   /** Points of the question when the form is a Quiz; drives the exam weight. */
   points?: number;
   /** Figure of the question (data URL from the script/upload, or https URL). */
   image?: string;
+}
+
+const OTHER_ANSWER_PREFIX = "Altro: ";
+
+export interface ParsedChoiceAnswer {
+  selected: string[];
+  otherSelected: boolean;
+  otherText: string;
+}
+
+/**
+ * Serializes radio / checkbox / dropdown selections (including optional "Altro: ...")
+ * into clean human-readable text stored in `answers.oe[id]`.
+ */
+export function formatChoiceAnswerText(
+  state: ParsedChoiceAnswer,
+  type: ExamChoiceType
+): string {
+  const cleanSelected = state.selected.map((s) => s.trim()).filter(Boolean);
+  const otherEntry = state.otherSelected
+    ? state.otherText.trim()
+      ? `${OTHER_ANSWER_PREFIX}${state.otherText.trim()}`
+      : "Altro"
+    : "";
+
+  if (type === "CHECKBOX") {
+    const lines = [...cleanSelected];
+    if (otherEntry) lines.push(otherEntry);
+    return lines.join("\n");
+  }
+  if (state.otherSelected) return otherEntry;
+  return cleanSelected[0] || "";
+}
+
+/**
+ * Parses serialized `answers.oe[id]` back into structured choice selection state.
+ */
+export function parseChoiceAnswerText(
+  rawText: string,
+  options: string[],
+  type: ExamChoiceType,
+  hasOther = false
+): ParsedChoiceAnswer {
+  const empty: ParsedChoiceAnswer = { selected: [], otherSelected: false, otherText: "" };
+  if (!rawText || typeof rawText !== "string") return empty;
+  const trimmed = rawText.trim();
+  if (!trimmed) return empty;
+
+  const optionByNorm = new Map<string, string>();
+  options.forEach((opt) => optionByNorm.set(opt.trim().toLowerCase(), opt));
+
+  if (type !== "CHECKBOX") {
+    const matched = optionByNorm.get(trimmed.toLowerCase());
+    if (matched !== undefined) {
+      return { selected: [matched], otherSelected: false, otherText: "" };
+    }
+    if (hasOther) {
+      if (trimmed.toLowerCase() === "altro") {
+        return { selected: [], otherSelected: true, otherText: "" };
+      }
+      if (trimmed.toLowerCase().startsWith(OTHER_ANSWER_PREFIX.toLowerCase())) {
+        return {
+          selected: [],
+          otherSelected: true,
+          otherText: trimmed.slice(OTHER_ANSWER_PREFIX.length),
+        };
+      }
+      return { selected: [], otherSelected: true, otherText: trimmed };
+    }
+    return empty;
+  }
+
+  const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const selected: string[] = [];
+  const seen = new Set<string>();
+  let otherSelected = false;
+  let otherText = "";
+
+  for (const line of lines) {
+    const matched = optionByNorm.get(line.toLowerCase());
+    if (matched !== undefined) {
+      if (!seen.has(matched)) {
+        seen.add(matched);
+        selected.push(matched);
+      }
+      continue;
+    }
+    if (hasOther) {
+      if (line.toLowerCase() === "altro") {
+        otherSelected = true;
+      } else if (line.toLowerCase().startsWith(OTHER_ANSWER_PREFIX.toLowerCase())) {
+        otherSelected = true;
+        otherText = line.slice(OTHER_ANSWER_PREFIX.length);
+      } else {
+        otherSelected = true;
+        otherText = otherText ? `${otherText}, ${line}` : line;
+      }
+    }
+  }
+
+  return { selected, otherSelected, otherText };
+}
+
+/**
+ * Serializes matrix grid selections (`rowIndex -> selected colIndex[]`) into
+ * clean, human-readable lines for storage in `answers.oe[id]`, live monitor,
+ * PDF report export, and grading.
+ */
+export function formatGridAnswerText(
+  selections: Record<number, number[]>,
+  rows: string[],
+  columns: string[]
+): string {
+  const lines: string[] = [];
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    const rawCols = Array.isArray(selections[rIdx]) ? selections[rIdx] : [];
+    const validCols = Array.from(
+      new Set(rawCols.filter((c) => Number.isInteger(c) && c >= 0 && c < columns.length))
+    ).sort((a, b) => a - b);
+    if (validCols.length === 0) continue;
+    const labels = validCols.map((c) => columns[c]).join(" | ");
+    lines.push(`${rIdx + 1}. ${rows[rIdx]} → ${labels}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Parses serialized grid answer text back into `rowIndex -> selected colIndex[]`.
+ */
+export function parseGridAnswerText(
+  rawText: string,
+  rows: string[],
+  columns: string[]
+): Record<number, number[]> {
+  const out: Record<number, number[]> = {};
+  if (!rawText || typeof rawText !== "string" || rows.length === 0 || columns.length === 0) {
+    return out;
+  }
+  const colIndexByNorm = new Map<string, number>();
+  columns.forEach((col, idx) => {
+    colIndexByNorm.set(col.trim().toLowerCase(), idx);
+  });
+
+  const lines = rawText.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^(\d+)\.\s+(.+)$/.exec(line);
+    if (!match) continue;
+    const rowIdx = Number(match[1]) - 1;
+    if (!Number.isInteger(rowIdx) || rowIdx < 0 || rowIdx >= rows.length) continue;
+    const rest = match[2];
+    const sepIdx = rest.lastIndexOf(" → ");
+    if (sepIdx < 0) continue;
+    const valuePart = rest.slice(sepIdx + 3).trim();
+    if (!valuePart) continue;
+
+    const exactIdx = colIndexByNorm.get(valuePart.toLowerCase());
+    if (exactIdx !== undefined) {
+      out[rowIdx] = [exactIdx];
+      continue;
+    }
+    const parts = valuePart.split(" | ").map((p) => p.trim().toLowerCase());
+    const matchedCols = Array.from(
+      new Set(
+        parts
+          .map((p) => colIndexByNorm.get(p))
+          .filter((idx): idx is number => idx !== undefined)
+      )
+    ).sort((a, b) => a - b);
+    if (matchedCols.length > 0) {
+      out[rowIdx] = matchedCols;
+    }
+  }
+  return out;
 }
 
 /** Hard cap for one image carried inside the payload (base64 characters). */
@@ -130,11 +357,11 @@ export function buildFormViewUrl(input: string): string {
   }
 
   const path = parsed.pathname;
-  const published = /^\/forms\/d\/e\/([A-Za-z0-9_-]{10,})(?:\/|$)/.exec(path);
+  const published = /^\/forms\/(?:u\/\d+\/)?d\/e\/([A-Za-z0-9_-]{10,})(?:\/|$)/.exec(path);
   if (published) {
     return `https://docs.google.com/forms/d/e/${published[1]}/viewform`;
   }
-  const direct = /^\/forms\/d\/([A-Za-z0-9_-]{10,})(?:\/|$)/.exec(path);
+  const direct = /^\/forms\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})(?:\/|$)/.exec(path);
   if (direct) {
     return `https://docs.google.com/forms/d/${direct[1]}/viewform`;
   }
@@ -142,10 +369,57 @@ export function buildFormViewUrl(input: string): string {
   throw new Error(FORM_LINK_ERROR);
 }
 
-/** Extracts the form id from any docs.google.com/forms/... URL (published or direct). */
+/** Extracts the form id from any docs.google.com/forms/... URL (published or direct, including /u/<n>/). */
 export function extractFormIdFromUrl(url: string): string | null {
-  const match = /\/forms\/(?:d\/e\/|d\/)([A-Za-z0-9_-]{10,})(?:\/|$|\?|#)/.exec(url || "");
+  const match = /\/forms\/(?:u\/\d+\/)?(?:d\/e\/|d\/)([A-Za-z0-9_-]{10,})(?:\/|$|\?|#)/.exec(url || "");
   return match ? match[1] : null;
+}
+
+/**
+ * Extracts the editor Form ID required by the official Google Forms API
+ * (`forms.googleapis.com/v1/forms/{formId}`). Distinguishes published responder
+ * links (`/d/e/1FAIpQLS...`) so the UI can guide the teacher clearly.
+ */
+export function extractEditorFormIdFromUrl(
+  input: string
+): { ok: true; formId: string } | { ok: false; reason: "responder_link" | "short_link" | "invalid" } {
+  const raw = (input || "").trim();
+  if (!raw) return { ok: false, reason: "invalid" };
+
+  if (FORM_ID_RE.test(raw)) {
+    return { ok: false, reason: "responder_link" };
+  }
+  if (/^[A-Za-z0-9_-]{20,80}$/.test(raw)) {
+    return { ok: true, formId: raw };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    return { ok: false, reason: "invalid" };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_FORM_HOSTS.includes(host)) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (host === "forms.gle") {
+    return { ok: false, reason: "short_link" };
+  }
+
+  const path = parsed.pathname;
+  if (/^\/forms\/(?:u\/\d+\/)?d\/e\/[A-Za-z0-9_-]{10,}(?:\/|$)/.test(path)) {
+    return { ok: false, reason: "responder_link" };
+  }
+  const direct = /^\/forms\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})(?:\/|$)/.exec(path);
+  if (direct) {
+    return { ok: true, formId: direct[1] };
+  }
+  return { ok: false, reason: "invalid" };
 }
 
 /** A deployed Apps Script Web App endpoint (exec or dev deployment). Accepts
@@ -234,18 +508,38 @@ const NAMED_ENTITIES: Record<string, string> = {
   nbsp: " ",
 };
 
+function decodeFormEntities(value: string): string {
+  return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (_, token: string) => {
+    const key = token.toLowerCase();
+    if (key.startsWith("#x")) return safeCodePoint(parseInt(key.slice(2), 16));
+    if (key.startsWith("#")) return safeCodePoint(parseInt(key.slice(1), 10));
+    return NAMED_ENTITIES[key] ?? `&${token};`;
+  });
+}
+
 export function cleanFormText(value: unknown): string {
   if (typeof value !== "string" || !value) return "";
-  return value
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (_, token: string) => {
-      const key = token.toLowerCase();
-      if (key.startsWith("#x")) return safeCodePoint(parseInt(key.slice(2), 16));
-      if (key.startsWith("#")) return safeCodePoint(parseInt(key.slice(1), 10));
-      return NAMED_ENTITIES[key] ?? `&${token};`;
-    })
+  return decodeFormEntities(value.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Cleans Google Forms text while preserving intentional line breaks, paragraphs,
+ * numbered sub-lists, and indentation used in prompts, passages, and descriptions.
+ */
+export function cleanFormMultilineText(value: unknown): string {
+  if (typeof value !== "string" || !value) return "";
+  const withBreaks = value
+    .replace(/\r\n?/g, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, "\n")
+    .replace(/<[^>]*>/g, "");
+  const decoded = decodeFormEntities(withBreaks);
+  const lines = decoded.split("\n").map((line) => line.replace(/[ \t\f\v]+/g, " ").trim());
+  return lines
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
@@ -314,30 +608,55 @@ export function parseFormHtml(html: string, sourceUrl = ""): LinkedFormPayload {
   const block = Array.isArray(data[1]) ? (data[1] as any[]) : null;
   const items = Array.isArray(block?.[1]) ? (block![1] as any[]) : [];
   const title = cleanFormText(block?.[8]) || "Modulo Google";
-  const description = cleanFormText(block?.[0]) || undefined;
+  const description = cleanFormMultilineText(block?.[0]) || undefined;
 
   const questions: LinkedFormQuestion[] = [];
   const skipped: string[] = [];
   const usedIds = new Set<string>();
   let section: string | undefined;
+  let sectionId: string | undefined;
+  let sectionDescription: string | undefined;
+  let sectionSeq = 0;
   let pendingImage = "";
+  let pendingBlocks: LinkedFormIntroBlock[] = [];
 
   items.forEach((item, index) => {
     if (!item || typeof item !== "object") return;
     const type = Number(item[3]);
-    const text = cleanFormText(item[1]) || cleanFormText(item[10]?.[1]);
+    const text = cleanFormMultilineText(item[1]) || cleanFormMultilineText(item[10]?.[1]);
+    const itemDesc = cleanFormMultilineText(item[2]);
     const config = Array.isArray(item[4]) ? (item[4] as any[]) : [];
 
-    // Items without an answer entry are visual blocks: section headers,
-    // images, videos. A section header carries a title, images/videos do not.
+    // Items without an answer entry are visual blocks: section headers (8),
+    // title/description text blocks (6), images (11), videos (12).
     if (config.length === 0) {
       if (type === 11) {
         const img = extractItemImage(item);
         if (img) pendingImage = img;
+        if (text || itemDesc) {
+          pendingBlocks.push({
+            ...(text ? { title: text } : {}),
+            ...(itemDesc ? { body: itemDesc } : {}),
+          });
+        }
         return;
       }
       if (type === 12) return;
-      if (text) section = text;
+      if (type === 6) {
+        if (text || itemDesc) {
+          pendingBlocks.push({
+            ...(text ? { title: text } : {}),
+            ...(itemDesc ? { body: itemDesc } : {}),
+          });
+        }
+        return;
+      }
+      if (type === 8 || text) {
+        sectionSeq += 1;
+        sectionId = `pb_${sectionSeq}_${index}`;
+        section = text || `Sezione ${sectionSeq + 1}`;
+        sectionDescription = itemDesc || undefined;
+      }
       return;
     }
 
@@ -352,31 +671,85 @@ export function parseFormHtml(html: string, sourceUrl = ""): LinkedFormPayload {
     if (usedIds.has(id)) id = `${id}_${index}`;
     usedIds.add(id);
 
-    const options = readOptions(entry[1]);
-    const required = Number(entry[2]) === 1;
+    const rawOptList = Array.isArray(entry[1]) ? (entry[1] as any[]) : [];
+    const hasOther = rawOptList.some((opt) => Array.isArray(opt) && Number(opt[4]) === 1);
+    const options = readOptions(
+      rawOptList.filter((opt) => !(Array.isArray(opt) && Number(opt[4]) === 1))
+    );
+    const required = config.some((cfg: any) => Number(cfg?.[2]) === 1);
 
     let kind: LinkedQuestionKind = "open";
     let note: string | undefined;
+    let shortAnswer: boolean | undefined;
+    let choiceType: ExamChoiceType | undefined;
+    let inputType: ExamInputType | undefined;
+    let gridMeta: ExamGridDefinition | undefined;
+    let scaleMeta: ExamScaleDefinition | undefined;
 
     switch (type) {
+      case 0:
+        kind = "open";
+        shortAnswer = true;
+        break;
+      case 1:
+        kind = "open";
+        break;
       case 2:
+        kind = "mc";
+        choiceType = "RADIO";
+        break;
       case 3:
         kind = "mc";
+        choiceType = "DROP_DOWN";
         break;
       case 4:
         kind = "checkbox";
-        note = "Caselle multiple: qui vale una sola risposta corretta.";
+        choiceType = "CHECKBOX";
         break;
-      case 5:
+      case 5: {
         kind = "scale";
-        note = "Domanda a scala: lo studente risponde con un numero, la valutazione è sulla scala del modulo.";
+        const nums = options.map((o) => Number(o)).filter((n) => Number.isInteger(n));
+        if (nums.length >= 2) {
+          const low = Math.min(...nums);
+          const high = Math.max(...nums);
+          const lowLabel = Array.isArray(entry[3]) ? cleanFormText(entry[3][0]) : "";
+          const highLabel = Array.isArray(entry[3]) ? cleanFormText(entry[3][1]) : "";
+          scaleMeta = {
+            low,
+            high,
+            ...(lowLabel ? { lowLabel } : {}),
+            ...(highLabel ? { highLabel } : {}),
+          };
+        }
         break;
-      case 7:
+      }
+      case 7: {
         kind = "grid";
-        note = "Domanda a griglia: valuta la risposta rispetto alle righe e alle colonne del modulo.";
+        const rows = config
+          .map((rowCfg: any) =>
+            Array.isArray(rowCfg?.[3]) ? cleanFormText(rowCfg[3][0]) : ""
+          )
+          .filter((r: string) => r.length > 0);
+        const cols = readOptions(entry[1]);
+        const isCheckboxGrid = Array.isArray(entry[11]) && Number(entry[11][0]) === 1;
+        if (rows.length > 0 && cols.length > 0) {
+          gridMeta = { rows, columns: cols, type: isCheckboxGrid ? "CHECKBOX" : "RADIO" };
+        }
+        break;
+      }
+      case 9:
+        kind = "open";
+        inputType = "date";
+        break;
+      case 10:
+        kind = "open";
+        inputType = "time";
         break;
       default:
-        if (options.length >= 2) kind = "mc";
+        if (options.length >= 2) {
+          kind = "mc";
+          choiceType = "RADIO";
+        }
         break;
     }
 
@@ -394,14 +767,27 @@ export function parseFormHtml(html: string, sourceUrl = ""): LinkedFormPayload {
     const inlineImage = extractItemImage(item);
     const image = normalizeQuestionImage(inlineImage || pendingImage);
     pendingImage = "";
+    const attachedBlocks = pendingBlocks.length > 0 ? pendingBlocks : undefined;
+    pendingBlocks = [];
 
     questions.push({
       id,
       kind,
       question: text,
+      ...(itemDesc ? { description: itemDesc } : {}),
       options: kind === "mc" || kind === "checkbox" ? options : [],
+      ...(choiceType ? { choiceType } : {}),
+      ...(hasOther && (kind === "mc" || kind === "checkbox") ? { hasOther: true } : {}),
       required,
+      order: questions.length + 1,
       ...(section ? { section } : {}),
+      ...(section && sectionId ? { sectionId } : {}),
+      ...(section && sectionDescription ? { sectionDescription } : {}),
+      ...(attachedBlocks ? { introBlocks: attachedBlocks } : {}),
+      ...(shortAnswer ? { shortAnswer: true } : {}),
+      ...(inputType ? { inputType } : {}),
+      ...(gridMeta ? { grid: gridMeta } : {}),
+      ...(scaleMeta ? { scale: scaleMeta } : {}),
       ...(note ? { note } : {}),
       ...(image ? { image } : {}),
     });
@@ -601,7 +987,7 @@ export function normalizeLinkedFormPayload(input: unknown): LinkedFormPayload | 
 
   raw.questions.forEach((q: any, index: number) => {
     if (!q || typeof q !== "object") return;
-    const question = cleanFormText(q.question);
+    const question = cleanFormMultilineText(q.question);
     if (!question) return;
 
     const kind = validKinds.includes(q.kind) ? (q.kind as LinkedQuestionKind) : "open";
@@ -629,26 +1015,78 @@ export function normalizeLinkedFormPayload(input: unknown): LinkedFormPayload | 
 
     const points = Number.isFinite(Number(q.points)) && Number(q.points) > 0 ? Number(q.points) : undefined;
     const section = cleanFormText(q.section);
+    const sectionId = cleanFormText(q.sectionId);
+    const sectionDescription = cleanFormMultilineText(q.sectionDescription);
+    const description = cleanFormMultilineText(q.description);
+    const explanation = cleanFormMultilineText(q.explanation);
+    const rawChoiceType = String(q.choiceType || "").toUpperCase();
+    const choiceType: ExamChoiceType | undefined =
+      rawChoiceType === "RADIO" || rawChoiceType === "CHECKBOX" || rawChoiceType === "DROP_DOWN"
+        ? (rawChoiceType as ExamChoiceType)
+        : undefined;
+    const rawInputType = String(q.inputType || "").toLowerCase();
+    const inputType: ExamInputType | undefined =
+      rawInputType === "date" || rawInputType === "time" || rawInputType === "datetime"
+        ? (rawInputType as ExamInputType)
+        : undefined;
+    const grid: ExamGridDefinition | undefined =
+      q.grid && Array.isArray(q.grid.rows) && Array.isArray(q.grid.columns)
+        ? {
+            rows: q.grid.rows.map((r: unknown) => cleanFormText(r)).filter(Boolean),
+            columns: q.grid.columns.map((c: unknown) => cleanFormText(c)).filter(Boolean),
+            type: String(q.grid.type || "").toUpperCase() === "CHECKBOX" ? "CHECKBOX" : "RADIO",
+          }
+        : undefined;
+    const scale: ExamScaleDefinition | undefined =
+      q.scale && Number.isFinite(Number(q.scale.low)) && Number.isFinite(Number(q.scale.high))
+        ? {
+            low: Number(q.scale.low),
+            high: Number(q.scale.high),
+            ...(cleanFormText(q.scale.lowLabel) ? { lowLabel: cleanFormText(q.scale.lowLabel) } : {}),
+            ...(cleanFormText(q.scale.highLabel) ? { highLabel: cleanFormText(q.scale.highLabel) } : {}),
+          }
+        : undefined;
+    const introBlocks: LinkedFormIntroBlock[] = Array.isArray(q.introBlocks)
+      ? q.introBlocks
+          .map((b: any) => ({
+            ...(cleanFormMultilineText(b?.title) ? { title: cleanFormMultilineText(b?.title) } : {}),
+            ...(cleanFormMultilineText(b?.body) ? { body: cleanFormMultilineText(b?.body) } : {}),
+          }))
+          .filter((b: LinkedFormIntroBlock) => Boolean(b.title || b.body))
+      : [];
+    const orderVal = Number(q.order);
     const image = normalizeQuestionImage(q.image);
 
     questions.push({
       id,
       kind,
       question,
+      ...(description ? { description } : {}),
       options,
+      ...(choiceType ? { choiceType } : {}),
+      ...(q.hasOther === true ? { hasOther: true } : {}),
       required: q.required === true,
+      ...(Number.isInteger(orderVal) && orderVal > 0 ? { order: orderVal } : { order: questions.length + 1 }),
       ...(section ? { section } : {}),
+      ...(section && sectionId ? { sectionId } : {}),
+      ...(section && sectionDescription ? { sectionDescription } : {}),
+      ...(introBlocks.length > 0 ? { introBlocks } : {}),
+      ...(q.shortAnswer === true ? { shortAnswer: true } : {}),
+      ...(inputType ? { inputType } : {}),
+      ...(grid && grid.rows.length > 0 && grid.columns.length > 0 ? { grid } : {}),
+      ...(scale ? { scale } : {}),
+      ...(explanation ? { explanation } : {}),
       ...(correctIndex !== undefined ? { correctIndex } : {}),
       ...(points !== undefined ? { points } : {}),
       ...(image ? { image } : {}),
-      ...(cleanFormText(q.note) ? { note: cleanFormText(q.note) } : {}),
+      ...(cleanFormMultilineText(q.note) ? { note: cleanFormMultilineText(q.note) } : {}),
     });
   });
 
   if (questions.length === 0) return null;
 
   const title = cleanFormText(raw.title) || "Modulo Google";
-  const description = cleanFormText(raw.description);
+  const description = cleanFormMultilineText(raw.description);
   const skipped = Array.isArray(raw.skipped)
     ? (raw.skipped as unknown[]).map((s) => cleanFormText(s)).filter(Boolean)
     : [];
@@ -684,9 +1122,19 @@ function optionLetter(index: number): string {
 }
 
 /**
+ * Returns the clean visible subtitle/instructions written by the teacher in
+ * Google Forms (without duplicating native `grid` rows or `scale` widgets).
+ */
+function buildVisibleQuestionDescription(q: LinkedFormQuestion): string | undefined {
+  const clean = (q.description || "").trim();
+  return clean || undefined;
+}
+
+/**
  * Converts the read form plus the correct answers chosen by the teacher into
- * exam JSON. Questions without a chosen answer become open-ended (AI graded)
- * so a wrong option is never used as the key.
+ * exam JSON. Preserves the Google Form's description, sections, standalone
+ * text blocks, native interactive grids & linear scales, multiline formatting,
+ * and exact question order.
  */
 export function buildExamFromLinkedForm(
   form: LinkedFormPayload,
@@ -694,6 +1142,7 @@ export function buildExamFromLinkedForm(
   options: { fallbackTitle?: string } = {}
 ): GoogleFormsImportResult {
   const title = (options.fallbackTitle || "").trim() || form.title || "Attività importata da Google Moduli";
+  const formDescription = (form.description || "").trim() || undefined;
   const warnings: string[] = [...form.skipped];
   const multipleChoice: Record<string, unknown>[] = [];
   const openEnded: Record<string, unknown>[] = [];
@@ -702,12 +1151,57 @@ export function buildExamFromLinkedForm(
   const images: Record<string, string> = {};
   let imageCount = 0;
 
+  const hasSections = form.questions.some((q) => Boolean(q.section && q.section.trim()));
+  type QuizSectionBucket = {
+    key: string;
+    sectionId?: string;
+    title: string;
+    description?: string;
+    multipleChoice: Record<string, unknown>[];
+    openEnded: Record<string, unknown>[];
+  };
+  const sectionBuckets: QuizSectionBucket[] = [];
+  const getOrCreateSectionBucket = (
+    secTitle: string,
+    secDesc?: string,
+    secId?: string
+  ): QuizSectionBucket => {
+    const cleanTitle = secTitle.trim() || title;
+    const cleanDesc = (secDesc || "").trim() || undefined;
+    const cleanId = (secId || "").trim() || undefined;
+    const prev = sectionBuckets[sectionBuckets.length - 1];
+    if (
+      prev &&
+      (cleanId ? prev.sectionId === cleanId : !prev.sectionId && prev.title === cleanTitle && prev.description === cleanDesc)
+    ) {
+      return prev;
+    }
+    const bucket: QuizSectionBucket = {
+      key: `sec_${sectionBuckets.length + 1}`,
+      ...(cleanId ? { sectionId: cleanId } : {}),
+      title: cleanTitle,
+      ...(cleanDesc ? { description: cleanDesc } : {}),
+      multipleChoice: [],
+      openEnded: [],
+    };
+    sectionBuckets.push(bucket);
+    return bucket;
+  };
+
+  let seenOpen = false;
+  let hasInterleavedOrder = false;
+
   form.questions.forEach((q, index) => {
     const number = index + 1;
+    const itemOrder = typeof q.order === "number" && q.order > 0 ? q.order : number;
     // Il numero del titolo ("12. …") è già reso dall'app: qui si toglie per non
     // vedere "12. 12. …" nella prova dello studente.
     const questionText = stripQuestionNumbering(q.question);
     const shortName = questionText.length > 60 ? `${questionText.slice(0, 60)}...` : questionText;
+    const visibleDescription = buildVisibleQuestionDescription(q);
+    const introBlocks =
+      Array.isArray(q.introBlocks) && q.introBlocks.length > 0 ? q.introBlocks : undefined;
+
     // Teacher override wins, including explicit clear (-1 or null); auto-read key is fallback only when untouched.
     const hasTeacherDecision = Object.prototype.hasOwnProperty.call(correctIndexById, q.id);
     const overrideVal = hasTeacherDecision ? correctIndexById[q.id] : undefined;
@@ -719,19 +1213,36 @@ export function buildExamFromLinkedForm(
     const hasOptions = q.options.length >= 2;
     const hasAnswer = typeof chosen === "number" && Number.isInteger(chosen) && chosen >= 0 && chosen < q.options.length;
 
+    const targetBucket = hasSections
+      ? getOrCreateSectionBucket(
+          q.section || title,
+          q.section ? q.sectionDescription : undefined,
+          q.section ? q.sectionId : "__initial_section__"
+        )
+      : null;
+
     if ((q.kind === "mc" || q.kind === "checkbox") && hasOptions && hasAnswer) {
+      if (seenOpen) hasInterleavedOrder = true;
       const id = `gf_mc_${multipleChoice.length + 1}`;
       if (q.image) {
         images[id] = q.image;
         imageCount++;
       }
-      multipleChoice.push({
+      const mcItem: Record<string, unknown> = {
         id,
         question: questionText,
+        ...(visibleDescription ? { description: visibleDescription } : {}),
+        ...(introBlocks ? { introBlocks } : {}),
         options: q.options,
         correctIndex: chosen,
+        ...(q.choiceType === "DROP_DOWN" ? { choiceType: "DROP_DOWN" } : {}),
+        ...(q.required ? { required: true } : {}),
+        ...(q.explanation ? { explanation: q.explanation } : {}),
         ...(q.points !== undefined && q.points !== 1 ? { weight: q.points } : {}),
-      });
+        order: itemOrder,
+      };
+      multipleChoice.push(mcItem);
+      if (targetBucket) targetBucket.multipleChoice.push(mcItem);
       if (q.kind === "checkbox") {
         warnings.push(
           `Domanda ${number} “${shortName}”: caselle multiple, uso come corretta solo “${q.options[chosen]}” (${optionLetter(chosen)}).`
@@ -740,29 +1251,56 @@ export function buildExamFromLinkedForm(
       return;
     }
 
-    if ((q.kind === "mc" || q.kind === "checkbox") && hasOptions) {
-      warnings.push(
-        `Domanda ${number} “${shortName}”: nessuna risposta corretta indicata, importata come domanda aperta.`
-      );
-    }
+    seenOpen = true;
 
+    const hasNativeChoice = (q.kind === "mc" || q.kind === "checkbox") && hasOptions;
+    const resolvedChoiceType: ExamChoiceType =
+      q.choiceType || (q.kind === "checkbox" ? "CHECKBOX" : "RADIO");
+    const nativeChoice: ExamChoiceDefinition | undefined = hasNativeChoice
+      ? {
+          options: q.options,
+          type: resolvedChoiceType,
+          ...(q.hasOther ? { hasOther: true } : {}),
+        }
+      : undefined;
+
+    const hasNativeGrid =
+      q.kind === "grid" &&
+      Boolean(q.grid && Array.isArray(q.grid.rows) && q.grid.rows.length > 0 && Array.isArray(q.grid.columns) && q.grid.columns.length > 0);
+    const hasNativeScale =
+      q.kind === "scale" &&
+      Boolean(q.scale && Number.isFinite(q.scale.low) && Number.isFinite(q.scale.high) && q.scale.high >= q.scale.low);
+    const hasNativeInputType = q.inputType === "date" || q.inputType === "time" || q.inputType === "datetime";
+
+    // Do not leak verbose structural boilerplate into student-visible `criteria`
+    // when the question renders as a native interactive choice, grid, scale, or date/time widget.
     const criteria =
-      q.note ||
-      (q.kind === "mc" || q.kind === "checkbox"
-        ? `Opzioni del modulo: ${q.options.map((o, i) => `${optionLetter(i)}) ${o}`).join(" · ")}`
-        : undefined);
+      hasNativeChoice || hasNativeGrid || hasNativeScale || hasNativeInputType
+        ? undefined
+        : q.note || undefined;
 
     const openId = `gf_oe_${openEnded.length + 1}`;
     if (q.image) {
       images[openId] = q.image;
       imageCount++;
     }
-    openEnded.push({
+    const openItem: Record<string, unknown> = {
       id: openId,
       question: questionText,
+      ...(visibleDescription ? { description: visibleDescription } : {}),
+      ...(introBlocks ? { introBlocks } : {}),
+      ...(nativeChoice ? { choice: nativeChoice } : {}),
+      ...(hasNativeGrid ? { grid: q.grid } : {}),
+      ...(hasNativeScale ? { scale: q.scale } : {}),
+      ...(hasNativeInputType ? { inputType: q.inputType } : {}),
+      ...(q.shortAnswer && !hasNativeChoice && !hasNativeInputType ? { shortAnswer: true } : {}),
+      ...(q.required ? { required: true } : {}),
       ...(criteria ? { criteria } : {}),
       ...(q.points !== undefined && q.points !== 1 ? { weight: q.points } : {}),
-    });
+      order: itemOrder,
+    };
+    openEnded.push(openItem);
+    if (targetBucket) targetBucket.openEnded.push(openItem);
   });
 
   if (imageCount > 0) {
@@ -773,11 +1311,29 @@ export function buildExamFromLinkedForm(
     throw new Error("Nessuna domanda valida trovata nel modulo.");
   }
 
-  const examJson = JSON.stringify(
-    { title, multipleChoice, openEnded, ...(imageCount > 0 ? { images } : {}) },
-    null,
-    2
-  );
+  const examPayload: Record<string, unknown> = hasSections
+    ? {
+        title,
+        ...(formDescription ? { description: formDescription } : {}),
+        preserveOrder: true,
+        sections: sectionBuckets.map((sec) => ({
+          title: sec.title,
+          ...(sec.description ? { description: sec.description } : {}),
+          ...(sec.multipleChoice.length > 0 ? { multipleChoice: sec.multipleChoice } : {}),
+          ...(sec.openEnded.length > 0 ? { openEnded: sec.openEnded } : {}),
+        })),
+        ...(imageCount > 0 ? { images } : {}),
+      }
+    : {
+        title,
+        ...(formDescription ? { description: formDescription } : {}),
+        ...(hasInterleavedOrder ? { preserveOrder: true } : {}),
+        multipleChoice,
+        openEnded,
+        ...(imageCount > 0 ? { images } : {}),
+      };
+
+  const examJson = JSON.stringify(examPayload, null, 2);
 
   return {
     examJson,
