@@ -70,6 +70,7 @@
         "solutionsReleased": { "type": "boolean" },
         "releasedClasses": { "type": "array" },
         "autoReleaseSolutions": { "type": "boolean" },
+        "enforceMinSubmitTime": { "type": "boolean" },
         "solutionsReleasedAt": { "type": "string" },
         "besOptions": { "type": "object" },
         "mixFilaAB": { "type": "boolean" },

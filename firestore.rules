@@ -129,7 +129,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'pin', 'title', 'targetClass', 'allowedClasses', 'restrictToAllowedClasses',
           'expiry', 'maxExtendedExpiry', 'teacherEmail', 'teacherId', 'hasExternalPayload', 'data',
-          'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions',
+          'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions', 'enforceMinSubmitTime',
           'solutionsReleased', 'releasedClasses', 'autoReleaseSolutions', 'solutionsReleasedAt', 'besOptions',
           'mixFilaAB', 'filaBData', 'encryptedFilaBAnswerKey', 'filaBTitle',
           'allowAudioAnswers', 'allowQuestionReadAloud', 'allowRecoveryPlan', 'disableAiOpenGrading', 'zeroPiiMode', 'severityPreset', 'unlockCode', 'active',
@@ -163,6 +163,7 @@ service cloud.firestore {
         (!('filaBTitle' in data) || (data.filaBTitle is string && data.filaBTitle.size() <= 300)) &&
         (!('randomizeQuestions' in data) || data.randomizeQuestions is bool) &&
         (!('deferSolutions' in data) || data.deferSolutions is bool) &&
+        (!('enforceMinSubmitTime' in data) || data.enforceMinSubmitTime is bool) &&
         (!('solutionsReleased' in data) || data.solutionsReleased is bool) &&
         (!('mixFilaAB' in data) || data.mixFilaAB is bool) &&
         (!('allowAudioAnswers' in data) || data.allowAudioAnswers is bool) &&
@@ -184,7 +185,7 @@ service cloud.firestore {
         changed.hasOnly([
           'title', 'targetClass', 'allowedClasses', 'restrictToAllowedClasses',
           'expiry', 'maxExtendedExpiry', 'hasExternalPayload', 'data',
-          'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions',
+          'encryptedAnswerKey', 'randomizeQuestions', 'deferSolutions', 'enforceMinSubmitTime',
           'solutionsReleased', 'releasedClasses', 'autoReleaseSolutions', 'solutionsReleasedAt', 'besOptions',
           'mixFilaAB', 'filaBData', 'encryptedFilaBAnswerKey', 'filaBTitle',
           'allowAudioAnswers', 'allowQuestionReadAloud', 'allowRecoveryPlan', 'disableAiOpenGrading', 'zeroPiiMode', 'severityPreset', 'unlockCode', 'active',
@@ -215,6 +216,7 @@ service cloud.firestore {
         (!changed.hasAny(['filaBTitle']) || (incoming().filaBTitle is string && incoming().filaBTitle.size() <= 300)) &&
         (!changed.hasAny(['randomizeQuestions']) || incoming().randomizeQuestions is bool) &&
         (!changed.hasAny(['deferSolutions']) || incoming().deferSolutions is bool) &&
+        (!changed.hasAny(['enforceMinSubmitTime']) || incoming().enforceMinSubmitTime is bool) &&
         (!changed.hasAny(['solutionsReleased']) || incoming().solutionsReleased is bool) &&
         (!changed.hasAny(['mixFilaAB']) || incoming().mixFilaAB is bool) &&
         (!changed.hasAny(['allowAudioAnswers']) || incoming().allowAudioAnswers is bool) &&

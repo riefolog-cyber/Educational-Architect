@@ -221,6 +221,8 @@ export interface LiveSessionSummary {
   maxExtendedExpiry?: string | null;
   /** When true, deferred solutions auto-publish after expiry (+ any BES extra time). */
   autoReleaseSolutions?: boolean;
+  /** When true, students must wait until 70% of the scheduled exam time has elapsed before submitting. */
+  enforceMinSubmitTime?: boolean;
   /** ISO timestamp when deferred solutions were published. */
   solutionsReleasedAt?: string;
   /** Teacher-configured inclusive accommodations (BES/DSA) for this session. */

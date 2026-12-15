@@ -2956,6 +2956,7 @@ interface LiveRelaySessionFlags {
   solutionsReleasedAt?: string;
   releasedClasses?: string[];
   autoReleaseSolutions?: boolean;
+  enforceMinSubmitTime?: boolean;
 }
 
 interface LiveRelayUnlockTombstone {
@@ -4015,6 +4016,7 @@ function overlayLiveRoomOnSession(session: any): any {
     if (typeof fl.solutionsReleased === "boolean") out.solutionsReleased = fl.solutionsReleased;
     if (typeof fl.solutionsReleasedAt === "string") out.solutionsReleasedAt = fl.solutionsReleasedAt || null;
     if (typeof fl.autoReleaseSolutions === "boolean") out.autoReleaseSolutions = fl.autoReleaseSolutions;
+    if (typeof fl.enforceMinSubmitTime === "boolean") out.enforceMinSubmitTime = fl.enforceMinSubmitTime;
     if (Array.isArray(fl.releasedClasses)) out.releasedClasses = fl.releasedClasses;
   }
   return out;
@@ -4115,6 +4117,10 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
           solutionsReleased: parseFsBool(f.deferSolutions) ? parseFsBool(f.solutionsReleased) : true,
           releasedClasses: parseStrArray(f.releasedClasses),
           autoReleaseSolutions: parseFsBool(f.autoReleaseSolutions),
+          enforceMinSubmitTime:
+            f.enforceMinSubmitTime?.booleanValue !== undefined
+              ? parseFsBool(f.enforceMinSubmitTime)
+              : parseFsBool(f.deferSolutions),
           solutionsReleasedAt: parseFsString(f.solutionsReleasedAt) || null,
           besOptions,
           mixFilaAB: parseFsBool(f.mixFilaAB),
@@ -4409,6 +4415,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         "disableAiOpenGrading",
         "solutionsReleased",
         "autoReleaseSolutions",
+        "enforceMinSubmitTime",
       ] as const;
       for (const k of boolKeys) {
         if (typeof rawFlags[k] === "boolean") {

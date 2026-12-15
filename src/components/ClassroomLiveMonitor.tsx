@@ -43,6 +43,7 @@ import type { LiveSessionSummary } from "../types";
 import { deriveStudentPseudonym } from "../utils/privacyPseudonym";
 import { compareClassLabels, normalizeClassLabel } from "../utils/classGrouping";
 import { addMinutesToExpiryIso, getEffectiveAutoReleaseDeadlineMs } from "../utils/deferredSolutions";
+import { resolveEnforceMinSubmitTime } from "../utils/examTimeGate";
 import { sanitizeCsvCell } from "../utils/gradebookExport";
 import { fetchWithAuthRetry, fetchWithTimeout, withPromiseTimeout } from "../utils/networkResilience";
 import {
@@ -101,6 +102,7 @@ interface ClassroomLiveMonitorProps {
   onTerminateAllSessions?: () => void;
   onToggleSolutionsReleased?: (pin: string, nextReleased: boolean, targetClass?: string) => Promise<boolean | void>;
   onToggleAutoReleaseSolutions?: (pin: string, nextEnabled: boolean) => Promise<void>;
+  onToggleEnforceMinSubmitTime?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleQuestionReadAloud?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleRecoveryPlan?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleDisableAiOpenGrading?: (pin: string, nextDisabled: boolean) => Promise<void>;
@@ -110,6 +112,7 @@ interface ClassroomLiveMonitorProps {
   terminatingAll?: boolean;
   togglingSolutionsPin?: string | null;
   togglingAutoReleasePin?: string | null;
+  togglingMinSubmitPin?: string | null;
   togglingReadAloudPin?: string | null;
   togglingRecoveryPlanPin?: string | null;
   togglingDisableAiOpenPin?: string | null;
@@ -139,6 +142,7 @@ export default function ClassroomLiveMonitor({
   onTerminateAllSessions,
   onToggleSolutionsReleased,
   onToggleAutoReleaseSolutions,
+  onToggleEnforceMinSubmitTime,
   onToggleQuestionReadAloud,
   onToggleRecoveryPlan,
   onToggleDisableAiOpenGrading,
@@ -148,6 +152,7 @@ export default function ClassroomLiveMonitor({
   terminatingAll = false,
   togglingSolutionsPin = null,
   togglingAutoReleasePin = null,
+  togglingMinSubmitPin = null,
   togglingReadAloudPin = null,
   togglingRecoveryPlanPin = null,
   togglingDisableAiOpenPin = null,
@@ -1902,6 +1907,11 @@ export default function ClassroomLiveMonitor({
                           </span>
                         );
                       })()}
+                      {!resolveEnforceMinSubmitTime(s) && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-bold">
+                          ⚡ Consegna libera
+                        </span>
+                      )}
                       {!!s.besOptions?.extraTimePercent && (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold">
                           ♿ BES +{s.besOptions.extraTimePercent}% tempo
@@ -2266,6 +2276,38 @@ export default function ClassroomLiveMonitor({
               </button>
             </div>
           )}
+          {activeMonitoredSession &&
+            onToggleEnforceMinSubmitTime &&
+            (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
+              const minGateOn = resolveEnforceMinSubmitTime(activeMonitoredSession);
+              const isBusyMinGate = togglingMinSubmitPin === activeMonitoredSession.pin;
+              return (
+                <button
+                  type="button"
+                  disabled={isBusyMinGate}
+                  onClick={() => onToggleEnforceMinSubmitTime(activeMonitoredSession.pin, !minGateOn)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                    minGateOn
+                      ? "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25"
+                      : "bg-emerald-500/15 border-emerald-500/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/25"
+                  }`}
+                  title={
+                    minGateOn
+                      ? "Blocco consegna anticipata al 70% del tempo ATTIVO. Clicca per consentire subito la consegna libera a tutta la classe."
+                      : "Consegna libera attiva (nessuna attesa del 70%). Clicca per riattivare il vincolo del 70% del tempo."
+                  }
+                >
+                  {isBusyMinGate ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : minGateOn ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
+                  ) : (
+                    <Unlock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                  )}
+                  <span>{minGateOn ? "Blocco 70%: ON" : "Consegna libera"}</span>
+                </button>
+              );
+            })()}
           {activeMonitoredSession &&
             onToggleQuestionReadAloud &&
             (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {

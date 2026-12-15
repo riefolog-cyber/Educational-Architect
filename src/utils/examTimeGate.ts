@@ -8,6 +8,8 @@ export const MIN_SUBMIT_ELAPSED_RATIO = 0.7;
 const MAX_SAME_DAY_EXAM_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 export interface EarlySubmitGateInput {
+  /** When false, disables the 70% minimum-time submission lock completely. Defaults to true. */
+  enabled?: boolean;
   expiryTime?: string | null;
   /** Optional standard class expiry timestamp (ms) so BES/DSA extra time never penalizes the student with a longer wait. */
   baseSessionExpiryMs?: number | null;
@@ -15,6 +17,20 @@ export interface EarlySubmitGateInput {
   studentStartedAtIso?: string | null;
   nowMs?: number;
   minRatio?: number;
+}
+
+/**
+ * Resolves whether the 70% minimum exam-time submission lock should be active for a session.
+ * Explicit `enforceMinSubmitTime` always wins; for legacy sessions created before this flag existed,
+ * falls back to `deferSolutions !== false` so disabling deferred solutions never traps students in a 70% wait.
+ */
+export function resolveEnforceMinSubmitTime(
+  session: { enforceMinSubmitTime?: unknown; deferSolutions?: unknown } | null | undefined
+): boolean {
+  if (typeof session?.enforceMinSubmitTime === "boolean") {
+    return session.enforceMinSubmitTime;
+  }
+  return session?.deferSolutions !== false;
 }
 
 export interface EarlySubmitGateStatus {
@@ -76,6 +92,20 @@ export function computeEarlySubmitGate(input: EarlySubmitGateInput): EarlySubmit
   const minPercent = Math.round(ratio * 100);
 
   const studentExpiryMs = parseExamExpiryMs(input.expiryTime, nowMs);
+  if (input.enabled === false) {
+    const isExpired = studentExpiryMs !== null && nowMs >= studentExpiryMs;
+    return {
+      locked: false,
+      elapsedPercent: 100,
+      minPercent,
+      remainingLockMs: 0,
+      remainingLockLabel: "00:00",
+      unlockAtMs: null,
+      unlockAtTimeLabel: "",
+      totalDurationMs: 0,
+      isExpired,
+    };
+  }
   if (studentExpiryMs === null) {
     return {
       locked: false,

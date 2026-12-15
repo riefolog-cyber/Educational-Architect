@@ -76,6 +76,7 @@ import {
   computeEarlySubmitGate,
   parseExamExpiryMs,
   formatCountdownDuration,
+  resolveEnforceMinSubmitTime,
   MIN_SUBMIT_ELAPSED_RATIO,
 } from "../src/utils/examTimeGate";
 import { playExamExpirySound } from "../src/utils/examSoundAlert";
@@ -5191,6 +5192,39 @@ test("examTimeGate: equità BES, fallback PIN pre-creato >6h e prove senza scade
   // Formato countdown > 1 ora e parseExamExpiryMs
   assert.equal(formatCountdownDuration(3661_000), "1:01:01");
   assert.equal(parseExamExpiryMs("2026-12-01T10:00:00.000Z"), baseExpiryMs);
+});
+
+test("examTimeGate: disattivazione blocco 70% (enabled: false) e resolveEnforceMinSubmitTime", () => {
+  const startMs = Date.parse("2026-12-01T09:00:00.000Z");
+  const expiryIso = "2026-12-01T10:00:00.000Z";
+
+  // Con enabled: false anche a 1 minuto dall'avvio la consegna è immediatamente libera
+  const disabledAt1Min = computeEarlySubmitGate({
+    enabled: false,
+    expiryTime: expiryIso,
+    sessionCreatedAt: "2026-12-01T09:00:00.000Z",
+    nowMs: startMs + 60_000,
+  });
+  assert.equal(disabledAt1Min.locked, false);
+  assert.equal(disabledAt1Min.remainingLockMs, 0);
+  assert.equal(disabledAt1Min.isExpired, false);
+
+  // Scaduto con enabled: false resta marcato isExpired
+  const disabledExpired = computeEarlySubmitGate({
+    enabled: false,
+    expiryTime: expiryIso,
+    sessionCreatedAt: "2026-12-01T09:00:00.000Z",
+    nowMs: startMs + 61 * 60_000,
+  });
+  assert.equal(disabledExpired.locked, false);
+  assert.equal(disabledExpired.isExpired, true);
+
+  // Risoluzione flag esplicito vs fallback sessioni legacy
+  assert.equal(resolveEnforceMinSubmitTime({ enforceMinSubmitTime: false, deferSolutions: true }), false);
+  assert.equal(resolveEnforceMinSubmitTime({ enforceMinSubmitTime: true, deferSolutions: false }), true);
+  assert.equal(resolveEnforceMinSubmitTime({ deferSolutions: false }), false);
+  assert.equal(resolveEnforceMinSubmitTime({ deferSolutions: true }), true);
+  assert.equal(resolveEnforceMinSubmitTime({}), true);
 });
 
 test("examSoundAlert: sicuro in ambiente Node/SSR senza Web Audio API", async () => {

@@ -78,6 +78,7 @@ import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAler
 import {
   computeEarlySubmitGate,
   parseExamExpiryMs,
+  resolveEnforceMinSubmitTime,
   EarlySubmitGateStatus,
 } from "../utils/examTimeGate";
 import { buildDeterministicSubmissionDocId } from "../utils/examExpiryGrading";
@@ -683,6 +684,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [teacherEmail, setTeacherEmail] = useState<string>("sconosciuto");
   const [deferSolutionsSession, setDeferSolutionsSession] = useState<boolean>(false);
   const [solutionsReleased, setSolutionsReleased] = useState<boolean>(true);
+  const [enforceMinSubmitTimeSession, setEnforceMinSubmitTimeSession] = useState<boolean>(true);
+  const enforceMinSubmitTimeSessionRef = useRef<boolean>(true);
+  enforceMinSubmitTimeSessionRef.current = enforceMinSubmitTimeSession;
   const [sessionCreatedAt, setSessionCreatedAt] = useState<string | null>(null);
   const [examStartedAtIso, setExamStartedAtIso] = useState<string | null>(null);
   const serverClockOffsetMsRef = useRef<number>(0);
@@ -1863,6 +1867,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           if (typeof rFlags.disableAiOpenGrading === "boolean") {
             setDisableAiOpenGradingSession(rFlags.disableAiOpenGrading);
           }
+          if (typeof rFlags.enforceMinSubmitTime === "boolean") {
+            enforceMinSubmitTimeSessionRef.current = rFlags.enforceMinSubmitTime;
+            setEnforceMinSubmitTimeSession(rFlags.enforceMinSubmitTime);
+          }
           const ctx = sessionFlagsContextRef.current;
           let nextAutoRelease = ctx.sessionAutoRelease;
           if (typeof rFlags.autoReleaseSolutions === "boolean") {
@@ -2748,6 +2756,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           : [];
         setSessionReleasedClasses(restoredReleasedClasses);
         setDeferSolutionsSession(!!sessionData.deferSolutions);
+        const restoredEnforceMinSubmit = resolveEnforceMinSubmitTime(sessionData);
+        enforceMinSubmitTimeSessionRef.current = restoredEnforceMinSubmit;
+        setEnforceMinSubmitTimeSession(restoredEnforceMinSubmit);
         const restoredClsForCheck = normalizeClassLabel(cloudStudentData?.studentClass) || resolvedStudentClassRef.current;
         const restoredUnlocked = isDeferredUnlockedForStudent({
           deferSolutions: sessionData.deferSolutions,
@@ -3135,6 +3146,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
         if (d?.createdAt) setSessionCreatedAt(String(d.createdAt));
         setSessionAutoRelease(!!d?.autoReleaseSolutions);
+        const liveEnforceMinSubmit = resolveEnforceMinSubmitTime(d);
+        enforceMinSubmitTimeSessionRef.current = liveEnforceMinSubmit;
+        setEnforceMinSubmitTimeSession(liveEnforceMinSubmit);
         const nextMaxExt = d?.maxExtendedExpiry ? String(d.maxExtendedExpiry) : null;
         setSessionMaxExtendedExpiry(nextMaxExt);
         if (d?.expiry) {
@@ -3146,6 +3160,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         setSessionReleasedClasses((prev) =>
           prev.length === relCls.length && prev.every((v, i) => v === relCls[i]) ? prev : relCls
         );
+
+        const isSessionDeferred = d?.deferSolutions === true;
+        setDeferSolutionsSession(isSessionDeferred);
+        if (!isSessionDeferred) {
+          setSolutionsReleased(true);
+        }
 
         const readyForStudent = isDeferredUnlockedForStudent({
           deferSolutions: d?.deferSolutions,
@@ -3159,7 +3179,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           besExtraTimePercent: besExtraTimePercent,
           nowMs: Date.now() + serverClockOffsetMsRef.current,
         });
-        applyDeferredSolutionsUnlockState(readyForStudent, d?.deferSolutions === true);
+        applyDeferredSolutionsUnlockState(readyForStudent, isSessionDeferred);
       },
       (err) => {
         if (isFirestoreQuotaExceededError(err)) {
@@ -3734,6 +3754,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             besExtraTimePercent: extraPct,
           });
           setDeferSolutionsSession(isDeferred);
+          const initEnforceMinSubmit = resolveEnforceMinSubmitTime(sessionData);
+          enforceMinSubmitTimeSessionRef.current = initEnforceMinSubmit;
+          setEnforceMinSubmitTimeSession(initEnforceMinSubmit);
           setSolutionsReleased(isReleasedNow);
           setRemoteSolutionsReady(isReleasedNow);
           const initNoticeText = typeof sessionData.classNotice === "string" ? sessionData.classNotice.trim() : "";
@@ -4601,6 +4624,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const computeCurrentGate = (nowMs: number) => {
       const joinedKey = `${(latestPinRef.current || sessionPin || "").trim().toUpperCase()}|${user?.email || ""}`;
       return computeEarlySubmitGate({
+        enabled: enforceMinSubmitTimeSession,
         expiryTime,
         baseSessionExpiryMs: initialBaseSessionExpiryMsRef.current || lastBaseSessionExpiryMsRef.current || null,
         sessionCreatedAt,
@@ -4703,11 +4727,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       window.removeEventListener("keydown", unlockAudioOnGesture);
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
     };
-  }, [isExamActive, expiryTime, sessionCreatedAt, examStartedAtIso, sessionPin, user?.email]);
+  }, [isExamActive, expiryTime, sessionCreatedAt, examStartedAtIso, sessionPin, user?.email, enforceMinSubmitTimeSession]);
 
   const getCurrentEarlySubmitGate = () => {
     const joinedKey = `${(latestPinRef.current || sessionPin || "").trim().toUpperCase()}|${user?.email || ""}`;
     return computeEarlySubmitGate({
+      enabled: enforceMinSubmitTimeSessionRef.current,
       expiryTime,
       baseSessionExpiryMs: initialBaseSessionExpiryMsRef.current || lastBaseSessionExpiryMsRef.current || null,
       sessionCreatedAt,
@@ -6347,7 +6372,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setZeroPiiSession(false);
     stopSpeech();
     setDeferSolutionsSession(false);
-    setSolutionsReleased(false);
+    setSolutionsReleased(true);
+    enforceMinSubmitTimeSessionRef.current = true;
+    setEnforceMinSubmitTimeSession(true);
     setRemoteSolutionsReady(false);
     setUnlockSolutionsError("");
     setPastUnlockStatusMsg("");

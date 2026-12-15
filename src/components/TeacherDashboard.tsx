@@ -142,7 +142,7 @@ const TeacherAccessHelpModal = lazyWithRetry(
   "teacher_access_help"
 );
 import { isDeferredUnlockedForStudent, addMinutesToExpiryIso } from "../utils/deferredSolutions";
-import { parseExamExpiryMs } from "../utils/examTimeGate";
+import { parseExamExpiryMs, resolveEnforceMinSubmitTime } from "../utils/examTimeGate";
 import {
   stripExamAnswers,
   restoreExamFromTeacherSources,
@@ -631,6 +631,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [randomizeQuestions, setRandomizeQuestions] = useState<boolean>(true);
   const [deferSolutions, setDeferSolutions] = useState<boolean>(true);
   const [autoReleaseSolutions, setAutoReleaseSolutions] = useState<boolean>(true);
+  const [enforceMinSubmitTime, setEnforceMinSubmitTime] = useState<boolean>(true);
   const [besExtraTimePercent, setBesExtraTimePercent] = useState<0 | 25 | 50>(0);
   const [besReduceDistractors, setBesReduceDistractors] = useState<boolean>(false);
   const [besAutoOpenBar, setBesAutoOpenBar] = useState<boolean>(false);
@@ -655,6 +656,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [togglingDisableAiOpenPin, setTogglingDisableAiOpenPin] = useState<string | null>(null);
   const [togglingSolutionsPin, setTogglingSolutionsPin] = useState<string | null>(null);
   const [togglingAutoReleasePin, setTogglingAutoReleasePin] = useState<string | null>(null);
+  const [togglingMinSubmitPin, setTogglingMinSubmitPin] = useState<string | null>(null);
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [aiModalPrefill, setAiModalPrefill] = useState<AiModalPrefill | null>(null);
   const [showFormsModal, setShowFormsModal] = useState<boolean>(false);
@@ -1380,6 +1382,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           ? d.releasedClasses.map((c: any) => normalizeClassLabel(c)).filter(Boolean)
           : undefined,
         autoReleaseSolutions: !!d.autoReleaseSolutions,
+        enforceMinSubmitTime: resolveEnforceMinSubmitTime(d),
         solutionsReleasedAt: d.solutionsReleasedAt || null,
         besOptions: d.besOptions || undefined,
         mixFilaAB: !!d.mixFilaAB,
@@ -2133,6 +2136,30 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showNotify("error", `Impossibile aggiornare l'auto-rilascio soluzioni: ${err?.message || "errore"}`);
     } finally {
       setTogglingAutoReleasePin(null);
+    }
+  };
+
+  // Live toggle of the 70% minimum exam-time submission gate during an active session
+  const handleToggleEnforceMinSubmitTime = async (targetPin: string, nextEnabled: boolean) => {
+    const cleanPin = (targetPin || "").trim().toUpperCase();
+    if (!cleanPin || togglingMinSubmitPin === cleanPin) return;
+    setTogglingMinSubmitPin(cleanPin);
+    try {
+      const patch = { enforceMinSubmitTime: nextEnabled };
+      await persistActiveSessionAction(cleanPin, { action: "update_session_flags", flags: patch }, patch);
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.pin === cleanPin ? { ...s, enforceMinSubmitTime: nextEnabled } : s))
+      );
+      showNotify(
+        "success",
+        nextEnabled
+          ? `🔒 Blocco consegna anticipata (70% del tempo) riattivato per PIN ${cleanPin}.`
+          : `⚡ Consegna libera attivata per PIN ${cleanPin}: gli studenti possono consegnare subito senza attendere il 70% del tempo.`
+      );
+    } catch (err: any) {
+      showNotify("error", `Impossibile aggiornare il blocco consegna al 70%: ${err?.message || "errore"}`);
+    } finally {
+      setTogglingMinSubmitPin(null);
     }
   };
 
@@ -3370,6 +3397,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           deferSolutions,
           solutionsReleased: !deferSolutions,
           autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
+          enforceMinSubmitTime,
           besOptions: besOptionsPayload,
           allowQuestionReadAloud,
           allowRecoveryPlan,
@@ -3407,6 +3435,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           deferSolutions,
           solutionsReleased: !deferSolutions,
           autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
+          enforceMinSubmitTime,
           solutionsReleasedAt: null,
           besOptions: besOptionsPayload,
           mixFilaAB: firestoreMetadataPayload.mixFilaAB,
@@ -6829,7 +6858,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <input
                       type="checkbox"
                       checked={deferSolutions}
-                      onChange={(e) => setDeferSolutions(e.target.checked)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setDeferSolutions(checked);
+                        if (!checked) {
+                          setEnforceMinSubmitTime(false);
+                        }
+                      }}
                       className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
                     />
                     <div className="text-left">
@@ -6856,6 +6891,27 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     </label>
                   )}
                 </div>
+
+                {/* Early Submit 70% Minimum Exam-Time Gate Toggle */}
+                <label className={`md:col-span-2 flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
+                  enforceMinSubmitTime ? "border-[#D4A55A]/45" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={enforceMinSubmitTime}
+                    onChange={(e) => setEnforceMinSubmitTime(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
+                  />
+                  <div className="text-left">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
+                      <span>Blocca consegna anticipata (attesa 70% del tempo)</span>
+                    </span>
+                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
+                      Se attivo, gli studenti possono inviare la prova solo dopo il 70% del tempo previsto. Se disattivo, la consegna è sempre libera fin da subito (modificabile anche dal Monitor d&apos;Aula).
+                    </p>
+                  </div>
+                </label>
 
                 {/* D.M. 215/2026 & EU AI Act Control: Disable AI grading on open-ended answers */}
                 <label className={`flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
@@ -7898,6 +7954,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   onTerminateAllSessions={handleTerminateAllSessions}
                   onToggleSolutionsReleased={handleToggleSolutionsReleased}
                   onToggleAutoReleaseSolutions={handleToggleAutoReleaseSolutions}
+                  onToggleEnforceMinSubmitTime={handleToggleEnforceMinSubmitTime}
                   onToggleQuestionReadAloud={handleToggleQuestionReadAloud}
                   onExtendSessionTime={handleExtendSessionTime}
                   onSessionMaxExtended={handleSessionMaxExtended}
@@ -7905,6 +7962,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   terminatingAll={terminatingAll}
                   togglingSolutionsPin={togglingSolutionsPin}
                   togglingAutoReleasePin={togglingAutoReleasePin}
+                  togglingMinSubmitPin={togglingMinSubmitPin}
                   togglingReadAloudPin={togglingReadAloudPin}
                   togglingRecoveryPlanPin={togglingRecoveryPlanPin}
                   onToggleRecoveryPlan={handleToggleRecoveryPlan}
