@@ -32,6 +32,34 @@ export function isTransientProxyStatus(status: number): boolean {
 }
 
 /**
+ * Parses an HTTP `Retry-After` header (delta-seconds or HTTP-date) from a Response
+ * or raw header value and returns a bounded wait duration in milliseconds, or `null`.
+ */
+export function parseRetryAfterMs(
+  source: Response | string | null | undefined,
+  maxMs = 15_000
+): number | null {
+  const raw =
+    typeof source === "string"
+      ? source
+      : source && typeof source === "object" && "headers" in source
+        ? source.headers.get("retry-after")
+        : null;
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    if (!Number.isFinite(secs) || secs <= 0) return null;
+    return Math.min(maxMs, Math.max(250, secs * 1000));
+  }
+  const targetMs = Date.parse(trimmed);
+  if (!Number.isFinite(targetMs)) return null;
+  const delta = targetMs - Date.now();
+  if (delta <= 0) return null;
+  return Math.min(maxMs, Math.max(250, delta));
+}
+
+/**
  * Performs `fetch()` with a strict per-request timeout while still honoring an
  * optional external AbortSignal (e.g., component unmount or manual cancel).
  * Throws `RequestTimeoutError` on timeout, or `AbortError` when aborted externally.

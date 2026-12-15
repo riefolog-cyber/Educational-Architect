@@ -139,6 +139,7 @@ import {
   fetchWithTimeout,
   isRequestTimeoutError,
   isTransientProxyStatus,
+  parseRetryAfterMs,
   withPromiseTimeout,
   sleepAbortable,
 } from "../utils/networkResilience";
@@ -331,9 +332,7 @@ async function requestRecoveryPlan(
     await sleepAbortable(baseDelay, signal);
     attempt++;
 
-    const statusUrl = jobToken
-      ? `/api/evaluate/status/${encodeURIComponent(jobId)}?token=${encodeURIComponent(jobToken)}`
-      : `/api/evaluate/status/${encodeURIComponent(jobId)}`;
+    const statusUrl = `/api/evaluate/status/${encodeURIComponent(jobId)}`;
     let statusResponse: Response;
     try {
       statusResponse = await fetchWithTimeout(
@@ -353,6 +352,10 @@ async function requestRecoveryPlan(
     if (isTransientProxyStatus(statusResponse.status)) {
       if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
         throw new Error(`Servizio momentaneamente non raggiungibile (HTTP ${statusResponse.status}). Riprova.`);
+      }
+      const retryAfter = statusResponse.status === 429 ? parseRetryAfterMs(statusResponse) : null;
+      if (retryAfter) {
+        await sleepAbortable(retryAfter, signal);
       }
       continue;
     }
@@ -5654,9 +5657,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           }
           isFirstPoll = false;
 
-          const statusUrl = currentJobToken
-            ? `/api/evaluate/status/${encodeURIComponent(currentJobId)}?token=${encodeURIComponent(currentJobToken)}`
-            : `/api/evaluate/status/${encodeURIComponent(currentJobId)}`;
+          const statusUrl = `/api/evaluate/status/${encodeURIComponent(currentJobId)}`;
 
           let statusResp: Response | null = null;
           try {
@@ -5682,6 +5683,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             setSavingStatus(
               `Server momentaneamente occupato (HTTP ${statusResp.status}): riconnessione automatica in corso... Non chiudere la pagina.`
             );
+            const retryAfter = statusResp.status === 429 ? parseRetryAfterMs(statusResp) : null;
+            if (retryAfter) {
+              await sleepAbortable(retryAfter);
+              if (pollSignal.aborted || !mountedRef.current) return;
+            }
             continue;
           }
 

@@ -377,6 +377,9 @@ function createRateLimiter(options: { maxRequests: number; windowMs: number; mes
     const cutoff = now - options.windowMs;
     const list = (hits.get(ip) || []).filter((t) => t > cutoff);
     if (list.length >= options.maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((list[0] + options.windowMs - now) / 1000));
+      res.setHeader("Retry-After", String(retryAfterSec));
+      res.setHeader("Cache-Control", "no-store");
       return res.status(429).json({ error: options.message });
     }
     list.push(now);
@@ -477,6 +480,7 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
       try {
         const resp = await fetch(getUrl, {
           method: "GET",
+          redirect: "error",
           signal: controller.signal,
           headers: { Authorization: `Bearer ${idToken}` },
         });
@@ -485,7 +489,7 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
           return false;
         }
         if (resp.ok) {
-          const docData = (await resp.json().catch(() => null)) as any;
+          const docData = await readJsonResponseWithLimit<any>(resp, 256 * 1024);
           const roleVal = String(docData?.fields?.role?.stringValue || "");
           if (roleVal === "admin" || roleVal === "teacher") {
             return true;
@@ -506,6 +510,7 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
     try {
       const resp = await fetch(queryUrl, {
         method: "POST",
+        redirect: "error",
         signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
@@ -530,7 +535,7 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
         return false;
       }
       if (!resp.ok) return false;
-      const rows = (await resp.json()) as any[];
+      const rows = await readJsonResponseWithLimit<any[]>(resp, 256 * 1024);
       return Array.isArray(rows) && rows.some((r) => ["admin", "teacher"].includes(String(r?.document?.fields?.role?.stringValue || "")));
     } finally {
       clearTimeout(t);
@@ -582,13 +587,14 @@ async function verifyTeacherFromRequest(
         `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
+          redirect: "error",
           signal: controller.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ idToken }),
         }
       );
       status = resp.status;
-      lookupData = await resp.json().catch(() => null);
+      lookupData = await readJsonResponseWithLimit<any>(resp, 256 * 1024);
     } finally {
       clearTimeout(timer);
     }
@@ -665,13 +671,14 @@ async function verifyFirebaseEmailFromRequest(
         `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
+          redirect: "error",
           signal: controller.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ idToken }),
         }
       );
       status = resp.status;
-      lookupData = await resp.json().catch(() => null);
+      lookupData = await readJsonResponseWithLimit<any>(resp, 256 * 1024);
     } finally {
       clearTimeout(timer);
     }
@@ -4069,6 +4076,7 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
     try {
       const resp = await fetch(`${baseUrl}/active_sessions?pageSize=30`, {
         method: "GET",
+        redirect: "error",
         headers: { Authorization: authHeader },
         signal: controller.signal,
       });
@@ -4091,9 +4099,10 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
             staleFallback: true,
           });
         }
-        return res.status(resp.status).json({ error: "Impossibile caricare le sessioni attive." });
+        const safeStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : resp.status === 429 ? 429 : 502;
+        return res.status(safeStatus).json({ error: "Impossibile caricare le sessioni attive." });
       }
-      const data: any = await resp.json().catch(() => null);
+      const data = await readJsonResponseWithLimit<any>(resp, 5 * 1024 * 1024);
       const docs = Array.isArray(data?.documents) ? data.documents : [];
       const allSessions = docs.map((d: any) => {
         const f = d?.fields || {};
@@ -5536,11 +5545,14 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
   }
 });
 
-// API endpoint for generating a personalized study/recovery plan (reject non-POST methods cleanly with Allow header)
-app.all("/api/generate-recovery-plan", evalRateLimiter, (req, res, next) => {
+// API endpoint for generating a personalized study/recovery plan (reject non-POST methods cleanly with Allow header;
+// avoid double-counting evalRateLimiter on POST requests, which run evalRateLimiter on app.post below)
+app.all("/api/generate-recovery-plan", (req, res, next) => {
   if (req.method === "POST") return next();
-  res.setHeader("Allow", "POST");
-  return res.status(405).json({ error: "Questo endpoint richiede una richiesta POST con payload JSON per la generazione del piano." });
+  return evalRateLimiter(req, res, () => {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "Questo endpoint richiede una richiesta POST con payload JSON per la generazione del piano." });
+  });
 });
 
 /**
@@ -6406,15 +6418,7 @@ app.get("/api/youtube-metadata", teacherAiRateLimiter, requireTeacherAuthStrict,
         metadataUnavailable: true,
       });
     }
-    const rawBytes = await readResponseBytesWithLimit(resp, 64 * 1024);
-    let data: any = null;
-    if (rawBytes) {
-      try {
-        data = JSON.parse(rawBytes.toString("utf8"));
-      } catch {
-        data = null;
-      }
-    }
+    const data = await readJsonResponseWithLimit<any>(resp, 64 * 1024);
     const title = typeof data?.title === "string" ? data.title.trim().slice(0, 200) : "";
     const authorName = typeof data?.author_name === "string" ? data.author_name.trim().slice(0, 120) : "";
     return res.json({
@@ -7763,19 +7767,8 @@ async function fetchJsonQuietly(url: string, headers: Record<string, string> = {
       signal: controller.signal,
       headers: { Accept: "application/json", ...headers },
     });
-    const MAX_JSON_BYTES = 5 * 1024 * 1024;
-    const declaredLen = Number(response.headers.get("content-length") || 0);
-    if (Number.isFinite(declaredLen) && declaredLen > MAX_JSON_BYTES) {
-      return { status: response.status, data: null };
-    }
-    const bytes = await readResponseBytesWithLimit(response, MAX_JSON_BYTES);
-    if (!bytes) return { status: response.status, data: null };
-    try {
-      const data = JSON.parse(new TextDecoder("utf-8").decode(bytes));
-      return { status: response.status, data };
-    } catch {
-      return { status: response.status, data: null };
-    }
+    const data = await readJsonResponseWithLimit<unknown>(response, 5 * 1024 * 1024);
+    return { status: response.status, data };
   } catch {
     return null;
   } finally {
@@ -7894,36 +7887,12 @@ async function fetchAppsScriptAnswer(target: string): Promise<AppsScriptAnswer |
     const MAX_APPS_SCRIPT_BODY_BYTES = 5 * 1024 * 1024;
     const declaredLen = Number(response.headers.get("content-length") || "0");
     if (Number.isFinite(declaredLen) && declaredLen > MAX_APPS_SCRIPT_BODY_BYTES) {
+      await response.body?.cancel().catch(() => {});
       return null;
     }
-    let body = "";
-    if (response.body && typeof response.body.getReader === "function") {
-      const reader = response.body.getReader();
-      const chunks: Buffer[] = [];
-      let totalBytes = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            totalBytes += value.byteLength;
-            if (totalBytes > MAX_APPS_SCRIPT_BODY_BYTES) {
-              try { await reader.cancel(); } catch {}
-              return null;
-            }
-            chunks.push(Buffer.from(value));
-          }
-        }
-      } finally {
-        try { reader.releaseLock(); } catch {}
-      }
-      body = Buffer.concat(chunks).toString("utf8");
-    } else {
-      body = await response.text();
-      if (Buffer.byteLength(body, "utf8") > MAX_APPS_SCRIPT_BODY_BYTES) {
-        return null;
-      }
-    }
+    const bodyBuf = await readResponseBytesWithLimit(response, MAX_APPS_SCRIPT_BODY_BYTES);
+    if (!bodyBuf) return null;
+    const body = bodyBuf.toString("utf8");
     let json: unknown = null;
     try {
       json = JSON.parse(body);
@@ -8145,18 +8114,49 @@ async function readResponseBytesWithLimit(response: Response, maxBytes: number):
 
 /** Reads and parses an upstream JSON Response with an enforced Content-Length + streaming byte cap. */
 export async function readJsonResponseWithLimit<T = any>(response: Response, maxBytes: number): Promise<T | null> {
-  const declaredLen = Number(response.headers.get("content-length") || "0");
+  const declaredLen = Number(response?.headers?.get?.("content-length") || "0");
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    await response.body?.cancel().catch(() => {});
+    await response?.body?.cancel?.().catch(() => {});
     return null;
   }
-  const bytes = await readResponseBytesWithLimit(response, maxBytes);
-  if (!bytes || bytes.length === 0) return null;
-  try {
-    return JSON.parse(bytes.toString("utf-8")) as T;
-  } catch {
-    return null;
+  if (response?.body && typeof response.body.getReader === "function") {
+    const bytes = await readResponseBytesWithLimit(response, maxBytes);
+    if (!bytes || bytes.length === 0) return null;
+    try {
+      return JSON.parse(bytes.toString("utf-8")) as T;
+    } catch {
+      return null;
+    }
   }
+  if (typeof response?.arrayBuffer === "function") {
+    const bytes = await readResponseBytesWithLimit(response, maxBytes);
+    if (!bytes || bytes.length === 0) return null;
+    try {
+      return JSON.parse(bytes.toString("utf-8")) as T;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof response?.text === "function") {
+    const txt = await response.text().catch(() => "");
+    if (!txt || Buffer.byteLength(txt, "utf8") > maxBytes) return null;
+    try {
+      return JSON.parse(txt) as T;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof response?.json === "function") {
+    const parsed = await response.json().catch(() => null);
+    if (parsed === null || parsed === undefined) return null;
+    try {
+      if (Buffer.byteLength(JSON.stringify(parsed), "utf8") > maxBytes) return null;
+    } catch {
+      return null;
+    }
+    return parsed as T;
+  }
+  return null;
 }
 
 function isAllowedGoogleImageHost(rawUrl: string): boolean {
@@ -8724,6 +8724,16 @@ function expressErrorHandler(err: any, _req: any, res: any, _next: any) {
   return res.status(500).json({ error: "Errore interno del server" });
 }
 
+// Guarantee that unhandled /api/* requests always return structured 404 JSON (never SPA HTML)
+// in both live server and test runs without reflecting untrusted URL paths or query strings.
+app.all("/api/*", (req, res) => {
+  const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
+  console.warn(`[CATCH-ALL API] Unhandled ${req.method} ${safePath}`);
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Pragma", "no-cache");
+  res.status(404).json({ error: "Endpoint API non trovato." });
+});
+
 // Handle JSON parsing and middleware errors on /api/* consistently in both live server and test runs
 app.use("/api", expressErrorHandler);
 
@@ -8762,15 +8772,6 @@ async function startServer() {
           ? "fallback to GEMINI_API_KEY (recommend setting dedicated SESSION_SECRET for key rotation isolation)"
           : "ephemeral in-memory key (WARNING: encrypted answer keys will not survive container restarts — set SESSION_SECRET)";
   console.log(` - Session vault key source: ${vaultSource}`);
-
-  // Guarantee that unhandled /api/* requests always return structured 404 JSON (never SPA HTML)
-  // without reflecting untrusted URL paths or query strings.
-  app.all("/api/*", (req, res) => {
-    const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
-    console.warn(`[CATCH-ALL API] Unhandled ${req.method} ${safePath}`);
-    res.setHeader("Cache-Control", "no-store");
-    res.status(404).json({ error: "Endpoint API non trovato." });
-  });
 
   if (!isProduction) {
     // Development Mode. Vite is imported lazily so a production deploy that

@@ -16,6 +16,7 @@ import {
   fetchWithTimeout,
   isRequestTimeoutError,
   isTransientProxyStatus,
+  parseRetryAfterMs,
   withPromiseTimeout,
 } from "../src/utils/networkResilience";
 import { parseYoutubeUrl, formatYoutubeTimestamp } from "../src/utils/youtubeLink";
@@ -6075,6 +6076,71 @@ async function main() {
       assert.ok(
         rulesSrc.includes("!('unlockedLockId' in data)") && rulesSrc.includes("'unlockedLockId'"),
         "firestore.rules deve impedire agli studenti di scrivere unlockedLockId"
+      );
+    });
+
+    await runTest("Round 8 Security & Resilience: catch-all /api/* JSON 404, Retry-After su 429, parseRetryAfterMs e X-Job-Token solo via header", async () => {
+      // 1. Unknown /api/* route returns structured JSON 404 (never HTML) with no-store & Pragma: no-cache and no path reflection
+      const probePath = "/api/nonexistent-endpoint-<script>alert(1)</script>";
+      const notFoundRes = await originalFetch(`http://127.0.0.1:${port}${encodeURI(probePath)}`, {
+        method: "GET",
+        headers: { "X-Forwarded-For": "203.0.113.89" },
+      });
+      assert.equal(notFoundRes.status, 404);
+      assert.equal(notFoundRes.headers.get("cache-control"), "no-store");
+      assert.equal(notFoundRes.headers.get("pragma"), "no-cache");
+      const notFoundText = await notFoundRes.text();
+      assert.ok(!notFoundText.includes("<script>"), "404 /api/* non deve riflettere il path nella risposta");
+      const notFoundJson = JSON.parse(notFoundText);
+      assert.equal(typeof notFoundJson.error, "string");
+
+      // 2. Rate limiter emits Retry-After header (>= 1) and Cache-Control: no-store on HTTP 429
+      // teacherAiRateLimiter allows 30 req/min per IP; use a dedicated test IP to trigger 429 cleanly
+      let saw429 = false;
+      let retryAfterHeader: string | null = null;
+      for (let i = 0; i < 32; i++) {
+        const r = await originalFetch(`http://127.0.0.1:${port}/api/google/oauth/start`, {
+          redirect: "manual",
+          headers: { "X-Forwarded-For": "203.0.113.90" },
+        });
+        if (r.status === 429) {
+          saw429 = true;
+          retryAfterHeader = r.headers.get("retry-after");
+          assert.equal(r.headers.get("cache-control"), "no-store");
+          break;
+        }
+      }
+      assert.equal(saw429, true, "teacherAiRateLimiter deve restituire 429 superati i 30 req/min");
+      assert.ok(retryAfterHeader && Number(retryAfterHeader) >= 1, "HTTP 429 deve includere header Retry-After >= 1");
+
+      // 3. parseRetryAfterMs parses delta-seconds, HTTP-date, clamps to maxMs, and ignores invalid inputs
+      assert.equal(parseRetryAfterMs("3"), 3000);
+      assert.equal(parseRetryAfterMs("999", 10_000), 10_000);
+      assert.equal(parseRetryAfterMs(new Response("", { headers: { "Retry-After": "4" } })), 4000);
+      const futureDate = new Date(Date.now() + 5000).toUTCString();
+      const parsedFuture = parseRetryAfterMs(futureDate, 15_000);
+      assert.ok(parsedFuture !== null && parsedFuture >= 250 && parsedFuture <= 15_000);
+      assert.equal(parseRetryAfterMs("0"), null);
+      assert.equal(parseRetryAfterMs("invalid-date"), null);
+      assert.equal(parseRetryAfterMs(null), null);
+
+      // 4. Client job pollers send jobToken strictly via X-Job-Token header (never in ?token= URL query string)
+      const studentViewSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const teacherDashSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(
+        !/\/api\/evaluate\/status\/[^\n]*\?token=/.test(studentViewSrc),
+        "StudentView.tsx non deve esporre jobToken nella query string ?token="
+      );
+      assert.ok(
+        !/\/api\/evaluate\/status\/[^\n]*\?token=/.test(teacherDashSrc),
+        "TeacherDashboard.tsx non deve esporre jobToken nella query string ?token="
+      );
+
+      // 5. /api/generate-recovery-plan app.all does not double-invoke evalRateLimiter on POST
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(
+        !serverSrc.includes('app.all("/api/generate-recovery-plan", evalRateLimiter'),
+        "app.all(/api/generate-recovery-plan) non deve applicare evalRateLimiter due volte sulle richieste POST"
       );
     });
   } finally {

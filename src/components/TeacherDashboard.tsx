@@ -154,7 +154,7 @@ import {
 } from "../utils/examSecurity";
 import { extractReusableExamFromSubmissions } from "../utils/examPreview";
 import { sanitizeCsvCell, formatPlainRegisterNote } from "../utils/gradebookExport";
-import { fetchWithAuthRetry, fetchWithTimeout, isTransientProxyStatus, withPromiseTimeout, sleepAbortable } from "../utils/networkResilience";
+import { fetchWithAuthRetry, fetchWithTimeout, isTransientProxyStatus, parseRetryAfterMs, withPromiseTimeout, sleepAbortable } from "../utils/networkResilience";
 import {
   buildDeterministicSubmissionDocId,
   countDeferredSelfEvaluatingLiveStudents,
@@ -402,9 +402,7 @@ async function requestAiReevaluation(
     }
     attempt++;
 
-    const statusUrl = jobToken
-      ? `/api/evaluate/status/${encodeURIComponent(jobId)}?token=${encodeURIComponent(jobToken)}`
-      : `/api/evaluate/status/${encodeURIComponent(jobId)}`;
+    const statusUrl = `/api/evaluate/status/${encodeURIComponent(jobId)}`;
 
     let statusResp: Response;
     try {
@@ -427,6 +425,10 @@ async function requestAiReevaluation(
       consecutiveNetErrors++;
       if (consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
         throw new Error(`Servizio temporaneamente non raggiungibile (HTTP ${statusResp.status}). Riprova tra qualche istante.`);
+      }
+      const retryAfter = statusResp.status === 429 ? parseRetryAfterMs(statusResp) : null;
+      if (retryAfter) {
+        await sleepWithSignal(retryAfter);
       }
       continue;
     }
