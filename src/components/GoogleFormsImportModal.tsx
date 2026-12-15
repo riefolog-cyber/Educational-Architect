@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   FileUp,
@@ -77,6 +77,7 @@ export default function GoogleFormsImportModal({
   const [loadingLink, setLoadingLink] = useState(false);
   const [loadingGoogle, setLoadingGoogle] = useState(false);
   const [connectingGoogle, setConnectingGoogle] = useState(false);
+  const [onlyUnkeyedFilter, setOnlyUnkeyedFilter] = useState(false);
   const [googleSession, setGoogleSession] = useState<{ accessToken: string; email: string } | null>(() =>
     getCachedGoogleFormsSession()
   );
@@ -127,6 +128,7 @@ export default function GoogleFormsImportModal({
       setConnectingGoogle(false);
       setLoadingScript(false);
       setUploadingImageId(null);
+      setOnlyUnkeyedFilter(false);
       return;
     }
     setGoogleSession(getCachedGoogleFormsSession());
@@ -151,21 +153,51 @@ export default function GoogleFormsImportModal({
     };
   }, []);
 
+  const resultKeyAudit = useMemo(
+    () => (result ? validateExamKeysForLaunch(safeParseJson(result.examJson)) : null),
+    [result]
+  );
+
+  const choiceQuestions = useMemo(
+    () =>
+      linked
+        ? linked.questions.filter((q) => (q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2)
+        : [],
+    [linked]
+  );
+
+  const keyedChoiceCount = useMemo(
+    () =>
+      choiceQuestions.filter((q) => {
+        const idx = answers[q.id];
+        return typeof idx === "number" && idx >= 0 && idx < q.options.length;
+      }).length,
+    [choiceQuestions, answers]
+  );
+
   if (!isOpen) return null;
 
-  /** Le immagini importate vengono ricodificate subito: il quiz deve restare leggero. */
+  /** Le immagini importate vengono ricodificate a lotti limitati: evita picchi di memoria/canvas su moduli ricchi di figure. */
   const withCompressedImages = async (form: LinkedFormPayload): Promise<LinkedFormPayload> => {
-    const questions = await Promise.all(
-      form.questions.map(async (q) => {
-        if (!q.image) return q;
-        const safe = normalizeQuestionImage(await compressImageSource(q.image));
-        if (!safe) {
-          const { image: _dropped, ...rest } = q;
-          return rest as LinkedFormQuestion;
-        }
-        return { ...q, image: safe };
-      })
-    );
+    const questions = [...form.questions];
+    const IMAGE_BATCH_SIZE = 4;
+    for (let i = 0; i < questions.length; i += IMAGE_BATCH_SIZE) {
+      const slice = questions.slice(i, i + IMAGE_BATCH_SIZE);
+      const processed = await Promise.all(
+        slice.map(async (q) => {
+          if (!q.image) return q;
+          const safe = normalizeQuestionImage(await compressImageSource(q.image));
+          if (!safe) {
+            const { image: _dropped, ...rest } = q;
+            return rest as LinkedFormQuestion;
+          }
+          return { ...q, image: safe };
+        })
+      );
+      for (let j = 0; j < processed.length; j++) {
+        questions[i + j] = processed[j];
+      }
+    }
     return { ...form, questions };
   };
 
@@ -243,8 +275,11 @@ export default function GoogleFormsImportModal({
     fetchAbortRef.current?.abort();
     fetchAbortRef.current = null;
     setLoadingLink(false);
+    setLoadingGoogle(false);
+    setConnectingGoogle(false);
     setLoadingScript(false);
     setUploadingImageId(null);
+    setOnlyUnkeyedFilter(false);
     setRawText("");
     setFileName(null);
     setError(null);
@@ -595,18 +630,21 @@ export default function GoogleFormsImportModal({
     }));
   };
 
-  const resultKeyAudit = result
-    ? validateExamKeysForLaunch(safeParseJson(result.examJson))
-    : null;
+  const clearAllAnswers = () => {
+    if (!linked) return;
+    setResult(null);
+    setOnlyUnkeyedFilter(false);
+    const cleared: Record<string, number> = {};
+    linked.questions.forEach((q) => {
+      if ((q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2) {
+        cleared[q.id] = -1;
+      }
+    });
+    setAnswers(cleared);
+  };
 
-  const choiceQuestions = linked
-    ? linked.questions.filter((q) => (q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2)
-    : [];
-  const keyedChoiceCount = choiceQuestions.filter((q) => {
-    const idx = answers[q.id];
-    return typeof idx === "number" && idx >= 0 && idx < q.options.length;
-  }).length;
   const unkeyedChoiceCount = choiceQuestions.length - keyedChoiceCount;
+  const activeOnlyUnkeyed = onlyUnkeyedFilter && keyedChoiceCount > 0 && unkeyedChoiceCount > 0;
 
   const hasInput = !!linked || !!rawText.trim();
 
@@ -851,6 +889,36 @@ export default function GoogleFormsImportModal({
                 </button>
               </div>
 
+              {choiceQuestions.length > 0 && keyedChoiceCount > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {unkeyedChoiceCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setOnlyUnkeyedFilter((prev) => !prev)}
+                        className={`text-[10px] px-2 py-1 rounded-lg border transition-colors cursor-pointer font-semibold ${
+                          activeOnlyUnkeyed
+                            ? "bg-amber-500/20 text-amber-200 border-amber-400/50"
+                            : "bg-slate-900/70 text-slate-300 border-white/10 hover:border-amber-400/40 hover:text-amber-200"
+                        }`}
+                      >
+                        {activeOnlyUnkeyed
+                          ? `Mostra tutte (${linked.questions.length})`
+                          : `Solo senza chiave (${unkeyedChoiceCount})`}
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearAllAnswers}
+                    title="Rimuove tutte le chiavi quiz per importare il modulo come questionario interattivo"
+                    className="text-[10px] px-2 py-1 rounded-lg border border-white/10 text-slate-300 hover:text-teal-200 hover:border-teal-400/40 bg-slate-900/70 transition-colors cursor-pointer"
+                  >
+                    Rimuovi tutte le chiavi (Questionario)
+                  </button>
+                </div>
+              )}
+
               {linked.importedVia === "script" && !linked.scriptVersion && (
                 <p className="text-[10px] text-amber-200/90 bg-amber-500/5 border border-amber-500/20 rounded-xl p-2 leading-relaxed">
                   Lo script non dichiara la sua versione: il deployment sta eseguendo una copia vecchia del codice.
@@ -883,14 +951,15 @@ export default function GoogleFormsImportModal({
 
               <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                 {linked.questions.map((q, i) => {
-                  const prevSection = i > 0 ? linked.questions[i - 1].section : undefined;
-                  const showSectionHeader = Boolean(q.section && q.section !== prevSection);
                   const isChoice = (q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2;
                   const hasChoiceKey =
                     isChoice &&
                     typeof answers[q.id] === "number" &&
                     (answers[q.id] as number) >= 0 &&
                     (answers[q.id] as number) < q.options.length;
+                  if (activeOnlyUnkeyed && (!isChoice || hasChoiceKey)) return null;
+                  const prevSection = i > 0 ? linked.questions[i - 1].section : undefined;
+                  const showSectionHeader = Boolean(q.section && (activeOnlyUnkeyed || q.section !== prevSection));
                   return (
                     <React.Fragment key={q.id}>
                       {showSectionHeader && (
@@ -982,6 +1051,29 @@ export default function GoogleFormsImportModal({
                                     )}
                                   </tbody>
                                 </table>
+                              </div>
+                            )}
+                            {q.kind === "scale" && q.scale && q.scale.high >= q.scale.low && (
+                              <div className="mt-1 px-2 py-1.5 rounded-lg border border-white/10 bg-slate-900/70 flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
+                                {q.scale.lowLabel && (
+                                  <span className="text-slate-400">{q.scale.lowLabel}</span>
+                                )}
+                                <div className="flex items-center gap-1">
+                                  {Array.from(
+                                    { length: Math.min(12, q.scale.high - q.scale.low + 1) },
+                                    (_, idx) => q.scale!.low + idx
+                                  ).map((val) => (
+                                    <span
+                                      key={val}
+                                      className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full border border-slate-600 bg-slate-950/70 font-mono text-[10px] text-slate-200"
+                                    >
+                                      {val}
+                                    </span>
+                                  ))}
+                                </div>
+                                {q.scale.highLabel && (
+                                  <span className="text-slate-400">{q.scale.highLabel}</span>
+                                )}
                               </div>
                             )}
                           </div>

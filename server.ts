@@ -927,7 +927,17 @@ function setReqToJobCache(reqHash: string, jobId: string): void {
   reqToJobCache.set(reqHash, jobId);
 }
 
-function getRequestHash(body: any): string {
+export function sanitizePromptTag(raw: unknown, maxLen: number): string {
+  const scrubbed = scrubPromptPii(String(raw ?? "")).scrubbedText;
+  return scrubbed
+    .replace(/[\r\n\t\u0000-\u001F\u007F]+/g, " ")
+    .replace(/["`\\]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, Math.max(1, maxLen));
+}
+
+export function getRequestHash(body: any): string {
   try {
     const pseudoId =
       typeof body?.studentPseudoId === "string" && body.studentPseudoId.trim()
@@ -936,16 +946,19 @@ function getRequestHash(body: any): string {
             body?.studentEmail || body?.report?.email || "",
             body?.sessionPin || ""
           );
-    const pin = body?.sessionPin || "";
-    const tipo = body?.tipo || "";
-    // Unique key consisting of opaque pseudonym, PIN, test type and content of answers
+    const pin = String(body?.sessionPin || "");
+    const tipo = String(body?.tipo || "");
     const answersContent = JSON.stringify(body?.report?.risposte || {});
     // Teacher recalculation asks for a genuinely new AI verdict: never reuse the
     // job created by the original submission (dedup cache lasts 30 seconds).
-    const forceNonce = body?.forceReevaluation ? `_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` : "";
-    return `${pseudoId}_${pin}_${tipo}_${answersContent}${forceNonce}`;
-  } catch (err) {
-    return "hash_" + Math.random().toString(36).substring(7);
+    const forceNonce = body?.forceReevaluation ? `_${Date.now()}_${crypto.randomBytes(4).toString("hex")}` : "";
+    // Store fixed 64-char SHA-256 digest instead of raw student answers in RAM map keys
+    return crypto
+      .createHash("sha256")
+      .update(`${pseudoId}\u0000${pin}\u0000${tipo}\u0000${answersContent}\u0000${forceNonce}`)
+      .digest("hex");
+  } catch {
+    return "hash_" + crypto.randomBytes(12).toString("hex");
   }
 }
 
@@ -3671,6 +3684,7 @@ const ALLOWED_LIVE_STATUSES = new Set(["waiting", "in_progress", "self_evaluatin
 const lastLiveFirestoreMirrorMs = new Map<string, number>();
 
 app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const cleanPin = String(body.pin || "").trim().toUpperCase();
@@ -3948,6 +3962,9 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       remoteUnlockId: nextRecord.locked ? "" : (nextRecord.remoteUnlockId || ""),
       unlockedAt: nextRecord.locked ? "" : (nextRecord.unlockedAt || ""),
       unlockedLockId: nextRecord.locked ? "" : (nextRecord.unlockedLockId || ""),
+      tabSwitches: nextRecord.tabSwitches,
+      pasteAttempts: nextRecord.pasteAttempts,
+      splitScreenAttempts: nextRecord.splitScreenAttempts || 0,
       teacherNotice: nextRecord.teacherNotice || "",
       teacherNoticeAt: nextRecord.teacherNoticeAt || "",
       extendedExpiryIso: nextRecord.extendedExpiryIso || "",
@@ -4004,6 +4021,7 @@ function overlayLiveRoomOnSession(session: any): any {
 }
 
 app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const baseUrl = getFirestoreRestBaseUrl();
     const authHeader = String(req.headers.authorization || "");
@@ -4145,6 +4163,7 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
 });
 
 app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const cleanPin = String(req.params.pin || "").trim().toUpperCase();
     if (!VALID_LIVE_PIN_RE.test(cleanPin)) {
@@ -4206,6 +4225,9 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
     if (mergedMap.size > 0) {
       const targetRoom = getOrCreateLiveRoom(cleanPin);
       for (const [id, st] of mergedMap) {
+        if (!targetRoom.students.has(id) && targetRoom.students.size >= LIVE_RELAY_MAX_STUDENTS_PER_ROOM) {
+          break;
+        }
         if (fsSyncedIds.has(id)) {
           // Strip large draftAnswersJson from long-lived RAM cache when already persisted in Firestore
           const { draftAnswersJson: _dropDraft, draftUpdatedAt: _dropDraftAt, ...ramCopy } = st;
@@ -4257,6 +4279,7 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
 });
 
 app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const cleanPin = String(req.params.pin || "").trim().toUpperCase();
     if (!VALID_LIVE_PIN_RE.test(cleanPin)) {
@@ -5802,8 +5825,13 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
 
 // API: Health probe & Docimological Analysis & Criteria Optimization
 app.all("/api/analyze-exam", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   if (req.method === "GET") {
     return res.json({ status: "ok", endpoint: "/api/analyze-exam", message: "API attiva." });
+  }
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "GET, POST");
+    return res.status(405).json({ error: "Metodo HTTP non consentito." });
   }
 
   const { examJson, customInstruction } = req.body || {};
@@ -5952,8 +5980,13 @@ Fornisci la risposta esclusivamente strutturata in formato JSON con il seguente 
 
 // API: Extend an existing loaded exam JSON with new questions/sections/criteria not present in the original
 app.all("/api/extend-exam-json", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   if (req.method === "GET") {
     return res.json({ status: "ok", endpoint: "/api/extend-exam-json", message: "API attiva." });
+  }
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "GET, POST");
+    return res.status(405).json({ error: "Metodo HTTP non consentito." });
   }
 
   const { examJson, instruction, additionType } = req.body || {};
@@ -5996,12 +6029,13 @@ app.all("/api/extend-exam-json", teacherAiRateLimiter, requireTeacherAuth, async
     const isInputWorkbook = isWorkbookExamData(baseExam);
 
     const safeInstruction = scrubPromptPii(instruction.trim()).scrubbedText;
+    const safeAdditionType = sanitizePromptTag(additionType || "automatico/misto", 40) || "automatico/misto";
     const promptBaseJson = stripBase64ImagesForPrompt(baseExam);
 
     const response = await generateWithRetry({
       model: "gemini-3.1-flash-lite",
       models: TASK_MODEL_PREFERENCE["extend-exam"],
-      contents: `Esame attuale caricato dal docente:\n${promptBaseJson}\n\nRichiesta del docente (cosa aggiungere di NUOVO):\n${safeInstruction}\nTipo di contenuto: ${additionType || "automatico/misto"}`,
+      contents: `Esame attuale caricato dal docente:\n${promptBaseJson}\n\nRichiesta del docente (cosa aggiungere di NUOVO):\n${safeInstruction}\nTipo di contenuto: ${safeAdditionType}`,
       config: {
         systemInstruction: `Sei un docente e progettista didattico esperto della scuola secondaria italiana.
 Il tuo compito è generare ESCLUSIVAMENTE I NUOVI CONTENUTI RICHIESTI dal docente da aggiungere all'esame, coerenti con l'argomento e il livello scolastico.
@@ -6343,7 +6377,15 @@ app.get("/api/youtube-metadata", teacherAiRateLimiter, requireTeacherAuthStrict,
         metadataUnavailable: true,
       });
     }
-    const data: any = await resp.json().catch(() => null);
+    const rawBytes = await readResponseBytesWithLimit(resp, 64 * 1024);
+    let data: any = null;
+    if (rawBytes) {
+      try {
+        data = JSON.parse(rawBytes.toString("utf8"));
+      } catch {
+        data = null;
+      }
+    }
     const title = typeof data?.title === "string" ? data.title.trim().slice(0, 200) : "";
     const authorName = typeof data?.author_name === "string" ? data.author_name.trim().slice(0, 120) : "";
     return res.json({
@@ -6365,20 +6407,25 @@ app.get("/api/youtube-metadata", teacherAiRateLimiter, requireTeacherAuthStrict,
 });
 
 app.all("/api/generate-exam", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "GET" && req.method !== "POST") {
+    res.setHeader("Allow", "GET, POST");
+    return res.status(405).json({ error: "Metodo HTTP non consentito." });
+  }
   const isGet = req.method === "GET";
   const params = isGet ? req.query : (req.body || {});
   const topic = String(params.topic || "");
-  const gradeLevel = String(params.gradeLevel || "");
-  const examType = String(params.examType || "");
+  const gradeLevel = sanitizePromptTag(params.gradeLevel || "", 80);
+  const examType = String(params.examType || "").trim().slice(0, 24);
   const numQuestions = params.numQuestions;
   const includeOpenEnded = params.includeOpenEnded === true || params.includeOpenEnded === "true";
-  const difficulty = String(params.difficulty || "");
+  const difficulty = sanitizePromptTag(params.difficulty || "", 40);
   const strictSourceOnly = params.strictSourceOnly === true || params.strictSourceOnly === "true";
-  const sourceFileName = String(params.sourceFileName || "").trim();
+  const sourceFileName = sanitizePromptTag(params.sourceFileName || "", 120);
   const pdfBase64Raw = !isGet && typeof params.pdfBase64 === "string" ? params.pdfBase64.trim() : "";
   const pdfMimeType = !isGet && typeof params.pdfMimeType === "string" ? params.pdfMimeType.trim() : "application/pdf";
   const youtubeUrlRaw = !isGet && typeof params.youtubeUrl === "string" ? params.youtubeUrl.trim() : "";
-  const youtubeTitleRaw = !isGet && typeof params.youtubeTitle === "string" ? params.youtubeTitle.trim().slice(0, 200) : "";
+  const youtubeTitleRaw = !isGet && typeof params.youtubeTitle === "string" ? sanitizePromptTag(params.youtubeTitle, 200) : "";
 
   // If a simple ping / health check GET request is received without topic
   if (isGet && (!topic || !topic.trim())) {
@@ -6650,6 +6697,7 @@ REGOLE ESSENZIALI:
 
 // Teacher-only: prepare student-safe sanitized exam + AES-256-GCM encrypted answer key vault (+ optional Fila B)
 app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const rawExam = req.body?.examData;
     const rawFilaB = req.body?.filaBExamData;
@@ -7234,8 +7282,9 @@ app.post("/api/tts", ttsRateLimiter, async (req, res) => {
 
 // Teacher-only: generate parallel Fila B variant from an existing Quiz or Workbook JSON
 app.post("/api/generate-variant", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const examJson = String(req.body?.examJson || "");
-  const titleHint = String(req.body?.title || "").trim();
+  const titleHint = sanitizePromptTag(req.body?.title || "", 150);
 
   if (!getApiKey()) {
     return res.status(500).json({
@@ -7260,7 +7309,7 @@ app.post("/api/generate-variant", teacherAiRateLimiter, requireTeacherAuth, asyn
   const isWorkbook = isWorkbookExamData(parsedSource);
   const sourceMcList = isWorkbook ? [] : collectExamMultipleChoice(parsedSource);
   const sourceOeList = isWorkbook ? [] : collectQuizOpenEnded(parsedSource);
-  const sourceTitle = titleHint || String(parsedSource.title || "Verifica").trim();
+  const sourceTitle = titleHint || sanitizePromptTag(parsedSource.title || "Verifica", 150) || "Verifica";
   const variantTitle = /\bfila\s*b\b/i.test(sourceTitle) ? sourceTitle : `${sourceTitle} (Fila B)`;
 
   try {
@@ -7477,7 +7526,7 @@ app.post("/api/teacher/generate-review-sheet", teacherAiRateLimiter, requireTeac
     return res.status(400).json({ error: "Richiesta non valida." });
   }
   const rawTitle = String(req.body?.examTitle || "Verifica di classe").trim();
-  const filaLabel = String(req.body?.filaLabel || "").trim();
+  const filaLabel = sanitizePromptTag(req.body?.filaLabel || "", 40);
   const rawWeakItems = Array.isArray(req.body?.weakItems) ? req.body.weakItems : [];
 
   if (rawWeakItems.length === 0) {
@@ -7701,6 +7750,7 @@ async function fetchJsonQuietly(url: string, headers: Record<string, string> = {
 }
 
 app.get("/api/forms-import", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const formUrl = buildFormViewUrl(String(req.query.url || ""));
     const { html, finalUrl } = await fetchFormPage(formUrl);
@@ -7904,12 +7954,18 @@ function explainAppsScriptAnswer(answer: AppsScriptAnswer, target: string): stri
   }
 
   if (excerpt) {
-    return `Lo script non ha restituito JSON (Content-Type: ${answer.contentType || "sconosciuto"}). Contenuto ricevuto: “${excerpt}”.`;
+    const safeContentType = String(answer.contentType || "sconosciuto")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80);
+    return `Lo script non ha restituito JSON (Content-Type: ${safeContentType || "sconosciuto"}). Contenuto ricevuto: “${excerpt}”.`;
   }
 
   return null;
 }
 app.get("/api/forms-script", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const endpoint = normalizeAppsScriptExecUrl(String(req.query.app || ""));
     if (!endpoint) {
@@ -8506,9 +8562,16 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
       | null;
 
     if (!tokenResponse.ok || !tokenData?.access_token) {
-      const detail = tokenData?.error_description || tokenData?.error || "";
+      const safeDetail =
+        tokenResponse.status >= 500
+          ? ""
+          : String(tokenData?.error_description || tokenData?.error || "")
+              .replace(/[\r\n\t]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 120);
       return fail(
-        `Google non ha rilasciato il token (${tokenResponse.status}${detail ? `, ${detail}` : ""}). Controlla che l'URL di reindirizzamento autorizzato contenga ${googleCallbackUri(base)} e riprova.`
+        `Google non ha rilasciato il token (${tokenResponse.status}${safeDetail ? `, ${safeDetail}` : ""}). Controlla che l'URL di reindirizzamento autorizzato contenga ${googleCallbackUri(base)} e riprova.`
       );
     }
 

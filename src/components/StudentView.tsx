@@ -1755,6 +1755,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
         if (!relayData) return;
 
+        // Re-hydrate server-authoritative monotonic anti-cheat counters so a page reload
+        // can never zero out tabSwitches, pasteAttempts, or splitScreenAttempts before submission.
+        if (
+          typeof relayData.tabSwitches === "number" ||
+          typeof relayData.pasteAttempts === "number" ||
+          typeof relayData.splitScreenAttempts === "number"
+        ) {
+          hydrateCloudLiveTelemetry(targetPin, relayData);
+        }
+
         // Enforce server-authoritative lock if the student cleared local storage or switched tabs
         if (relayData.locked === true) {
           if (!lockedRef.current && activeScreenRef.current !== "results") {
@@ -1975,6 +1985,35 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     }, examLocked ? 8_000 : 30_000);
     return () => clearInterval(interval);
   }, [isExamActive, sessionPin, user?.email, examLocked]);
+
+  // Fast infraction relay push: notify ClassroomLiveMonitor within ~1.5s when a new
+  // tab switch, blocked paste, or split-screen/fullscreen exit happens (instead of waiting up to 30s).
+  const lastPushedInfractionSigRef = useRef<string>("");
+  useEffect(() => {
+    if (!isExamActive || !sessionPin || !user?.email) return;
+    const totalInf =
+      (behavior.tabSwitches || 0) +
+      (behavior.pasteAttempts || 0) +
+      (behavior.splitScreenAttempts || 0);
+    const sig = `${sessionPin}|${behavior.tabSwitches || 0}|${behavior.pasteAttempts || 0}|${behavior.splitScreenAttempts || 0}`;
+    if (totalInf === 0) {
+      lastPushedInfractionSigRef.current = sig;
+      return;
+    }
+    if (sig === lastPushedInfractionSigRef.current) return;
+    const timer = setTimeout(() => {
+      lastPushedInfractionSigRef.current = sig;
+      void syncLiveProgressRef.current("in_progress");
+    }, 1_500);
+    return () => clearTimeout(timer);
+  }, [
+    isExamActive,
+    sessionPin,
+    user?.email,
+    behavior.tabSwitches,
+    behavior.pasteAttempts,
+    behavior.splitScreenAttempts,
+  ]);
 
   // Debounced cloud draft sync while the student writes/selects answers during the exam.
   // Uses an 18s debounce + lightweight fingerprint to avoid redundant HTTP/JSON work during continuous typing
@@ -3961,7 +4000,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
     const checkScreen = () => {
       const status = detectSplitScreenStatus();
-      setSplitScreenInfo(status);
+      // Preserve reference identity when geometry hasn't changed so the 600ms anti-cheat
+      // check never triggers redundant full-tree re-renders while the student is typing.
+      setSplitScreenInfo((prev) =>
+        prev.isSplit === status.isSplit &&
+        prev.mode === status.mode &&
+        prev.reason === status.reason &&
+        Math.round(prev.ratio * 100) === Math.round(status.ratio * 100)
+          ? prev
+          : status
+      );
 
       if (!isExamActive) {
         setIsSplitScreenBlocked(false);
@@ -4015,8 +4063,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       window.visualViewport.addEventListener("resize", handleResize);
     }
 
-    // High frequency interval (every 600ms) to immediately catch multi-window splits or divider dragging
-    const intervalId = setInterval(checkScreen, 600);
+    // High frequency interval (every 600ms) ONLY during an active exam to catch multi-window splits
+    // or divider dragging immediately without burning background CPU on PIN/results screens.
+    const intervalId = isExamActive ? setInterval(checkScreen, 600) : null;
 
     return () => {
       window.removeEventListener("orientationchange", onOrientation);
@@ -4025,7 +4074,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         window.visualViewport.removeEventListener("resize", handleResize);
       }
       if (resizeTimer) clearTimeout(resizeTimer);
-      clearInterval(intervalId);
+      if (intervalId) clearInterval(intervalId);
     };
   }, [isExamActive, severityPreset]);
 
@@ -5912,7 +5961,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         }
       }
     }
-    const finalBehavior = { ...behavior, infractionsLog: updatedInfractionsLog };
+    const submitPinKey = `${(sessionPin || "").trim().toUpperCase()}|${user?.email || ""}`;
+    const sessionFloor = infractionFloorBySessionRef.current[submitPinKey];
+    const finalBehavior = {
+      ...behavior,
+      tabSwitches: Math.max(behavior.tabSwitches || 0, sessionFloor?.tabSwitches || 0),
+      pasteAttempts: Math.max(behavior.pasteAttempts || 0, sessionFloor?.pasteAttempts || 0),
+      splitScreenAttempts: Math.max(behavior.splitScreenAttempts || 0, sessionFloor?.splitScreenAttempts || 0),
+      infractionsLog: updatedInfractionsLog,
+    };
     setBehavior(finalBehavior);
 
     // Evaluation scores math pre-calculation (count + didactic weights)
@@ -10253,36 +10310,40 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       )}
 
       {/* Official Printable Report Modal */}
-      {showPrintModal && (
-        <Suspense fallback={null}>
-          <PrintableReportModal
-            isOpen={showPrintModal}
-            onClose={() => setShowPrintModal(false)}
-            deferredSolutionsLocked={deferSolutionsSession && !solutionsReleased}
-            submission={{
-              Nome: user?.displayName || "Studente",
-              Email: user?.email || "",
-              Tipo: examType === "quiz" ? "Quiz" : "Workbook",
-              Pin: sessionPin,
-              ...(resolvedStudentClass ? { Classe: resolvedStudentClass } : {}),
-              Timestamp: new Date().toISOString(),
-              Voto_Suggerito: evaluation?.suggestedGrade || "",
-              Autovalutazione: studentSelfGrade,
-              AntiCopia_TabSwitch: behavior.tabSwitches,
-              AntiCopia_IncollaBloccato: behavior.pasteAttempts,
-              AntiCopia_SchermoDiviso: behavior.splitScreenAttempts || 0,
-              Full_Evaluation: evaluation,
-              Risposte_Studente: answers,
-              Domande_Esame: examData,
-              ...(activePlanHtml ? { Piano_Recupero: activePlanHtml } : {}),
-              Soluzioni_Differite: deferSolutionsSession && !solutionsReleased,
-              ...(assignedFilaRef.current ? { Assigned_Fila: assignedFilaRef.current } : {}),
-            }}
-            examTitle={examData?.title}
-            examImages={examData?.images}
-          />
-        </Suspense>
-      )}
+      {showPrintModal && (() => {
+        const printFloorKey = sessionPin ? `${sessionPin}_${sessionRunId || "default"}` : "";
+        const printFloor = printFloorKey ? infractionFloorBySessionRef.current[printFloorKey] : undefined;
+        return (
+          <Suspense fallback={null}>
+            <PrintableReportModal
+              isOpen={showPrintModal}
+              onClose={() => setShowPrintModal(false)}
+              deferredSolutionsLocked={deferSolutionsSession && !solutionsReleased}
+              submission={{
+                Nome: user?.displayName || "Studente",
+                Email: user?.email || "",
+                Tipo: examType === "quiz" ? "Quiz" : "Workbook",
+                Pin: sessionPin,
+                ...(resolvedStudentClass ? { Classe: resolvedStudentClass } : {}),
+                Timestamp: new Date().toISOString(),
+                Voto_Suggerito: evaluation?.suggestedGrade || "",
+                Autovalutazione: studentSelfGrade,
+                AntiCopia_TabSwitch: Math.max(behavior.tabSwitches || 0, printFloor?.tabSwitches || 0),
+                AntiCopia_IncollaBloccato: Math.max(behavior.pasteAttempts || 0, printFloor?.pasteAttempts || 0),
+                AntiCopia_SchermoDiviso: Math.max(behavior.splitScreenAttempts || 0, printFloor?.splitScreenAttempts || 0),
+                Full_Evaluation: evaluation,
+                Risposte_Studente: answers,
+                Domande_Esame: examData,
+                ...(activePlanHtml ? { Piano_Recupero: activePlanHtml } : {}),
+                Soluzioni_Differite: deferSolutionsSession && !solutionsReleased,
+                ...(assignedFilaRef.current ? { Assigned_Fila: assignedFilaRef.current } : {}),
+              }}
+              examTitle={examData?.title}
+              examImages={examData?.images}
+            />
+          </Suspense>
+        );
+      })()}
 
       {/* Official Printable Report Modal for History Submissions */}
       {Boolean(printPastSub) && (() => {
