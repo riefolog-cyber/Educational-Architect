@@ -174,38 +174,38 @@ export default function GradeCalculationReport({
       {/* Components Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {breakdown.objectivePart && (
-          <div className="p-3 bg-[#0B0F17] border border-emerald-500/20 rounded-xl space-y-2">
+          <div className="p-3 bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/20 rounded-xl space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+              <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-400" />
                 <span>{breakdown.objectivePart.name}</span>
                 {breakdown.objectivePart.isWeighted && (
-                  <span className="text-[9px] font-normal text-emerald-200/70">(pesi didattici)</span>
+                  <span className="text-[9px] font-normal text-emerald-700/90 dark:text-emerald-200/70">(pesi didattici)</span>
                 )}
               </span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/12 text-emerald-300 border border-emerald-500/25">
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
                 Peso: {breakdown.objectivePart.weightPct}%
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center pt-1 border-t border-white/[0.06]">
+            <div className="grid grid-cols-3 gap-2 text-center pt-1 border-t border-slate-200/80 dark:border-white/[0.06]">
               <div>
-                <span className="text-[9px] uppercase text-[#7D8A9F] block">Esatte</span>
-                <span className="text-sm font-bold text-white font-mono">
+                <span className="text-[9px] uppercase text-slate-500 dark:text-[#7D8A9F] block">Esatte</span>
+                <span className="text-sm font-bold text-slate-900 dark:text-white font-mono">
                   {breakdown.objectivePart.score}/{breakdown.objectivePart.total}
                 </span>
               </div>
               <div>
-                <span className="text-[9px] uppercase text-[#7D8A9F] block">
+                <span className="text-[9px] uppercase text-slate-500 dark:text-[#7D8A9F] block">
                   {breakdown.objectivePart.isWeighted ? "Voto Ponderato" : "Voto Base"}
                 </span>
-                <span className="text-sm font-bold text-emerald-400 font-mono">
+                <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 font-mono">
                   {breakdown.objectivePart.gradeOutOf10}/10
                 </span>
               </div>
               <div>
-                <span className="text-[9px] uppercase text-[#7D8A9F] block">Punti</span>
-                <span className="text-sm font-bold text-[#D4A55A] font-mono">
+                <span className="text-[9px] uppercase text-slate-500 dark:text-[#7D8A9F] block">Punti</span>
+                <span className="text-sm font-bold text-[#9A6B20] dark:text-[#D4A55A] font-mono">
                   +{breakdown.objectivePart.pointsEarned} pt
                 </span>
               </div>
@@ -214,29 +214,29 @@ export default function GradeCalculationReport({
         )}
 
         {breakdown.subjectivePart && (
-          <div className="p-3 bg-[#0B0F17] border border-[#D4A55A]/25 rounded-xl space-y-2">
+          <div className="p-3 bg-slate-100 dark:bg-[#0B0F17] border border-[#D4A55A]/25 rounded-xl space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#E6C282] flex items-center gap-1.5">
+              <span className="text-xs font-bold text-[#8A5D16] dark:text-[#E6C282] flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#D4A55A]" />
                 <span>{breakdown.subjectivePart.name}</span>
               </span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#D4A55A]/12 text-[#E6C282] border border-[#D4A55A]/30">
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#D4A55A]/12 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/30">
                 Peso: {breakdown.subjectivePart.weightPct}%
               </span>
             </div>
 
             {/* List of single question scores and average */}
-            <div className="space-y-1.5 pt-1 border-t border-white/[0.06]">
+            <div className="space-y-1.5 pt-1 border-t border-slate-200/80 dark:border-white/[0.06]">
               <div className="flex items-center justify-between text-[11px] gap-2">
-                <span className="text-[#8E9AAE]">Voti singoli quesiti:</span>
+                <span className="text-slate-600 dark:text-[#8E9AAE]">Voti singoli quesiti:</span>
                 <div className="flex flex-wrap gap-1 justify-end">
                   {breakdown.subjectivePart.items.map((it, idx) => (
                     <span
                       key={idx}
                       className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
                         it.pending
-                          ? "bg-amber-500/15 text-amber-200 border-amber-500/40"
-                          : "bg-white/[0.06] text-[#ECEFF4] border-white/[0.12]"
+                          ? "bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/40"
+                          : "bg-slate-900/[0.045] dark:bg-white/[0.06] text-slate-900 dark:text-[#ECEFF4] border-slate-300/80 dark:border-white/[0.12]"
                       }`}
                       title={it.pending ? `${it.label} — in attesa di valutazione` : it.label}
                     >
@@ -247,25 +247,25 @@ export default function GradeCalculationReport({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-center pt-1 border-t border-white/[0.06]">
+              <div className="grid grid-cols-2 gap-2 text-center pt-1 border-t border-slate-200/80 dark:border-white/[0.06]">
                 <div>
-                  <span className="text-[9px] uppercase text-[#7D8A9F] block">
+                  <span className="text-[9px] uppercase text-slate-500 dark:text-[#7D8A9F] block">
                     {hasSubjectiveWeights ? "Media Ponderata" : "Media Aritmetica"}
                   </span>
-                  <span className="text-sm font-bold text-[#E6C282] font-mono">
+                  <span className="text-sm font-bold text-[#8A5D16] dark:text-[#E6C282] font-mono">
                     {isSubjectivePendingOnly ? "N.V." : `${breakdown.subjectivePart.averageScore}/10`}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[9px] uppercase text-[#7D8A9F] block">Punti</span>
-                  <span className="text-sm font-bold text-[#D4A55A] font-mono">
+                  <span className="text-[9px] uppercase text-slate-500 dark:text-[#7D8A9F] block">Punti</span>
+                  <span className="text-sm font-bold text-[#9A6B20] dark:text-[#D4A55A] font-mono">
                     {isSubjectivePendingOnly ? "—" : `+${breakdown.subjectivePart.pointsEarned} pt`}
                   </span>
                 </div>
               </div>
 
               {hasPendingSubjective && (
-                <p className="text-[10px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1">
+                <p className="text-[10px] text-amber-700 dark:text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1">
                   {breakdown.pendingSubjectiveCount} domanda/e in attesa di valutazione.
                   {breakdown.isEvaluationHeld
                     ? " Il voto resta N.V. fino alla correzione."
@@ -280,7 +280,7 @@ export default function GradeCalculationReport({
       </div>
 
       {hasPendingSubjective && !breakdown.subjectivePart && (
-        <p className="text-[10px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1">
+        <p className="text-[10px] text-amber-700 dark:text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1">
           {breakdown.isEvaluationHeld
             ? `${breakdown.pendingSubjectiveCount} domanda/e aperta/e con risposta scritta non ancora valutata/e: il voto resta N.V. fino alla correzione del docente.`
             : `${breakdown.pendingSubjectiveCount} domanda/e aperta/e in attesa: non incluse nel voto di riserva, calcolato sulla sola parte oggettiva.`}
@@ -288,15 +288,15 @@ export default function GradeCalculationReport({
       )}
 
       {/* Step by step bullet list */}
-      <div className="p-3 bg-[#0B0F17] rounded-xl border border-white/[0.06] space-y-1.5 text-xs text-[#C6D0DF]">
-        <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#8E9AAE] flex items-center gap-1.5">
-          <Info className="w-3 h-3 text-emerald-400" />
+      <div className="p-3 bg-slate-100 dark:bg-[#0B0F17] rounded-xl border border-slate-200/80 dark:border-white/[0.06] space-y-1.5 text-xs text-slate-700 dark:text-[#C6D0DF]">
+        <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 dark:text-[#8E9AAE] flex items-center gap-1.5">
+          <Info className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
           <span>Spiegazione Docimologica per lo Studente e la Famiglia:</span>
         </p>
-        <ul className="space-y-1 text-[11px] text-[#C6D0DF] pl-1">
+        <ul className="space-y-1 text-[11px] text-slate-700 dark:text-[#C6D0DF] pl-1">
           {breakdown.explanationLines.map((line, idx) => (
             <li key={idx} className="flex items-start gap-1.5">
-              <span className="text-emerald-400 font-bold">✓</span>
+              <span className="text-emerald-700 dark:text-emerald-400 font-bold">✓</span>
               <span>{line}</span>
             </li>
           ))}

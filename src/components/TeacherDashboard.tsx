@@ -6354,12 +6354,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   return (
     <div className="space-y-6 text-left animate-fadeIn">
       {/* Header banner */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-[#111622] p-5 sm:p-6 rounded-2xl border border-white/[0.08]">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white dark:bg-[#111622] p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-white/[0.08]">
         <div>
-          <h2 className="text-2xl font-display font-bold text-[#F3F5F8] tracking-tight">
+          <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] tracking-tight">
             Dashboard Docente
           </h2>
-          <p className="text-xs text-[#8E9AAE] mt-1">
+          <p className="text-xs text-slate-600 dark:text-[#8E9AAE] mt-1">
             Configurazione verifiche, convalida voti e monitoraggio di classe.
           </p>
         </div>
@@ -6369,10 +6369,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             onClick={() => setShowZeroPiiModal(true)}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer border whitespace-nowrap shrink-0 ${
               zeroPiiDecodedCount > 0
-                ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35"
+                ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 border-emerald-500/35"
                 : zeroPiiSubmissionsCount > 0
-                ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
-                : "bg-[#161D2C] hover:bg-[#1C2538] text-emerald-300 border-emerald-500/25"
+                ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border-amber-500/35"
+                : "bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
             }`}
             title="Gestisci codici anonimi di classe e file chiave cifrato locale (Pseudonimizzazione D.M. 215/2026)"
           >
@@ -6388,7 +6388,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           <button
             type="button"
             onClick={onBack}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] font-semibold hover:text-white rounded-xl text-xs transition-colors cursor-pointer border border-white/[0.08] whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] font-semibold hover:text-slate-900 dark:hover:text-white rounded-xl text-xs transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08] whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
             <span>Area Studente</span>
@@ -6397,11 +6397,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       </div>
 
       {firestoreQuotaBanner && (
-        <div className="bg-amber-950/50 border border-amber-500/40 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-100">
+        <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-500/40 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-100">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <p className="font-semibold text-amber-200">Quota gratuita giornaliera del database temporaneamente esaurita</p>
+              <p className="font-semibold text-amber-800 dark:text-amber-200">Quota gratuita giornaliera del database temporaneamente esaurita</p>
               <p className="text-amber-100/85 leading-relaxed">{firestoreQuotaBanner}</p>
             </div>
           </div>
@@ -6410,14 +6410,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               href={FIRESTORE_QUOTA_UPGRADE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-semibold transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-900 dark:text-amber-100 font-semibold transition-colors"
             >
               Gestisci database
             </a>
             <button
               type="button"
               onClick={() => setFirestoreQuotaBanner(null)}
-              className="p-1.5 rounded-xl bg-slate-900/60 hover:bg-slate-800 text-amber-200/80 hover:text-white transition-colors cursor-pointer"
+              className="p-1.5 rounded-xl bg-white/90 dark:bg-slate-900/60 hover:bg-slate-200/80 dark:hover:bg-slate-800 text-amber-800/90 dark:text-amber-200/80 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
               aria-label="Chiudi avviso quota"
             >
               <X className="w-4 h-4" />
@@ -6474,16 +6474,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         <div className="space-y-6">
           
           {/* Section: Architectural Drafting Workbench — Session Creation */}
-          <div className="bg-[#111622] border border-white/[0.08] p-5 sm:p-6 rounded-2xl space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
+          <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-5 sm:p-6 rounded-2xl space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200/90 dark:border-white/[0.07]">
               <div className="flex items-center gap-2.5">
-                <span className="font-mono text-xs font-semibold text-[#D4A55A]">01</span>
-                <h3 className="text-base font-display font-bold text-[#F3F5F8] tracking-tight">
+                <span className="font-mono text-xs font-semibold text-[#9A6B20] dark:text-[#D4A55A]">01</span>
+                <h3 className="text-base font-display font-bold text-slate-900 dark:text-[#F3F5F8] tracking-tight">
                   Configurazione e attivazione sessione live
                 </h3>
               </div>
-              <div className="flex items-center gap-2 text-xs text-emerald-300 font-medium">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 font-medium">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 <span>Protezione anti-copia unificata attiva</span>
               </div>
             </div>
@@ -6492,7 +6492,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               {/* Left Column: Identity, Schedule & Quick Generators */}
               <div className="xl:col-span-5 space-y-4">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[#A3AFBF]">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
                     Materia o titolo verifica
                   </label>
                   <input
@@ -6500,13 +6500,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     placeholder="es. Verifica di Storia — Il Novecento"
                     value={materia}
                     onChange={(e) => setMateria(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] outline-none font-semibold transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-slate-900 dark:text-[#F3F5F8] placeholder-[#5F6C82] outline-none font-semibold transition-colors"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-[#A3AFBF]">
+                    <label className="block text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
                       PIN identificativo
                     </label>
                     <input
@@ -6514,11 +6514,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       placeholder="es. 3A12"
                       value={pin}
                       onChange={(e) => setPin(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] outline-none uppercase tracking-wider font-mono font-bold transition-colors"
+                      className="w-full px-3.5 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-slate-900 dark:text-[#F3F5F8] placeholder-[#5F6C82] outline-none uppercase tracking-wider font-mono font-bold transition-colors"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-[#A3AFBF]">
+                    <label className="block text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
                       Classi ammesse (opzionale)
                     </label>
                     <input
@@ -6528,7 +6528,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       value={targetClass}
                       onChange={(e) => setTargetClass(e.target.value)}
                       maxLength={120}
-                      className="w-full px-3.5 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] outline-none uppercase tracking-wider font-mono font-bold transition-colors"
+                      className="w-full px-3.5 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-slate-900 dark:text-[#F3F5F8] placeholder-[#5F6C82] outline-none uppercase tracking-wider font-mono font-bold transition-colors"
                     />
                     <datalist id="ea-class-suggestions">
                       {normalizedClassSuggestions.map((cls) => (
@@ -6536,7 +6536,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       ))}
                     </datalist>
                     {parseAllowedClassList(targetClass).length > 0 && (
-                      <label className="flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer pt-1 select-none">
+                      <label className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-300 cursor-pointer pt-1 select-none">
                         <input
                           type="checkbox"
                           checked={restrictToAllowedClasses}
@@ -6553,14 +6553,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 </div>
 
                 {/* Schedule / Expiry Box */}
-                <div className="space-y-2.5 bg-[#0B0F17] p-4 rounded-xl border border-white/[0.08]">
+                <div className="space-y-2.5 bg-slate-100 dark:bg-[#0B0F17] p-4 rounded-xl border border-slate-200 dark:border-white/[0.08]">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#D4A55A]" />
+                    <label className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                       <span>Orario scadenza sessione</span>
                     </label>
                     {expiryTime && (
-                      <span className="text-xs font-mono text-[#D4A55A] font-semibold tabular-nums">
+                      <span className="text-xs font-mono text-[#9A6B20] dark:text-[#D4A55A] font-semibold tabular-nums">
                         Scade alle {expiryTime}
                       </span>
                     )}
@@ -6576,7 +6576,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           setIsExpiryCustom(true);
                           setExpiryTime(e.target.value);
                         }}
-                        className="w-full px-3 py-2 bg-[#111622] border border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-[#F3F5F8] font-mono text-sm font-bold tabular-nums outline-none transition-colors [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:opacity-85"
+                        className="w-full px-3 py-2 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400/70 rounded-xl text-slate-900 dark:text-[#F3F5F8] font-mono text-sm font-bold tabular-nums outline-none transition-colors [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:opacity-85"
                       />
                     </div>
 
@@ -6595,17 +6595,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           }
                         }
                       }}
-                      className="px-3 py-2 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] rounded-xl text-[#C6D0DF] hover:text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                      className="px-3 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.1] rounded-xl text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
                       title="Apri selettore orario"
                     >
-                      <Clock className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                      <Clock className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
                       <span>Seleziona ora</span>
                     </button>
                   </div>
 
                   {/* Quick Time Presets */}
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span className="text-[11px] text-[#6F7B91] mr-1">Durata:</span>
+                    <span className="text-[11px] text-slate-500 dark:text-[#6F7B91] mr-1">Durata:</span>
                     {[
                       { label: "+30m", mins: 30 },
                       { label: "+1h", mins: 60 },
@@ -6623,7 +6623,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           setIsExpiryCustom(true);
                           setExpiryTime(`${hours}:${minutes}`);
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-[#111622] hover:bg-[#1C2538] border border-white/[0.08] text-[11px] font-mono font-medium text-[#C6D0DF] hover:text-white transition-colors cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#111622] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] text-[11px] font-mono font-medium text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                       >
                         {preset.label}
                       </button>
@@ -6636,8 +6636,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       }}
                       className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ml-auto ${
                         !isExpiryCustom
-                          ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                          : "bg-[#111622] hover:bg-[#1C2538] border-white/[0.08] text-[#8E9AAE] hover:text-white"
+                          ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
+                          : "bg-white dark:bg-[#111622] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white"
                       }`}
                     >
                       Ora attuale
@@ -6646,33 +6646,33 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 </div>
 
                 {/* Source Creation Strip */}
-                <div className="p-4 bg-[#0B0F17] border border-white/[0.08] rounded-xl space-y-3">
+                <div className="p-4 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#F3F5F8]">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8]">
                       Sorgente rapida verifica
                     </span>
-                    <span className="text-[11px] font-mono text-[#D4A55A]">
+                    <span className="text-[11px] font-mono text-[#9A6B20] dark:text-[#D4A55A]">
                       Quiz · Workbook
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#8E9AAE] leading-relaxed">
+                  <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-relaxed">
                     Genera una verifica completa da argomento, testo, PDF o trascrizione video, oppure importa direttamente da Google Moduli.
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setShowAiModal(true)}
-                      className="py-2.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] border border-emerald-500/35 text-emerald-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      className="py-2.5 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-emerald-500/35 text-emerald-800 dark:text-emerald-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <Wand2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <Wand2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                       <span>Crea con IA</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowFormsModal(true)}
-                      className="py-2.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] text-[#C6D0DF] hover:text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      className="py-2.5 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <FileUp className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                      <FileUp className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
                       <span>Google Moduli</span>
                     </button>
                   </div>
@@ -6690,7 +6690,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </button>
 
                   {pinStatus && (
-                    <div className="p-3 rounded-xl bg-[#0B0F17] border border-white/[0.1] text-xs font-medium text-[#C6D0DF]">
+                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] text-xs font-medium text-slate-700 dark:text-[#C6D0DF]">
                       {pinStatus}
                     </div>
                   )}
@@ -6702,7 +6702,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
               <div className="space-y-3">
                 <div className="flex justify-between items-center gap-2 flex-wrap">
-                  <label className="text-xs font-medium text-[#A3AFBF]">
+                  <label className="text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
                     Struttura verifica (JSON)
                   </label>
                   <div className="flex items-center gap-3 flex-wrap">
@@ -6719,7 +6719,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             setShowPreviewModal(true);
                           }}
                           title="Simula la visualizzazione dello studente (con toggle soluzioni docente e modalità BES)"
-                          className="text-[11px] text-sky-300 hover:text-sky-200 font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-sky-700 dark:text-sky-300 hover:text-sky-800 dark:hover:text-sky-200 font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>Anteprima</span>
@@ -6745,7 +6745,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             }
                           }}
                           title="Esporta traccia cartacea A4 pronta da stampare (con chiave docente separata)"
-                          className="text-[11px] text-[#C6D0DF] hover:text-white font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <Printer className="w-3.5 h-3.5" />
                           <span>PDF A4</span>
@@ -6754,7 +6754,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           type="button"
                           onClick={() => downloadTextFile(libraryFilename(materia || "verifica_esame"), jsonText)}
                           title="Scarica il file JSON aggiornato sul tuo computer"
-                          className="text-[11px] text-[#C6D0DF] hover:text-white font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <Download className="w-3.5 h-3.5" />
                           <span>JSON</span>
@@ -6764,7 +6764,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           onClick={() => handleSaveToLibrary("Editor")}
                           disabled={librarySaving}
                           title="Salva questa verifica nella libreria per riusarla con altre classi"
-                          className="text-[11px] text-emerald-300 hover:text-emerald-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                          className="text-[11px] text-emerald-700 dark:text-emerald-300 hover:text-emerald-800 dark:hover:text-emerald-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
                         >
                           <PlusCircle className="w-3.5 h-3.5" />
                           <span>{librarySaving ? "Salvataggio..." : "Salva in libreria"}</span>
@@ -6773,14 +6773,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           type="button"
                           onClick={() => handleAutoCorrect(true)}
                           title="Verifica e correggi automaticamente la struttura del file JSON"
-                          className="text-[11px] text-[#D4A55A] hover:text-amber-300 font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                          className="text-[11px] text-[#9A6B20] dark:text-[#D4A55A] hover:text-amber-700 dark:hover:text-amber-300 font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <Wand2 className="w-3.5 h-3.5" />
                           <span>Correggi</span>
                         </button>
                       </>
                     )}
-                    <label className="cursor-pointer text-[11px] text-emerald-400 hover:text-emerald-300 font-medium">
+                    <label className="cursor-pointer text-[11px] text-emerald-700 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 font-medium">
                       Sfoglia...
                       <input
                         type="file"
@@ -6795,14 +6795,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   placeholder="Incolla qui la struttura JSON dell'esame, caricala dalla libreria oppure sfoglia un file..."
                   value={jsonText}
                   onChange={(e) => { setJsonText(e.target.value); validateExamJSON(e.target.value); }}
-                  className="w-full min-h-[150px] p-3 bg-[#0B0F17] border border-white/[0.1] rounded-xl text-[#E6ECF2] placeholder-[#5F6C82] text-[11px] font-mono outline-none focus:border-emerald-400/70 transition-colors"
+                  className="w-full min-h-[150px] p-3 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] rounded-xl text-slate-900 dark:text-[#E6ECF2] placeholder-[#5F6C82] text-[11px] font-mono outline-none focus:border-emerald-400/70 transition-colors"
                 />
 
                 {/* Uniform Architectural Session Controls Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {/* Anti-cheat Question & Option Randomization Toggle */}
-                <label className={`flex items-start gap-2.5 p-3 bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
-                  randomizeQuestions ? "border-emerald-500/35" : "border-white/[0.08] hover:border-white/[0.15]"
+                <label className={`flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
+                  randomizeQuestions ? "border-emerald-500/35" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
                 }`}>
                   <input
                     type="checkbox"
@@ -6811,19 +6811,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                   />
                   <div className="text-left">
-                    <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                      <Shuffle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                      <Shuffle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                       <span>Randomizza domande e opzioni</span>
                     </span>
-                    <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
                       Mescola l&apos;ordine dei quesiti per ogni banco mantenendo intatta la correzione.
                     </p>
                   </div>
                 </label>
 
                 {/* Deferred Solutions Release Toggle */}
-                <div className={`p-3 bg-[#0B0F17] border rounded-xl space-y-2 text-left transition-colors ${
-                  deferSolutions ? "border-[#D4A55A]/45" : "border-white/[0.08] hover:border-white/[0.15]"
+                <div className={`p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl space-y-2 text-left transition-colors ${
+                  deferSolutions ? "border-[#D4A55A]/45" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
                 }`}>
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
@@ -6833,17 +6833,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
                     />
                     <div className="text-left">
-                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                      <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
                         <span>Rilascio differito soluzioni</span>
                       </span>
-                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                      <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
                         Nasconde risposte esatte e spiegazioni finché non le sblocchi dal Monitor d&apos;Aula.
                       </p>
                     </div>
                   </label>
                   {deferSolutions && (
-                    <label className="flex items-start gap-2 pl-6 pt-2 border-t border-white/[0.06] cursor-pointer text-[11px] text-[#C6D0DF]">
+                    <label className="flex items-start gap-2 pl-6 pt-2 border-t border-slate-200/80 dark:border-white/[0.06] cursor-pointer text-[11px] text-slate-700 dark:text-[#C6D0DF]">
                       <input
                         type="checkbox"
                         checked={autoReleaseSolutions}
@@ -6858,8 +6858,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 </div>
 
                 {/* D.M. 215/2026 & EU AI Act Control: Disable AI grading on open-ended answers */}
-                <label className={`flex items-start gap-2.5 p-3 bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
-                  disableAiOpenGrading ? "border-[#D4A55A]/45" : "border-white/[0.08] hover:border-white/[0.15]"
+                <label className={`flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
+                  disableAiOpenGrading ? "border-[#D4A55A]/45" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
                 }`}>
                   <input
                     type="checkbox"
@@ -6868,19 +6868,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
                   />
                   <div className="text-left">
-                    <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
                       <span>Valutazione senza IA (D.M. 215/2026)</span>
                     </span>
-                    <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
                       Valuta solo i quesiti oggettivi e lascia le risposte aperte alla correzione manuale del docente.
                     </p>
                   </div>
                 </label>
 
                 {/* Optional AI Recovery Plan Toggle ("Docenza Tutor", default OFF) */}
-                <label className={`flex items-start gap-2.5 p-3 bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
-                  allowRecoveryPlan ? "border-emerald-500/35" : "border-white/[0.08] hover:border-white/[0.15]"
+                <label className={`flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl cursor-pointer transition-colors ${
+                  allowRecoveryPlan ? "border-emerald-500/35" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
                 }`}>
                   <input
                     type="checkbox"
@@ -6889,19 +6889,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                   />
                   <div className="text-left">
-                    <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                      <GraduationCap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                      <GraduationCap className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
                       <span>Piano di recupero IA (Docenza Tutor)</span>
                     </span>
-                    <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
                       Consente agli studenti di generare un piano di ripasso personalizzato a fine prova.
                     </p>
                   </div>
                 </label>
 
                 {/* D.M. 215/2026 Point 1: Optional per-class Zero-PII Two-Domain Mode */}
-                <div className={`md:col-span-2 p-3 bg-[#0B0F17] border rounded-xl space-y-2 transition-colors ${
-                  zeroPiiMode ? "border-emerald-500/45 bg-emerald-500/[0.04]" : "border-white/[0.08] hover:border-white/[0.15]"
+                <div className={`md:col-span-2 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl space-y-2 transition-colors ${
+                  zeroPiiMode ? "border-emerald-500/45 bg-emerald-500/[0.04]" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
                 }`}>
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
@@ -6911,12 +6911,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                     />
                     <div className="text-left">
-                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5 flex-wrap">
-                        <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5 flex-wrap">
+                        <KeyRound className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                         <span>Modalità Pseudonimizzazione per questa classe (solo codice anonimo)</span>
                       </span>
-                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
-                        Gli studenti entrano solo con PIN e codice assegnato (es. <code className="font-mono text-emerald-300">3B-02</code>): zero nomi ed email sul cloud. La decodifica resta cifrata solo sul tuo PC.
+                      <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
+                        Gli studenti entrano solo con PIN e codice assegnato (es. <code className="font-mono text-emerald-700 dark:text-emerald-300">3B-02</code>): zero nomi ed email sul cloud. La decodifica resta cifrata solo sul tuo PC.
                       </p>
                     </div>
                   </label>
@@ -6947,22 +6947,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       setTargetClass(next.join(", "));
                     };
                     return (
-                      <div className="pl-6 space-y-2.5 pt-2 border-t border-white/[0.07] text-xs">
+                      <div className="pl-6 space-y-2.5 pt-2 border-t border-slate-200/90 dark:border-white/[0.07] text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {targetClasses.length > 0 && missingClasses.length > 0 ? (
-                            <span className="text-amber-300 font-medium">
+                            <span className="text-amber-700 dark:text-amber-300 font-medium">
                               Manca il registro di pseudonimizzazione locale per: <b className="font-mono">{missingClasses.join(", ")}</b> — crea i codici prima di avviare la prova.
                             </span>
                           ) : targetClasses.length > 0 ? (
-                            <span className="text-emerald-300/95">
+                            <span className="text-emerald-700 dark:text-emerald-300/95">
                               Registro pronto per <b className="font-mono">{targetClasses.join(", ")}</b> ({readyCount} codici pronti in locale).
                             </span>
                           ) : zeroPiiDecodedCount > 0 ? (
-                            <span className="text-emerald-300/90">
+                            <span className="text-emerald-700 dark:text-emerald-300/90">
                               Chiave locale attiva: {sortedLocalRosters.length} classi ({zeroPiiDecodedCount} codici pronti). Seleziona una classe qui sotto:
                             </span>
                           ) : (
-                            <span className="text-amber-300/90">
+                            <span className="text-amber-700 dark:text-amber-300/90">
                               Genera o carica prima i codici della classe per stampare i talloncini.
                             </span>
                           )}
@@ -6974,8 +6974,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             }}
                             className={`px-3 py-1.5 rounded-lg font-semibold text-[11px] cursor-pointer transition-colors border ${
                               missingClasses.length > 0
-                                ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
-                                : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35"
+                                ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border-amber-500/35"
+                                : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 border-emerald-500/35"
                             }`}
                           >
                             {firstMissingClass ? `Crea registro per ${firstMissingClass}` : "Registri e talloncini Pseudonimizzazione"}
@@ -6983,7 +6983,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         </div>
                         {sortedLocalRosters.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6F7B91] mr-0.5">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#6F7B91] mr-0.5">
                               Seleziona classe:
                             </span>
                             {sortedLocalRosters.map((r) => {
@@ -6997,7 +6997,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                   className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
                                     isSelected
                                       ? "bg-emerald-500 text-[#04140E] border-emerald-400"
-                                      : "bg-[#111622] text-[#A3AFBF] border-white/[0.08] hover:border-emerald-500/35 hover:text-white"
+                                      : "bg-white dark:bg-[#111622] text-slate-600 dark:text-[#A3AFBF] border-slate-200 dark:border-white/[0.08] hover:border-emerald-500/35 hover:text-slate-900 dark:hover:text-white"
                                   }`}
                                   title={
                                     isSelected
@@ -7017,9 +7017,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 </div>
 
                 {/* BES / DSA Session Inclusivity Controls */}
-                <div className="md:col-span-2 p-3 bg-[#0B0F17] border border-white/[0.08] rounded-xl space-y-2.5 text-left">
+                <div className="md:col-span-2 p-3 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl space-y-2.5 text-left">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#F3F5F8]">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8]">
                       Strumenti didattici BES / DSA (sessione)
                     </span>
                     <div className="flex items-center gap-1">
@@ -7030,8 +7030,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           onClick={() => setBesExtraTimePercent(pct)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold cursor-pointer border transition-colors ${
                             besExtraTimePercent === pct
-                              ? "bg-[#1C2538] border-emerald-500/40 text-emerald-300"
-                              : "bg-[#111622] border-white/[0.08] text-[#8E9AAE] hover:text-white"
+                              ? "bg-slate-200/80 dark:bg-[#1C2538] border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                              : "bg-white dark:bg-[#111622] border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white"
                           }`}
                         >
                           {pct === 0 ? "Tempo std" : `+${pct}%`}
@@ -7040,30 +7040,30 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    <label className="flex items-center gap-2 p-2 rounded-lg bg-[#111622] border border-white/[0.07] cursor-pointer">
+                    <label className="flex items-center gap-2 p-2 rounded-lg bg-white dark:bg-[#111622] border border-slate-200/90 dark:border-white/[0.07] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={besReduceDistractors}
                         onChange={(e) => setBesReduceDistractors(e.target.checked)}
                         className="w-3.5 h-3.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                       />
-                      <span className="text-[#C6D0DF] text-[11px] font-medium">Riduci distrattori crocette (4 → 3)</span>
+                      <span className="text-slate-700 dark:text-[#C6D0DF] text-[11px] font-medium">Riduci distrattori crocette (4 → 3)</span>
                     </label>
-                    <label className="flex items-center gap-2 p-2 rounded-lg bg-[#111622] border border-white/[0.07] cursor-pointer">
+                    <label className="flex items-center gap-2 p-2 rounded-lg bg-white dark:bg-[#111622] border border-slate-200/90 dark:border-white/[0.07] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={besAutoOpenBar}
                         onChange={(e) => setBesAutoOpenBar(e.target.checked)}
                         className="w-3.5 h-3.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                       />
-                      <span className="text-[#C6D0DF] text-[11px] font-medium">Apri barra leggibilità all&apos;avvio</span>
+                      <span className="text-slate-700 dark:text-[#C6D0DF] text-[11px] font-medium">Apri barra leggibilità all&apos;avvio</span>
                     </label>
                   </div>
                 </div>
 
                 {/* Optional Question Read-Aloud Toggle (High-Quality Neural Voice for BES/DSA) */}
-                <div className={`md:col-span-2 p-3 bg-[#0B0F17] border rounded-xl space-y-2 transition-colors ${
-                  allowQuestionReadAloud ? "border-emerald-500/35" : "border-white/[0.08] hover:border-white/[0.15]"
+                <div className={`md:col-span-2 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl space-y-2 transition-colors ${
+                  allowQuestionReadAloud ? "border-emerald-500/35" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
                 }`}>
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
@@ -7077,19 +7077,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                     />
                     <div className="text-left">
-                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                        <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                         <span>Lettura vocale domande (voce naturale HD)</span>
                       </span>
-                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                      <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
                         Mostra il pulsante «Ascolta» su domande, sintesi e glossario (attivabile anche dal vivo).
                       </p>
                     </div>
                   </label>
                   {allowQuestionReadAloud && (
-                    <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between flex-wrap gap-2 text-[11px] pl-6">
+                    <div className="pt-2 border-t border-slate-200/90 dark:border-white/[0.07] flex items-center justify-between flex-wrap gap-2 text-[11px] pl-6">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[#8E9AAE]">Voce:</span>
+                        <span className="text-slate-600 dark:text-[#8E9AAE]">Voce:</span>
                         {TTS_VOICE_OPTIONS.map((v) => (
                           <button
                             key={v.id}
@@ -7100,8 +7100,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             }}
                             className={`px-2 py-0.5 rounded-lg border font-medium cursor-pointer transition-colors ${
                               previewVoiceName === v.id
-                                ? "bg-[#1C2538] border-emerald-500/40 text-emerald-300"
-                                : "bg-[#111622] border-white/[0.08] text-[#8E9AAE] hover:text-white"
+                                ? "bg-slate-200/80 dark:bg-[#1C2538] border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                                : "bg-white dark:bg-[#111622] border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white"
                             }`}
                           >
                             {v.label}
@@ -7113,8 +7113,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         onClick={() => void handlePreviewReadAloudVoice(previewVoiceName)}
                         className={`px-2.5 py-1 rounded-lg border font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                           previewVoiceState !== "idle"
-                            ? "bg-amber-500/15 border-amber-400/40 text-amber-200"
-                            : "bg-[#161D2C] border-emerald-500/35 text-emerald-200 hover:bg-[#1C2538]"
+                            ? "bg-amber-500/15 border-amber-400/40 text-amber-800 dark:text-amber-200"
+                            : "bg-slate-100 dark:bg-[#161D2C] border-emerald-500/35 text-emerald-800 dark:text-emerald-200 hover:bg-slate-200/80 dark:hover:bg-[#1C2538]"
                         }`}
                         title="Ascolta un breve esempio della voce naturale ad alta qualità"
                       >
@@ -7138,8 +7138,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 </div>
 
                 {/* Mixed Fila A / Fila B under Single PIN */}
-                <div className={`md:col-span-2 p-3 bg-[#0B0F17] border rounded-xl space-y-2.5 text-left transition-colors ${
-                  mixFilaAB ? "border-[#D4A55A]/45" : "border-white/[0.08] hover:border-white/[0.15]"
+                <div className={`md:col-span-2 p-3 bg-slate-100 dark:bg-[#0B0F17] border rounded-xl space-y-2.5 text-left transition-colors ${
+                  mixFilaAB ? "border-[#D4A55A]/45" : "border-slate-200 dark:border-white/[0.08] hover:border-white/[0.15]"
                 }`}>
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
@@ -7149,18 +7149,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
                     />
                     <div>
-                      <span className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                        <Layers className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                      <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
                         <span>Fila A / Fila B mista sotto un solo PIN</span>
                       </span>
-                      <p className="text-[11px] text-[#8E9AAE] leading-snug mt-0.5">
+                      <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
                         Assegna automaticamente in modo alternato la traccia A e la variante B ai banchi con lo stesso PIN.
                       </p>
                     </div>
                   </label>
 
                   {mixFilaAB && (
-                    <div className="pt-2 border-t border-white/[0.07] space-y-2 text-[11px] pl-6">
+                    <div className="pt-2 border-t border-slate-200/90 dark:border-white/[0.07] space-y-2 text-[11px] pl-6">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
@@ -7192,7 +7192,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               setGeneratingFilaB(false);
                             }
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-[#D4A55A]/40 disabled:opacity-40 text-[#D4A55A] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#D4A55A]/40 disabled:opacity-40 text-[#9A6B20] dark:text-[#D4A55A] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           {generatingFilaB ? (
                             <>
@@ -7219,7 +7219,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                 setFilaBTitle(picked.title);
                               }
                             }}
-                            className="flex-1 min-w-[160px] p-1.5 bg-[#111622] border border-white/[0.1] rounded-lg text-[#C6D0DF] outline-none"
+                            className="flex-1 min-w-[160px] p-1.5 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-lg text-slate-700 dark:text-[#C6D0DF] outline-none"
                           >
                             <option value="">Oppure scegli Fila B da libreria...</option>
                             {library.map((it) => (
@@ -7233,7 +7233,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                       {filaBExamJson ? (
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-emerald-300 font-medium flex items-center gap-1.5">
+                          <p className="text-emerald-700 dark:text-emerald-300 font-medium flex items-center gap-1.5">
                             <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                             <span>Fila B pronta: {filaBTitle || "Variante personalizzata"}</span>
                           </p>
@@ -7257,14 +7257,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                 showNotify("error", err?.message || "Errore esportazione Fila B.");
                               }
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] text-[#C6D0DF] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-[#C6D0DF] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <Printer className="w-3 h-3" />
                             <span>PDF Fila B</span>
                           </button>
                         </div>
                       ) : (
-                        <p className="text-[#8E9AAE]">
+                        <p className="text-slate-600 dark:text-[#8E9AAE]">
                           Nessuna Fila B collegata: genera una variante o seleziona una traccia dalla libreria.
                         </p>
                       )}
@@ -7276,7 +7276,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 {/* Validation Error Message */}
                 {validationError && (
                   <div className="space-y-2">
-                    <p className="p-2.5 rounded-lg bg-red-500/5 text-red-400 border border-red-500/10 text-[11px] flex items-start gap-1.5">
+                    <p className="p-2.5 rounded-lg bg-red-500/5 text-red-700 dark:text-red-400 border border-red-500/10 text-[11px] flex items-start gap-1.5">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       <span>{validationError}</span>
                     </p>
@@ -7285,12 +7285,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     {(canAutoRepair || validationError.includes("Struttura non riconosciuta") || validationError.includes("Mancano 'sections'")) && (
                       <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-left space-y-2.5 shadow-sm">
                         <div className="flex items-start gap-2">
-                          <Wand2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <Wand2 className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                           <div>
-                            <p className="text-xs font-bold text-amber-300">
+                            <p className="text-xs font-bold text-amber-700 dark:text-amber-300">
                               Correzione Automatica Struttura Disponibile (con Avviso)
                             </p>
-                            <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                            <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">
                               Rilevata struttura non standard (ad es. lista di domande senza 'sections' o 'multipleChoice', chiavi in italiano o campi da normalizzare). Clicca in basso per adattare e correggere istantaneamente l'esame nel formato ufficiale.
                             </p>
                           </div>
@@ -7316,8 +7316,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <div
                       className={`p-3.5 rounded-xl text-left space-y-2.5 shadow-md border ${
                         hasKeyWarnings
-                          ? "bg-amber-950/40 border-amber-500/40"
-                          : "bg-teal-950/40 border-teal-500/30"
+                          ? "bg-amber-50/90 dark:bg-amber-950/40 border-amber-500/40"
+                          : "bg-teal-50/90 dark:bg-teal-950/40 border-teal-500/30"
                       }`}
                     >
                       <div
@@ -7329,8 +7329,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           <div
                             className={`p-1 rounded-md ${
                               hasKeyWarnings
-                                ? "bg-amber-500/20 text-amber-300"
-                                : "bg-teal-500/20 text-teal-400"
+                                ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                                : "bg-teal-500/20 text-teal-700 dark:text-teal-400"
                             }`}
                           >
                             {hasKeyWarnings ? (
@@ -7343,7 +7343,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             <div className="flex items-center gap-2 flex-wrap">
                               <span
                                 className={`text-xs font-bold ${
-                                  hasKeyWarnings ? "text-amber-300" : "text-teal-300"
+                                  hasKeyWarnings ? "text-amber-700 dark:text-amber-300" : "text-teal-700 dark:text-teal-300"
                                 }`}
                               >
                                 {hasKeyWarnings
@@ -7353,14 +7353,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               <span
                                 className={`text-[9px] font-mono px-1.5 py-0.5 rounded border font-bold ${
                                   hasKeyWarnings
-                                    ? "bg-amber-500/20 text-amber-200 border-amber-500/30"
-                                    : "bg-teal-500/20 text-teal-200 border-teal-500/30"
+                                    ? "bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-500/30"
+                                    : "bg-teal-500/20 text-teal-800 dark:text-teal-200 border-teal-500/30"
                                 }`}
                               >
                                 Formato {autoCorrectionNotice.detectedType}
                               </span>
                             </div>
-                            <p className="text-[11px] text-slate-300 mt-0.5">
+                            <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">
                               {autoCorrectionNotice.summaryNotice}
                             </p>
                           </div>
@@ -7368,7 +7368,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         <button
                           type="button"
                           onClick={() => setAutoCorrectionNotice(null)}
-                          className="text-slate-400 hover:text-white text-xs p-1"
+                          className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs p-1"
                           title="Chiudi avviso"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -7377,13 +7377,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                       {hasKeyWarnings && (
                         <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1">
-                          <p className="text-[10px] uppercase font-bold text-amber-300">
+                          <p className="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-300">
                             ⚠️ Chiavi Mancanti da Controllare ({autoCorrectionNotice.warnings!.length}):
                           </p>
-                          <ul className="space-y-1 text-[11px] text-amber-100/90 pl-1">
+                          <ul className="space-y-1 text-[11px] text-amber-900 dark:text-amber-100/90 pl-1">
                             {autoCorrectionNotice.warnings!.map((w, wIdx) => (
                               <li key={wIdx} className="flex items-start gap-1.5">
-                                <span className="text-amber-400 font-bold">!</span>
+                                <span className="text-amber-700 dark:text-amber-400 font-bold">!</span>
                                 <span>{w}</span>
                               </li>
                             ))}
@@ -7395,17 +7395,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         <div className="space-y-1">
                           <p
                             className={`text-[10px] uppercase font-bold ${
-                              hasKeyWarnings ? "text-amber-400/80" : "text-teal-400/80"
+                              hasKeyWarnings ? "text-amber-700 dark:text-amber-400/80" : "text-teal-700 dark:text-teal-400/80"
                             }`}
                           >
                             Modifiche di Adattamento Applicate:
                           </p>
-                          <ul className="space-y-1 text-[11px] text-slate-300 pl-1">
+                          <ul className="space-y-1 text-[11px] text-slate-700 dark:text-slate-300 pl-1">
                             {autoCorrectionNotice.changes
                               .filter((c) => !c.startsWith("⚠️"))
                               .map((change, cIdx) => (
                                 <li key={cIdx} className="flex items-start gap-1.5">
-                                  <span className="text-teal-400 font-bold">✓</span>
+                                  <span className="text-teal-700 dark:text-teal-400 font-bold">✓</span>
                                   <span>{change}</span>
                                 </li>
                               ))}
@@ -7414,7 +7414,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       )}
 
                       <div
-                        className={`pt-1.5 border-t flex items-center justify-between text-[10px] text-slate-400 ${
+                        className={`pt-1.5 border-t flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400 ${
                           hasKeyWarnings ? "border-amber-500/15" : "border-teal-500/10"
                         }`}
                       >
@@ -7427,7 +7427,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           type="button"
                           onClick={() => setAutoCorrectionNotice(null)}
                           className={`${
-                            hasKeyWarnings ? "text-amber-300" : "text-teal-400"
+                            hasKeyWarnings ? "text-amber-700 dark:text-amber-300" : "text-teal-700 dark:text-teal-400"
                           } hover:underline font-semibold`}
                         >
                           Nascondi avviso
@@ -7439,16 +7439,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 {/* Undo / Changes Applied Notice Banner */}
                 {(lastExtensionResult || previousJsonBackup) && (
-                  <div className="p-3.5 bg-emerald-950/40 border border-emerald-500/35 rounded-xl text-left space-y-2.5 animate-fadeIn shadow-md">
+                  <div className="p-3.5 bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-500/35 rounded-xl text-left space-y-2.5 animate-fadeIn shadow-md">
                     <div className="flex items-start justify-between gap-2 border-b border-emerald-500/20 pb-2">
                       <div className="flex items-center gap-2">
-                        <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <CheckCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                         <div>
-                          <span className="text-xs font-bold text-emerald-300">
+                          <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
                             {lastExtensionResult?.summary || "Modifiche applicate all'esame con successo!"}
                           </span>
                           {previousJsonBackup && (
-                            <p className="text-[10px] text-slate-400 mt-0.5">
+                            <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
                               Stato salvato ({previousJsonBackup.reason}). Puoi annullare la modifica in qualsiasi momento.
                             </p>
                           )}
@@ -7458,7 +7458,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         <button
                           type="button"
                           onClick={handleUndoPreviousJson}
-                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-sm shrink-0"
+                          className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-sm shrink-0"
                           title="Annulla l'ultima modifica e ripristina la versione precedente dell'esame"
                         >
                           <Undo2 className="w-3 h-3" />
@@ -7469,18 +7469,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                     {lastExtensionResult?.addedItems && lastExtensionResult.addedItems.length > 0 && (
                       <div className="space-y-1.5 pt-0.5">
-                        <span className="text-[10px] uppercase font-bold text-emerald-400/90 tracking-wider">
+                        <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-400/90 tracking-wider">
                           Elementi Nuovi Integrati ({lastExtensionResult.addedItems.length}):
                         </span>
                         <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1">
                           {lastExtensionResult.addedItems.map((item, itIdx) => (
-                            <div key={itIdx} className="p-2 rounded-lg bg-black/40 border border-emerald-500/20 text-xs text-slate-200">
-                              <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+                            <div key={itIdx} className="p-2 rounded-lg bg-slate-200/70 dark:bg-black/40 border border-emerald-500/20 text-xs text-slate-800 dark:text-slate-200">
+                              <div className="flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                                 <span>{item.title}</span>
                               </div>
                               {item.previewText && (
-                                <p className="text-[11px] text-slate-300 mt-1 line-clamp-3 italic">
+                                <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-1 line-clamp-3 italic">
                                   &quot;{item.previewText}&quot;
                                 </p>
                               )}
@@ -7504,14 +7504,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         <button
                           type="button"
                           onClick={() => downloadTextFile(libraryFilename(materia || "verifica_esame_aggiornata"), jsonText)}
-                          className="px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 text-xs font-bold rounded-xl flex items-center gap-1 cursor-pointer transition-all"
+                          className="px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold rounded-xl flex items-center gap-1 cursor-pointer transition-all"
                           title="Scarica subito il file JSON aggiornato con tutte le nuove domande"
                         >
                           <Download className="w-3 h-3" />
                           <span>Scarica JSON</span>
                         </button>
                       </div>
-                      <span className="text-[10px] text-emerald-400 font-medium">
+                      <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-medium">
                         ✓ Contenuti integrati nell'editor: pronto per salvataggio o avvio prova
                       </span>
                     </div>
@@ -7520,22 +7520,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 {/* OPTION: Add other content not contained in the loaded JSON with AI */}
                 {jsonText.trim() && (
-                  <div className="p-4 bg-[#0B0F17] border border-white/[0.08] rounded-xl text-left space-y-3">
-                    <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
-                      <div className="flex items-center gap-2 text-[#F3F5F8] font-semibold text-xs">
-                        <PlusCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div className="p-4 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl text-left space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.06] pb-2.5">
+                      <div className="flex items-center gap-2 text-slate-900 dark:text-[#F3F5F8] font-semibold text-xs">
+                        <PlusCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                         <span>Arricchisci la verifica con l&apos;IA</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => setShowExtendCard(!showExtendCard)}
-                        className="text-[11px] text-[#8E9AAE] hover:text-white font-medium cursor-pointer"
+                        className="text-[11px] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white font-medium cursor-pointer"
                       >
                         {showExtendCard ? "Riduci" : "Espandi"}
                       </button>
                     </div>
 
-                    <p className="text-[11px] text-[#8E9AAE] leading-relaxed">
+                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-relaxed">
                       Aggiungi nuovi quesiti o rubriche direttamente nel JSON mantenendo intatte le domande attuali.
                     </p>
 
@@ -7545,7 +7545,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         type="button"
                         disabled={isExtending}
                         onClick={() => handleExtendExam("Aggiungi 1 domanda a risposta aperta stimolante e articolata, con criteri di valutazione analitici (rubrica per la correzione automatica IA).", "open_ended")}
-                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
                       >
                         + 1 domanda aperta
                       </button>
@@ -7553,7 +7553,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         type="button"
                         disabled={isExtending}
                         onClick={() => handleExtendExam("Aggiungi 2 nuove domande a risposta multipla (4 alternative plausibili ciascuna con una sola corretta ed id progressivo) coerenti con l'argomento dell'esame.", "multiple_choice")}
-                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
                       >
                         + 2 crocette
                       </button>
@@ -7569,7 +7569,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             handleExtendExam("Aggiungi 1 domanda a risposta aperta di riflessione critica e personale collegata all'esperienza o all'attualità per stimolare il giudizio autonomo dello studente, inserendola nell'array 'openEnded' con criteri di correzione.", "open_ended");
                           }
                         }}
-                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
                       >
                         + 1 riflessione critica
                       </button>
@@ -7577,14 +7577,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         type="button"
                         disabled={isExtending}
                         onClick={() => handleExtendExam("Arricchisci i criteri di valutazione docimologici dell'esame aggiungendo rubriche di valutazione analitiche sia per le domande aperte che per le riflessioni, per guidare con massima equità la correzione automatica dell'IA.", "criteria")}
-                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#D4A55A] hover:text-amber-200 border border-[#D4A55A]/25 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
+                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-[#9A6B20] dark:text-[#D4A55A] hover:text-amber-800 dark:hover:text-amber-200 border border-[#D4A55A]/25 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
                       >
                         + Rubriche e criteri IA
                       </button>
                     </div>
 
                     {/* Custom prompt input */}
-                    <div className="pt-2 border-t border-white/[0.06]">
+                    <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.06]">
                       <div className="flex gap-2">
                         <input
                           type="text"
@@ -7597,7 +7597,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             }
                           }}
                           placeholder="Descrivi cosa aggiungere (es. 2 quesiti sulle cause storiche)..."
-                          className="flex-1 px-3 py-2 bg-[#111622] border border-white/[0.1] rounded-xl text-[#F3F5F8] text-xs placeholder:text-[#5F6C82] outline-none focus:border-emerald-400/70"
+                          className="flex-1 px-3 py-2 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-xl text-slate-900 dark:text-[#F3F5F8] text-xs placeholder:text-slate-400 dark:placeholder:text-[#5F6C82] outline-none focus:border-emerald-400/70"
                         />
                         <button
                           type="button"
@@ -7624,7 +7624,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 {validationOk && (
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap p-2.5 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/25 text-xs text-emerald-300">
+                    <div className="flex items-center justify-between gap-2 flex-wrap p-2.5 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300">
                       <span className="flex items-center gap-1.5 font-medium">
                         <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>Struttura JSON valida</span>
@@ -7632,7 +7632,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       <button
                         type="button"
                         onClick={() => setShowAiCustomInput(!showAiCustomInput)}
-                        className="text-[11px] text-[#C6D0DF] hover:text-white font-medium cursor-pointer"
+                        className="text-[11px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white font-medium cursor-pointer"
                       >
                         {showAiCustomInput ? "Nascondi note ottimizzazione" : "+ Note ottimizzazione IA"}
                       </button>
@@ -7644,7 +7644,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         value={aiCustomInstruction}
                         onChange={(e) => setAiCustomInstruction(e.target.value)}
                         placeholder="Opzionale: es. 'Rafforza i criteri per la sufficienza a 6'..."
-                        className="w-full px-3 py-2 bg-[#0B0F17] border border-white/[0.1] rounded-xl text-[#F3F5F8] text-xs placeholder:text-[#5F6C82] outline-none focus:border-emerald-400/70"
+                        className="w-full px-3 py-2 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] rounded-xl text-slate-900 dark:text-[#F3F5F8] text-xs placeholder:text-slate-400 dark:placeholder:text-[#5F6C82] outline-none focus:border-emerald-400/70"
                       />
                     )}
 
@@ -7652,9 +7652,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       type="button"
                       onClick={handleAIAnalyzeExam}
                       disabled={isAnalyzing}
-                      className="w-full py-2.5 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.1] text-[#F3F5F8] disabled:opacity-50 font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      className="w-full py-2.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-[#F3F5F8] disabled:opacity-50 font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
-                      <Wand2 className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <Wand2 className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                       <span>
                         {isAnalyzing
                           ? "Analisi docimologica e integrazione criteri in corso..."
@@ -7665,30 +7665,30 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 )}
 
                 {aiAnalysis && (
-                  <div className="p-4 bg-[#0B0F17] border border-emerald-500/25 rounded-xl text-left space-y-4">
-                    <div className="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
-                      <div className="flex items-center gap-2 text-[#F3F5F8] font-semibold text-xs">
-                        <Wand2 className="w-3.5 h-3.5 text-[#D4A55A]" />
+                  <div className="p-4 bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/25 rounded-xl text-left space-y-4">
+                    <div className="flex items-center justify-between border-b border-slate-200/90 dark:border-white/[0.07] pb-2.5">
+                      <div className="flex items-center gap-2 text-slate-900 dark:text-[#F3F5F8] font-semibold text-xs">
+                        <Wand2 className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                         <span>Resoconto docimologico e suggerimenti criteri</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => setAiAnalysis(null)}
-                        className="text-[11px] text-[#8E9AAE] hover:text-white font-medium cursor-pointer"
+                        className="text-[11px] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white font-medium cursor-pointer"
                       >
                         Chiudi
                       </button>
                     </div>
 
                     <div
-                      className="text-xs text-[#C6D0DF] space-y-2 leading-relaxed"
+                      className="text-xs text-slate-700 dark:text-[#C6D0DF] space-y-2 leading-relaxed"
                       dangerouslySetInnerHTML={{ __html: sanitizeAiHtml(aiAnalysis.reviewHtml) }}
                     />
 
                     {aiAnalysis.suggestions && aiAnalysis.suggestions.length > 0 && (
-                      <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
-                        <p className="text-[11px] font-semibold text-[#A3AFBF]">Consigli rapidi</p>
-                        <ul className="list-disc list-inside text-xs text-[#D4A55A] space-y-1">
+                      <div className="space-y-1.5 border-t border-slate-200/80 dark:border-white/[0.06] pt-2.5">
+                        <p className="text-[11px] font-semibold text-slate-600 dark:text-[#A3AFBF]">Consigli rapidi</p>
+                        <ul className="list-disc list-inside text-xs text-[#9A6B20] dark:text-[#D4A55A] space-y-1">
                           {aiAnalysis.suggestions.map((s: string, idx: number) => (
                             <li key={idx}>{s}</li>
                           ))}
@@ -7698,18 +7698,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                     {/* Integrated proposals and additions ready to apply */}
                     {aiAnalysis.proposedAdditions && aiAnalysis.proposedAdditions.length > 0 && (
-                      <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
-                        <div className="flex items-center gap-1.5 text-emerald-300 font-semibold text-xs">
+                      <div className="space-y-2 border-t border-slate-200/80 dark:border-white/[0.06] pt-2.5">
+                        <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-semibold text-xs">
                           <CheckCircle className="w-3.5 h-3.5" />
                           <span>Modifiche e quesiti proposti</span>
                         </div>
                         <div className="space-y-1.5">
                           {aiAnalysis.proposedAdditions.map((item, idx) => (
-                            <div key={idx} className="p-2.5 rounded-lg bg-[#111622] border border-white/[0.08] text-xs">
-                              <span className="font-semibold text-emerald-300 block">{item.title}</span>
-                              {item.description && <p className="text-[11px] text-[#A3AFBF] mt-0.5">{item.description}</p>}
+                            <div key={idx} className="p-2.5 rounded-lg bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] text-xs">
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300 block">{item.title}</span>
+                              {item.description && <p className="text-[11px] text-slate-600 dark:text-[#A3AFBF] mt-0.5">{item.description}</p>}
                               {item.preview && (
-                                <p className="text-[10px] text-[#8E9AAE] font-mono mt-1 bg-[#0B0F17] p-1.5 rounded">
+                                <p className="text-[10px] text-slate-600 dark:text-[#8E9AAE] font-mono mt-1 bg-slate-100 dark:bg-[#0B0F17] p-1.5 rounded">
                                   &quot;{item.preview}&quot;
                                 </p>
                               )}
@@ -7720,9 +7720,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     )}
 
                     {aiAnalysis.optimizedJson && (
-                      <div className="pt-2.5 border-t border-white/[0.06] flex flex-col gap-2">
+                      <div className="pt-2.5 border-t border-slate-200/80 dark:border-white/[0.06] flex flex-col gap-2">
                         <div className="flex items-center justify-between flex-wrap gap-2">
-                          <span className="text-xs text-[#C6D0DF] font-semibold">
+                          <span className="text-xs text-slate-700 dark:text-[#C6D0DF] font-semibold">
                             Esame ottimizzato pronto
                           </span>
                           <button
@@ -7734,7 +7734,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             <span>Applica modifiche</span>
                           </button>
                         </div>
-                        <pre className="p-2.5 bg-[#111622] border border-white/[0.07] rounded-lg text-[10px] font-mono text-emerald-300 max-h-[160px] overflow-y-auto whitespace-pre-wrap">
+                        <pre className="p-2.5 bg-white dark:bg-[#111622] border border-slate-200/90 dark:border-white/[0.07] rounded-lg text-[10px] font-mono text-emerald-700 dark:text-emerald-300 max-h-[160px] overflow-y-auto whitespace-pre-wrap">
                           {aiAnalysis.optimizedJson}
                         </pre>
                       </div>
@@ -7745,7 +7745,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               </div>
             </div>
 
-            <div className="pt-2 border-t border-white/[0.07]">
+            <div className="pt-2 border-t border-slate-200/90 dark:border-white/[0.07]">
               <Suspense fallback={null}>
               <ExamLibraryPanel
                 library={library}
@@ -7787,11 +7787,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
         {/* Full-width block: Database Submissions Explorer & Classroom Live Monitor */}
         <div ref={submissionsSectionRef} className="space-y-6">
-          <div className="bg-[#111622] border border-white/[0.08] p-5 sm:p-6 rounded-2xl space-y-6">
+          <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-5 sm:p-6 rounded-2xl space-y-6">
             
             {/* Architectural Tab Rail: Registro Consegne, Per Prove, Per Classi, Monitoraggio Live */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
-              <div className="flex items-center gap-1 p-1 bg-[#0B0F17] border border-white/[0.08] rounded-xl overflow-x-auto scrollbar-none">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/90 dark:border-white/[0.07] pb-4">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl overflow-x-auto scrollbar-none">
                 <button
                   type="button"
                   onClick={() => {
@@ -7804,11 +7804,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   }}
                   className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
                     dashboardTab === "submissions"
-                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
-                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                      ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/35"
+                      : "text-slate-600 dark:text-[#8E9AAE] border-transparent hover:text-slate-900 dark:hover:text-[#F3F5F8]"
                   }`}
                 >
-                  <FileCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <FileCode className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                   <span>Registro consegne</span>
                   <span className="font-mono text-[11px] tabular-nums opacity-75">({submissions.length})</span>
                 </button>
@@ -7823,11 +7823,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   }}
                   className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
                     dashboardTab === "grouped_exams"
-                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
-                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                      ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/35"
+                      : "text-slate-600 dark:text-[#8E9AAE] border-transparent hover:text-slate-900 dark:hover:text-[#F3F5F8]"
                   }`}
                 >
-                  <Layers className="w-3.5 h-3.5 text-[#D4A55A] shrink-0" />
+                  <Layers className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
                   <span>Per prove</span>
                   <span className="font-mono text-[11px] tabular-nums opacity-75">({examSummaries.length})</span>
                 </button>
@@ -7842,11 +7842,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   }}
                   className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
                     dashboardTab === "grouped_classes"
-                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/35"
-                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                      ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/35"
+                      : "text-slate-600 dark:text-[#8E9AAE] border-transparent hover:text-slate-900 dark:hover:text-[#F3F5F8]"
                   }`}
                 >
-                  <GraduationCap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <GraduationCap className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
                   <span>Per classi</span>
                   <span className="font-mono text-[11px] tabular-nums opacity-75">({classSummaries.length})</span>
                 </button>
@@ -7859,15 +7859,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   }}
                   className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
                     dashboardTab === "live_monitor"
-                      ? "bg-[#1C2538] text-[#F3F5F8] border-emerald-500/40"
-                      : "text-[#8E9AAE] border-transparent hover:text-[#F3F5F8]"
+                      ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/40"
+                      : "text-slate-600 dark:text-[#8E9AAE] border-transparent hover:text-slate-900 dark:hover:text-[#F3F5F8]"
                   }`}
                 >
                   <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
                   <span>Monitoraggio live aula</span>
                 </button>
               </div>
-              <span className="font-mono text-[11px] text-[#6F7B91] hidden md:inline">
+              <span className="font-mono text-[11px] text-slate-500 dark:text-[#6F7B91] hidden md:inline">
                 02 · Registro e controllo d&apos;aula
               </span>
             </div>
@@ -7875,7 +7875,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             {dashboardTab === "live_monitor" ? (
               <Suspense
                 fallback={
-                  <div className="p-6 text-center text-sm text-slate-400">
+                  <div className="p-6 text-center text-sm text-slate-600 dark:text-slate-400">
                     Caricamento monitoraggio aula...
                   </div>
                 }
@@ -7920,33 +7920,33 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
               </Suspense>
             ) : (
               <>
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4.5 border-b border-white/5 pb-4.5">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4.5 border-b border-slate-200/80 dark:border-white/5 pb-4.5">
                   <div>
-                    <h3 className="text-lg font-display font-bold text-white flex items-center gap-2">
+                    <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
                       {dashboardTab === "grouped_exams" || submissionViewMode === "by_exam" ? (
                         <>
-                          <Layers className="w-5 h-5 text-[#D4A55A]" />
+                          <Layers className="w-5 h-5 text-[#9A6B20] dark:text-[#D4A55A]" />
                           <span>Gruppo per Prove Didattiche</span>
-                          <span className="text-xs font-mono text-slate-400 font-normal">
+                          <span className="text-xs font-mono text-slate-600 dark:text-slate-400 font-normal">
                             ({filteredExamSummaries.length} {filteredExamSummaries.length === 1 ? "prova" : "prove"})
                           </span>
                         </>
                       ) : dashboardTab === "grouped_classes" || submissionViewMode === "by_class" ? (
                         <>
-                          <GraduationCap className="w-5 h-5 text-teal-400" />
+                          <GraduationCap className="w-5 h-5 text-teal-700 dark:text-teal-400" />
                           <span>Gruppo per Classi</span>
-                          <span className="text-xs font-mono text-slate-400 font-normal">
+                          <span className="text-xs font-mono text-slate-600 dark:text-slate-400 font-normal">
                             ({filteredClassSummaries.length} {filteredClassSummaries.length === 1 ? "classe" : "classi"})
                           </span>
                         </>
                       ) : (
                         <>
-                          <FileCode className="w-5 h-5 text-emerald-400" />
+                          <FileCode className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
                           <span>Registro delle Consegne</span>
                         </>
                       )}
                     </h3>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                       {dashboardTab === "grouped_exams" || submissionViewMode === "by_exam"
                         ? "Visualizzazione aggregata per singola prova o sessione PIN: statistiche complessive, medie voti e tabellone alunni."
                         : dashboardTab === "grouped_classes" || submissionViewMode === "by_class"
@@ -7965,7 +7965,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             expandAllExams();
                           }
                         }}
-                        className="flex items-center gap-1.5 py-1.5 px-3 bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 text-[#F3E2C1] font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-[#D4A55A]/30"
+                        className="flex items-center gap-1.5 py-1.5 px-3 bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 text-[#7A5110] dark:text-[#F3E2C1] font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-[#D4A55A]/30"
                         title={expandedExamKeys.size === filteredExamSummaries.length && filteredExamSummaries.length > 0 ? "Comprimi tutte le prove" : "Espandi tutte le prove per vedere gli studenti partecipanti"}
                       >
                         {expandedExamKeys.size === filteredExamSummaries.length && filteredExamSummaries.length > 0 ? (
@@ -7991,7 +7991,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             expandAllClasses();
                           }
                         }}
-                        className="flex items-center gap-1.5 py-1.5 px-3 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-teal-500/30"
+                        className="flex items-center gap-1.5 py-1.5 px-3 bg-teal-500/15 hover:bg-teal-500/25 text-teal-700 dark:text-teal-300 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-teal-500/30"
                         title={expandedClassKeys.size === filteredClassSummaries.length && filteredClassSummaries.length > 0 ? "Comprimi tutte le classi" : "Espandi tutte le classi per vedere gli elaborati"}
                       >
                         {expandedClassKeys.size === filteredClassSummaries.length && filteredClassSummaries.length > 0 ? (
@@ -8010,10 +8010,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <button
                       type="button"
                       onClick={() => setShowAccessHelpModal(true)}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-white/[0.08] whitespace-nowrap"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08] whitespace-nowrap"
                       title="Chiarimenti tecnici su accessi Google scolastici e limiti simultanei"
                     >
-                      <HelpCircle className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <HelpCircle className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                       <span>Info accesso</span>
                     </button>
                     {(() => {
@@ -8031,10 +8031,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               type="button"
                               disabled={!!bulkRecalculatingProgress || !!recalculatingId}
                               onClick={() => handleBulkRecalculatePending(filteredSubmissions)}
-                              className="flex items-center gap-1.5 py-1.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-rose-500/35 disabled:opacity-45 whitespace-nowrap"
+                              className="flex items-center gap-1.5 py-1.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-800 dark:text-rose-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-rose-500/35 disabled:opacity-45 whitespace-nowrap"
                               title="Riprova la correzione IA per tutte le verifiche N.V. con valutazione automatica attiva"
                             >
-                              <Wand2 className={`w-3.5 h-3.5 text-rose-300 ${bulkRecalculatingProgress ? "animate-spin" : ""}`} />
+                              <Wand2 className={`w-3.5 h-3.5 text-rose-700 dark:text-rose-300 ${bulkRecalculatingProgress ? "animate-spin" : ""}`} />
                               <span>
                                 {bulkRecalculatingProgress
                                   ? `${bulkRecalculatingProgress.mode === "auto" ? "Correzione auto N.V." : "Ricalcolo N.V."} (${bulkRecalculatingProgress.current}/${bulkRecalculatingProgress.total})...`
@@ -8046,10 +8046,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             <button
                               type="button"
                               onClick={() => setFilterStatus("pending_nv")}
-                              className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 whitespace-nowrap"
+                              className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 whitespace-nowrap"
                               title="Verifiche svolte in modalità 'Valutazione senza IA' in attesa di correzione manuale del docente"
                             >
-                              <AlertCircle className="w-3.5 h-3.5 text-amber-300" />
+                              <AlertCircle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
                               <span>Da valutare (Senza IA: {manualNoAi.length})</span>
                             </button>
                           )}
@@ -8061,13 +8061,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         type="button"
                         disabled={bulkUnlockingDeferred}
                         onClick={() => handleBulkUnlockDeferredSubmissions(filteredSubmissions)}
-                        className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 disabled:opacity-40 whitespace-nowrap"
+                        className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 disabled:opacity-40 whitespace-nowrap"
                         title="Sblocca permanentemente le soluzioni differite per tutte le consegne filtrate"
                       >
                         {bulkUnlockingDeferred ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-700 dark:text-amber-300" />
                         ) : (
-                          <Unlock className="w-3.5 h-3.5 text-amber-300" />
+                          <Unlock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
                         )}
                         <span>
                           Sblocca differite ({filteredSubmissions.filter((s) => !!s.Soluzioni_Differite).length})
@@ -8087,10 +8087,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           filenameBase: filterClass !== "ALL" ? `registro_${filterClass}` : "registro_elettronico",
                         })
                       }
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#F3F5F8] border border-emerald-500/35 font-semibold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-emerald-500/35 font-semibold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
                       title="Esporta voti formattati e arrotondati per Argo DidUP, ClasseViva, Axios o Excel"
                     >
-                      <FileText className="w-3.5 h-3.5 text-emerald-400" />
+                      <FileText className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                       <span>Registro (Argo/CV)</span>
                     </button>
                     <button
@@ -8122,13 +8122,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       type="button"
                       disabled={isExportingZip || filteredSubmissions.length === 0}
                       onClick={() => handleExportZip(filteredSubmissions, "archivio_verifiche_pdf")}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#F3F5F8] border border-white/[0.1] font-semibold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.1] font-semibold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
                       title="Scarica tutti i report PDF delle verifiche visibili in un unico archivio ZIP"
                     >
                       {isExportingZip ? (
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                       ) : (
-                        <Archive className="w-3.5 h-3.5 text-emerald-400" />
+                        <Archive className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                       )}
                       <span>
                         {isExportingZip && zipProgress
@@ -8140,10 +8140,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       type="button"
                       disabled={submissions.length === 0 && activeSessions.length === 0}
                       onClick={() => setShowArchiveModal(true)}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-white border border-white/[0.08] rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/[0.08] rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
                       title="Esporta in ZIP (JSON + CSV) e pulisci vecchie prove/sessioni dal database attivo"
                     >
-                      <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <Archive className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                       <span>Archivia e pulisci</span>
                     </button>
                     <input
@@ -8158,7 +8158,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       type="button"
                       disabled={importingReceipts}
                       onClick={() => offlineReceiptInputRef.current?.click()}
-                      className="flex items-center gap-1.5 py-1.5 px-3 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-200 border border-emerald-500/25 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                      className="flex items-center gap-1.5 py-1.5 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-emerald-800 dark:text-emerald-200 border border-emerald-500/25 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
                       title="Importa una o più ricevute JSON scaricate dagli studenti in caso di blocco rete"
                     >
                       <FileUp className="w-3.5 h-3.5" />
@@ -8170,7 +8170,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         const clean = cloudPinLookup.trim().toUpperCase();
                         if (clean) void handleLoadSubmissions(true, { pinFilter: clean });
                       }}
-                      className="flex items-center bg-[#0B0F17] border border-white/[0.1] rounded-xl overflow-hidden"
+                      className="flex items-center bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] rounded-xl overflow-hidden"
                       title="Carica dal Cloud solo le consegne di un PIN specifico"
                     >
                       <input
@@ -8179,12 +8179,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         onChange={(ev) => setCloudPinLookup(ev.target.value.toUpperCase())}
                         placeholder="PIN Cloud..."
                         maxLength={24}
-                        className="w-24 px-2.5 py-1.5 bg-transparent text-xs text-[#F3F5F8] placeholder:text-[#5F6C82] focus:outline-none font-mono"
+                        className="w-24 px-2.5 py-1.5 bg-transparent text-xs text-slate-900 dark:text-[#F3F5F8] placeholder:text-slate-400 dark:placeholder:text-[#5F6C82] focus:outline-none font-mono"
                       />
                       <button
                         type="submit"
                         disabled={loadingSubmissions || !cloudPinLookup.trim()}
-                        className="px-2.5 py-1.5 bg-[#161D2C] hover:bg-emerald-500 hover:text-[#04140E] text-[#A3AFBF] text-xs transition-colors cursor-pointer disabled:opacity-40"
+                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-emerald-500 hover:text-[#04140E] text-slate-600 dark:text-[#A3AFBF] text-xs transition-colors cursor-pointer disabled:opacity-40"
                         aria-label="Cerca consegne per PIN nel Cloud"
                       >
                         <Search className="w-3.5 h-3.5" />
@@ -8195,7 +8195,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         type="button"
                         onClick={() => void handleLoadSubmissions(true, { loadMore: true })}
                         disabled={loadingMoreSubmissions || loadingSubmissions}
-                        className="flex items-center gap-1 py-1.5 px-3 bg-slate-800/90 hover:bg-slate-700 text-amber-200 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+                        className="flex items-center gap-1 py-1.5 px-3 bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200 dark:hover:bg-slate-700 text-amber-800 dark:text-amber-200 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
                         title="Carica la pagina successiva di 120 consegne storiche (paginazione incrementale a basso consumo)"
                       >
                         <Clock className={`w-3.5 h-3.5 ${loadingMoreSubmissions ? "animate-spin" : ""}`} />
@@ -8205,7 +8205,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <button
                       onClick={handleLoadSubmissions}
                       disabled={loadingSubmissions}
-                      className="flex items-center gap-1 py-1.5 px-3 bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40"
+                      className="flex items-center gap-1 py-1.5 px-3 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${loadingSubmissions ? "animate-spin" : ""}`} />
                       <span>Ricarica</span>
@@ -8257,32 +8257,32 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     
                     {/* Summary Statistical Metric Cards */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Users className="w-3.5 h-3.5 text-teal-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <Users className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                           <span>Studenti Unici</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-white mt-1">
+                        <p className="text-xl font-display font-extrabold text-slate-900 dark:text-white mt-1">
                           {filteredStudentSummaries.length}
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <FileText className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <FileText className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                           <span>Prove Svolte Totali</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-[#F3E2C1] mt-1 tabular-nums">
+                        <p className="text-xl font-display font-extrabold text-[#7A5110] dark:text-[#F3E2C1] mt-1 tabular-nums">
                           {filteredStudentSummaries.reduce((acc, s) => acc + s.totalTests, 0)}
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <BarChart2 className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
                           <span>Media Prove / Alunno</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-amber-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-amber-700 dark:text-amber-300 mt-1">
                           {(
                             filteredStudentSummaries.reduce((acc, s) => acc + s.totalTests, 0) /
                             Math.max(1, filteredStudentSummaries.length)
@@ -8290,12 +8290,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Award className="w-3.5 h-3.5 text-emerald-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <Award className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                           <span>Alunni Pluri-Prova (≥2)</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-emerald-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">
                           {filteredStudentSummaries.filter(s => s.totalTests >= 2).length}
                         </p>
                       </div>
@@ -8303,14 +8303,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                     {/* Student Cards List */}
                     {loadingSubmissions ? (
-                      <div className="p-12 text-center text-slate-400 text-xs bg-slate-950/20 border border-white/5 rounded-2xl">
+                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
                         <div className="flex items-center justify-center gap-2">
-                          <RefreshCw className="w-4 h-4 animate-spin text-teal-400" />
+                          <RefreshCw className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400" />
                           <span>Aggregazione dati studenti dal registro in corso...</span>
                         </div>
                       </div>
                     ) : filteredStudentSummaries.length === 0 ? (
-                      <div className="p-12 text-center text-slate-400 text-xs italic bg-slate-950/20 border border-white/5 rounded-2xl">
+                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs italic bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
                         Nessuno studente corrisponde ai filtri di ricerca impostati.
                       </div>
                     ) : (
@@ -8327,16 +8327,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           return (
                             <div 
                               key={stu.key}
-                              className="bg-[#0B0F17] border border-white/[0.08] hover:border-emerald-500/35 rounded-2xl transition-colors overflow-hidden"
+                              className="bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] hover:border-emerald-500/35 rounded-2xl transition-colors overflow-hidden"
                             >
                               {/* Main Student Summary Row */}
                               <div 
                                 onClick={() => setExpandedStudentKey(isExpanded ? null : stu.key)}
-                                className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02]"
+                                className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]"
                               >
                                 <div className="flex items-center gap-3">
                                   {/* Avatar circle with ranking */}
-                                  <div className="w-9 h-9 rounded-xl bg-[#161D2C] border border-white/[0.08] text-emerald-400 font-bold font-mono text-xs flex items-center justify-center shrink-0 tabular-nums">
+                                  <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/[0.08] text-emerald-700 dark:text-emerald-400 font-bold font-mono text-xs flex items-center justify-center shrink-0 tabular-nums">
                                     {studentSortBy === "highest_avg" ? (
                                       sIdx < 3 ? `#${sIdx + 1}` : (blindGradingMode ? `#${sIdx + 1}` : initials)
                                     ) : (
@@ -8346,18 +8346,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                   <div>
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <p className="font-bold text-[#F3F5F8] text-xs sm:text-sm">
+                                      <p className="font-bold text-slate-900 dark:text-[#F3F5F8] text-xs sm:text-sm">
                                         {blindGradingMode
                                           ? `Studente ${getStudentRosterBlindCode(stu.email || stu.key)}`
                                           : stu.name}
                                       </p>
                                       {studentSortBy === "highest_avg" && sIdx < 3 && (
-                                        <span className="text-[11px] font-mono font-semibold text-[#D4A55A] tabular-nums">
+                                        <span className="text-[11px] font-mono font-semibold text-[#9A6B20] dark:text-[#D4A55A] tabular-nums">
                                           {sIdx + 1}° per media
                                         </span>
                                       )}
-                                      <span className="text-[#6F7B91] text-xs" aria-hidden="true">·</span>
-                                      <span className="text-[#8E9AAE] text-xs tabular-nums">
+                                      <span className="text-slate-500 dark:text-[#6F7B91] text-xs" aria-hidden="true">·</span>
+                                      <span className="text-slate-600 dark:text-[#8E9AAE] text-xs tabular-nums">
                                         {stu.totalTests} {stu.totalTests === 1 ? "prova svolta" : "prove svolte"}
                                       </span>
                                       {stu.classes && stu.classes.length > 0 && (
@@ -8365,7 +8365,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           {stu.classes.map((cls) => (
                                             <span
                                               key={cls}
-                                              className="px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 text-[10px] font-mono font-bold uppercase"
+                                              className="px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[10px] font-mono font-bold uppercase"
                                             >
                                               {cls}
                                             </span>
@@ -8373,7 +8373,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         </div>
                                       )}
                                     </div>
-                                    <p className="text-[11px] text-[#8E9AAE] mt-0.5 font-mono">
+                                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] mt-0.5 font-mono">
                                       {blindGradingMode
                                         ? "Identità anonimizzata (GDPR)"
                                         : stu.isZeroPii && stu.zeroPiiCode
@@ -8383,34 +8383,34 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                   </div>
                                 </div>
 
-                                <div className="flex items-center gap-2.5 sm:gap-4 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 border-white/5 pt-2 sm:pt-0">
-                                  <div className="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap">
+                                <div className="flex items-center gap-2.5 sm:gap-4 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 border-slate-200/80 dark:border-white/5 pt-2 sm:pt-0">
+                                  <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 flex-wrap">
                                     {stu.quizCount > 0 && (
-                                      <span className="text-teal-400 font-medium">{stu.quizCount} Quiz</span>
+                                      <span className="text-teal-700 dark:text-teal-400 font-medium">{stu.quizCount} Quiz</span>
                                     )}
                                     {stu.quizCount > 0 && stu.workbookCount > 0 && (
                                       <span className="text-slate-600" aria-hidden="true">·</span>
                                     )}
                                     {stu.workbookCount > 0 && (
-                                      <span className="text-[#D4A55A] font-medium">{stu.workbookCount} Workbook</span>
+                                      <span className="text-[#9A6B20] dark:text-[#D4A55A] font-medium">{stu.workbookCount} Workbook</span>
                                     )}
                                     {stu.uniquePins.length > 0 && (
                                       <>
                                         <span className="text-slate-600" aria-hidden="true">·</span>
-                                        <span className="font-mono text-slate-400 text-[11px]">PIN: {stu.uniquePins.join(", ")}</span>
+                                        <span className="font-mono text-slate-600 dark:text-slate-400 text-[11px]">PIN: {stu.uniquePins.join(", ")}</span>
                                       </>
                                     )}
                                   </div>
 
                                   {/* Average Grade Pill */}
                                   <div className="text-right shrink-0">
-                                    <span className="text-[10px] text-slate-400 block">Media Voti</span>
-                                    <span className="font-extrabold text-teal-400 text-xs sm:text-sm font-display">
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Media Voti</span>
+                                    <span className="font-extrabold text-teal-700 dark:text-teal-400 text-xs sm:text-sm font-display">
                                       {stu.averageGradeFormatted}
                                       {stu.trend && stu.trend.dir !== "same" && (
                                         <span
                                           title={`Andamento: ${stu.trend.delta > 0 ? "+" : ""}${stu.trend.delta.toFixed(1)} rispetto alla prima prova`}
-                                          className={`ml-1 text-[11px] font-bold ${stu.trend.dir === "up" ? "text-emerald-400" : "text-rose-400"}`}
+                                          className={`ml-1 text-[11px] font-bold ${stu.trend.dir === "up" ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400"}`}
                                         >
                                           {stu.trend.dir === "up" ? "▲" : "▼"}
                                         </span>
@@ -8419,7 +8419,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                   </div>
 
                                   {/* Toggle chevron */}
-                                  <div className="p-1 rounded-lg bg-white/5 text-slate-400 hover:text-white shrink-0">
+                                  <div className="p-1 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0">
                                     {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                                   </div>
                                 </div>
@@ -8427,9 +8427,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                               {/* Accordion: Specific Tests Completed by this Student */}
                               {isExpanded && (
-                                <div className="p-3.5 sm:p-4 bg-slate-900/60 border-t border-white/5 space-y-2.5 animate-fadeIn">
-                                  <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider flex items-center gap-1.5">
-                                    <FileCode className="w-3.5 h-3.5 text-emerald-400" />
+                                <div className="p-3.5 sm:p-4 bg-white/90 dark:bg-slate-900/60 border-t border-slate-200/80 dark:border-white/5 space-y-2.5 animate-fadeIn">
+                                  <p className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 tracking-wider flex items-center gap-1.5">
+                                    <FileCode className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                                     <span>Tutte le {stu.submissions.length} prove completate da questo studente:</span>
                                   </p>
 
@@ -8448,39 +8448,39 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       return (
                                         <div 
                                           key={sub.id}
-                                          className="p-3 bg-slate-950/80 border border-white/5 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs"
+                                          className="p-3 bg-slate-50/95 dark:bg-slate-950/80 border border-slate-200/80 dark:border-white/5 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs"
                                         >
                                           <div className="flex items-center gap-2.5 flex-wrap">
-                                            <span className="w-5 h-5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-mono flex items-center justify-center font-bold">
+                                            <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-mono flex items-center justify-center font-bold">
                                               #{idx + 1}
                                             </span>
                                             <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold ${
                                               sub.Tipo === "Quiz" 
-                                                ? "bg-teal-500/10 text-teal-400 border border-teal-500/20" 
-                                                : "bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25"
+                                                ? "bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20" 
+                                                : "bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border border-[#D4A55A]/25"
                                             }`}>
                                               {sub.Tipo}
                                             </span>
                                             {sub.Pin && (
-                                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 font-mono border border-white/5">
+                                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono border border-slate-200/80 dark:border-white/5">
                                                 PIN: {sub.Pin}
                                               </span>
                                             )}
-                                            <span className="text-[11px] text-slate-400">
+                                            <span className="text-[11px] text-slate-600 dark:text-slate-400">
                                               {formatItalianDateTime(sub.Timestamp, "date_alle_time", "N/D")}
                                             </span>
                                           </div>
 
                                           <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
                                             <div className="text-left sm:text-right">
-                                              <span className="text-[10px] text-slate-400 block">Voto</span>
+                                              <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Voto</span>
                                               <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-                                                <span className={`font-extrabold font-mono text-xs ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
+                                                <span className={`font-extrabold font-mono text-xs ${subGradeLabel === "N.V." ? "text-rose-700 dark:text-rose-400" : "text-teal-700 dark:text-teal-400"}`}>
                                                   {subGradeLabel}
                                                 </span>
                                                 {meta?.objectiveScoreLabel && (
                                                   <span
-                                                    className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
+                                                    className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10 whitespace-nowrap"
                                                     title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
                                                   >
                                                     {meta.objectiveScoreLabel}
@@ -8490,9 +8490,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             </div>
 
                                             <div>
-                                              <span className="text-[10px] text-slate-400 block">Autoval.</span>
+                                              <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Autoval.</span>
                                               <span
-                                                className="text-[#D4A55A] font-mono text-xs tabular-nums"
+                                                className="text-[#9A6B20] dark:text-[#D4A55A] font-mono text-xs tabular-nums"
                                                 title={sub.Autovalutazione || undefined}
                                               >
                                                 {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
@@ -8500,24 +8500,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             </div>
 
                                             <div>
-                                              <span className="text-[10px] text-slate-400 block text-center">Integrità</span>
+                                              <span className="text-[10px] text-slate-600 dark:text-slate-400 block text-center">Integrità</span>
                                               {totalViolations > 0 ? (
-                                                <span className="px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded text-[10px] font-mono">
+                                                <span className="px-1.5 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded text-[10px] font-mono">
                                                   {totalViolations} segn.
                                                 </span>
                                               ) : (
-                                                <span className="text-emerald-400 font-mono text-xs font-bold text-center block">✓</span>
+                                                <span className="text-emerald-700 dark:text-emerald-400 font-mono text-xs font-bold text-center block">✓</span>
                                               )}
                                             </div>
 
-                                            <div className="flex items-center gap-1.5 pl-2 border-l border-white/10">
+                                            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200 dark:border-white/10">
                                               <button
                                                 onClick={(e) => {
                                                   e.stopPropagation();
                                                   setPrintableSub(sub);
                                                   setShowPrintModal(true);
                                                 }}
-                                                className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
+                                                className="p-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08]"
                                                 title="Stampa Scheda Valutazione A4 / PDF"
                                               >
                                                 <Printer className="w-3.5 h-3.5" />
@@ -8536,7 +8536,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   e.stopPropagation();
                                                   handleExportPDF(sub);
                                                 }}
-                                                className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
+                                                className="p-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-emerald-700 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08]"
                                                 title="Scarica PDF Esito"
                                               >
                                                 <Download className="w-3.5 h-3.5" />
@@ -8561,32 +8561,32 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 {submissionViewMode === "by_class" && (
                   <div className="space-y-4 animate-fadeIn">
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <GraduationCap className="w-3.5 h-3.5 text-teal-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <GraduationCap className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                           <span>Classi Rilevate</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-white mt-1">
+                        <p className="text-xl font-display font-extrabold text-slate-900 dark:text-white mt-1">
                           {filteredClassSummaries.length}
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Users className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <Users className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                           <span>Consegne Nei Gruppi</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-[#F3E2C1] mt-1 tabular-nums">
+                        <p className="text-xl font-display font-extrabold text-[#7A5110] dark:text-[#F3E2C1] mt-1 tabular-nums">
                           {filteredClassSummaries.reduce((acc, c) => acc + c.totalSubmissions, 0)}
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Award className="w-3.5 h-3.5 text-emerald-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <Award className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                           <span>Media Sufficienze</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-emerald-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">
                           {(() => {
                             const totalPass = filteredClassSummaries.reduce((acc, c) => acc + c.passedCount, 0);
                             const totalGraded = filteredClassSummaries.reduce((acc, c) => acc + c.passedCount + c.failedCount, 0);
@@ -8595,12 +8595,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <ShieldCheck className="w-3.5 h-3.5 text-teal-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <ShieldCheck className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                           <span>Voti Convalidati</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-teal-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-teal-700 dark:text-teal-300 mt-1">
                           {filteredClassSummaries.reduce((acc, c) => acc + c.validatedCount, 0)}
                         </p>
                       </div>
@@ -8611,16 +8611,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       const realClasses = filteredClassSummaries.filter((c) => c.className !== UNSPECIFIED_CLASS_LABEL);
                       if (realClasses.length < 2) return null;
                       return (
-                        <div className="p-4 rounded-2xl bg-slate-950/55 border border-teal-500/20 space-y-3">
+                        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/55 border border-teal-500/20 space-y-3">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-xs font-bold text-teal-200">
-                              <BarChart2 className="w-4 h-4 text-teal-400" />
+                            <div className="flex items-center gap-2 text-xs font-bold text-teal-800 dark:text-teal-200">
+                              <BarChart2 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
                               <span>Confronto tra Classi ({realClasses.length} sezioni)</span>
                             </div>
                             <button
                               type="button"
                               onClick={() => setShowClassCompare((v) => !v)}
-                              className="text-[11px] font-semibold text-slate-400 hover:text-white cursor-pointer"
+                              className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                             >
                               {showClassCompare ? "Nascondi confronto ▲" : "Mostra confronto ▼"}
                             </button>
@@ -8635,12 +8635,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                     <button
                                       type="button"
                                       onClick={() => setFilterClass(filterClass === c.className ? "All" : c.className)}
-                                      className="col-span-3 sm:col-span-2 text-left font-mono font-bold text-teal-200 hover:text-white truncate cursor-pointer"
+                                      className="col-span-3 sm:col-span-2 text-left font-mono font-bold text-teal-800 dark:text-teal-200 hover:text-slate-900 dark:hover:text-white truncate cursor-pointer"
                                       title={`Filtra registro su ${c.className}`}
                                     >
                                       {c.className}
                                     </button>
-                                    <div className="col-span-6 sm:col-span-7 h-2.5 bg-slate-900 rounded-full overflow-hidden border border-white/5">
+                                    <div className="col-span-6 sm:col-span-7 h-2.5 bg-white dark:bg-slate-900 rounded-full overflow-hidden border border-slate-200/80 dark:border-white/5">
                                       <div
                                         className={`h-full rounded-full transition-all duration-500 ${
                                           (c.averageGradeNumber ?? 0) >= 7.5
@@ -8653,8 +8653,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       />
                                     </div>
                                     <div className="col-span-3 text-right font-mono text-[11px] flex items-center justify-end gap-2">
-                                      <span className="font-bold text-white">{c.averageGradeFormatted}</span>
-                                      <span className={`hidden sm:inline ${c.passRate >= 70 ? "text-emerald-400" : "text-amber-300"}`}>
+                                      <span className="font-bold text-slate-900 dark:text-white">{c.averageGradeFormatted}</span>
+                                      <span className={`hidden sm:inline ${c.passRate >= 70 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}`}>
                                         {c.passRate}% suff.
                                       </span>
                                       <span className="hidden md:inline text-slate-500">
@@ -8671,14 +8671,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     })()}
 
                     {loadingSubmissions ? (
-                      <div className="p-12 text-center text-slate-400 text-xs bg-slate-950/20 border border-white/5 rounded-2xl">
+                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
                         <div className="flex items-center justify-center gap-2">
-                          <RefreshCw className="w-4 h-4 animate-spin text-teal-400" />
+                          <RefreshCw className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400" />
                           <span>Raggruppamento per classe in corso...</span>
                         </div>
                       </div>
                     ) : filteredClassSummaries.length === 0 ? (
-                      <div className="p-12 text-center text-slate-400 text-xs italic bg-slate-950/20 border border-white/5 rounded-2xl">
+                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs italic bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
                         Nessuna classe corrisponde ai filtri di ricerca impostati.
                       </div>
                     ) : (
@@ -8689,78 +8689,78 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           return (
                             <div
                               key={cls.className}
-                              className="bg-slate-950/40 border border-white/10 hover:border-teal-500/35 rounded-2xl transition-all overflow-hidden"
+                              className="bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200 dark:border-white/10 hover:border-teal-500/35 rounded-2xl transition-all overflow-hidden"
                             >
                               <div
                                 onClick={() => toggleClassExpanded(cls.className)}
-                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-white/[0.02]"
+                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]"
                               >
                                 <div className="space-y-1.5 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className={`px-3 py-1 rounded-xl text-xs font-mono font-bold border flex items-center gap-1.5 ${
                                       isUnspecified
-                                        ? "bg-slate-800/80 text-slate-300 border-white/10"
-                                        : "bg-teal-500/15 text-teal-200 border-teal-500/35"
+                                        ? "bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10"
+                                        : "bg-teal-500/15 text-teal-800 dark:text-teal-200 border-teal-500/35"
                                     }`}>
                                       <GraduationCap className="w-3.5 h-3.5" />
                                       <span>{cls.className}</span>
                                     </span>
 
                                     {cls.quizCount > 0 && (
-                                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold bg-teal-500/10 text-teal-400 border border-teal-500/20">
+                                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20">
                                         Quiz: {cls.quizCount}
                                       </span>
                                     )}
                                     {cls.workbookCount > 0 && (
-                                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25">
+                                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border border-[#D4A55A]/25">
                                         Workbook: {cls.workbookCount}
                                       </span>
                                     )}
 
                                     {cls.uniquePins.slice(0, 4).map((p) => (
-                                      <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-emerald-300 font-mono border border-white/5">
+                                      <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-slate-100 dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 font-mono border border-slate-200/80 dark:border-white/5">
                                         PIN {p}
                                       </span>
                                     ))}
                                     {cls.uniquePins.length > 4 && (
-                                      <span className="text-[10px] text-slate-400 font-mono">
+                                      <span className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                                         +{cls.uniquePins.length - 4} PIN
                                       </span>
                                     )}
                                   </div>
 
                                   {cls.uniqueExamTitles.length > 0 && (
-                                    <p className="text-xs text-slate-300 truncate max-w-2xl">
-                                      Prove svolte: <span className="text-white font-medium">{cls.uniqueExamTitles.slice(0, 3).join(" • ")}</span>
+                                    <p className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-2xl">
+                                      Prove svolte: <span className="text-slate-900 dark:text-white font-medium">{cls.uniqueExamTitles.slice(0, 3).join(" • ")}</span>
                                       {cls.uniqueExamTitles.length > 3 ? ` (+${cls.uniqueExamTitles.length - 3})` : ""}
                                     </p>
                                   )}
 
                                   {cls.latestDate && (
-                                    <p className="text-[11px] text-slate-400">
+                                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
                                       Ultima consegna: {formatItalianDateTime(cls.latestDate, "date_alle_time", "N/D")}
                                     </p>
                                   )}
                                 </div>
 
-                                <div className="flex items-center gap-3 sm:gap-4 w-full lg:w-auto justify-between lg:justify-end border-t lg:border-t-0 border-white/5 pt-2 lg:pt-0">
+                                <div className="flex items-center gap-3 sm:gap-4 w-full lg:w-auto justify-between lg:justify-end border-t lg:border-t-0 border-slate-200/80 dark:border-white/5 pt-2 lg:pt-0">
                                   <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-400 block">Alunni / Consegne</span>
-                                    <span className="font-bold text-white text-xs sm:text-sm">
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Alunni / Consegne</span>
+                                    <span className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm">
                                       {cls.uniqueStudents} / {cls.totalSubmissions}
                                     </span>
                                   </div>
 
                                   <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-400 block">Media Classe</span>
-                                    <span className="font-extrabold text-teal-400 text-xs sm:text-sm font-display">
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Media Classe</span>
+                                    <span className="font-extrabold text-teal-700 dark:text-teal-400 text-xs sm:text-sm font-display">
                                       {cls.averageGradeFormatted}
                                     </span>
                                   </div>
 
                                   <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-400 block">Sufficienze</span>
-                                    <span className={`font-bold text-xs ${cls.passRate >= 70 ? "text-emerald-400" : "text-amber-400"}`}>
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Sufficienze</span>
+                                    <span className={`font-bold text-xs ${cls.passRate >= 70 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>
                                       {cls.passedCount}/{cls.passedCount + cls.failedCount} ({cls.passRate}%)
                                     </span>
                                   </div>
@@ -8776,7 +8776,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           filenameBase: `registro_classe_${cls.className}`,
                                         });
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-[#04140E] border border-emerald-500/35 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500 text-emerald-700 dark:text-emerald-300 hover:text-[#04140E] border border-emerald-500/35 text-xs font-semibold rounded-xl transition-all cursor-pointer"
                                       title={`Esporta i voti della classe ${cls.className} formattati per Argo DidUP, ClasseViva o Axios`}
                                     >
                                       <FileText className="w-3.5 h-3.5" />
@@ -8788,7 +8788,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         e.stopPropagation();
                                         handleExportSingleClassCSV(cls);
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600 text-teal-300 hover:text-white border border-teal-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600 text-teal-700 dark:text-teal-300 hover:text-white border border-teal-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
                                       title={`Esporta il tabellone CSV completo della classe ${cls.className}`}
                                     >
                                       <Download className="w-3.5 h-3.5" />
@@ -8802,14 +8802,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         e.stopPropagation();
                                         handleExportZip(cls.submissions, `verifiche_classe_${cls.className}`);
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-40"
                                       title={`Scarica tutti i ${cls.submissions.length} PDF di questa classe in un unico archivio ZIP`}
                                     >
-                                      <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
+                                      <Archive className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                                       <span className="hidden sm:inline">ZIP ({cls.submissions.length})</span>
                                     </button>
 
-                                    <div className="p-1.5 rounded-lg bg-white/5 text-slate-400 hover:text-white shrink-0">
+                                    <div className="p-1.5 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0">
                                       {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                                     </div>
                                   </div>
@@ -8817,11 +8817,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               </div>
 
                               {isExpanded && (
-                                <div className="p-4 bg-slate-900/70 border-t border-white/5 space-y-3 animate-fadeIn">
-                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/5 pb-2">
+                                <div className="p-4 bg-white dark:bg-slate-900/70 border-t border-slate-200/80 dark:border-white/5 space-y-3 animate-fadeIn">
+                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/5 pb-2">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Users className="w-3.5 h-3.5 text-teal-400" />
+                                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                                        <Users className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                                         <span>Elenco Consegne — {cls.className} ({cls.submissions.length})</span>
                                       </p>
                                       {bulkClassEditingKey === cls.className ? (
@@ -8832,7 +8832,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             value={bulkClassInputValue}
                                             onChange={(e) => setBulkClassInputValue(e.target.value.slice(0, 40))}
                                             placeholder="Nuova classe (es. 3A)"
-                                            className="w-32 px-2 py-0.5 bg-slate-950 border border-teal-400/50 rounded-lg text-white text-[11px] font-mono uppercase outline-none"
+                                            className="w-32 px-2 py-0.5 bg-slate-50 dark:bg-slate-950 border border-teal-400/50 rounded-lg text-slate-900 dark:text-white text-[11px] font-mono uppercase outline-none"
                                             autoFocus
                                           />
                                           <button
@@ -8849,7 +8849,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               setBulkClassEditingKey(null);
                                               setBulkClassInputValue("");
                                             }}
-                                            className="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-300 text-[10px] cursor-pointer"
+                                            className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] cursor-pointer"
                                           >
                                             Annulla
                                           </button>
@@ -8861,7 +8861,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             setBulkClassEditingKey(cls.className);
                                             setBulkClassInputValue(isUnspecified ? "" : cls.className);
                                           }}
-                                          className="px-2 py-0.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-teal-200 text-[10px] font-semibold cursor-pointer"
+                                          className="px-2 py-0.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-teal-800 dark:text-teal-200 text-[10px] font-semibold cursor-pointer"
                                           title="Assegna o unifica in blocco la classe per tutte le consegne di questo gruppo"
                                         >
                                           {isUnspecified ? "Assegna Classe in blocco" : "Unifica / Rinomina Classe"}
@@ -8870,11 +8870,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                     </div>
                                     <div className="flex items-center gap-3 text-[10px] flex-wrap justify-between sm:justify-end">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="text-slate-400">Ordina:</span>
+                                        <span className="text-slate-600 dark:text-slate-400">Ordina:</span>
                                         <select
                                           value={classRosterSort}
                                           onChange={(e) => setClassRosterSort(e.target.value as any)}
-                                          className="bg-slate-950 border border-white/10 text-white text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
+                                          className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
                                         >
                                           <option value="recent">Consegna recente</option>
                                           <option value="grade_desc">Voto IA decrescente (10 → 1)</option>
@@ -8882,20 +8882,20 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           <option value="name_asc">Nome studente (A–Z)</option>
                                         </select>
                                       </div>
-                                      <div className="flex items-center gap-2 text-slate-400 border-l border-white/10 pl-3">
-                                        <span>Max: <b className="text-teal-300">{cls.highestGrade}</b></span>
+                                      <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400 border-l border-slate-200 dark:border-white/10 pl-3">
+                                        <span>Max: <b className="text-teal-700 dark:text-teal-300">{cls.highestGrade}</b></span>
                                         <span>•</span>
-                                        <span>Min: <b className="text-amber-300">{cls.lowestGrade}</b></span>
+                                        <span>Min: <b className="text-amber-700 dark:text-amber-300">{cls.lowestGrade}</b></span>
                                         <span>•</span>
-                                        <span>Convalidati: <b className="text-emerald-300">{cls.validatedCount}/{cls.totalSubmissions}</b></span>
+                                        <span>Convalidati: <b className="text-emerald-700 dark:text-emerald-300">{cls.validatedCount}/{cls.totalSubmissions}</b></span>
                                       </div>
                                     </div>
                                   </div>
 
-                                  <div className="overflow-x-auto border border-white/5 rounded-xl">
+                                  <div className="overflow-x-auto border border-slate-200/80 dark:border-white/5 rounded-xl">
                                     <table className="w-full text-left border-collapse text-xs">
                                       <thead>
-                                        <tr className="bg-slate-950 text-slate-400 uppercase tracking-wider font-bold text-[9px] border-b border-white/5 select-none">
+                                        <tr className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase tracking-wider font-bold text-[9px] border-b border-slate-200/80 dark:border-white/5 select-none">
                                           <th className="p-2 text-center w-10">#</th>
                                           <th className="p-2">Studente</th>
                                           <th className="p-2">Prova / PIN</th>
@@ -8906,7 +8906,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           <th className="p-2 text-right">Azioni</th>
                                         </tr>
                                       </thead>
-                                      <tbody className="divide-y divide-white/5 bg-slate-950/40">
+                                      <tbody className="divide-y divide-slate-200/80 dark:divide-white/5 bg-slate-50/80 dark:bg-slate-950/40">
                                         {(() => {
                                           const sortedClassSubs = [...cls.submissions].sort((a, b) => {
                                             if (classRosterSort === "grade_desc") {
@@ -8937,19 +8937,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             const violations = meta?.totalViolations ?? ((sub.AntiCopia_TabSwitch || 0) + (sub.AntiCopia_IncollaBloccato || 0) + (sub.AntiCopia_SchermoDiviso || 0));
                                             const subGradeLabel = meta?.displayGrade ?? displaySubmissionGrade(sub);
                                             return (
-                                              <tr key={sub.id} className="hover:bg-white/5 transition-colors">
+                                              <tr key={sub.id} className="hover:bg-slate-900/[0.04] dark:hover:bg-white/5 transition-colors">
                                                 <td className="p-2 text-center font-mono font-bold text-xs text-slate-500">
                                                   {sIdx + 1}
                                                 </td>
                                                 <td className="p-2">
                                                   {blindGradingMode ? (
-                                                    <span className="font-mono font-bold text-amber-300">
+                                                    <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
                                                       Studente {getSubmissionBlindCode(sub)}
                                                     </span>
                                                   ) : (
                                                     <div>
-                                                      <p className="font-semibold text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
-                                                      <p className="text-[10px] text-[#8E9AAE] font-mono truncate">
+                                                      <p className="font-semibold text-slate-900 dark:text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
+                                                      <p className="text-[10px] text-slate-600 dark:text-[#8E9AAE] font-mono truncate">
                                                         {formatSubmissionEmailOrCode(sub, { prefix: "Pseudonimizzazione · " })}
                                                       </p>
                                                     </div>
@@ -8959,27 +8959,27 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   <div className="flex items-center gap-1.5 flex-wrap">
                                                     <span className={`px-1.5 py-0.5 rounded text-[9px] uppercase font-mono font-bold ${
                                                       sub.Tipo === "Quiz"
-                                                        ? "bg-teal-500/10 text-teal-400 border border-teal-500/20"
-                                                        : "bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25"
+                                                        ? "bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20"
+                                                        : "bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border border-[#D4A55A]/25"
                                                     }`}>
                                                       {sub.Tipo}
                                                     </span>
                                                     {sub.Pin && (
-                                                      <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-800 text-slate-300 font-mono border border-white/5">
+                                                      <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono border border-slate-200/80 dark:border-white/5">
                                                         PIN: {sub.Pin}
                                                       </span>
                                                     )}
                                                   </div>
-                                                  <p className="text-[10px] text-slate-400 truncate max-w-[180px] mt-0.5">
+                                                  <p className="text-[10px] text-slate-600 dark:text-slate-400 truncate max-w-[180px] mt-0.5">
                                                     {meta?.examTitle || getSubmissionExamTitle(sub)}
                                                   </p>
                                                 </td>
-                                                <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
+                                                <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-700 dark:text-rose-400" : "text-teal-700 dark:text-teal-400"}`}>
                                                   <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
                                                     <span>{subGradeLabel}</span>
                                                     {meta?.objectiveScoreLabel && (
                                                       <span
-                                                        className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
+                                                        className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10 whitespace-nowrap"
                                                         title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
                                                       >
                                                         {meta.objectiveScoreLabel}
@@ -8988,21 +8988,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   </div>
                                                 </td>
                                                 <td
-                                                  className="p-2 text-center text-[#D4A55A] font-mono text-xs"
+                                                  className="p-2 text-center text-[#9A6B20] dark:text-[#D4A55A] font-mono text-xs"
                                                   title={sub.Autovalutazione || undefined}
                                                 >
                                                   {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
                                                 </td>
                                                 <td className="p-2 text-center">
                                                   {violations > 0 ? (
-                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                                                       {violations} segn.
                                                     </span>
                                                   ) : (
-                                                    <span className="text-emerald-400 font-bold font-mono">✓</span>
+                                                    <span className="text-emerald-700 dark:text-emerald-400 font-bold font-mono">✓</span>
                                                   )}
                                                 </td>
-                                                <td className="p-2 text-slate-400 text-[10px]">
+                                                <td className="p-2 text-slate-600 dark:text-slate-400 text-[10px]">
                                                   {formatItalianDateTime(sub.Timestamp, "short", "N/D")}
                                                 </td>
                                                 <td className="p-2 text-right">
@@ -9012,7 +9012,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                         setPrintableSub(sub);
                                                         setShowPrintModal(true);
                                                       }}
-                                                      className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
+                                                      className="p-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08]"
                                                       title="Stampa Scheda Valutazione A4 / PDF"
                                                     >
                                                       <Printer className="w-3.5 h-3.5" />
@@ -9028,13 +9028,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     </button>
                                                     <button
                                                       onClick={() => handleExportPDF(sub)}
-                                                      className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
+                                                      className="p-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-emerald-700 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08]"
                                                       title="Scarica PDF Esito"
                                                     >
                                                       <Download className="w-3.5 h-3.5" />
                                                     </button>
                                                     {confirmDeleteId === sub.id ? (
-                                                      <div className="flex items-center gap-1 bg-red-950/60 border border-red-500/40 p-0.5 rounded-lg animate-fadeIn">
+                                                      <div className="flex items-center gap-1 bg-red-50 dark:bg-red-950/60 border border-red-500/40 p-0.5 rounded-lg animate-fadeIn">
                                                         <button
                                                           onClick={() => handleDeleteSubmissionDirectly(sub.id)}
                                                           className="px-1.5 py-0.5 bg-red-500 hover:bg-red-400 text-slate-950 font-bold text-[9px] rounded transition-colors cursor-pointer select-none"
@@ -9044,7 +9044,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                         </button>
                                                         <button
                                                           onClick={() => setConfirmDeleteId(null)}
-                                                          className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9px] rounded transition-colors cursor-pointer select-none"
+                                                          className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[9px] rounded transition-colors cursor-pointer select-none"
                                                           title="Annulla"
                                                         >
                                                           No
@@ -9053,7 +9053,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     ) : (
                                                       <button
                                                         onClick={() => setConfirmDeleteId(sub.id)}
-                                                        className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/20"
+                                                        className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/20"
                                                         title="Elimina questa singola consegna"
                                                       >
                                                         <Trash2 className="w-3.5 h-3.5" />
@@ -9083,32 +9083,32 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   <div className="space-y-4 animate-fadeIn">
                     {/* Summary Statistical Metric Cards for Exams */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Layers className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <Layers className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                           <span>Prove Distinte</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-white mt-1 tabular-nums">
+                        <p className="text-xl font-display font-extrabold text-slate-900 dark:text-white mt-1 tabular-nums">
                           {filteredExamSummaries.length}
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Users className="w-3.5 h-3.5 text-teal-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <Users className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                           <span>Consegne Totali</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-teal-300 mt-1 tabular-nums">
+                        <p className="text-xl font-display font-extrabold text-teal-700 dark:text-teal-300 mt-1 tabular-nums">
                           {filteredExamSummaries.reduce((acc, e) => acc + e.totalStudents, 0)}
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <BarChart2 className="w-3.5 h-3.5 text-[#D4A55A]" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <BarChart2 className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                           <span>Media Alunni / Prova</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-[#F3E2C1] mt-1 tabular-nums">
+                        <p className="text-xl font-display font-extrabold text-[#7A5110] dark:text-[#F3E2C1] mt-1 tabular-nums">
                           {(
                             filteredExamSummaries.reduce((acc, e) => acc + e.totalStudents, 0) /
                             Math.max(1, filteredExamSummaries.length)
@@ -9116,12 +9116,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         </p>
                       </div>
 
-                      <div className="bg-slate-950/60 border border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                          <Award className="w-3.5 h-3.5 text-emerald-400" />
+                      <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
+                          <Award className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                           <span>Tasso Sufficienze Totale</span>
                         </div>
-                        <p className="text-xl font-display font-extrabold text-emerald-300 mt-1">
+                        <p className="text-xl font-display font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">
                           {(() => {
                             const totalPass = filteredExamSummaries.reduce((acc, e) => acc + e.passedCount, 0);
                             const totalGraded = filteredExamSummaries.reduce((acc, e) => acc + e.passedCount + e.failedCount, 0);
@@ -9133,14 +9133,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                     {/* Exams List */}
                     {loadingSubmissions ? (
-                      <div className="p-12 text-center text-slate-400 text-xs bg-slate-950/20 border border-white/5 rounded-2xl">
+                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
                         <div className="flex items-center justify-center gap-2">
-                          <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
+                          <RefreshCw className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
                           <span>Raggruppamento delle verifiche in corso...</span>
                         </div>
                       </div>
                     ) : filteredExamSummaries.length === 0 ? (
-                      <div className="p-12 text-center text-slate-400 text-xs italic bg-slate-950/20 border border-white/5 rounded-2xl">
+                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs italic bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
                         Nessuna prova corrisponde ai filtri di ricerca impostati.
                       </div>
                     ) : (
@@ -9151,12 +9151,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           return (
                             <div 
                               key={exam.key}
-                              className="bg-slate-950/40 border border-white/10 hover:border-emerald-500/35 rounded-2xl transition-all overflow-hidden"
+                              className="bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200 dark:border-white/10 hover:border-emerald-500/35 rounded-2xl transition-all overflow-hidden"
                             >
                               {/* Exam Group Header */}
                               <div 
                                 onClick={() => toggleExamExpanded(exam.key)}
-                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-white/[0.02]"
+                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]"
                               >
                                 <div className="space-y-1.5 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -9165,11 +9165,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         type="button"
                                         onClick={(e) => handleCopyPin(exam.pin, e)}
                                         title="Clicca per copiare il PIN negli appunti"
-                                        className="group px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                                        className="group px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
                                       >
                                         <span>PIN: {exam.pin}</span>
                                         {copiedExamPin === exam.pin ? (
-                                          <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-sans">
+                                          <span className="flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400 font-sans">
                                             <Check className="w-3 h-3" />
                                             <span>Copiato!</span>
                                           </span>
@@ -9178,17 +9178,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         )}
                                       </button>
                                     ) : (
-                                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-mono text-slate-400 bg-slate-800 border border-white/5">
+                                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-mono text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-white/5">
                                         Senza PIN
                                       </span>
                                     )}
 
                                     <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold ${
                                       exam.tipo === "Quiz" 
-                                        ? "bg-teal-500/10 text-teal-400 border border-teal-500/20" 
+                                        ? "bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20" 
                                         : exam.tipo === "Workbook"
-                                        ? "bg-[#D4A55A]/12 text-[#D4A55A] border border-[#D4A55A]/25"
-                                        : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                                        ? "bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border border-[#D4A55A]/25"
+                                        : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
                                     }`}>
                                       {exam.tipo}
                                     </span>
@@ -9196,18 +9196,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                     {(() => {
                                       const deferredCount = exam.submissions.filter((s) => !!s.Soluzioni_Differite).length;
                                       return deferredCount > 0 ? (
-                                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                                           🔒 {deferredCount} differite
                                         </span>
                                       ) : null;
                                     })()}
 
-                                    <span className="text-[11px] text-slate-400">
+                                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
                                       Ultima consegna: {formatItalianDateTime(exam.latestDate, "date_alle_time", "N/D")}
                                     </span>
                                   </div>
 
-                                  <h4 className="font-bold text-white text-sm sm:text-base tracking-tight">
+                                  <h4 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base tracking-tight">
                                     {exam.title}
                                   </h4>
 
@@ -9217,7 +9217,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                     return firstMs > 0 &&
                                       latestMs > 0 &&
                                       new Date(firstMs).toDateString() !== new Date(latestMs).toDateString() ? (
-                                      <span className="text-[10px] text-amber-300/80 font-mono">
+                                      <span className="text-[10px] text-amber-700/90 dark:text-amber-300/80 font-mono">
                                         Sessione distribuita su più giorni
                                       </span>
                                     ) : null;
@@ -9225,24 +9225,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                 </div>
 
                                 {/* Key Metrics on the card */}
-                                <div className="flex items-center gap-3 sm:gap-4 w-full lg:w-auto justify-between lg:justify-end border-t lg:border-t-0 border-white/5 pt-2 lg:pt-0">
+                                <div className="flex items-center gap-3 sm:gap-4 w-full lg:w-auto justify-between lg:justify-end border-t lg:border-t-0 border-slate-200/80 dark:border-white/5 pt-2 lg:pt-0">
                                   <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-400 block">Studenti</span>
-                                    <span className="font-bold text-white text-xs sm:text-sm">
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Studenti</span>
+                                    <span className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm">
                                       {exam.totalStudents} alunni
                                     </span>
                                   </div>
 
                                   <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-400 block">Media Prova</span>
-                                    <span className="font-extrabold text-teal-400 text-xs sm:text-sm font-display">
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Media Prova</span>
+                                    <span className="font-extrabold text-teal-700 dark:text-teal-400 text-xs sm:text-sm font-display">
                                       {exam.averageGradeFormatted}
                                     </span>
                                   </div>
 
                                   <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-400 block">Sufficienze</span>
-                                    <span className={`font-bold text-xs ${exam.passedCount + exam.failedCount === 0 ? "text-slate-400" : exam.passRate >= 70 ? "text-emerald-400" : "text-amber-400"}`}>
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Sufficienze</span>
+                                    <span className={`font-bold text-xs ${exam.passedCount + exam.failedCount === 0 ? "text-slate-600 dark:text-slate-400" : exam.passRate >= 70 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>
                                       {exam.passedCount + exam.failedCount > 0
                                         ? `${exam.passedCount}/${exam.passedCount + exam.failedCount} (${exam.passRate}%)`
                                         : "N.V."}
@@ -9280,10 +9280,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           `Traccia "${extracted.title}" caricata nell'editor! Imposta classe e nuovo PIN per riproporla.`
                                         );
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                                       title="Clona e ricarica questa verifica nell'editor per riproporla a un'altra classe o con un nuovo PIN"
                                     >
-                                      <Copy className="w-3.5 h-3.5 text-[#D4A55A]" />
+                                      <Copy className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                                       <span className="hidden sm:inline">Riusa Traccia</span>
                                     </button>
                                     {(() => {
@@ -9297,7 +9297,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             e.stopPropagation();
                                             handleBulkUnlockDeferredSubmissions(deferredExamSubs);
                                           }}
-                                          className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-slate-950 border border-amber-500/40 text-xs font-bold rounded-xl transition-all cursor-pointer disabled:opacity-40"
+                                          className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-500/20 hover:bg-amber-500 text-amber-800 dark:text-amber-200 hover:text-slate-950 border border-amber-500/40 text-xs font-bold rounded-xl transition-all cursor-pointer disabled:opacity-40"
                                           title={`Sblocca e pubblica subito le soluzioni differite per tutte le ${deferredExamSubs.length} consegne di questa prova`}
                                         >
                                           <Unlock className="w-3.5 h-3.5" />
@@ -9315,7 +9315,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           filenameBase: exam.pin !== "—" ? `registro_pin_${exam.pin}` : `registro_${exam.title}`,
                                         });
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-[#04140E] border border-emerald-500/35 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500 text-emerald-700 dark:text-emerald-300 hover:text-[#04140E] border border-emerald-500/35 text-xs font-semibold rounded-xl transition-all cursor-pointer"
                                       title="Esporta voti formattati per Argo DidUP, ClasseViva o Axios con arrotondamento personalizzato"
                                     >
                                       <FileText className="w-3.5 h-3.5" />
@@ -9327,7 +9327,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         e.stopPropagation();
                                         handleExportSingleExamCSV(exam);
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600 text-teal-300 hover:text-white border border-teal-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600 text-teal-700 dark:text-teal-300 hover:text-white border border-teal-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
                                       title="Esporta il tabellone completo di questa singola prova in CSV per il registro elettronico"
                                     >
                                       <Download className="w-3.5 h-3.5" />
@@ -9350,7 +9350,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           showNotify("error", err?.message || "Impossibile generare il Tabellone PDF.");
                                         }
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-sky-600/20 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
                                       title="Esporta il Tabellone Scrutinio A4 in PDF (elenco studenti, fasce voti e firma docente)"
                                     >
                                       <Printer className="w-3.5 h-3.5" />
@@ -9365,10 +9365,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         const zipName = `verifiche_${exam.title}_pin_${exam.pin}`;
                                         handleExportZip(exam.submissions, zipName);
                                       }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] border border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-40"
                                       title={`Scarica tutti i ${exam.submissions.length} PDF individuali di questa prova in un unico archivio compresso ZIP per il registro elettronico`}
                                     >
-                                      <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
+                                      <Archive className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                                       <span className="hidden sm:inline">ZIP di Classe ({exam.submissions.length})</span>
                                       <span className="sm:hidden">ZIP ({exam.submissions.length})</span>
                                     </button>
@@ -9379,7 +9379,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         onClick={(e) => e.stopPropagation()} 
                                         className="flex items-center gap-1.5 bg-red-950/90 border border-red-500/40 p-1 rounded-xl animate-fadeIn"
                                       >
-                                        <span className="text-[10px] text-red-200 font-bold px-1.5 whitespace-nowrap">
+                                        <span className="text-[10px] text-red-800 dark:text-red-200 font-bold px-1.5 whitespace-nowrap">
                                           Eliminare {exam.totalStudents} {exam.totalStudents === 1 ? "consegna" : "consegne"}?
                                         </span>
                                         <button
@@ -9405,7 +9405,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             e.stopPropagation();
                                             setConfirmDeleteExamKey(null);
                                           }}
-                                          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] rounded-lg transition-colors cursor-pointer"
+                                          className="px-2 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[10px] rounded-lg transition-colors cursor-pointer"
                                         >
                                           Annulla
                                         </button>
@@ -9417,7 +9417,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           e.stopPropagation();
                                           setConfirmDeleteExamKey(exam.key);
                                         }}
-                                        className="flex items-center gap-1 px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 border border-red-500/20 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                        className="flex items-center gap-1 px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 border border-red-500/20 text-xs font-semibold rounded-xl transition-all cursor-pointer"
                                         title={`Elimina questa prova ("${exam.title}") e tutte le relative ${exam.totalStudents} consegne`}
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
@@ -9425,7 +9425,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       </button>
                                     )}
 
-                                    <div className="p-1.5 rounded-lg bg-white/5 text-slate-400 hover:text-white shrink-0">
+                                    <div className="p-1.5 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0">
                                       {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                                     </div>
                                   </div>
@@ -9434,7 +9434,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                               {/* Expanded Roster for this Exam */}
                               {isExpanded && (
-                                <div className="p-4 bg-slate-900/70 border-t border-white/5 space-y-3 animate-fadeIn">
+                                <div className="p-4 bg-white dark:bg-slate-900/70 border-t border-slate-200/80 dark:border-white/5 space-y-3 animate-fadeIn">
                                   <Suspense fallback={null}>
                                     <ExamItemAnalysisPanel
                                       submissions={exam.submissions}
@@ -9448,25 +9448,25 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       }}
                                     />
                                   </Suspense>
-                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/5 pb-2">
+                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/5 pb-2">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Users className="w-3.5 h-3.5 text-[#D4A55A]" />
+                                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                                        <Users className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                                         <span>Elenco Studenti che hanno svolto questa prova ({exam.submissions.length})</span>
                                       </p>
                                       {examRosterSort === "grade_desc" && (
-                                        <span className="text-[11px] font-mono font-semibold text-emerald-400">
+                                        <span className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400">
                                           Ordinati per Voto IA decrescente (10 → 1)
                                         </span>
                                       )}
                                     </div>
                                     <div className="flex items-center gap-3 text-[10px] flex-wrap justify-between sm:justify-end">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="text-slate-400">Ordina:</span>
+                                        <span className="text-slate-600 dark:text-slate-400">Ordina:</span>
                                         <select
                                           value={examRosterSort}
                                           onChange={(e) => setExamRosterSort(e.target.value as any)}
-                                          className="bg-[#0B0F17] border border-white/[0.08] text-[#F3F5F8] text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
+                                          className="bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F3F5F8] text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
                                         >
                                           <option value="grade_desc">Voto IA decrescente (10 → 1)</option>
                                           <option value="grade_asc">Voto IA crescente (1 → 10)</option>
@@ -9474,56 +9474,56 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                           <option value="recent">Consegna recente</option>
                                         </select>
                                       </div>
-                                      <div className="flex items-center gap-2 text-slate-400 border-l border-white/10 pl-3">
-                                        <span>Max: <b className="text-teal-300">{exam.highestGrade}</b></span>
+                                      <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400 border-l border-slate-200 dark:border-white/10 pl-3">
+                                        <span>Max: <b className="text-teal-700 dark:text-teal-300">{exam.highestGrade}</b></span>
                                         <span>•</span>
-                                        <span>Min: <b className="text-amber-300">{exam.lowestGrade}</b></span>
+                                        <span>Min: <b className="text-amber-700 dark:text-amber-300">{exam.lowestGrade}</b></span>
                                       </div>
                                     </div>
                                   </div>
 
-                                  <div className="overflow-x-auto border border-white/5 rounded-xl">
+                                  <div className="overflow-x-auto border border-slate-200/80 dark:border-white/5 rounded-xl">
                                     <table className="w-full text-left border-collapse text-xs">
                                       <thead>
-                                        <tr className="bg-slate-950 text-slate-400 uppercase tracking-wider font-bold text-[9px] border-b border-white/5 select-none">
+                                        <tr className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase tracking-wider font-bold text-[9px] border-b border-slate-200/80 dark:border-white/5 select-none">
                                           <th className="p-2 text-center w-12">#</th>
                                           <th 
                                             onClick={() => setExamRosterSort(prev => prev === "name_asc" ? "grade_desc" : "name_asc")}
-                                            className="p-2 cursor-pointer hover:text-white transition-colors"
+                                            className="p-2 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
                                             title="Clicca per ordinare per nome studente"
                                           >
                                             <span className="inline-flex items-center gap-1">
                                               <span>Studente</span>
-                                              {examRosterSort === "name_asc" && <span className="text-teal-400 font-bold">↓</span>}
+                                              {examRosterSort === "name_asc" && <span className="text-teal-700 dark:text-teal-400 font-bold">↓</span>}
                                             </span>
                                           </th>
                                           <th 
                                             onClick={() => setExamRosterSort(prev => prev === "grade_desc" ? "grade_asc" : "grade_desc")}
-                                            className="p-2 text-center cursor-pointer hover:text-teal-300 transition-colors"
+                                            className="p-2 text-center cursor-pointer hover:text-teal-700 dark:hover:text-teal-300 transition-colors"
                                             title="Clicca per invertire ordinamento Voto IA"
                                           >
                                             <span className="inline-flex items-center gap-1 justify-center">
                                               <span>Voto IA</span>
-                                              {examRosterSort === "grade_desc" && <span className="text-teal-400 font-bold">↓</span>}
-                                              {examRosterSort === "grade_asc" && <span className="text-teal-400 font-bold">↑</span>}
+                                              {examRosterSort === "grade_desc" && <span className="text-teal-700 dark:text-teal-400 font-bold">↓</span>}
+                                              {examRosterSort === "grade_asc" && <span className="text-teal-700 dark:text-teal-400 font-bold">↑</span>}
                                             </span>
                                           </th>
                                           <th className="p-2 text-center">Autoval.</th>
                                           <th className="p-2 text-center">Integrità</th>
                                           <th 
                                             onClick={() => setExamRosterSort("recent")}
-                                            className="p-2 cursor-pointer hover:text-white transition-colors"
+                                            className="p-2 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
                                             title="Clicca per ordinare per orario di consegna"
                                           >
                                             <span className="inline-flex items-center gap-1">
                                               <span>Orario Consegna</span>
-                                              {examRosterSort === "recent" && <span className="text-teal-400 font-bold">↓</span>}
+                                              {examRosterSort === "recent" && <span className="text-teal-700 dark:text-teal-400 font-bold">↓</span>}
                                             </span>
                                           </th>
                                           <th className="p-2 text-right">Azioni</th>
                                         </tr>
                                       </thead>
-                                      <tbody className="divide-y divide-white/5 bg-slate-950/40">
+                                      <tbody className="divide-y divide-slate-200/80 dark:divide-white/5 bg-slate-50/80 dark:bg-slate-950/40">
                                         {(() => {
                                           const sortedExamSubs = [...exam.submissions].sort((a, b) => {
                                             if (examRosterSort === "grade_desc") {
@@ -9554,37 +9554,37 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                             const violations = meta?.totalViolations ?? ((sub.AntiCopia_TabSwitch || 0) + (sub.AntiCopia_IncollaBloccato || 0) + (sub.AntiCopia_SchermoDiviso || 0));
                                             const subGradeLabel = meta?.displayGrade ?? displaySubmissionGrade(sub);
                                             return (
-                                              <tr key={sub.id} className="hover:bg-white/5 transition-colors">
+                                              <tr key={sub.id} className="hover:bg-slate-900/[0.04] dark:hover:bg-white/5 transition-colors">
                                                 <td className="p-2 text-center font-mono font-bold text-xs tabular-nums">
                                                   {examRosterSort === "grade_desc" ? (
-                                                    sIdx === 0 ? <span className="text-[#D4A55A] font-extrabold" title="1° Posto">1°</span> :
-                                                    sIdx === 1 ? <span className="text-[#C6D0DF] font-extrabold" title="2° Posto">2°</span> :
-                                                    sIdx === 2 ? <span className="text-[#D4A55A]/80 font-extrabold" title="3° Posto">3°</span> :
-                                                    <span className="text-[#6F7B91]">{sIdx + 1}</span>
+                                                    sIdx === 0 ? <span className="text-[#9A6B20] dark:text-[#D4A55A] font-extrabold" title="1° Posto">1°</span> :
+                                                    sIdx === 1 ? <span className="text-slate-700 dark:text-[#C6D0DF] font-extrabold" title="2° Posto">2°</span> :
+                                                    sIdx === 2 ? <span className="text-[#9A6B20]/90 dark:text-[#D4A55A]/80 font-extrabold" title="3° Posto">3°</span> :
+                                                    <span className="text-slate-500 dark:text-[#6F7B91]">{sIdx + 1}</span>
                                                   ) : (
-                                                    <span className="text-[#6F7B91]">{sIdx + 1}</span>
+                                                    <span className="text-slate-500 dark:text-[#6F7B91]">{sIdx + 1}</span>
                                                   )}
                                                 </td>
                                               <td className="p-2">
                                                 {blindGradingMode ? (
-                                                  <span className="font-mono font-bold text-[#D4A55A]">
+                                                  <span className="font-mono font-bold text-[#9A6B20] dark:text-[#D4A55A]">
                                                     Studente {getSubmissionBlindCode(sub)}
                                                   </span>
                                                 ) : (
                                                   <div>
-                                                    <p className="font-semibold text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
-                                                    <p className="text-[10px] text-[#8E9AAE] font-mono truncate">
+                                                    <p className="font-semibold text-slate-900 dark:text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
+                                                    <p className="text-[10px] text-slate-600 dark:text-[#8E9AAE] font-mono truncate">
                                                       {formatSubmissionEmailOrCode(sub, { prefix: "Pseudonimizzazione · " })}
                                                     </p>
                                                   </div>
                                                 )}
                                               </td>
-                                              <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-400" : "text-teal-400"}`}>
+                                              <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-700 dark:text-rose-400" : "text-teal-700 dark:text-teal-400"}`}>
                                                 <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
                                                   <span>{subGradeLabel}</span>
                                                   {meta?.objectiveScoreLabel && (
                                                     <span
-                                                      className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-800/90 text-slate-300 border border-white/10 whitespace-nowrap"
+                                                      className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10 whitespace-nowrap"
                                                       title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
                                                     >
                                                       {meta.objectiveScoreLabel}
@@ -9593,21 +9593,21 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                 </div>
                                               </td>
                                               <td
-                                                className="p-2 text-center text-[#D4A55A] font-mono text-xs"
+                                                className="p-2 text-center text-[#9A6B20] dark:text-[#D4A55A] font-mono text-xs"
                                                 title={sub.Autovalutazione || undefined}
                                               >
                                                 {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
                                               </td>
                                               <td className="p-2 text-center">
                                                 {violations > 0 ? (
-                                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                                                     {violations} segn.
                                                   </span>
                                                 ) : (
-                                                  <span className="text-emerald-400 font-bold font-mono">✓</span>
+                                                  <span className="text-emerald-700 dark:text-emerald-400 font-bold font-mono">✓</span>
                                                 )}
                                               </td>
-                                              <td className="p-2 text-slate-400 text-[10px]">
+                                              <td className="p-2 text-slate-600 dark:text-slate-400 text-[10px]">
                                                 {formatItalianDateTime(sub.Timestamp, "short", "N/D")}
                                               </td>
                                               <td className="p-2 text-right">
@@ -9617,7 +9617,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                       setPrintableSub(sub);
                                                       setShowPrintModal(true);
                                                     }}
-                                                    className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-[#C6D0DF] hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
+                                                    className="p-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08]"
                                                     title="Stampa Scheda Valutazione A4 / PDF"
                                                   >
                                                     <Printer className="w-3.5 h-3.5" />
@@ -9633,14 +9633,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   </button>
                                                   <button
                                                     onClick={() => handleExportPDF(sub)}
-                                                    className="p-1.5 bg-[#161D2C] hover:bg-[#1C2538] text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-white/[0.08]"
+                                                    className="p-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-emerald-700 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 rounded-lg transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08]"
                                                     title="Scarica PDF Esito"
                                                   >
                                                     <Download className="w-3.5 h-3.5" />
                                                   </button>
 
                                                   {confirmDeleteId === sub.id ? (
-                                                    <div className="flex items-center gap-1 bg-red-950/60 border border-red-500/40 p-0.5 rounded-lg animate-fadeIn">
+                                                    <div className="flex items-center gap-1 bg-red-50 dark:bg-red-950/60 border border-red-500/40 p-0.5 rounded-lg animate-fadeIn">
                                                       <button
                                                         onClick={() => handleDeleteSubmissionDirectly(sub.id)}
                                                         className="px-1.5 py-0.5 bg-red-500 hover:bg-red-400 text-slate-950 font-bold text-[9px] rounded transition-colors cursor-pointer select-none"
@@ -9650,7 +9650,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                       </button>
                                                       <button
                                                         onClick={() => setConfirmDeleteId(null)}
-                                                        className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9px] rounded transition-colors cursor-pointer select-none"
+                                                        className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[9px] rounded transition-colors cursor-pointer select-none"
                                                         title="Annulla"
                                                       >
                                                         No
@@ -9659,7 +9659,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   ) : (
                                                     <button
                                                       onClick={() => setConfirmDeleteId(sub.id)}
-                                                      className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/20"
+                                                      className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/20"
                                                       title="Elimina questa singola consegna"
                                                     >
                                                       <Trash2 className="w-3.5 h-3.5" />
@@ -9929,19 +9929,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
       {/* Floating ZIP Export Progress Indicator */}
       {isExportingZip && zipProgress && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#111622] border border-emerald-500/35 shadow-[0_20px_60px_rgba(0,0,0,0.65)] rounded-2xl p-4 flex items-center gap-3 animate-fadeIn text-[#F3F5F8]">
-          <div className="p-2.5 bg-emerald-500/12 border border-emerald-500/25 rounded-xl text-emerald-400">
+        <div className="fixed bottom-6 right-6 z-50 bg-white dark:bg-[#111622] border border-emerald-500/35 shadow-[0_20px_60px_rgba(0,0,0,0.65)] rounded-2xl p-4 flex items-center gap-3 animate-fadeIn text-slate-900 dark:text-[#F3F5F8]">
+          <div className="p-2.5 bg-emerald-500/12 border border-emerald-500/25 rounded-xl text-emerald-700 dark:text-emerald-400">
             <RefreshCw className="w-5 h-5 animate-spin" />
           </div>
           <div className="pr-2">
-            <p className="text-xs font-bold text-[#F3F5F8] flex items-center gap-1.5">
-              <Archive className="w-3.5 h-3.5 text-[#D4A55A]" />
+            <p className="text-xs font-bold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+              <Archive className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
               <span>Generazione Archivio ZIP in corso...</span>
             </p>
-            <p className="text-[11px] font-mono tabular-nums text-[#8E9AAE]">
+            <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-[#8E9AAE]">
               Elaborazione PDF {zipProgress.current} di {zipProgress.total} ({Math.round((zipProgress.current / zipProgress.total) * 100)}%)
             </p>
-            <div className="w-52 bg-[#0B0F17] border border-white/[0.06] h-1.5 rounded-full mt-1.5 overflow-hidden">
+            <div className="w-52 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-white/[0.06] h-1.5 rounded-full mt-1.5 overflow-hidden">
               <div
                 className="bg-emerald-500 h-full transition-all duration-150"
                 style={{ width: `${(zipProgress.current / zipProgress.total) * 100}%` }}
@@ -9957,13 +9957,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
           aria-modal="true"
           aria-label="Avviso applicazione"
           onClick={() => setAppAlert(null)}
-          className="fixed inset-0 bg-[#06090F]/85 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm"
+          className="fixed inset-0 bg-slate-900/50 dark:bg-[#06090F]/85 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#111622] border border-white/[0.1] rounded-2xl p-6 max-w-md w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
+            className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl p-6 max-w-md w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
           >
-            <p className="text-sm text-[#F3F5F8] mb-6 whitespace-pre-line text-left leading-relaxed">
+            <p className="text-sm text-slate-900 dark:text-[#F3F5F8] mb-6 whitespace-pre-line text-left leading-relaxed">
               {appAlert.msg}
             </p>
             <button

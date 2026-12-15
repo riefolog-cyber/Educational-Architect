@@ -195,13 +195,13 @@ export function formatMarkdown(text: unknown, variant: "dark" | "print" = "dark"
   if (!raw) return "";
 
   const isPrint = variant === "print";
-  const h4Class = isPrint ? "text-xs font-bold text-emerald-900 mt-2.5 mb-1" : "text-sm font-bold text-[#D4A55A] mt-3 mb-1";
-  const h3Class = isPrint ? "text-sm font-bold text-slate-900 mt-3 mb-1" : "text-base font-bold text-emerald-300 mt-4 mb-1.5";
-  const h2Class = isPrint ? "text-base font-bold text-slate-900 mt-3.5 mb-1.5" : "text-lg font-bold text-white mt-5 mb-2";
-  const liClass = isPrint ? "ml-4 list-disc text-slate-800" : "ml-4 list-disc text-slate-200";
+  const h4Class = isPrint ? "text-xs font-bold text-emerald-900 mt-2.5 mb-1" : "text-sm font-bold text-[#9A6B20] dark:text-[#D4A55A] mt-3 mb-1";
+  const h3Class = isPrint ? "text-sm font-bold text-slate-900 mt-3 mb-1" : "text-base font-bold text-emerald-700 dark:text-emerald-300 mt-4 mb-1.5";
+  const h2Class = isPrint ? "text-base font-bold text-slate-900 mt-3.5 mb-1.5" : "text-lg font-bold text-slate-900 dark:text-white mt-5 mb-2";
+  const liClass = isPrint ? "ml-4 list-disc text-slate-800" : "ml-4 list-disc text-slate-800 dark:text-slate-200";
   const codeClass = isPrint
     ? "font-mono bg-slate-200 px-1 py-0.5 rounded text-slate-900"
-    : "font-mono bg-white/10 px-1 py-0.5 rounded text-teal-300";
+    : "font-mono bg-slate-900/[0.06] dark:bg-white/10 px-1 py-0.5 rounded text-teal-700 dark:text-teal-300";
 
   // Escape HTML special chars to prevent injection and raw tag confusion
   let formatted = raw

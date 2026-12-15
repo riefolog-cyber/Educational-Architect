@@ -215,9 +215,9 @@ function QuestionMeta({ q, tone }: { q: any; tone?: "amber" | "teal" }) {
   const weight = Number(q?.weight);
   const criteria = typeof q?.criteria === "string" ? q.criteria.trim() : "";
   if (!(weight > 1) && !criteria) return null;
-  const color = tone === "teal" ? "text-teal-400" : "text-amber-400";
+  const color = tone === "teal" ? "text-teal-700 dark:text-teal-400" : "text-amber-700 dark:text-amber-400";
   return (
-    <span className="block mt-1 text-xs text-slate-400">
+    <span className="block mt-1 text-xs text-slate-600 dark:text-slate-400">
       {weight > 1 && (
         <span className={`font-semibold ${color} inline-flex items-center gap-1.5`}>
           <span>★ Domanda fondamentale</span>
@@ -229,7 +229,7 @@ function QuestionMeta({ q, tone }: { q: any; tone?: "amber" | "teal" }) {
         <span aria-hidden="true" className="text-slate-600 mx-1.5">·</span>
       )}
       {criteria && (
-        <span className="italic text-slate-400">Criteri: {criteria}</span>
+        <span className="italic text-slate-600 dark:text-slate-400">Criteri: {criteria}</span>
       )}
     </span>
   );
@@ -245,7 +245,7 @@ function QuestionFigure({ src }: { src?: string }) {
       alt="Figura della domanda"
       draggable={false}
       onContextMenu={(e) => e.preventDefault()}
-      className="block max-h-64 w-auto max-w-full rounded-xl border border-white/10 bg-white p-2 object-contain print:max-h-none print:max-w-full print:border-slate-300 select-none pointer-events-auto"
+      className="block max-h-64 w-auto max-w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white p-2 object-contain print:max-h-none print:max-w-full print:border-slate-300 select-none pointer-events-auto"
     />
   );
 }
@@ -482,35 +482,35 @@ const ExamTimerBanner: React.FC<{
     <div
       className={`fixed top-4 left-1/2 -translate-x-1/2 px-3.5 sm:px-4 py-2 rounded-xl border shadow-[0_12px_36px_rgba(0,0,0,0.45)] flex items-center gap-2.5 sm:gap-3 text-xs sm:text-sm tracking-wide z-50 transition-colors max-w-[calc(100vw-1rem)] ${
         timerUrgent
-          ? "bg-rose-950/95 border-rose-500/45 text-rose-100"
-          : "bg-[#111622]/95 border-white/[0.1] text-[#F3F5F8]"
+          ? "bg-rose-950/95 border-rose-500/45 text-rose-900 dark:text-rose-100"
+          : "bg-white/95 dark:bg-[#111622]/95 border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-[#F3F5F8]"
       }`}
     >
       <div className="flex items-center gap-1.5 font-bold font-mono tabular-nums shrink-0">
-        <Timer className={`w-4 h-4 ${timerUrgent ? "text-rose-400" : "text-emerald-400"}`} />
+        <Timer className={`w-4 h-4 ${timerUrgent ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"}`} />
         <span>{remainingTimeText}</span>
         {besExtraTimePercent > 0 && (
-          <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
+          <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
             BES +{besExtraTimePercent}%
           </span>
         )}
       </div>
       {totalQuestions > 0 && (
         <>
-          <span className="text-[#6F7B91]" aria-hidden="true">·</span>
+          <span className="text-slate-500 dark:text-[#6F7B91]" aria-hidden="true">·</span>
           {missingCount > 0 && onJumpNextMissing ? (
             <button
               type="button"
               onClick={onJumpNextMissing}
               title={`Vai al prossimo quesito senza risposta (${missingCount} rimasti)`}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] hover:border-[#D4A55A]/45 text-[11px] font-mono font-bold text-[#F3F5F8] tabular-nums cursor-pointer transition-colors shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] hover:border-[#D4A55A]/45 text-[11px] font-mono font-bold text-slate-900 dark:text-[#F3F5F8] tabular-nums cursor-pointer transition-colors shrink-0"
             >
-              <span className="text-[#D4A55A]">{answeredCount}/{totalQuestions}</span>
-              <span className="hidden md:inline text-[#8E9AAE] font-sans font-medium">· prossimo</span>
+              <span className="text-[#9A6B20] dark:text-[#D4A55A]">{answeredCount}/{totalQuestions}</span>
+              <span className="hidden md:inline text-slate-600 dark:text-[#8E9AAE] font-sans font-medium">· prossimo</span>
             </button>
           ) : (
             <span
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-mono font-bold text-emerald-300 tabular-nums shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0"
               title="Tutti i quesiti hanno una risposta"
             >
               {answeredCount}/{totalQuestions} ✓
@@ -518,28 +518,28 @@ const ExamTimerBanner: React.FC<{
           )}
         </>
       )}
-      <span className="text-[#6F7B91] hidden sm:inline" aria-hidden="true">·</span>
-      <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium shrink-0">
+      <span className="text-slate-500 dark:text-[#6F7B91] hidden sm:inline" aria-hidden="true">·</span>
+      <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium shrink-0">
         <span>Bozza salvata</span>
         <span>✓</span>
       </span>
-      <span className="text-[#6F7B91] hidden md:inline" aria-hidden="true">·</span>
+      <span className="text-slate-500 dark:text-[#6F7B91] hidden md:inline" aria-hidden="true">·</span>
       <div
         className="hidden md:flex items-center gap-1.5 text-[11px] font-mono shrink-0"
         title={isOnline ? "Connesso al server d'istituto" : "Connessione scolastica momentaneamente assente: risposte salvate in locale"}
       >
         <span className={`w-2 h-2 rounded-full ${isOnline ? "bg-emerald-400" : "bg-amber-400"}`} />
-        <span className={isOnline ? "text-[#C6D0DF]" : "text-amber-300 font-semibold"}>
+        <span className={isOnline ? "text-slate-700 dark:text-[#C6D0DF]" : "text-amber-700 dark:text-amber-300 font-semibold"}>
           {isOnline ? "Online" : "Offline (locale)"}
         </span>
       </div>
       {noticeCount > 0 && (
         <>
-          <span className="text-[#6F7B91]" aria-hidden="true">·</span>
+          <span className="text-slate-500 dark:text-[#6F7B91]" aria-hidden="true">·</span>
           <button
             type="button"
             onClick={onOpenNotices}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 border border-[#D4A55A]/35 text-[#D4A55A] text-[11px] font-bold cursor-pointer transition-colors shrink-0"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 border border-[#D4A55A]/35 text-[#9A6B20] dark:text-[#D4A55A] text-[11px] font-bold cursor-pointer transition-colors shrink-0"
             title="Rileggi gli avvisi ricevuti dal docente durante la prova"
           >
             <Bell className="w-3 h-3" />
@@ -557,14 +557,14 @@ const ExamSubmitGateFooter: React.FC<{
 }> = React.memo(({ store, onSubmitPrompt }) => {
   const { earlySubmitGate } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return (
-    <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
+    <div className="mt-8 pt-6 border-t border-slate-200/80 dark:border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
       <div className="flex flex-col gap-1 text-center sm:text-left">
         <span className="text-xs text-slate-500 flex items-center justify-center sm:justify-start gap-1.5">
           <span className="w-2.5 h-2.5 bg-teal-400 rounded-full animate-pulse" />
           Auto-salvataggio bozze attivo nel dispositivo
         </span>
         {earlySubmitGate.locked && (
-          <span className="text-[11px] text-amber-300/90 flex items-center justify-center sm:justify-start gap-1.5 font-medium">
+          <span className="text-[11px] text-amber-700 dark:text-amber-300/90 flex items-center justify-center sm:justify-start gap-1.5 font-medium">
             <Lock className="w-3.5 h-3.5 shrink-0" />
             <span>
               Consegna sbloccata al {earlySubmitGate.minPercent}% del tempo ({earlySubmitGate.elapsedPercent}% trascorso
@@ -578,7 +578,7 @@ const ExamSubmitGateFooter: React.FC<{
         onClick={onSubmitPrompt}
         className={
           earlySubmitGate.locked
-            ? "w-full sm:w-auto px-6 py-4 bg-slate-800/90 border border-amber-500/40 text-amber-200 hover:bg-slate-800 font-semibold rounded-2xl cursor-not-allowed flex items-center justify-center gap-2 shadow-lg transition-all"
+            ? "w-full sm:w-auto px-6 py-4 bg-slate-100 dark:bg-slate-800/90 border border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-slate-200/80 dark:hover:bg-slate-800 font-semibold rounded-2xl cursor-not-allowed flex items-center justify-center gap-2 shadow-lg transition-all"
             : "w-full sm:w-auto px-8 py-4 bg-emerald-500 text-emerald-900 font-bold hover:bg-emerald-400 rounded-2xl cursor-pointer shadow-lg active:scale-[0.98] transition-all"
         }
         title={
@@ -589,7 +589,7 @@ const ExamSubmitGateFooter: React.FC<{
       >
         {earlySubmitGate.locked ? (
           <>
-            <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+            <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
             <span>Sblocco consegna tra {earlySubmitGate.remainingLockLabel}</span>
           </>
         ) : (
@@ -611,13 +611,13 @@ const SelfAssessmentSubmitButton: React.FC<{
       onClick={onFinalSubmit}
       className={
         blocked
-          ? "w-full sm:w-auto px-6 py-3 bg-slate-800 border border-amber-500/40 text-amber-200 font-semibold rounded-xl transition-all flex items-center justify-center gap-2 cursor-not-allowed"
+          ? "w-full sm:w-auto px-6 py-3 bg-slate-100 dark:bg-slate-800 border border-amber-500/40 text-amber-800 dark:text-amber-200 font-semibold rounded-xl transition-all flex items-center justify-center gap-2 cursor-not-allowed"
           : "w-full sm:w-auto px-6 py-3 bg-emerald-500 text-emerald-950 hover:bg-emerald-400 font-bold rounded-xl transition-all shadow-lg shadow-emerald-500/10 cursor-pointer"
       }
     >
       {blocked ? (
         <>
-          <Lock className="w-4 h-4 text-amber-400" />
+          <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400" />
           <span>Sblocco tra {earlySubmitGate.remainingLockLabel}</span>
         </>
       ) : (
@@ -1228,10 +1228,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         onClick={() => void speakText(text, id)}
         className={`ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer align-middle ${
           isSpeaking
-            ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+            ? "bg-amber-500/20 border-amber-400/50 text-amber-800 dark:text-amber-200"
             : isLoading
-            ? "bg-teal-500/20 border-teal-400/50 text-teal-200"
-            : "bg-slate-800/80 border-white/10 text-slate-300 hover:text-white hover:border-teal-400/40"
+            ? "bg-teal-500/20 border-teal-400/50 text-teal-800 dark:text-teal-200"
+            : "bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-teal-400/40"
         }`}
         title={
           isLoading
@@ -6422,8 +6422,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Offline Alert Banner */}
       {isExamActive && !isOnline && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-lg w-[calc(100%-2rem)] p-3 bg-amber-950/95 border-2 border-amber-500/60 rounded-2xl text-amber-100 text-xs shadow-2xl flex items-center gap-2.5 animate-fadeIn">
-          <Wifi className="w-5 h-5 text-amber-400 shrink-0" />
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-lg w-[calc(100%-2rem)] p-3 bg-amber-950/95 border-2 border-amber-500/60 rounded-2xl text-amber-900 dark:text-amber-100 text-xs shadow-2xl flex items-center gap-2.5 animate-fadeIn">
+          <Wifi className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0" />
           <span>
             <b>Rete scolastica momentaneamente assente:</b> Niente panico! Le tue risposte continuano ad essere salvate in locale sul computer e verranno sincronizzate non appena la rete torna disponibile.
           </span>
@@ -6433,11 +6433,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {/* Screen 1: Enter PIN / View history */}
       {activeScreen === "enter-pin" && (
         <div className="text-center py-6 sm:py-8">
-          <div className="max-w-xl mx-auto bg-[#111622] border border-white/[0.08] p-6 sm:p-8 rounded-2xl">
-            <div className="flex justify-between items-center gap-3 mb-6 pb-4 border-b border-white/[0.07] text-left text-xs">
+          <div className="max-w-xl mx-auto bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-6 sm:p-8 rounded-2xl">
+            <div className="flex justify-between items-center gap-3 mb-6 pb-4 border-b border-slate-200/90 dark:border-white/[0.07] text-left text-xs">
               <div className="min-w-0">
-                <p className="text-[11px] text-[#8E9AAE]">Studente attivo</p>
-                <p className="text-sm font-semibold text-[#F3F5F8] truncate max-w-[160px] sm:max-w-xs">
+                <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE]">Studente attivo</p>
+                <p className="text-sm font-semibold text-slate-900 dark:text-[#F3F5F8] truncate max-w-[160px] sm:max-w-xs">
                   {user?.displayName || "Studente"}
                 </p>
               </div>
@@ -6446,7 +6446,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   <button
                     type="button"
                     onClick={onBack}
-                    className="flex items-center gap-1.5 text-xs text-[#C6D0DF] hover:text-white transition-colors bg-[#161D2C] hover:bg-[#1C2538] px-3 py-1.5 rounded-xl border border-white/[0.08] cursor-pointer whitespace-nowrap"
+                    className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white transition-colors bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/[0.08] cursor-pointer whitespace-nowrap"
                   >
                     <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                     Home
@@ -6459,7 +6459,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     onLogout();
                   }}
                   title="Pulisce i dati salvati su questo PC scolastico e cambia studente"
-                  className="flex items-center gap-1.5 text-xs text-rose-300 hover:text-rose-200 transition-colors bg-rose-500/10 hover:bg-rose-500/15 px-3 py-1.5 rounded-xl border border-rose-500/20 cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1.5 text-xs text-rose-700 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 transition-colors bg-rose-500/10 hover:bg-rose-500/15 px-3 py-1.5 rounded-xl border border-rose-500/20 cursor-pointer whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5 shrink-0" />
                   Cambia alunno
@@ -6468,14 +6468,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             </div>
 
             {/* Navigation sub-tabs inside the student terminal page */}
-            <div className="flex gap-1 p-1 bg-[#0B0F17] rounded-xl mb-6 border border-white/[0.08]">
+            <div className="flex gap-1 p-1 bg-slate-100 dark:bg-[#0B0F17] rounded-xl mb-6 border border-slate-200 dark:border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => { setActiveSubTab("enter-pin"); setSelectedPastSub(null); }}
                 className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   activeSubTab === "enter-pin"
-                    ? "bg-[#1C2538] text-[#F3F5F8] border border-emerald-500/30"
-                    : "text-[#8E9AAE] hover:text-[#F3F5F8] border border-transparent"
+                    ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-emerald-500/30"
+                    : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-transparent"
                 }`}
               >
                 <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -6486,8 +6486,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 onClick={() => { setActiveSubTab("view-history"); setSelectedPastSub(null); }}
                 className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                   activeSubTab === "view-history"
-                    ? "bg-[#1C2538] text-[#F3F5F8] border border-emerald-500/30"
-                    : "text-[#8E9AAE] hover:text-[#F3F5F8] border border-transparent"
+                    ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-emerald-500/30"
+                    : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-transparent"
                 }`}
               >
                 <History className="w-3.5 h-3.5 shrink-0" />
@@ -6497,21 +6497,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {activeSubTab === "enter-pin" && (
               <>
-                <h2 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-[#F3F5F8] mb-2">
+                <h2 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-[#F3F5F8] mb-2">
                   Inserisci PIN sessione
                 </h2>
-                <p className="text-sm text-[#A3AFBF] mb-6">
+                <p className="text-sm text-slate-600 dark:text-[#A3AFBF] mb-6">
                   Indica la tua classe e inserisci il codice d'esame fornito dal docente.
                 </p>
 
                 <div className="space-y-4">
-                  <div className="text-left p-4 rounded-xl bg-[#0B0F17] border border-white/[0.08] space-y-2.5">
+                  <div className="text-left p-4 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] space-y-2.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <label htmlFor="pin-entry-class" className="text-xs font-semibold text-[#F3F5F8] flex items-center gap-1.5">
-                        <GraduationCap className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <label htmlFor="pin-entry-class" className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                        <GraduationCap className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                         <span>La tua classe o sezione *</span>
                       </label>
-                      <span className="text-xs text-[#D4A55A] font-medium">
+                      <span className="text-xs text-[#9A6B20] dark:text-[#D4A55A] font-medium">
                         Obbligatoria
                       </span>
                     </div>
@@ -6542,13 +6542,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const norm = normalizeClassLabel(studentClassInput);
                         if (norm) setStudentClassInput(norm);
                       }}
-                      className={`w-full text-center py-3 px-4 text-base font-mono font-bold tracking-widest uppercase bg-[#111622] border rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] focus:outline-none transition-colors ${
+                      className={`w-full text-center py-3 px-4 text-base font-mono font-bold tracking-widest uppercase bg-white dark:bg-[#111622] border rounded-xl text-slate-900 dark:text-[#F3F5F8] placeholder-[#5F6C82] focus:outline-none transition-colors ${
                         normalizeClassLabel(studentClassInput)
                           ? "border-emerald-500/40 focus:border-emerald-400"
                           : "border-amber-500/45 focus:border-amber-400"
                       }`}
                     />
-                    <p className="text-[11px] text-[#8E9AAE]">
+                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE]">
                       Dichiaro di appartenere alla classe indicata sopra ai fini del raggruppamento nel registro docente.
                     </p>
                   </div>
@@ -6565,21 +6565,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       if (pinError) setPinError("");
                     }}
                     onKeyDown={(e) => e.key === "Enter" && handleCheckPin()}
-                    className="w-full text-center py-4 px-5 text-xl font-mono font-bold tracking-widest uppercase bg-[#0B0F17] border border-white/[0.1] rounded-xl text-[#F3F5F8] placeholder-[#5F6C82] focus:outline-none focus:border-emerald-400 transition-colors"
+                    className="w-full text-center py-4 px-5 text-xl font-mono font-bold tracking-widest uppercase bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] rounded-xl text-slate-900 dark:text-[#F3F5F8] placeholder-[#5F6C82] focus:outline-none focus:border-emerald-400 transition-colors"
                   />
 
                   {isZeroPiiUser && (
                     <div className="p-3.5 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/25 text-left text-xs text-emerald-100/90 leading-relaxed">
-                      <strong className="text-emerald-300 font-semibold">Modalità Pseudonimizzazione attiva:</strong>{" "}
+                      <strong className="text-emerald-700 dark:text-emerald-300 font-semibold">Modalità Pseudonimizzazione attiva:</strong>{" "}
                       stai operando solo con il codice anonimo{" "}
-                      <code className="font-mono font-bold text-emerald-300">{zeroPiiCode || user?.displayName}</code>{" "}
+                      <code className="font-mono font-bold text-emerald-700 dark:text-emerald-300">{zeroPiiCode || user?.displayName}</code>{" "}
                       (nessun nome o email salvato nel cloud).
                     </div>
                   )}
 
                   {pinError && (
-                    <p className="text-sm text-rose-300 bg-rose-500/10 p-3 rounded-xl border border-rose-500/25 text-left flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <p className="text-sm text-rose-700 dark:text-rose-300 bg-rose-500/10 p-3 rounded-xl border border-rose-500/25 text-left flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
                       <span>{pinError}</span>
                     </p>
                   )}
@@ -6588,7 +6588,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     type="button"
                     onClick={handleCheckPin}
                     disabled={pinLoading}
-                    className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold disabled:bg-[#1C2538] disabled:text-[#6F7B91] rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold disabled:bg-slate-200 dark:disabled:bg-[#1C2538] disabled:text-slate-400 dark:disabled:text-[#6F7B91] rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     {pinLoading ? (
                       <RefreshCw className="w-5 h-5 animate-spin" />
@@ -6624,11 +6624,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       : unlockedPast?.mainErrors || selectedPastSub.Errori_Principali || parsedEval?.mainErrors;
 
                     return (
-                      <div className="space-y-6 animate-fadeIn text-left text-slate-100">
+                      <div className="space-y-6 animate-fadeIn text-left text-slate-900 dark:text-slate-100">
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                           <button
                             onClick={() => setSelectedPastSub(null)}
-                            className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition-colors cursor-pointer"
+                            className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                           >
                             <ArrowLeft className="w-4 h-4" />
                             Torna all'elenco esiti
@@ -6643,37 +6643,37 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           </button>
                         </div>
 
-                        <div className="p-4 bg-[#0B0F17] border border-white/[0.08] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div className="p-4 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                           <div>
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className={`text-[10px] font-mono uppercase font-bold px-2 py-0.5 rounded-md border ${
                                 selectedPastSub.Tipo === "Quiz"
-                                  ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
-                                  : "bg-[#D4A55A]/12 text-[#D4A55A] border-[#D4A55A]/30"
+                                  ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
+                                  : "bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border-[#D4A55A]/30"
                               }`}>
                                 {selectedPastSub.Tipo || "Verifica"}
                               </span>
-                              <span className="text-xs text-slate-400 font-semibold font-mono">PIN: {selectedPastSub.Pin}</span>
+                              <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold font-mono">PIN: {selectedPastSub.Pin}</span>
                               {selectedPastSub.Assigned_Fila && (
-                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-md bg-[#D4A55A]/15 text-[#F3E2C1] border border-[#D4A55A]/30">
+                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-md bg-[#D4A55A]/15 text-[#7A5110] dark:text-[#F3E2C1] border border-[#D4A55A]/30">
                                   Fila {selectedPastSub.Assigned_Fila}
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-slate-400 mt-1.5">Svolto il: {formatItalianDateTime(selectedPastSub.Timestamp, "full", "N/D")}</p>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5">Svolto il: {formatItalianDateTime(selectedPastSub.Timestamp, "full", "N/D")}</p>
                           </div>
                           <div className="text-left sm:text-right">
                             <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">
                               {pastIsPending ? "Voto della Prova" : "Voto Consigliato IA"}
                             </p>
-                            <p className={`text-2xl font-display font-bold mt-0.5 ${pastIsPending ? "text-rose-400" : "text-teal-400"}`}>{pastGrade}</p>
+                            <p className={`text-2xl font-display font-bold mt-0.5 ${pastIsPending ? "text-rose-700 dark:text-rose-400" : "text-teal-700 dark:text-teal-400"}`}>{pastGrade}</p>
                             {parsedEval?.evaluationMode === "deterministic" && (
-                              <span className="mt-1 inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-amber-500/10 text-amber-300 border-amber-500/30">
+                              <span className="mt-1 inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30">
                                 Valutazione di riserva (senza IA) – da revisionare
                               </span>
                             )}
                             {pastIsPending && (
-                              <span className="mt-1 inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-rose-500/10 text-rose-300 border-rose-500/30">
+                              <span className="mt-1 inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30">
                                 Valutazione sospesa – in attesa del docente
                               </span>
                             )}
@@ -6681,27 +6681,27 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         </div>
 
                         {pastUnlockingId === selectedPastSub.id && (
-                          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs flex items-center gap-2">
+                          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2">
                             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                             <span>Sblocco soluzioni differite in corso dal registro sicuro...</span>
                           </div>
                         )}
 
                         {pastSolutionsMasked && pastUnlockingId !== selectedPastSub.id && (
-                          <div className="p-3.5 rounded-2xl bg-amber-950/35 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                            <div className="space-y-1 text-xs text-amber-100/90">
-                              <p className="font-bold text-amber-300 flex items-center gap-1.5">
+                          <div className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div className="space-y-1 text-xs text-amber-900 dark:text-amber-100/90">
+                              <p className="font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                                 <Lock className="w-3.5 h-3.5 shrink-0" />
                                 <span>Soluzioni e spiegazioni attualmente differite dal docente</span>
                               </p>
                               {pastUnlockStatusMsg && (
-                                <p className="text-[11px] text-amber-200/80">{pastUnlockStatusMsg}</p>
+                                <p className="text-[11px] text-amber-800/90 dark:text-amber-200/80">{pastUnlockStatusMsg}</p>
                               )}
                             </div>
                             <button
                               type="button"
                               onClick={() => setPastUnlockRetryNonce((n) => n + 1)}
-                              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-800 dark:text-amber-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
                               <span>Verifica Sblocco Ora</span>
@@ -6711,18 +6711,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                         {/* AI Personalized Study & Recovery Plan Section */}
                         {(Boolean(selectedPastSub.Piano_Recupero) || selectedPastSub.Piano_Recupero_Abilitato === true) && (
-                        <div className="bg-[#0B0F17] border border-white/[0.08] p-5 rounded-2xl space-y-4">
-                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
-                            <div className="flex items-center gap-2 text-emerald-300">
-                              <GraduationCap className="w-4 h-4 text-emerald-400 shrink-0" />
-                              <h4 className="text-xs font-semibold text-[#F3F5F8]">Docenza Tutor: Piano di recupero IA</h4>
+                        <div className="bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] p-5 rounded-2xl space-y-4">
+                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-200/90 dark:border-white/[0.07] pb-3">
+                            <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                              <GraduationCap className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                              <h4 className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8]">Docenza Tutor: Piano di recupero IA</h4>
                             </div>
                             {!selectedPastSub.Piano_Recupero && !isEvaluationPending(parsedEval) && !pastSolutionsMasked && (
                               <button
                                 type="button"
                                 onClick={() => handleGenerateRecoveryPlan(selectedPastSub.id, selectedPastSub)}
                                 disabled={generatingPlan}
-                                className="text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-[#04140E] disabled:bg-[#1C2538] disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+                                className="text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-[#04140E] disabled:bg-slate-200 dark:disabled:bg-[#1C2538] disabled:text-slate-400 dark:disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                               >
                                 {generatingPlan ? (
                                   <>
@@ -6742,23 +6742,23 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           {selectedPastSub.Piano_Recupero ? (
                             <div className="space-y-3">
                               <div 
-                                className="text-xs text-[#D7E0EE] leading-relaxed space-y-2.5 bg-[#111622] p-4 border border-white/[0.08] rounded-xl"
+                                className="text-xs text-slate-800 dark:text-[#D7E0EE] leading-relaxed space-y-2.5 bg-white dark:bg-[#111622] p-4 border border-slate-200 dark:border-white/[0.08] rounded-xl"
                                 dangerouslySetInnerHTML={{ __html: formatMarkdown(selectedPastSub.Piano_Recupero) }}
                               />
                             </div>
                           ) : (
-                            <div className="text-xs text-slate-400 leading-relaxed py-1.5">
+                            <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed py-1.5">
                               {generatingPlan ? (
                                 <div className="space-y-1.5">
-                                  <p className="text-emerald-400 font-mono animate-pulse flex items-center gap-2">
+                                  <p className="text-emerald-700 dark:text-emerald-400 font-mono animate-pulse flex items-center gap-2">
                                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                                     {recoveryProgressLabel(recoveryProgress)}
                                   </p>
-                                  <p className="text-[11px] text-slate-400">
+                                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
                                     {recoveryProgressHint(recoveryProgress)}
                                   </p>
                                   {recoveryProgress && recoveryProgress.position > 0 && (
-                                    <div className="h-1 w-full max-w-xs bg-slate-800 rounded-full overflow-hidden">
+                                    <div className="h-1 w-full max-w-xs bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                                       <div
                                         className="h-full bg-emerald-500 transition-all duration-700 ease-out"
                                         style={{ width: `${recoveryProgressPercent(recoveryProgress)}%` }}
@@ -6767,7 +6767,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   )}
                                 </div>
                               ) : pastSolutionsMasked ? (
-                                <div className="space-y-1 text-amber-200/80">
+                                <div className="space-y-1 text-amber-800/90 dark:text-amber-200/80">
                                   <p>🔒 Il Piano di Recupero personalizzato sarà generabile dopo la pubblicazione delle soluzioni da parte del docente.</p>
                                 </div>
                               ) : (
@@ -6783,13 +6783,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                         {/* Feedback report card judgment */}
                         {selectedPastSub.Feedback_Generale && (
-                          <div className="bg-[#111622] p-4.5 border border-white/[0.08] rounded-2xl space-y-2">
-                            <p className="text-xs font-bold text-[#D4A55A] font-mono uppercase tracking-wider flex items-center gap-1">
+                          <div className="bg-white dark:bg-[#111622] p-4.5 border border-slate-200 dark:border-white/[0.08] rounded-2xl space-y-2">
+                            <p className="text-xs font-bold text-[#9A6B20] dark:text-[#D4A55A] font-mono uppercase tracking-wider flex items-center gap-1">
                               <Award className="w-3.5 h-3.5" />
                               Giudizio Didattico Complessivo
                             </p>
                             <div 
-                              className="text-xs text-slate-300 leading-relaxed space-y-2"
+                              className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-2"
                               dangerouslySetInnerHTML={{ __html: formatMarkdown(selectedPastSub.Feedback_Generale) }}
                             />
                           </div>
@@ -6797,39 +6797,39 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                         {/* Critical Errors recap (masked while deferred solutions locked) */}
                         {!pastSolutionsMasked && effectiveMainErrors && (
-                          <div className="bg-rose-950/30 border border-rose-500/20 p-4.5 rounded-2xl space-y-2">
-                            <h4 className="text-xs font-semibold tracking-wider text-rose-300 uppercase flex items-center gap-1.5">
-                              <AlertTriangle className="w-4 h-4 text-rose-400" />
+                          <div className="bg-rose-50/80 dark:bg-rose-950/30 border border-rose-500/20 p-4.5 rounded-2xl space-y-2">
+                            <h4 className="text-xs font-semibold tracking-wider text-rose-700 dark:text-rose-300 uppercase flex items-center gap-1.5">
+                              <AlertTriangle className="w-4 h-4 text-rose-700 dark:text-rose-400" />
                               Errori Principali Rilevati
                             </h4>
                             <div 
-                              className="text-xs text-rose-100/90 leading-relaxed"
+                              className="text-xs text-rose-900 dark:text-rose-100/90 leading-relaxed"
                               dangerouslySetInnerHTML={{ __html: formatMarkdown(effectiveMainErrors) }}
                             />
                           </div>
                         )}
 
                         {/* Correctness Recap */}
-                        <div className="bg-slate-950/40 p-4.5 border border-white/5 rounded-2xl text-[11px] space-y-2">
-                          <p className="font-bold text-slate-400 uppercase tracking-widest font-mono text-[9px]">Dati di Rendimento</p>
+                        <div className="bg-slate-50/80 dark:bg-slate-950/40 p-4.5 border border-slate-200/80 dark:border-white/5 rounded-2xl text-[11px] space-y-2">
+                          <p className="font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest font-mono text-[9px]">Dati di Rendimento</p>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                             <div>
                               <p className="text-slate-500">Autovalutazione</p>
-                              <p className="text-xs font-bold text-slate-200 mt-0.5">
+                              <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
                                 {formatSelfAssessmentDisplay(selectedPastSub.Autovalutazione, { emptyLabel: "N.D." }).text}
                               </p>
                             </div>
                             {selectedPastSub.Tipo === "Quiz" ? (
                               <div>
                                 <p className="text-slate-500">Crocette Esatte</p>
-                                <p className="text-xs font-bold text-slate-200 mt-0.5">
+                                <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
                                   {pastSolutionsMasked ? "🔒 Differito" : `${selectedPastSub.Punteggio_MC || 0} risposta/e`}
                                 </p>
                               </div>
                             ) : (
                               <div>
                                 <p className="text-slate-500">Punti Oggettivi</p>
-                                <p className="text-xs font-bold text-slate-200 mt-0.5">
+                                <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
                                   {pastSolutionsMasked
                                     ? "🔒 Differito"
                                     : selectedPastSub.Punteggio_MC !== undefined &&
@@ -6850,11 +6850,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         {((parsedExamData?.multipleChoice && parsedExamData.multipleChoice.length > 0) || (parsedExamData?.sections && parsedExamData.sections.some((s: any) => s.multipleChoice && s.multipleChoice.length > 0))) && (
                           <div className="space-y-4 pt-2">
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                                 Dettaglio Risposte Sezione Multipla:
                               </h4>
                               {pastSolutionsMasked && (
-                                <span className="text-[10px] px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 font-semibold">
+                                <span className="text-[10px] px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-200 font-semibold">
                                   🔒 Soluzioni differite dal docente
                                 </span>
                               )}
@@ -6870,35 +6870,35 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     key={q.id || iIdx}
                                     className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
                                       hideDetail
-                                        ? "bg-slate-900/50 border-white/10 text-slate-300"
+                                        ? "bg-slate-50/90 dark:bg-slate-900/50 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300"
                                         : isCorrect
-                                        ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-300"
-                                        : "bg-red-950/15 border-red-500/20 text-red-300"
+                                        ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                        : "bg-red-950/15 border-red-500/20 text-red-700 dark:text-red-300"
                                     }`}
                                   >
                                     <span className="font-bold text-sm">
                                       {pastSolutionsMasked ? "📝" : !sel.hasCorrectKey ? "🔒" : isCorrect ? "✅" : "❌"}
                                     </span>
                                     <div>
-                                      <p className="font-semibold text-slate-200">{iIdx + 1}. {q.question}</p>
+                                      <p className="font-semibold text-slate-800 dark:text-slate-200">{iIdx + 1}. {q.question}</p>
                                       <QuestionFigure src={parsedExamData?.images?.[q.id]} />
                                       <p className="mt-1">
-                                        La tua risposta: <span className="font-mono font-bold bg-slate-900/60 px-1.5 py-0.5 rounded">{uAns}</span>
+                                        La tua risposta: <span className="font-mono font-bold bg-white/90 dark:bg-slate-900/60 px-1.5 py-0.5 rounded">{uAns}</span>
                                       </p>
                                       {!pastSolutionsMasked && !sel.hasCorrectKey && (
-                                        <p className="mt-1 text-amber-300/90 text-[11px]">
+                                        <p className="mt-1 text-amber-700 dark:text-amber-300/90 text-[11px]">
                                           Soluzione non inclusa in questa copia archiviata.
                                         </p>
                                       )}
                                       {!hideDetail && !isCorrect && sel.correctText && (
-                                        <p className="mt-1 text-emerald-400">
+                                        <p className="mt-1 text-emerald-700 dark:text-emerald-400">
                                           Risposta corretta: <span className="font-semibold">{sel.correctText}</span>
                                         </p>
                                       )}
                                       {!hideDetail && q.explanation && (
-                                        <div className="mt-2 text-[11px] text-slate-300 bg-black/30 p-2 rounded-lg border border-white/5 flex items-start gap-1.5">
+                                        <div className="mt-2 text-[11px] text-slate-700 dark:text-slate-300 bg-slate-100/80 dark:bg-black/30 p-2 rounded-lg border border-slate-200/80 dark:border-white/5 flex items-start gap-1.5">
                                           <span className="shrink-0">💡</span>
-                                          <span><strong className="text-slate-200">Spiegazione:</strong> {q.explanation}</span>
+                                          <span><strong className="text-slate-800 dark:text-slate-200">Spiegazione:</strong> {q.explanation}</span>
                                         </div>
                                       )}
                                     </div>
@@ -6931,25 +6931,25 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   key={fib.id || fIdx}
                                   className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
                                     hideFibDetail
-                                      ? "bg-slate-900/50 border-white/10 text-slate-300"
+                                      ? "bg-slate-50/90 dark:bg-slate-900/50 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300"
                                       : isCorrect
-                                      ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-300"
-                                      : "bg-red-950/15 border-red-500/20 text-red-300"
+                                      ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                      : "bg-red-950/15 border-red-500/20 text-red-700 dark:text-red-300"
                                   }`}
                                 >
                                   <span className="font-bold text-sm shrink-0">
                                     {pastSolutionsMasked ? "📝" : !hasExpected ? "🔒" : isCorrect ? "✅" : "❌"}
                                   </span>
                                   <div className="space-y-1.5 flex-1">
-                                    <p className="font-semibold text-slate-200">
+                                    <p className="font-semibold text-slate-800 dark:text-slate-200">
                                       {before}
                                       <span
                                         className={`inline-block font-mono font-bold px-2 py-0.5 rounded mx-1 text-xs border ${
                                           hideFibDetail
-                                            ? "bg-slate-800 text-slate-200 border-white/15"
+                                            ? "bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-white/15"
                                             : isCorrect
-                                            ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                                            : "bg-red-500/20 text-red-200 border-red-500/30"
+                                            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                            : "bg-red-500/20 text-red-800 dark:text-red-200 border-red-500/30"
                                         }`}
                                       >
                                         {val || "[Nessuna risposta]"}
@@ -6958,16 +6958,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     </p>
                                     <QuestionFigure src={parsedExamData?.images?.[fib.id]} />
                                     <div className="text-[11px] space-y-0.5">
-                                      <p className="text-slate-400">
-                                        La tua risposta: <span className="font-mono font-bold text-slate-200 bg-slate-900/60 px-1.5 py-0.5 rounded">{val || "Nessuna data"}</span>
+                                      <p className="text-slate-600 dark:text-slate-400">
+                                        La tua risposta: <span className="font-mono font-bold text-slate-800 dark:text-slate-200 bg-white/90 dark:bg-slate-900/60 px-1.5 py-0.5 rounded">{val || "Nessuna data"}</span>
                                       </p>
                                       {!hideFibDetail && !isCorrect && expected && (
-                                        <p className="text-emerald-400">
+                                        <p className="text-emerald-700 dark:text-emerald-400">
                                           Risposta attesa / accettata: <span className="font-semibold">{expected}</span>
                                         </p>
                                       )}
                                       {!hideFibDetail && isSynonymAcceptance && (
-                                        <p className="text-teal-300 text-[10.5px] italic">
+                                        <p className="text-teal-700 dark:text-teal-300 text-[10.5px] italic">
                                           💡 Risposta accettata con flessibilità didattica come sinonimo o variante valida del termine atteso ({expected}).
                                         </p>
                                       )}
@@ -6979,7 +6979,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                           return (
                             <div className="space-y-4 pt-2">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                                 Dettaglio Risposte & Correzioni Singole: Completamento
                               </h4>
                               <div className="space-y-4">
@@ -6991,7 +6991,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 {secGroups.map((sec: any, sIdx: number) => (
                                   <div key={`past-fib-sec-${sIdx}`} className="space-y-3">
                                     {secGroups.length > 1 && (
-                                      <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-white/5 pb-1">
+                                      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-white/5 pb-1">
                                         {sec.title || `Sezione ${sIdx + 1}`}
                                       </p>
                                     )}
@@ -7017,7 +7017,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           if (entries.length === 0) return null;
                           return (
                             <div className="space-y-4 pt-2">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                                 Dettaglio Punteggi Domande Aperte:
                               </h4>
                               <div className="space-y-4">
@@ -7029,18 +7029,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
 
                                   return (
-                                    <div key={entry.id || iIdx} className="bg-slate-950/40 border border-white/5 rounded-2xl p-4.5 space-y-3">
-                                      <p className="text-xs font-bold font-mono text-slate-300">
+                                    <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
+                                      <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
                                         DOMANDA APERTA {mcOffset + iIdx + 1}
                                       </p>
-                                      {entry.question?.question && <p className="font-semibold text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
+                                      {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
                                       <QuestionFigure src={parsedExamData?.images?.[entry.id]} />
-                                      <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5">
+                                      <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5">
                                         &ldquo;{displayAnswer}&rdquo;
                                       </div>
-                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
+                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#111622] p-4 rounded-xl border border-slate-200 dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
                                         <div className="flex-1 space-y-1 leading-relaxed text-left">
-                                          <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
+                                          <span className="font-bold text-[10px] uppercase tracking-wider text-teal-700 dark:text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                                           <p
                                             dangerouslySetInnerHTML={{
                                               __html: !hasEvaluation
@@ -7053,10 +7053,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                         </div>
                                         <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
                                           !hasEvaluation
-                                            ? "bg-slate-500/10 text-slate-300 border-slate-500/30"
+                                            ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
                                             : (score ?? 0) >= 6
-                                            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                            : "bg-red-500/10 text-red-100 border-red-500/20"
+                                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
+                                            : "bg-red-500/10 text-red-900 dark:text-red-100 border-red-500/20"
                                         }`}>
                                           Voto: {hasEvaluation ? `${score}/10` : "N.V."}
                                         </div>
@@ -7081,7 +7081,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           if (entries.length === 0) return null;
                           return (
                             <div className="space-y-4 pt-2">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                                 Dettaglio Punteggi Riflessioni Workbook:
                               </h4>
                               <div className="space-y-4">
@@ -7093,17 +7093,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
 
                                   return (
-                                    <div key={entry.id || iIdx} className="bg-slate-950/40 border border-white/5 rounded-2xl p-4.5 space-y-3">
-                                      <p className="text-xs font-bold font-mono text-slate-300">
+                                    <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
+                                      <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
                                         RIFLESSIONE CRITICA {iIdx + 1}
                                       </p>
-                                      {entry.question?.question && <p className="font-semibold text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
-                                      <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5">
+                                      {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
+                                      <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5">
                                         &ldquo;{displayAnswer}&rdquo;
                                       </div>
-                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
+                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#111622] p-4 rounded-xl border border-slate-200 dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
                                         <div className="flex-1 space-y-1 leading-relaxed text-left">
-                                          <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
+                                          <span className="font-bold text-[10px] uppercase tracking-wider text-teal-700 dark:text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                                           <p
                                             dangerouslySetInnerHTML={{
                                               __html: !hasEvaluation
@@ -7116,10 +7116,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                         </div>
                                         <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
                                           !hasEvaluation
-                                            ? "bg-slate-500/10 text-slate-300 border-slate-500/30"
+                                            ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
                                             : (score ?? 0) >= 6
-                                            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                            : "bg-red-500/10 text-red-100 border-red-500/20"
+                                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
+                                            : "bg-red-500/10 text-red-900 dark:text-red-100 border-red-500/20"
                                         }`}>
                                           Voto: {hasEvaluation ? `${score}/10` : "N.V."}
                                         </div>
@@ -7174,8 +7174,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                     return (
                       <div className="space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2">
-                          <h3 className="text-sm font-bold text-slate-300 uppercase tracking-wider">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/5 pb-2">
+                          <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                             Storico Personale Valutazioni
                           </h3>
                           {historyClasses.length > 1 && (
@@ -7185,8 +7185,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 onClick={() => setHistoryClassFilter("ALL")}
                                 className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
                                   historyClassFilter === "ALL"
-                                    ? "bg-teal-500/20 text-teal-200 border-teal-500/40"
-                                    : "bg-slate-900/70 text-slate-400 border-white/10 hover:text-white"
+                                    ? "bg-teal-500/20 text-teal-800 dark:text-teal-200 border-teal-500/40"
+                                    : "bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
                                 }`}
                               >
                                 Tutte ({historyList.length})
@@ -7198,8 +7198,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   onClick={() => setHistoryClassFilter(cls)}
                                   className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase border transition-all cursor-pointer ${
                                     historyClassFilter === cls
-                                      ? "bg-teal-500/20 text-teal-200 border-teal-500/40"
-                                      : "bg-slate-900/70 text-slate-400 border-white/10 hover:text-white"
+                                      ? "bg-teal-500/20 text-teal-800 dark:text-teal-200 border-teal-500/40"
+                                      : "bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
                                   }`}
                                 >
                                   {cls}
@@ -7218,7 +7218,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 value={historySearchQuery}
                                 onChange={(e) => setHistorySearchQuery(e.target.value)}
                                 placeholder="Cerca per PIN, materia o voto..."
-                                className="w-full pl-8 pr-3 py-1.5 bg-slate-950/70 border border-white/10 rounded-xl text-xs text-white placeholder-slate-500 outline-none focus:border-teal-500/60"
+                                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-500 outline-none focus:border-teal-500/60"
                               />
                             </div>
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -7229,8 +7229,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   onClick={() => setHistoryTypeFilter(tKey)}
                                   className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
                                     historyTypeFilter === tKey
-                                      ? "bg-emerald-500/18 text-emerald-200 border-emerald-500/40"
-                                      : "bg-slate-900/70 text-slate-400 border-white/10 hover:text-white"
+                                      ? "bg-emerald-500/18 text-emerald-800 dark:text-emerald-200 border-emerald-500/40"
+                                      : "bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
                                   }`}
                                 >
                                   {tKey === "ALL" ? "Tutti" : tKey}
@@ -7244,8 +7244,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   }
                                   className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${
                                     historyTypeFilter === "DEFERRED"
-                                      ? "bg-amber-500/25 text-amber-200 border-amber-500/50"
-                                      : "bg-slate-900/70 text-amber-300/80 border-amber-500/20 hover:border-amber-500/40"
+                                      ? "bg-amber-500/25 text-amber-800 dark:text-amber-200 border-amber-500/50"
+                                      : "bg-white dark:bg-slate-900/70 text-amber-700/90 dark:text-amber-300/80 border-amber-500/20 hover:border-amber-500/40"
                                   }`}
                                 >
                                   <Lock className="w-2.5 h-2.5" />
@@ -7258,11 +7258,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                         {historyLoading ? (
                           <div className="py-10 text-center text-slate-500 text-xs flex flex-col items-center justify-center gap-3">
-                            <RefreshCw className="w-5 h-5 animate-spin text-teal-400" />
+                            <RefreshCw className="w-5 h-5 animate-spin text-teal-700 dark:text-teal-400" />
                             <span>Recupero dei compiti d'istituto in corso...</span>
                           </div>
                         ) : historyError ? (
-                          <p className="text-xs text-red-400 bg-red-500/5 p-3 rounded-xl border border-red-500/10">
+                          <p className="text-xs text-red-700 dark:text-red-400 bg-red-500/5 p-3 rounded-xl border border-red-500/10">
                             {historyError}
                           </p>
                         ) : historyList.length === 0 ? (
@@ -7271,7 +7271,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             <p className="text-slate-600 text-[11px]">Usa la scheda "Svolgi Esame" per avviare il tuo primo test d'esame.</p>
                           </div>
                         ) : visibleHistory.length === 0 ? (
-                          <div className="py-8 text-center text-slate-400 text-xs space-y-2 bg-slate-950/35 rounded-2xl border border-white/5">
+                          <div className="py-8 text-center text-slate-600 dark:text-slate-400 text-xs space-y-2 bg-slate-950/35 rounded-2xl border border-slate-200/80 dark:border-white/5">
                             <p>Nessun compito corrisponde ai filtri selezionati.</p>
                             <button
                               type="button"
@@ -7280,7 +7280,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 setHistoryTypeFilter("ALL");
                                 setHistorySearchQuery("");
                               }}
-                              className="px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-teal-300 text-[11px] font-semibold cursor-pointer"
+                              className="px-3 py-1 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 hover:bg-slate-900/[0.07] dark:hover:bg-white/10 text-teal-700 dark:text-teal-300 text-[11px] font-semibold cursor-pointer"
                             >
                               Azzera filtri
                             </button>
@@ -7297,30 +7297,30 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 <div
                                   key={sub.id}
                                   onClick={() => setSelectedPastSub(sub)}
-                                  className="p-3.5 bg-slate-950/45 hover:bg-slate-950 border border-white/5 hover:border-white/10 rounded-2xl flex items-center justify-between gap-4 cursor-pointer transition-all active:scale-[0.99] group"
+                                  className="p-3.5 bg-slate-950/45 hover:bg-slate-950 border border-slate-200/80 dark:border-white/5 hover:border-white/10 rounded-2xl flex items-center justify-between gap-4 cursor-pointer transition-all active:scale-[0.99] group"
                                 >
                                   <div className="space-y-1">
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className={`text-[9px] uppercase font-semibold px-2 py-0.5 rounded-full border ${
                                         sub.Tipo === "Quiz"
-                                          ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
-                                          : "bg-[#D4A55A]/12 text-[#D4A55A] border-[#D4A55A]/30"
+                                          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
+                                          : "bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border-[#D4A55A]/30"
                                       }`}>
                                         {sub.Tipo}
                                       </span>
-                                      <span className="text-xs text-slate-400 font-semibold font-mono">PIN: {sub.Pin}</span>
+                                      <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold font-mono">PIN: {sub.Pin}</span>
                                       {subClass !== UNSPECIFIED_CLASS_LABEL && (
-                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/30">
+                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30">
                                           Classe {subClass}
                                         </span>
                                       )}
                                       {sub.Assigned_Fila && (
-                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#F3E2C1] border border-[#D4A55A]/30">
+                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#7A5110] dark:text-[#F3E2C1] border border-[#D4A55A]/30">
                                           Fila {sub.Assigned_Fila}
                                         </span>
                                       )}
                                       {listDeferredLocked && (
-                                        <span className="inline-flex items-center gap-1 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                        <span className="inline-flex items-center gap-1 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                                           <Lock className="w-2.5 h-2.5" />
                                           Soluzioni differite
                                         </span>
@@ -7330,7 +7330,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       {sub.Session_Titolo ? `${sub.Session_Titolo} · ` : ""}Svolto il: {dateStr}
                                     </p>
                                     {sub.Piano_Recupero && (
-                                      <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-medium">
+                                      <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400 font-medium">
                                         <BookOpen className="w-3 h-3" />
                                         Piano di recupero attivo
                                       </span>
@@ -7342,7 +7342,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       <p className="text-[9px] text-slate-500 uppercase font-mono">
                                         {listIsPending ? "In attesa" : "Voto IA"}
                                       </p>
-                                      <p className={`text-sm font-display font-semibold leading-tight ${listIsPending ? "text-rose-400" : "text-teal-400"}`}>
+                                      <p className={`text-sm font-display font-semibold leading-tight ${listIsPending ? "text-rose-700 dark:text-rose-400" : "text-teal-700 dark:text-teal-400"}`}>
                                         {listIsPending ? "N.V." : sub.Voto_Suggerito || "N/A"}
                                       </p>
                                     </div>
@@ -7365,36 +7365,36 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen 2: Pre-exam Monitoring setup warning */}
       {activeScreen === "warning" && (
-        <div className="bg-[#111622] border border-white/[0.08] p-6 sm:p-10 rounded-2xl">
-          <div className="flex justify-between items-center mb-6 pb-4 border-b border-white/[0.08]">
+        <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-6 sm:p-10 rounded-2xl">
+          <div className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200 dark:border-white/[0.08]">
             <button 
               onClick={() => setActiveScreen("enter-pin")}
-              className="flex items-center gap-1.5 text-xs text-[#8E9AAE] hover:text-[#F3F5F8] transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Indietro
             </button>
-            <span className="text-xs bg-[#0B0F17] text-[#D4A55A] font-mono font-bold px-3 py-1 rounded-lg border border-white/[0.08] tabular-nums">
+            <span className="text-xs bg-slate-100 dark:bg-[#0B0F17] text-[#9A6B20] dark:text-[#D4A55A] font-mono font-bold px-3 py-1 rounded-lg border border-slate-200 dark:border-white/[0.08] tabular-nums">
               PIN: {sessionPin}
             </span>
           </div>
 
           <div className="flex items-center gap-3.5 mb-6">
-            <div className="p-2.5 bg-amber-500/12 border border-amber-500/25 rounded-xl text-amber-400">
+            <div className="p-2.5 bg-amber-500/12 border border-amber-500/25 rounded-xl text-amber-700 dark:text-amber-400">
               <AlertTriangle className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-xl sm:text-2xl font-display font-bold text-[#F3F5F8] tracking-tight">Modalità Integrità Esame Attiva</h3>
-              <p className="text-sm text-[#8E9AAE]">Educational Architect rileva violazioni di condotta in tempo reale.</p>
+              <h3 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] tracking-tight">Modalità Integrità Esame Attiva</h3>
+              <p className="text-sm text-slate-600 dark:text-[#8E9AAE]">Educational Architect rileva violazioni di condotta in tempo reale.</p>
             </div>
           </div>
 
-          <div className="space-y-4 bg-[#0B0F17] p-6 rounded-xl border border-white/[0.08] text-sm leading-relaxed mb-6">
+          <div className="space-y-4 bg-slate-100 dark:bg-[#0B0F17] p-6 rounded-xl border border-slate-200 dark:border-white/[0.08] text-sm leading-relaxed mb-6">
             <p className="font-semibold text-yellow-500 flex items-center gap-2">
               <Info className="w-4 h-4 shrink-0" />
               Comportamenti monitorati e registrati nel log d'esame del docente:
             </p>
-            <ul className="space-y-2.5 text-slate-300 pl-2">
+            <ul className="space-y-2.5 text-slate-700 dark:text-slate-300 pl-2">
               <li className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-red-400 rounded-full shrink-0" />
                 <span><b>Schermo Diviso / Multi-Finestra vietato</b>: È rigorosamente proibito affiancare altre applicazioni (es. WhatsApp, chat, browser). Il test richiede schermo intero a 100%.</span>
@@ -7417,31 +7417,31 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           {/* Real-time Display Integrity / Split-Screen Diagnosis Box */}
           <div className="mb-8">
             {splitScreenInfo.isSplit ? (
-              <div className="p-4 bg-red-950/60 border-2 border-red-500/50 rounded-2xl text-left space-y-3 shadow-lg animate-pulse">
+              <div className="p-4 bg-red-50 dark:bg-red-950/60 border-2 border-red-500/50 rounded-2xl text-left space-y-3 shadow-lg animate-pulse">
                 <div className="flex items-start gap-3">
-                  <div className="p-2 bg-red-500/20 rounded-xl text-red-400 shrink-0 mt-0.5">
+                  <div className="p-2 bg-red-500/20 rounded-xl text-red-700 dark:text-red-400 shrink-0 mt-0.5">
                     <AlertTriangle className="w-5 h-5" />
                   </div>
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-bold text-red-300">
+                      <h4 className="text-sm font-bold text-red-700 dark:text-red-300">
                         ⚠️ Violazione Rilevata: Schermo Diviso / Multi-Finestra Attivo
                       </h4>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-red-500/30 text-red-200 border border-red-500/40 font-bold">
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-red-500/30 text-red-800 dark:text-red-200 border border-red-500/40 font-bold">
                         Spazio occupato: {Math.round(splitScreenInfo.ratio * 100)}%
                       </span>
                     </div>
-                    <p className="text-xs text-red-200/90 leading-relaxed">
+                    <p className="text-xs text-red-800 dark:text-red-200/90 leading-relaxed">
                       {splitScreenInfo.reason || "L'applicazione è attualmente aperta in modalità ridotta o condivisa con un'altra app (es. WhatsApp, app di messaggistica o browser)."}
                     </p>
-                    <p className="text-[11px] text-red-300 font-semibold pt-1">
+                    <p className="text-[11px] text-red-700 dark:text-red-300 font-semibold pt-1">
                       ⛔ L'avvio della prova è <b>bloccato</b>. Chiudi l'altra applicazione ed espandi il test a schermo intero per sbloccare l'esame.
                     </p>
                   </div>
                 </div>
 
                 <div className="pt-2 border-t border-red-500/20 flex flex-col sm:flex-row items-center justify-between gap-2">
-                  <span className="text-[10px] text-red-400/80 font-mono">
+                  <span className="text-[10px] text-red-700 dark:text-red-400/80 font-mono">
                     Stato dispositivo: Multi-Window attivo ({splitScreenInfo.mode || "verticale"})
                   </span>
                   <button
@@ -7461,12 +7461,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 </div>
               </div>
             ) : (
-              <div className="p-3.5 bg-emerald-950/40 border border-emerald-500/30 rounded-2xl flex items-center justify-between gap-3 text-emerald-300 text-xs">
+              <div className="p-3.5 bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-500/30 rounded-2xl flex items-center justify-between gap-3 text-emerald-700 dark:text-emerald-300 text-xs">
                 <div className="flex items-center gap-2">
-                  <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <CheckCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                   <span className="font-semibold">Schermo intero verificato (nessuna applicazione affiancata rilevata)</span>
                 </div>
-                <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2.5 py-0.5 rounded-full font-mono font-bold border border-emerald-500/20">
+                <span className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 px-2.5 py-0.5 rounded-full font-mono font-bold border border-emerald-500/20">
                   100% OK ✓
                 </span>
               </div>
@@ -7474,27 +7474,27 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           </div>
 
           {/* Class / Section mandatory confirmation input before starting */}
-          <div className="mb-6 p-4 bg-slate-950/60 border border-white/10 rounded-2xl space-y-3">
+          <div className="mb-6 p-4 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-2xl space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-0.5 text-left">
-                <label htmlFor="student-class-confirm" className="text-xs font-bold text-slate-200 flex items-center gap-1.5 flex-wrap">
-                  <GraduationCap className="w-4 h-4 text-teal-400 shrink-0" />
+                <label htmlFor="student-class-confirm" className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 flex-wrap">
+                  <GraduationCap className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
                   <span>Classe / Sezione * (Obbligatoria)</span>
                   {(sessionTargetClass || sessionAllowedClasses.length > 0) && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/30">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30">
                       {sessionRestrictClasses ? "Vincolata: " : "Sessione: "}
                       {sessionAllowedClasses.length > 0 ? sessionAllowedClasses.join(", ") : sessionTargetClass}
                     </span>
                   )}
                 </label>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
                   Dichiarazione obbligatoria: usata dal docente per raggruppare tutte le consegne per classe.
                 </p>
                 {sessionRestrictClasses &&
                   sessionAllowedClasses.length > 0 &&
                   normalizeClassLabel(studentClassInput) &&
                   !sessionAllowedClasses.includes(normalizeClassLabel(studentClassInput)) && (
-                    <p className="text-[11px] text-red-300 font-semibold pt-0.5">
+                    <p className="text-[11px] text-red-700 dark:text-red-300 font-semibold pt-0.5">
                       ⛔ Accesso bloccato: il docente ha riservato la prova a {sessionAllowedClasses.join(", ")}.
                     </p>
                   )}
@@ -7502,7 +7502,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   sessionTargetClass &&
                   normalizeClassLabel(studentClassInput) &&
                   normalizeClassLabel(studentClassInput) !== sessionTargetClass && (
-                    <p className="text-[11px] text-amber-300 font-medium pt-0.5">
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium pt-0.5">
                       ⚠️ Nota: hai dichiarato {normalizeClassLabel(studentClassInput)}, mentre il PIN indica {sessionTargetClass}. Verifica che sia corretto.
                     </p>
                   )}
@@ -7524,12 +7524,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   if (norm) setStudentClassInput(norm);
                 }}
                 placeholder={sessionAllowedClasses[0] || sessionTargetClass ? `es. ${sessionAllowedClasses[0] || sessionTargetClass}` : "es. 3A, 4B INF"}
-                className="sm:w-44 p-2.5 bg-slate-900 border border-white/15 focus:border-teal-400 rounded-xl text-white text-xs font-bold uppercase tracking-wider outline-none text-center"
+                className="sm:w-44 p-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/15 focus:border-teal-400 rounded-xl text-slate-900 dark:text-white text-xs font-bold uppercase tracking-wider outline-none text-center"
               />
             </div>
             {sessionAllowedClasses.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-white/5 text-left">
-                <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider mr-1">
+              <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-200/80 dark:border-white/5 text-left">
+                <span className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold tracking-wider mr-1">
                   Selezione rapida:
                 </span>
                 {sessionAllowedClasses.map((cls) => {
@@ -7544,8 +7544,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase border transition-all cursor-pointer ${
                         isSelected
-                          ? "bg-teal-500/25 text-teal-200 border-teal-400 shadow-sm"
-                          : "bg-slate-900 text-slate-300 border-white/10 hover:border-teal-500/40"
+                          ? "bg-teal-500/25 text-teal-800 dark:text-teal-200 border-teal-400 shadow-sm"
+                          : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-teal-500/40"
                       }`}
                     >
                       {cls}
@@ -7566,7 +7566,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           >
             {splitScreenInfo.isSplit ? (
               <>
-                <AlertTriangle className="w-5 h-5 text-amber-200" />
+                <AlertTriangle className="w-5 h-5 text-amber-800 dark:text-amber-200" />
                 <span>⚠️ Schermo Diviso Rilevato — Chiudi l'altra app per Iniziare</span>
               </>
             ) : (
@@ -7601,7 +7601,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               ? "bg-[#faf6eb] text-[#2b251a] border-amber-900/20"
               : contrastTheme === "light"
               ? "bg-[#ffffff] text-[#0f172a] border-slate-300"
-              : "bg-[#111622] border-white/[0.08] text-[#F3F5F8]"
+              : "bg-white dark:bg-[#111622] border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F3F5F8]"
           }`}>
             {/* Accessibility and Inclusive Tools Bar (BES / DSA) */}
             <div className={`mb-6 p-3 rounded-xl border transition-colors ${
@@ -7609,17 +7609,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 ? "bg-amber-100/60 border-amber-300 text-amber-950"
                 : contrastTheme === "light"
                 ? "bg-slate-100 border-slate-200 text-slate-900"
-                : "bg-[#0B0F17] border-white/[0.08] text-[#F3F5F8]"
+                : "bg-slate-100 dark:bg-[#0B0F17] border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F3F5F8]"
             }`}>
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setShowAccessibilityBar(!showAccessibilityBar)}
-                  className="flex items-center gap-1.5 text-xs font-bold text-teal-400 hover:text-teal-300 transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 text-xs font-bold text-teal-700 dark:text-teal-400 hover:text-teal-700 dark:hover:text-teal-300 transition-colors cursor-pointer"
                 >
                   <Eye className="w-4 h-4" />
                   <span>Strumenti di Accessibilità & Inclusione (BES / DSA)</span>
-                  <span className="text-[10px] text-slate-400 font-normal">
+                  <span className="text-[10px] text-slate-600 dark:text-slate-400 font-normal">
                     {showAccessibilityBar ? "▲ Nascondi" : "▼ Personalizza"}
                   </span>
                 </button>
@@ -7634,7 +7634,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const idx = order.indexOf(speechRate);
                         setSpeechRate(order[(idx + 1) % order.length]);
                       }}
-                      className="px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all bg-emerald-500/15 text-emerald-200 border-emerald-500/35 hover:bg-emerald-500/25 inline-flex items-center gap-1"
+                      className="px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35 hover:bg-emerald-500/25 inline-flex items-center gap-1"
                       title="Cambia velocemente la velocità della lettura vocale (0.85× Lenta, 1× Normale, 1.15× Rapida)"
                     >
                       <Volume2 className="w-3 h-3" />
@@ -7646,8 +7646,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     onClick={() => setReadingRuler(!readingRuler)}
                     className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
                       readingRuler
-                        ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                        : "bg-slate-900 text-slate-400 border-white/5 hover:text-white"
+                        ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40"
+                        : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
                     }`}
                     title="Attiva la riga guida di lettura che segue il puntatore"
                   >
@@ -7657,10 +7657,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               </div>
 
               {showAccessibilityBar && (
-                <div className="pt-2 border-t border-white/5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs animate-fadeIn mt-2">
+                <div className="pt-2 border-t border-slate-200/80 dark:border-white/5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs animate-fadeIn mt-2">
                   {/* Font size */}
                   <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Dimensione Testo</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 block">Dimensione Testo</span>
                     <div className="flex items-center gap-1">
                       {(["normal", "large", "xlarge"] as const).map((sz) => (
                         <button
@@ -7669,8 +7669,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           onClick={() => setFontSize(sz)}
                           className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-colors border ${
                             fontSize === sz
-                              ? "bg-[#161D2C] text-[#F3F5F8] border-emerald-500/40"
-                              : "bg-[#0B0F17] text-[#8E9AAE] border-white/[0.08] hover:text-[#F3F5F8]"
+                              ? "bg-slate-100 dark:bg-[#161D2C] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/40"
+                              : "bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-[#8E9AAE] border-slate-200 dark:border-white/[0.08] hover:text-slate-900 dark:hover:text-[#F3F5F8]"
                           }`}
                         >
                           {sz === "normal" && "Normale"}
@@ -7683,15 +7683,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                   {/* Contrast Theme */}
                   <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-[#8E9AAE] block">Contrasto Visivo</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-[#8E9AAE] block">Contrasto Visivo</span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => setContrastTheme("dark")}
                         className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-colors border ${
                           contrastTheme === "dark"
-                            ? "bg-[#161D2C] text-[#F3F5F8] border-emerald-500/40"
-                            : "bg-[#0B0F17] text-[#8E9AAE] border-white/[0.08] hover:text-[#F3F5F8]"
+                            ? "bg-slate-100 dark:bg-[#161D2C] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/40"
+                            : "bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-[#8E9AAE] border-slate-200 dark:border-white/[0.08] hover:text-slate-900 dark:hover:text-[#F3F5F8]"
                         }`}
                       >
                         Notte
@@ -7702,7 +7702,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all ${
                           contrastTheme === "sepia"
                             ? "bg-amber-600 text-white"
-                            : "bg-slate-900 text-slate-400 border border-white/5 hover:text-white"
+                            : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
                         }`}
                       >
                         Carta / Seppia
@@ -7713,7 +7713,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         className={`flex-1 py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all ${
                           contrastTheme === "light"
                             ? "bg-white text-slate-900 font-extrabold"
-                            : "bg-slate-900 text-slate-400 border border-white/5 hover:text-white"
+                            : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
                         }`}
                       >
                         Giorno
@@ -7723,14 +7723,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                   {/* Reading aids */}
                   <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Supporti di Lettura</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 block">Supporti di Lettura</span>
                     <button
                       type="button"
                       onClick={() => setReadingRuler(!readingRuler)}
                       className={`w-full py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all ${
                         readingRuler
-                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                          : "bg-slate-900 text-slate-400 border-white/5 hover:text-white"
+                          ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40"
+                          : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
                       }`}
                     >
                       Guida Riga {readingRuler ? "✓" : ""}
@@ -7739,9 +7739,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                   {/* Voice speed & timbre controls when Question Read-Aloud is enabled */}
                   {allowQuestionReadAloudSession && (
-                    <div className="sm:col-span-3 pt-2 mt-0.5 border-t border-white/5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="sm:col-span-3 pt-2 mt-0.5 border-t border-slate-200/80 dark:border-white/5 flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] uppercase font-bold text-emerald-300 flex items-center gap-1">
+                        <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                           <Volume2 className="w-3.5 h-3.5" />
                           <span>Velocità Voce:</span>
                         </span>
@@ -7752,8 +7752,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             onClick={() => setSpeechRate(opt.rate)}
                             className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border cursor-pointer transition-all ${
                               speechRate === opt.rate
-                                ? "bg-emerald-500/25 border-emerald-400 text-emerald-200"
-                                : "bg-slate-900 text-slate-400 border-white/10 hover:text-white"
+                                ? "bg-emerald-500/25 border-emerald-400 text-emerald-800 dark:text-emerald-200"
+                                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
                             }`}
                           >
                             {opt.label}
@@ -7761,7 +7761,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         ))}
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] uppercase font-bold text-slate-400">Timbro:</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400">Timbro:</span>
                         {TTS_VOICE_OPTIONS.map((v) => (
                           <button
                             key={v.id}
@@ -7772,8 +7772,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             }}
                             className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border cursor-pointer transition-all ${
                               speechVoice === v.id
-                                ? "bg-teal-500/25 border-teal-400 text-teal-200"
-                                : "bg-slate-900 text-slate-400 border-white/10 hover:text-white"
+                                ? "bg-teal-500/25 border-teal-400 text-teal-800 dark:text-teal-200"
+                                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
                             }`}
                           >
                             {v.label}
@@ -7786,22 +7786,22 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               )}
             </div>
 
-            <div className="border-b border-white/5 pb-4 mb-6 text-center">
+            <div className="border-b border-slate-200/80 dark:border-white/5 pb-4 mb-6 text-center">
               <div className="flex items-center justify-center gap-2 mb-1 flex-wrap">
-                <p className="text-xs uppercase font-mono tracking-wider text-teal-400 font-semibold">
+                <p className="text-xs uppercase font-mono tracking-wider text-teal-700 dark:text-teal-400 font-semibold">
                   {examType === "quiz" ? "Quiz dell'Istituto" : "Quaderno Workbook"}
                 </p>
                 {assignedFila && (
-                  <span className="px-2 py-0.5 rounded-md bg-[#D4A55A]/18 border border-[#D4A55A]/35 text-[#F3E2C1] text-[10px] font-bold uppercase tracking-wider">
+                  <span className="px-2 py-0.5 rounded-md bg-[#D4A55A]/18 border border-[#D4A55A]/35 text-[#7A5110] dark:text-[#F3E2C1] text-[10px] font-bold uppercase tracking-wider">
                     Traccia Fila {assignedFila}
                   </span>
                 )}
               </div>
-              <h2 className="text-xl sm:text-2xl font-display font-bold text-white whitespace-pre-line">
+              <h2 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-white whitespace-pre-line">
                 {examType === "quiz" ? (examData?.title || "Test Valutativo") : (examData?.title || "Workbook Inattivo")}
               </h2>
               {typeof examData?.description === "string" && examData.description.trim() && (
-                <p className="mt-2.5 max-w-2xl mx-auto text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-line text-left bg-slate-950/40 border border-white/5 rounded-xl px-4 py-3">
+                <p className="mt-2.5 max-w-2xl mx-auto text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line text-left bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-xl px-4 py-3">
                   {examData.description}
                 </p>
               )}
@@ -7990,13 +7990,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               const pct = Math.round((doneCount / navItems.length) * 100);
               const visibleNavItems = navOnlyMissing && missingCount > 0 ? navItems.filter((it) => !it.answered) : navItems;
               return (
-                <div className="mb-6 p-3.5 rounded-2xl bg-slate-950/45 border border-white/10 space-y-2.5 text-left">
+                <div className="mb-6 p-3.5 rounded-2xl bg-slate-950/45 border border-slate-200 dark:border-white/10 space-y-2.5 text-left">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <span className="text-xs font-bold text-slate-200">
-                        Progresso Prova: <span className="font-mono text-teal-300">{doneCount}/{navItems.length}</span>
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Progresso Prova: <span className="font-mono text-teal-700 dark:text-teal-300">{doneCount}/{navItems.length}</span>
                       </span>
-                      <span className={`text-[11px] font-semibold ${missingCount === 0 ? "text-emerald-300" : "text-amber-300"}`}>
+                      <span className={`text-[11px] font-semibold ${missingCount === 0 ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
                         {missingCount === 0 ? "Tutte completate ✓" : `${missingCount} da completare`}
                       </span>
                     </div>
@@ -8006,15 +8006,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         onClick={() => setNavOnlyMissing((v) => !v)}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors self-start sm:self-auto ${
                           navOnlyMissing
-                            ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                            : "bg-slate-900/70 border-white/10 text-slate-300 hover:text-white"
+                            ? "bg-amber-500/20 border-amber-400/50 text-amber-800 dark:text-amber-200"
+                            : "bg-white dark:bg-slate-900/70 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                         }`}
                       >
                         {navOnlyMissing ? "Mostra tutti" : `Solo mancanti (${missingCount})`}
                       </button>
                     )}
                   </div>
-                  <div className="h-1.5 w-full bg-slate-900 rounded-full overflow-hidden border border-white/5">
+                  <div className="h-1.5 w-full bg-white dark:bg-slate-900 rounded-full overflow-hidden border border-slate-200/80 dark:border-white/5">
                     <div
                       className={`h-full transition-all duration-300 ${
                         missingCount === 0 ? "bg-emerald-400" : "bg-teal-400"
@@ -8042,8 +8042,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         title={`Vai al quesito ${it.num} (${it.shortType})`}
                         className={`w-7 h-7 rounded-lg text-xs font-mono font-bold border transition-all cursor-pointer flex items-center justify-center ${
                           it.answered
-                            ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-200 hover:bg-emerald-500/30"
-                            : "bg-slate-900/80 border-white/15 text-slate-300 hover:border-amber-400/60 hover:text-amber-200"
+                            ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/30"
+                            : "bg-white/95 dark:bg-slate-900/80 border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-300 hover:border-amber-400/60 hover:text-amber-800 dark:hover:text-amber-200"
                         }`}
                       >
                         {it.num}
@@ -8074,12 +8074,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           className="p-4 rounded-2xl bg-sky-500/8 border border-sky-500/20 space-y-1.5 text-left"
                         >
                           {typeof blk?.title === "string" && blk.title.trim() && (
-                            <p className="text-sm font-bold text-sky-200 whitespace-pre-line">
+                            <p className="text-sm font-bold text-sky-800 dark:text-sky-200 whitespace-pre-line">
                               {blk.title}
                             </p>
                           )}
                           {typeof blk?.body === "string" && blk.body.trim() && (
-                            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-line">
+                            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
                               {blk.body}
                               {renderSpeakButton(
                                 `${blk?.title ? `${blk.title}. ` : ""}${blk.body}`,
@@ -8100,13 +8100,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   return (
                     <div key={`mc_${itemKey}`}>
                       {renderQuizIntroBlocks(q, `mc_${itemKey}`)}
-                      <div id={`q_mc_${itemKey}`} className="p-5 bg-slate-950/30 border border-white/5 rounded-2xl space-y-4 transition-all">
+                      <div id={`q_mc_${itemKey}`} className="p-5 bg-slate-50/70 dark:bg-slate-950/30 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4 transition-all">
                         <div className="space-y-2">
-                          <p className="font-medium text-slate-200 whitespace-pre-line">
-                            <span className="text-emerald-400 font-bold mr-2">{displayNum}.</span>
+                          <p className="font-medium text-slate-800 dark:text-slate-200 whitespace-pre-line">
+                            <span className="text-emerald-700 dark:text-emerald-400 font-bold mr-2">{displayNum}.</span>
                             {q.question}
                             {q.required === true && (
-                              <span className="text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
+                              <span className="text-rose-700 dark:text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
                             )}
                             {renderSpeakButton(
                               `${q.question}. ${q.description ? `${q.description}. ` : ""}${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
@@ -8115,7 +8115,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             <QuestionMeta q={q} />
                           </p>
                           {typeof q.description === "string" && q.description.trim() && (
-                            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed whitespace-pre-line pl-3 border-l-2 border-teal-500/30">
+                            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line pl-3 border-l-2 border-teal-500/30">
                               {q.description}
                             </p>
                           )}
@@ -8129,7 +8129,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 const raw = e.target.value;
                                 if (raw !== "") handleSelectMC(q.id, Number(raw));
                               }}
-                              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/15 text-sm text-white focus:outline-none focus:border-teal-400 transition-colors cursor-pointer"
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-slate-900/80 border border-slate-300 dark:border-white/15 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-teal-400 transition-colors cursor-pointer"
                             >
                               <option value="">Seleziona un&apos;opzione…</option>
                               {(q.options || []).map((opt: string, optIdx: number) => (
@@ -8148,15 +8148,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 onClick={() => handleSelectMC(q.id, optIdx)}
                                 className={`p-3.5 rounded-xl border text-left text-sm transition-all flex items-center justify-between gap-3 group cursor-pointer ${
                                   userSel === optIdx
-                                    ? "bg-teal-500/10 border-teal-500 text-white font-medium"
-                                    : "bg-slate-900/60 border-white/5 text-slate-400 hover:border-white/20 hover:text-slate-300"
+                                    ? "bg-teal-500/10 border-teal-500 text-slate-900 dark:text-white font-medium"
+                                    : "bg-white/90 dark:bg-slate-900/60 border-slate-200/80 dark:border-white/5 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-white/20 hover:text-slate-800 dark:hover:text-slate-300"
                                 }`}
                               >
                                 <span className="whitespace-pre-line">{opt}</span>
                                 <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                                   userSel === optIdx
-                                    ? "border-teal-400 bg-teal-400/20 text-teal-400"
-                                    : "border-slate-700 group-hover:border-slate-500"
+                                    ? "border-teal-400 bg-teal-400/20 text-teal-700 dark:text-teal-400"
+                                    : "border-slate-300 dark:border-slate-700 group-hover:border-slate-500"
                                 }`}>
                                   {userSel === optIdx && <div className="w-1.5 h-1.5 bg-teal-400 rounded-full" />}
                                 </div>
@@ -8294,19 +8294,19 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   return (
                     <div key={`oe_${itemKey}`}>
                       {renderQuizIntroBlocks(q, `oe_${itemKey}`)}
-                      <div id={`q_oe_${itemKey}`} className="p-5 bg-slate-950/30 border border-white/5 rounded-2xl space-y-4 transition-all">
+                      <div id={`q_oe_${itemKey}`} className="p-5 bg-slate-50/70 dark:bg-slate-950/30 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4 transition-all">
                         <div className="space-y-2">
-                          <p className="font-medium text-slate-200 whitespace-pre-line">
-                            <span className="text-emerald-400 font-bold mr-2">{displayNum}.</span>
+                          <p className="font-medium text-slate-800 dark:text-slate-200 whitespace-pre-line">
+                            <span className="text-emerald-700 dark:text-emerald-400 font-bold mr-2">{displayNum}.</span>
                             {q.question}
                             {q.required === true && (
-                              <span className="text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
+                              <span className="text-rose-700 dark:text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
                             )}
                             {renderSpeakButton(oeSpeechText, `quiz_oe_${itemKey}`)}
                             <QuestionMeta q={q} />
                           </p>
                           {typeof q.description === "string" && q.description.trim() && (
-                            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed whitespace-pre-line pl-3 border-l-2 border-emerald-500/30">
+                            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line pl-3 border-l-2 border-emerald-500/30">
                               {q.description}
                             </p>
                           )}
@@ -8319,7 +8319,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               <select
                                 value={choiceState.selected[0] || ""}
                                 onChange={(e) => handleInputOE(q.id, e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/15 text-sm text-white focus:outline-none focus:border-teal-400 transition-colors cursor-pointer"
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-slate-900/80 border border-slate-300 dark:border-white/15 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-teal-400 transition-colors cursor-pointer"
                               >
                                 <option value="">Seleziona un&apos;opzione…</option>
                                 {choiceOptions.map((opt, optIdx) => (
@@ -8343,8 +8343,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     onClick={() => handleChoiceOptionClick(opt)}
                                     className={`w-full p-3.5 rounded-xl border text-left text-sm transition-all flex items-center gap-3 group cursor-pointer ${
                                       isSelected
-                                        ? "bg-teal-500/12 border-teal-400/70 text-white font-medium"
-                                        : "bg-slate-900/60 border-white/10 text-slate-300 hover:border-white/25 hover:text-white"
+                                        ? "bg-teal-500/12 border-teal-400/70 text-slate-900 dark:text-white font-medium"
+                                        : "bg-white/90 dark:bg-slate-900/60 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-white/25 hover:text-slate-900 dark:hover:text-white"
                                     }`}
                                   >
                                     <span
@@ -8353,12 +8353,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       } border-2 flex items-center justify-center shrink-0 transition-all ${
                                         isSelected
                                           ? "border-teal-400 bg-teal-500/20"
-                                          : "border-slate-600 group-hover:border-slate-400"
+                                          : "border-slate-300 dark:border-slate-600 group-hover:border-slate-400"
                                       }`}
                                     >
                                       {isSelected &&
                                         (isCheckbox ? (
-                                          <span className="text-[11px] font-bold text-teal-300 leading-none">✓</span>
+                                          <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300 leading-none">✓</span>
                                         ) : (
                                           <span className="w-2.5 h-2.5 rounded-full bg-teal-400" />
                                         ))}
@@ -8373,7 +8373,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   className={`p-3 rounded-xl border transition-all flex flex-wrap items-center gap-3 ${
                                     choiceState.otherSelected
                                       ? "bg-teal-500/12 border-teal-400/70"
-                                      : "bg-slate-900/60 border-white/10"
+                                      : "bg-white/90 dark:bg-slate-900/60 border-slate-200 dark:border-white/10"
                                   }`}
                                 >
                                   <button
@@ -8381,7 +8381,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     role={choiceType === "CHECKBOX" ? "checkbox" : "radio"}
                                     aria-checked={choiceState.otherSelected}
                                     onClick={handleChoiceOtherToggle}
-                                    className="inline-flex items-center gap-3 text-sm text-slate-300 hover:text-white cursor-pointer"
+                                    className="inline-flex items-center gap-3 text-sm text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                                   >
                                     <span
                                       className={`w-5 h-5 ${
@@ -8389,12 +8389,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       } border-2 flex items-center justify-center shrink-0 ${
                                         choiceState.otherSelected
                                           ? "border-teal-400 bg-teal-500/20"
-                                          : "border-slate-600"
+                                          : "border-slate-300 dark:border-slate-600"
                                       }`}
                                     >
                                       {choiceState.otherSelected &&
                                         (choiceType === "CHECKBOX" ? (
-                                          <span className="text-[11px] font-bold text-teal-300 leading-none">✓</span>
+                                          <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300 leading-none">✓</span>
                                         ) : (
                                           <span className="w-2.5 h-2.5 rounded-full bg-teal-400" />
                                         ))}
@@ -8409,7 +8409,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     }}
                                     onChange={(e) => handleChoiceOtherTextChange(e.target.value)}
                                     placeholder="Specifica la tua risposta..."
-                                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-950/70 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-teal-400"
+                                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-500 focus:outline-none focus:border-teal-400"
                                   />
                                 </div>
                               )}
@@ -8417,13 +8417,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           )
                         ) : hasGrid ? (
                           <div className="space-y-2.5">
-                            <div className="overflow-x-auto rounded-2xl border border-white/10 bg-slate-950/55">
+                            <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-950/55">
                               <table className="w-full border-collapse text-left">
                                 <thead>
-                                  <tr className="border-b border-white/10 bg-slate-900/70">
+                                  <tr className="border-b border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/70">
                                     <th
                                       scope="col"
-                                      className="py-3 px-3.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 min-w-[200px] sm:min-w-[260px]"
+                                      className="py-3 px-3.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 min-w-[200px] sm:min-w-[260px]"
                                     >
                                       Voce
                                     </th>
@@ -8431,7 +8431,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       <th
                                         key={cIdx}
                                         scope="col"
-                                        className="py-3 px-2.5 text-center text-xs font-semibold text-slate-200 min-w-[92px] align-bottom"
+                                        className="py-3 px-2.5 text-center text-xs font-semibold text-slate-800 dark:text-slate-200 min-w-[92px] align-bottom"
                                       >
                                         {col}
                                       </th>
@@ -8444,13 +8444,13 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     return (
                                       <tr
                                         key={rIdx}
-                                        className={`border-b border-white/5 last:border-b-0 transition-colors ${
+                                        className={`border-b border-slate-200/80 dark:border-white/5 last:border-b-0 transition-colors ${
                                           rIdx % 2 === 0 ? "bg-white/[0.015]" : "bg-transparent"
                                         } hover:bg-teal-500/[0.04]`}
                                       >
                                         <th
                                           scope="row"
-                                          className="py-3 px-3.5 text-xs sm:text-sm font-normal text-slate-200 leading-snug"
+                                          className="py-3 px-3.5 text-xs sm:text-sm font-normal text-slate-800 dark:text-slate-200 leading-snug"
                                         >
                                           {rowLabel}
                                         </th>
@@ -8464,7 +8464,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                                 aria-checked={checked}
                                                 aria-label={`${rowLabel} — ${colLabel}`}
                                                 onClick={() => handleGridToggle(rIdx, cIdx)}
-                                                className="inline-flex items-center justify-center w-9 h-9 rounded-xl hover:bg-white/5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                                                className="inline-flex items-center justify-center w-9 h-9 rounded-xl hover:bg-slate-900/[0.04] dark:hover:bg-white/5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
                                               >
                                                 <span
                                                   className={`w-5 h-5 ${
@@ -8472,12 +8472,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                                   } border-2 flex items-center justify-center transition-all ${
                                                     checked
                                                       ? "border-teal-400 bg-teal-500/20 shadow-[0_0_10px_rgba(45,212,191,0.28)]"
-                                                      : "border-slate-600 bg-slate-900/70 hover:border-slate-400"
+                                                      : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/70 hover:border-slate-400"
                                                   }`}
                                                 >
                                                   {checked &&
                                                     (isGridCheckbox ? (
-                                                      <span className="text-[11px] font-bold text-teal-300 leading-none">✓</span>
+                                                      <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300 leading-none">✓</span>
                                                     ) : (
                                                       <span className="w-2.5 h-2.5 rounded-full bg-teal-400" />
                                                     ))}
@@ -8496,8 +8496,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               <span
                                 className={
                                   answeredGridRows >= gridRows.length
-                                    ? "text-emerald-400 font-semibold"
-                                    : "text-amber-300/90 font-medium"
+                                    ? "text-emerald-700 dark:text-emerald-400 font-semibold"
+                                    : "text-amber-700 dark:text-amber-300/90 font-medium"
                                 }
                               >
                                 {answeredGridRows} / {gridRows.length} righe compilate
@@ -8507,7 +8507,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 <button
                                   type="button"
                                   onClick={() => handleInputOE(q.id, "")}
-                                  className="text-slate-400 hover:text-red-300 underline cursor-pointer"
+                                  className="text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 underline cursor-pointer"
                                 >
                                   Azzera griglia
                                 </button>
@@ -8515,10 +8515,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             </div>
                           </div>
                         ) : hasScale ? (
-                          <div className="p-4 rounded-2xl bg-slate-950/55 border border-white/10 space-y-3">
+                          <div className="p-4 rounded-2xl bg-slate-950/55 border border-slate-200 dark:border-white/10 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-3">
                               {q.scale?.lowLabel && (
-                                <span className="text-xs text-slate-400 font-medium">{q.scale.lowLabel}</span>
+                                <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">{q.scale.lowLabel}</span>
                               )}
                               <div className="flex items-center justify-center gap-2 sm:gap-3 flex-wrap mx-auto">
                                 {Array.from({ length: scaleHigh - scaleLow + 1 }, (_, i) => scaleLow + i).map((val) => {
@@ -8532,8 +8532,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       onClick={() => handleInputOE(q.id, String(val))}
                                       className={`w-10 h-10 rounded-full border-2 font-mono font-bold text-sm transition-all cursor-pointer flex items-center justify-center ${
                                         selected
-                                          ? "border-teal-400 bg-teal-500/20 text-white shadow-[0_0_12px_rgba(45,212,191,0.3)]"
-                                          : "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500 hover:text-white"
+                                          ? "border-teal-400 bg-teal-500/20 text-slate-900 dark:text-white shadow-[0_0_12px_rgba(45,212,191,0.3)]"
+                                          : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 hover:border-slate-500 hover:text-slate-900 dark:hover:text-white"
                                       }`}
                                     >
                                       {val}
@@ -8542,7 +8542,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 })}
                               </div>
                               {q.scale?.highLabel && (
-                                <span className="text-xs text-slate-400 font-medium">{q.scale.highLabel}</span>
+                                <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">{q.scale.highLabel}</span>
                               )}
                             </div>
                           </div>
@@ -8552,7 +8552,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               type={nativeInputType === "datetime" ? "datetime-local" : nativeInputType}
                               value={savedValue}
                               onChange={(e) => handleInputOE(q.id, e.target.value)}
-                              className="w-full px-3.5 py-2.5 bg-slate-950/60 border border-white/15 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500 transition-colors"
+                              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-300 dark:border-white/15 rounded-xl text-slate-900 dark:text-white text-sm focus:outline-none focus:border-emerald-500 transition-colors"
                             />
                           </div>
                         ) : isShort ? (
@@ -8562,7 +8562,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               value={savedValue}
                               onChange={(e) => handleInputOE(q.id, e.target.value)}
                               placeholder="La tua risposta"
-                              className="w-full px-4 py-3 bg-slate-950/60 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors text-sm select-text"
+                              className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors text-sm select-text"
                             />
                           </div>
                         ) : (
@@ -8571,11 +8571,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               value={savedValue}
                               onChange={(e) => handleInputOE(q.id, e.target.value)}
                               placeholder="Scrivi qui i dettagli..."
-                              className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-white/10 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
+                              className="w-full min-h-[140px] p-4 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-2xl text-slate-900 dark:text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
                             />
                             <div className="flex justify-between items-center text-xs text-slate-500 px-1">
                               <span>Severità brevità attiva</span>
-                              <span className={wordCount >= 15 ? "text-emerald-400 font-medium" : "text-slate-500"}>
+                              <span className={wordCount >= 15 ? "text-emerald-700 dark:text-emerald-400 font-medium" : "text-slate-500"}>
                                 {wordCount} parole {wordCount < 15 && "(minimo consigliato: 15-20 per la sufficienza)"}
                               </span>
                             </div>
@@ -8634,18 +8634,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const entries = sortBucketEntries(secMc, secOe);
                         if (entries.length === 0 && !sec?.title && !sec?.description) return null;
                         return (
-                          <div key={`quiz_sec_${sIdx}`} className="p-5 bg-slate-950/25 border border-white/10 rounded-2xl space-y-5">
-                            <div className="border-b border-white/10 pb-3 space-y-1.5">
-                              <span className="text-[10px] font-mono uppercase tracking-wider text-teal-400">
+                          <div key={`quiz_sec_${sIdx}`} className="p-5 bg-slate-950/25 border border-slate-200 dark:border-white/10 rounded-2xl space-y-5">
+                            <div className="border-b border-slate-200 dark:border-white/10 pb-3 space-y-1.5">
+                              <span className="text-[10px] font-mono uppercase tracking-wider text-teal-700 dark:text-teal-400">
                                 Sezione {sIdx + 1} di {quizSections.length}
                               </span>
                               {sec?.title && (
-                                <h3 className="text-base sm:text-lg font-display font-bold text-white whitespace-pre-line">
+                                <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white whitespace-pre-line">
                                   {sec.title}
                                 </h3>
                               )}
                               {typeof sec?.description === "string" && sec.description.trim() && (
-                                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-line">
+                                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
                                   {sec.description}
                                   {renderSpeakButton(
                                     `${sec?.title ? `${sec.title}. ` : ""}${sec.description}`,
@@ -8684,7 +8684,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     {/* MCQ Question List */}
                     {quizMcList.length > 0 && (
                       <div className="space-y-6">
-                        <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase bg-white/5 px-4 py-2 rounded-xl inline-block border border-white/5">
+                        <h3 className="text-xs font-bold tracking-widest text-slate-600 dark:text-slate-400 uppercase bg-slate-900/[0.03] dark:bg-white/5 px-4 py-2 rounded-xl inline-block border border-slate-200/80 dark:border-white/5">
                           SEZIONE A: Scelta Multipla
                         </h3>
 
@@ -8696,8 +8696,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                     {/* Open Ended Question List */}
                     {quizOeList.length > 0 && (
-                      <div className="space-y-6 pt-4 border-t border-white/5">
-                        <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase bg-white/5 px-4 py-2 rounded-xl inline-block border border-white/5">
+                      <div className="space-y-6 pt-4 border-t border-slate-200/80 dark:border-white/5">
+                        <h3 className="text-xs font-bold tracking-widest text-slate-600 dark:text-slate-400 uppercase bg-slate-900/[0.03] dark:bg-white/5 px-4 py-2 rounded-xl inline-block border border-slate-200/80 dark:border-white/5">
                           SEZIONE B: Domande Aperte
                         </h3>
 
@@ -8713,8 +8713,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                 {/* Fallback Reflection Questions if present at root in Quiz */}
                 {quizRqList.length > 0 && (
-                  <div className="space-y-6 pt-4 border-t border-white/5">
-                    <h3 className="text-xs font-bold tracking-widest text-teal-400 uppercase bg-teal-500/10 px-4 py-2 rounded-xl inline-block border border-teal-500/20">
+                  <div className="space-y-6 pt-4 border-t border-slate-200/80 dark:border-white/5">
+                    <h3 className="text-xs font-bold tracking-widest text-teal-700 dark:text-teal-400 uppercase bg-teal-500/10 px-4 py-2 rounded-xl inline-block border border-teal-500/20">
                       SEZIONE C: Domande di Riflessione Critica
                     </h3>
 
@@ -8724,8 +8724,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const wordCount = savedValue.trim() ? savedValue.trim().split(/\s+/).length : 0;
                         return (
                           <div key={q.id || qIdx} id={`q_rq_${q.id || qIdx}`} className="space-y-3 transition-all rounded-2xl p-2 -m-2">
-                            <p className="font-medium text-slate-200 whitespace-pre-line">
-                              <span className="text-teal-400 font-bold mr-2">
+                            <p className="font-medium text-slate-800 dark:text-slate-200 whitespace-pre-line">
+                              <span className="text-teal-700 dark:text-teal-400 font-bold mr-2">
                                 {quizMcList.length + quizOeList.length + qIdx + 1}.
                               </span>
                               {q.question}
@@ -8740,11 +8740,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   handleInputRq(q.id, e.target.value);
                                 }}
                                 placeholder="Scrivi qui la tua riflessione personale..."
-                                className="w-full min-h-[140px] p-4 bg-slate-950/60 border border-teal-500/20 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-teal-500 transition-colors text-sm leading-relaxed select-text"
+                                className="w-full min-h-[140px] p-4 bg-slate-50 dark:bg-slate-950/60 border border-teal-500/20 rounded-2xl text-slate-900 dark:text-white placeholder-slate-600 focus:outline-none focus:border-teal-500 transition-colors text-sm leading-relaxed select-text"
                               />
                               <div className="flex justify-between items-center text-xs text-slate-500 px-1">
                                 <span>Riflessione critica personale</span>
-                                <span className={wordCount >= 15 ? "text-teal-400 font-medium" : "text-slate-500"}>
+                                <span className={wordCount >= 15 ? "text-teal-700 dark:text-teal-400 font-medium" : "text-slate-500"}>
                                   {wordCount} parole
                                 </span>
                               </div>
@@ -8763,8 +8763,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               <div className="space-y-8 text-left">
                 {/* Root level multiple choice questions if present in Workbook */}
                 {examData?.multipleChoice && examData.multipleChoice.length > 0 && (
-                  <div className="p-5 bg-slate-950/20 border border-white/5 rounded-2xl space-y-4">
-                    <h3 className="text-sm font-bold text-teal-400 flex items-center gap-2">
+                  <div className="p-5 bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4">
+                    <h3 className="text-sm font-bold text-teal-700 dark:text-teal-400 flex items-center gap-2">
                       <CheckCircle className="w-4 h-4" />
                       <span>Quesiti a scelta multipla generali</span>
                     </h3>
@@ -8772,9 +8772,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       {examData.multipleChoice.map((q: any, qIdx: number) => {
                         const userSel = answers.mc[q.id];
                         return (
-                          <div key={q.id} id={`wb_root_mc_${q.id || qIdx}`} className="p-4 bg-slate-950/40 border border-white/5 rounded-xl space-y-3 transition-all">
-                            <p className="font-medium text-slate-200 text-sm">
-                              <span className="text-teal-400 font-bold mr-2">{qIdx + 1}.</span>
+                          <div key={q.id} id={`wb_root_mc_${q.id || qIdx}`} className="p-4 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-3 transition-all">
+                            <p className="font-medium text-slate-800 dark:text-slate-200 text-sm">
+                              <span className="text-teal-700 dark:text-teal-400 font-bold mr-2">{qIdx + 1}.</span>
                               {q.question}
                               {renderSpeakButton(
                                 `${q.question}. ${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
@@ -8791,15 +8791,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   onClick={() => handleSelectMC(q.id, optIdx)}
                                   className={`p-3 rounded-xl border text-left text-xs transition-all flex items-center justify-between group ${
                                     userSel === optIdx
-                                      ? "bg-teal-500/15 border-teal-500 text-white font-medium shadow-sm"
-                                      : "bg-slate-900/60 border-white/5 text-slate-300 hover:border-white/20 hover:text-white"
+                                      ? "bg-teal-500/15 border-teal-500 text-slate-900 dark:text-white font-medium shadow-sm"
+                                      : "bg-white/90 dark:bg-slate-900/60 border-slate-200/80 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20 hover:text-slate-900 dark:hover:text-white"
                                   }`}
                                 >
                                   <span>{opt}</span>
                                   <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
                                     userSel === optIdx
-                                      ? "border-teal-400 bg-teal-400/20 text-teal-400"
-                                      : "border-slate-700 group-hover:border-slate-500"
+                                      ? "border-teal-400 bg-teal-400/20 text-teal-700 dark:text-teal-400"
+                                      : "border-slate-300 dark:border-slate-700 group-hover:border-slate-500"
                                   }`}>
                                     {userSel === optIdx && <div className="w-1.5 h-1.5 bg-teal-400 rounded-full" />}
                                   </div>
@@ -8815,8 +8815,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                 {/* Root level fill-in-the-blank questions if present in Workbook */}
                 {examData?.fillInTheBlank && examData.fillInTheBlank.length > 0 && (
-                  <div className="p-5 bg-slate-950/20 border border-white/5 rounded-2xl space-y-4">
-                    <h3 className="text-sm font-bold text-teal-400 flex items-center gap-2">
+                  <div className="p-5 bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4">
+                    <h3 className="text-sm font-bold text-teal-700 dark:text-teal-400 flex items-center gap-2">
                       <FileText className="w-4 h-4" />
                       <span>Completamento testo</span>
                     </h3>
@@ -8825,14 +8825,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const userText = answers.wbFib[fib.id] || "";
                         const { before, after } = getFibSentenceParts(fib.sentence, extractFibExpected(fib));
                         return (
-                          <div key={fib.id || fIdx} id={`wb_root_fib_${fib.id || fIdx}`} className="p-3 bg-slate-950/50 border border-white/5 rounded-xl leading-relaxed text-sm text-slate-300 transition-all">
+                          <div key={fib.id || fIdx} id={`wb_root_fib_${fib.id || fIdx}`} className="p-3 bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200/80 dark:border-white/5 rounded-xl leading-relaxed text-sm text-slate-700 dark:text-slate-300 transition-all">
                             <span>{before}</span>
                             <input
                               type="text"
                               value={userText}
                               onChange={(e) => handleInputFib(fib.id, e.target.value)}
                               placeholder="..."
-                              className="mx-1.5 px-2.5 py-0.5 text-center bg-slate-900 border-b-2 border-teal-500 text-teal-300 font-bold focus:outline-none focus:border-teal-300 w-36 text-sm select-text"
+                              className="mx-1.5 px-2.5 py-0.5 text-center bg-white dark:bg-slate-900 border-b-2 border-teal-500 text-teal-700 dark:text-teal-300 font-bold focus:outline-none focus:border-teal-300 w-36 text-sm select-text"
                             />
                             <span>{after}</span>
                             {renderSpeakButton(
@@ -8848,22 +8848,22 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 )}
 
                 {examData?.sections && examData.sections.map((sec: any, sIdx: number) => (
-                  <div key={sIdx} className="p-5 bg-slate-950/20 border border-white/5 rounded-2xl space-y-6">
-                    <h3 className="text-sm font-bold text-teal-400 flex items-center gap-2">
+                  <div key={sIdx} className="p-5 bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-6">
+                    <h3 className="text-sm font-bold text-teal-700 dark:text-teal-400 flex items-center gap-2">
                       <FileText className="w-4 h-4" />
                       <span>{sIdx + 1}. {sec.title}</span>
                     </h3>
 
                     {sec.sintesi && (
-                      <p className="text-xs text-slate-400 border-l border-teal-500/30 pl-3 leading-relaxed italic">
+                      <p className="text-xs text-slate-600 dark:text-slate-400 border-l border-teal-500/30 pl-3 leading-relaxed italic">
                         {sec.sintesi}
                         {renderSpeakButton(String(sec.sintesi || ""), `wb_sec_${sIdx}_sintesi`)}
                       </p>
                     )}
 
                     {sec.glossary && sec.glossary.length > 0 && (
-                      <div className="p-3.5 bg-slate-950/40 border border-white/5 rounded-xl space-y-2">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-teal-400 flex items-center gap-1.5 flex-wrap">
+                      <div className="p-3.5 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 flex items-center gap-1.5 flex-wrap">
                           <BookOpen className="w-3.5 h-3.5" />
                           <span>Glossario: Concetti Chiave</span>
                           {renderSpeakButton(
@@ -8875,9 +8875,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         </p>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
                           {sec.glossary.map((g: any, gIdx: number) => (
-                            <div key={gIdx} className="bg-slate-950/20 p-2 rounded border border-white/5 space-y-0.5">
-                              <span className="font-bold text-slate-200">{g.term}:</span>{" "}
-                              <span className="text-slate-400">{g.definition}</span>
+                            <div key={gIdx} className="bg-slate-50/60 dark:bg-slate-950/20 p-2 rounded border border-slate-200/80 dark:border-white/5 space-y-0.5">
+                              <span className="font-bold text-slate-800 dark:text-slate-200">{g.term}:</span>{" "}
+                              <span className="text-slate-600 dark:text-slate-400">{g.definition}</span>
                             </div>
                           ))}
                         </div>
@@ -8896,14 +8896,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             const { before, after } = getFibSentenceParts(fib.sentence, extractFibExpected(fib));
                             
                             return (
-                              <div key={fib.id} id={`wb_sec_${sIdx}_fib_${fib.id || fIdx}`} className="p-3 bg-slate-950/50 border border-white/5 rounded-xl leading-relaxed text-sm text-slate-300 transition-all">
+                              <div key={fib.id} id={`wb_sec_${sIdx}_fib_${fib.id || fIdx}`} className="p-3 bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200/80 dark:border-white/5 rounded-xl leading-relaxed text-sm text-slate-700 dark:text-slate-300 transition-all">
                                 <span>{before}</span>
                                 <input
                                   type="text"
                                   value={userText}
                                   onChange={(e) => handleInputFib(fib.id, e.target.value)}
                                   placeholder="..."
-                                  className="mx-1.5 px-2.5 py-0.5 text-center bg-slate-900 border-b-2 border-teal-500 text-teal-300 font-bold focus:outline-none focus:border-teal-300 w-36 text-sm select-text"
+                                  className="mx-1.5 px-2.5 py-0.5 text-center bg-white dark:bg-slate-900 border-b-2 border-teal-500 text-teal-700 dark:text-teal-300 font-bold focus:outline-none focus:border-teal-300 w-36 text-sm select-text"
                                 />
                                 <span>{after}</span>
                                 {renderSpeakButton(
@@ -8921,7 +8921,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     {/* Section Multiple Choice Questions (Crocette) */}
                     {sec.multipleChoice && sec.multipleChoice.length > 0 && (
                       <div className="space-y-4 pt-2">
-                        <p className="text-xs font-bold uppercase tracking-wider text-teal-400 flex items-center gap-1.5">
+                        <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
                           <CheckCircle className="w-3.5 h-3.5" />
                           <span>Quesiti a scelta multipla:</span>
                         </p>
@@ -8929,9 +8929,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           {sec.multipleChoice.map((q: any, qIdx: number) => {
                             const userSel = answers.mc[q.id];
                             return (
-                              <div key={q.id} id={`wb_sec_${sIdx}_mc_${q.id || qIdx}`} className="p-4 bg-slate-950/40 border border-white/5 rounded-xl space-y-3 transition-all">
-                                <p className="font-medium text-slate-200 text-sm">
-                                  <span className="text-teal-400 font-bold mr-2">{qIdx + 1}.</span>
+                              <div key={q.id} id={`wb_sec_${sIdx}_mc_${q.id || qIdx}`} className="p-4 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-3 transition-all">
+                                <p className="font-medium text-slate-800 dark:text-slate-200 text-sm">
+                                  <span className="text-teal-700 dark:text-teal-400 font-bold mr-2">{qIdx + 1}.</span>
                                   {q.question}
                                   {renderSpeakButton(
                                     `${q.question}. ${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
@@ -8948,15 +8948,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                       onClick={() => handleSelectMC(q.id, optIdx)}
                                       className={`p-3 rounded-xl border text-left text-xs transition-all flex items-center justify-between group ${
                                         userSel === optIdx
-                                          ? "bg-teal-500/15 border-teal-500 text-white font-medium shadow-sm"
-                                          : "bg-slate-900/60 border-white/5 text-slate-300 hover:border-white/20 hover:text-white"
+                                          ? "bg-teal-500/15 border-teal-500 text-slate-900 dark:text-white font-medium shadow-sm"
+                                          : "bg-white/90 dark:bg-slate-900/60 border-slate-200/80 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20 hover:text-slate-900 dark:hover:text-white"
                                       }`}
                                     >
                                       <span>{opt}</span>
                                       <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
                                         userSel === optIdx
-                                          ? "border-teal-400 bg-teal-400/20 text-teal-400"
-                                          : "border-slate-700 group-hover:border-slate-500"
+                                          ? "border-teal-400 bg-teal-400/20 text-teal-700 dark:text-teal-400"
+                                          : "border-slate-300 dark:border-slate-700 group-hover:border-slate-500"
                                       }`}>
                                         {userSel === optIdx && <div className="w-1.5 h-1.5 bg-teal-400 rounded-full" />}
                                       </div>
@@ -8982,7 +8982,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             const wordCount = rqValue.trim() ? rqValue.trim().split(/\s+/).length : 0;
                             return (
                               <div key={rq.id} id={`wb_sec_${sIdx}_rq_${rq.id || rIdx}`} className="space-y-2 transition-all rounded-xl p-2 -m-2">
-                                <p className="text-xs font-semibold text-slate-300">
+                                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                   {rIdx + 1}. {rq.question}
                                   {renderSpeakButton(String(rq.question || ""), `wb_sec_${sIdx}_rq_${rq.id || rIdx}`)}
                                   <QuestionMeta q={rq} tone="teal" />
@@ -8991,7 +8991,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   value={rqValue}
                                   onChange={(e) => handleInputRq(rq.id, e.target.value)}
                                   placeholder="Inserisci la tua argomentazione ed i nessi logici..."
-                                  className="w-full min-h-[90px] p-3 bg-slate-950/40 border border-white/10 rounded-xl text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
+                                  className="w-full min-h-[90px] p-3 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
                                 />
                                 <div className="text-[11px] text-right text-slate-500">
                                   {wordCount} parole {wordCount < 15 && "(severità minima adatta: 15-20 parole)"}
@@ -9004,9 +9004,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     )}
 
                     {sec.checklist && sec.checklist.length > 0 && (
-                      <div className="space-y-3 pt-4 border-t border-white/5">
+                      <div className="space-y-3 pt-4 border-t border-slate-200/80 dark:border-white/5">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                          <CheckSquare className="w-3.5 h-3.5 text-teal-400" />
+                          <CheckSquare className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                           <span>Checklist di Autoverifica:</span>
                         </p>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
@@ -9014,14 +9014,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             const itemKey = `${sIdx}_${itemIdx}`;
                             const isChecked = !!checkedChecklist[itemKey];
                             return (
-                              <label key={itemIdx} className="flex items-start gap-2.5 p-2 bg-slate-950/20 border border-white/5 hover:bg-slate-950/40 rounded-lg cursor-pointer select-none transition-colors">
+                              <label key={itemIdx} className="flex items-start gap-2.5 p-2 bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 hover:bg-slate-950/40 rounded-lg cursor-pointer select-none transition-colors">
                                 <input
                                   type="checkbox"
                                   checked={isChecked}
                                   onChange={() => setCheckedChecklist(prev => ({ ...prev, [itemKey]: !isChecked }))}
-                                  className="mt-0.5 rounded border-white/10 accent-emerald-500 focus:ring-0 focus:ring-offset-0 placeholder-transparent bg-slate-900 w-3.5 h-3.5"
+                                  className="mt-0.5 rounded border-slate-200 dark:border-white/10 accent-emerald-500 focus:ring-0 focus:ring-offset-0 placeholder-transparent bg-white dark:bg-slate-900 w-3.5 h-3.5"
                                 />
-                                <span className={`${isChecked ? "line-through text-slate-500" : "text-slate-300"}`}>
+                                <span className={`${isChecked ? "line-through text-slate-500" : "text-slate-700 dark:text-slate-300"}`}>
                                   {item}
                                 </span>
                               </label>
@@ -9035,8 +9035,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
                 {/* Root level reflection questions if present in Workbook */}
                 {examData?.reflectionQuestions && examData.reflectionQuestions.length > 0 && (
-                  <div className="p-5 bg-slate-950/20 border border-white/5 rounded-2xl space-y-4">
-                    <h3 className="text-sm font-bold text-teal-400 flex items-center gap-2">
+                  <div className="p-5 bg-slate-50/60 dark:bg-slate-950/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4">
+                    <h3 className="text-sm font-bold text-teal-700 dark:text-teal-400 flex items-center gap-2">
                       <BookOpen className="w-4 h-4" />
                       <span>Domande di riflessione critiche</span>
                     </h3>
@@ -9046,7 +9046,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         const wordCount = rqValue.trim() ? rqValue.trim().split(/\s+/).length : 0;
                         return (
                           <div key={rq.id || rIdx} id={`wb_root_rq_${rq.id || rIdx}`} className="space-y-2 transition-all rounded-xl p-2 -m-2">
-                            <p className="text-xs font-semibold text-slate-300">
+                            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                               {rIdx + 1}. {rq.question}
                               {renderSpeakButton(String(rq.question || ""), `wb_root_rq_${rq.id || rIdx}`)}
                               <QuestionMeta q={rq} tone="teal" />
@@ -9055,7 +9055,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               value={rqValue}
                               onChange={(e) => handleInputRq(rq.id, e.target.value)}
                               placeholder="Inserisci la tua argomentazione ed i nessi logici..."
-                              className="w-full min-h-[90px] p-3 bg-slate-950/40 border border-white/10 rounded-xl text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
+                              className="w-full min-h-[90px] p-3 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white placeholder-slate-700 focus:outline-none focus:border-emerald-500 transition-colors text-sm leading-relaxed select-text"
                             />
                             <div className="text-[11px] text-right text-slate-500">
                               {wordCount} parole {wordCount < 15 && "(severità minima adatta: 15-20 parole)"}
@@ -9079,15 +9079,15 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen 4: Metacognitive self-assessment dialogue window */}
       {activeScreen === "self-assessment" && (
-        <div className="bg-[#111622] border border-white/[0.08] p-6 sm:p-10 rounded-2xl max-w-lg mx-auto text-center">
-          <div className="w-12 h-12 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-center text-emerald-400 mx-auto mb-5">
+        <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-6 sm:p-10 rounded-2xl max-w-lg mx-auto text-center">
+          <div className="w-12 h-12 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-center text-emerald-700 dark:text-emerald-400 mx-auto mb-5">
             <CheckCircle className="w-6 h-6" />
           </div>
 
-          <h2 className="text-2xl font-display font-bold text-[#F3F5F8] mb-3 tracking-tight">
+          <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-3 tracking-tight">
             Autovalutazione metacognitiva
           </h2>
-          <p className="text-sm text-[#A3AFBF] leading-relaxed mb-8">
+          <p className="text-sm text-slate-600 dark:text-[#A3AFBF] leading-relaxed mb-8">
             Prima della correzione, rifletti brevemente sul tuo lavoro: che voto complessivo (da 2 a 10) ritieni di meritare?
           </p>
 
@@ -9095,7 +9095,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             <select
               value={studentSelfGrade}
               onChange={(e) => setStudentSelfGrade(e.target.value)}
-              className="w-full max-w-xs mx-auto py-3 px-4 bg-[#0B0F17] border border-white/[0.12] rounded-xl text-[#F3F5F8] font-semibold text-center focus:outline-none focus:border-emerald-400 transition-colors"
+              className="w-full max-w-xs mx-auto py-3 px-4 bg-slate-100 dark:bg-[#0B0F17] border border-slate-300/80 dark:border-white/[0.12] rounded-xl text-slate-900 dark:text-[#F3F5F8] font-semibold text-center focus:outline-none focus:border-emerald-400 transition-colors"
             >
               <option value="">Seleziona un voto complessivo...</option>
               <option value="10">10 (Eccellente, approfondito, privo di errori)</option>
@@ -9114,12 +9114,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 <button
                   type="button"
                   onClick={() => setActiveScreen("exam-space")}
-                  className="w-full sm:w-auto px-5 py-3 bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#C6D0DF] hover:text-white rounded-xl font-semibold text-xs transition-colors cursor-pointer"
+                  className="w-full sm:w-auto px-5 py-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white rounded-xl font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Torna al foglio
                 </button>
               ) : (
-                <div className="text-xs text-rose-300 font-medium py-2.5 px-4 bg-rose-500/10 border border-rose-500/25 rounded-xl">
+                <div className="text-xs text-rose-700 dark:text-rose-300 font-medium py-2.5 px-4 bg-rose-500/10 border border-rose-500/25 rounded-xl">
                   Tempo scaduto: modifiche disabilitate.
                 </div>
               )}
@@ -9134,18 +9134,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen 5: Evaluating screen loading animation */}
       {activeScreen === "evaluating" && (
-        <div className="bg-[#111622] border border-white/[0.08] p-10 sm:p-12 rounded-2xl text-center flex flex-col items-center justify-center min-h-[340px]">
+        <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-10 sm:p-12 rounded-2xl text-center flex flex-col items-center justify-center min-h-[340px]">
           <div className="relative mb-6">
-            <div className="w-14 h-14 rounded-full border-4 border-[#1C2538] border-t-emerald-400 animate-spin" />
-            <GraduationCap className="w-5 h-5 text-[#D4A55A] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
+            <div className="w-14 h-14 rounded-full border-4 border-slate-200 dark:border-[#1C2538] border-t-emerald-400 animate-spin" />
+            <GraduationCap className="w-5 h-5 text-[#9A6B20] dark:text-[#D4A55A] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
           </div>
-          <h3 className="text-xl sm:text-2xl font-display font-bold text-[#F3F5F8] mb-2">
+          <h3 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2">
             Valutazione in corso...
           </h3>
-          <p className="text-sm text-[#A3AFBF] max-w-sm mb-4">
+          <p className="text-sm text-slate-600 dark:text-[#A3AFBF] max-w-sm mb-4">
             Analisi delle risposte, dei nessi argomentativi e calcolo del prospetto finale.
           </p>
-          <div className="text-xs bg-[#0B0F17] py-1.5 px-4 rounded-xl border border-white/[0.08] font-mono text-emerald-300 max-w-md">
+          <div className="text-xs bg-slate-100 dark:bg-[#0B0F17] py-1.5 px-4 rounded-xl border border-slate-200 dark:border-white/[0.08] font-mono text-emerald-700 dark:text-emerald-300 max-w-md">
             {savingStatus}
           </div>
         </div>
@@ -9154,18 +9154,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {/* Screen 6: Final Results with detailed layout */}
       {activeScreen === "results" && (
         <div className="space-y-6 text-left animate-fadeIn">
-          <div className="bg-[#111622] border border-white/[0.08] p-6 sm:p-8 rounded-2xl space-y-6">
-            <div className="text-center pb-6 border-b border-white/[0.07]">
-              <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-center text-emerald-400 mx-auto mb-4">
+          <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-6 sm:p-8 rounded-2xl space-y-6">
+            <div className="text-center pb-6 border-b border-slate-200/90 dark:border-white/[0.07]">
+              <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-center text-emerald-700 dark:text-emerald-400 mx-auto mb-4">
                 <CheckCircle className="w-7 h-7" />
               </div>
-              <p className="text-xs font-mono text-[#D4A55A]">
+              <p className="text-xs font-mono text-[#9A6B20] dark:text-[#D4A55A]">
                 Consegna registrata
               </p>
-              <h2 className="text-2xl font-display font-bold text-[#F3F5F8] mt-1 flex items-center justify-center gap-2.5 flex-wrap">
+              <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mt-1 flex items-center justify-center gap-2.5 flex-wrap">
                 <span>Risultati della valutazione</span>
                 {assignedFila && (
-                  <span className="font-mono text-xs text-emerald-300 font-semibold">
+                  <span className="font-mono text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
                     · Fila {assignedFila}
                   </span>
                 )}
@@ -9173,10 +9173,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             </div>
 
             {/* Action Bar: Print / Export Official Report */}
-            <div className="flex items-center justify-between flex-wrap gap-3 bg-[#0B0F17] p-4 rounded-xl border border-white/[0.08]">
+            <div className="flex items-center justify-between flex-wrap gap-3 bg-slate-100 dark:bg-[#0B0F17] p-4 rounded-xl border border-slate-200 dark:border-white/[0.08]">
               <div className="flex items-center gap-2.5">
-                <GraduationCap className="w-5 h-5 text-emerald-400 shrink-0" />
-                <span className="text-xs text-[#C6D0DF] font-medium">
+                <GraduationCap className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span className="text-xs text-slate-700 dark:text-[#C6D0DF] font-medium">
                   Scheda di valutazione didattica pronta per la consultazione o la stampa.
                 </span>
               </div>
@@ -9194,32 +9194,32 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 from a transient automatic evaluation suspension. */}
             {isEvaluationPending(evaluation) && (
               evaluation?.aiOpenGradingDisabled ? (
-                <div className="bg-[#111622] border border-[#D4A55A]/35 rounded-2xl p-5 space-y-2">
-                  <div className="flex items-center gap-2 text-[#F3E2C1]">
-                    <GraduationCap className="w-5 h-5 shrink-0 text-[#D4A55A]" />
+                <div className="bg-white dark:bg-[#111622] border border-[#D4A55A]/35 rounded-2xl p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-[#7A5110] dark:text-[#F3E2C1]">
+                    <GraduationCap className="w-5 h-5 shrink-0 text-[#9A6B20] dark:text-[#D4A55A]" />
                     <h4 className="text-sm font-bold uppercase tracking-wider">
                       Consegna completata — Correzione manuale del docente (Senza IA · D.M. 215/2026)
                     </h4>
                   </div>
-                  <p className="text-sm text-[#D7E0EE] leading-relaxed">
+                  <p className="text-sm text-slate-800 dark:text-[#D7E0EE] leading-relaxed">
                     {evaluation?.manualReviewReason ||
                       "Le risposte oggettive sono state calcolate automaticamente e le risposte aperte sono state consegnate direttamente al docente per la valutazione manuale, senza alcun invio all'IA."}
                   </p>
-                  <p className="text-xs text-[#8E9AAE]">
+                  <p className="text-xs text-slate-600 dark:text-[#8E9AAE]">
                     La prova è stata salvata regolarmente nel registro: non è necessario ripetere l&apos;invio.
                   </p>
                 </div>
               ) : (
-                <div className="bg-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-5 space-y-2">
-                  <div className="flex items-center gap-2 text-amber-300">
+                <div className="bg-amber-50/90 dark:bg-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
                     <AlertTriangle className="w-5 h-5 shrink-0" />
                     <h4 className="text-sm font-bold uppercase tracking-wider">Valutazione sospesa — prova non ancora valutata</h4>
                   </div>
-                  <p className="text-sm text-amber-100/90 leading-relaxed">
+                  <p className="text-sm text-amber-900 dark:text-amber-100/90 leading-relaxed">
                     {evaluation?.manualReviewReason ||
                       "La correzione automatica non è riuscita a valutare tutte le domande aperte. Per non assegnarti un voto errato, la prova resta N.V. e verrà corretta dal docente."}
                   </p>
-                  <p className="text-xs text-amber-200/80">
+                  <p className="text-xs text-amber-800/90 dark:text-amber-200/80">
                     Le risposte sono state consegnate e salvate correttamente. Non è necessario rifare la prova.
                   </p>
                 </div>
@@ -9228,7 +9228,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* Score box and self-assessment matching */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-slate-950/60 p-5 rounded-2xl border border-white/5 text-center flex flex-col justify-center">
+              <div className="bg-slate-50 dark:bg-slate-950/60 p-5 rounded-2xl border border-slate-200/80 dark:border-white/5 text-center flex flex-col justify-center">
                 <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
                   {isEvaluationPending(evaluation)
                     ? evaluation?.aiOpenGradingDisabled
@@ -9238,32 +9238,32 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     ? "Voto Oggettivo (Senza IA)"
                     : "Proposta IA (da convalidare)"}
                 </p>
-                <p className={`text-4xl font-display font-bold mt-2 tabular-nums ${isEvaluationPending(evaluation) ? (evaluation?.aiOpenGradingDisabled ? "text-[#D4A55A]" : "text-amber-300") : "text-teal-400"}`}>
+                <p className={`text-4xl font-display font-bold mt-2 tabular-nums ${isEvaluationPending(evaluation) ? (evaluation?.aiOpenGradingDisabled ? "text-[#9A6B20] dark:text-[#D4A55A]" : "text-amber-700 dark:text-amber-300") : "text-teal-700 dark:text-teal-400"}`}>
                   {evaluation?.suggestedGrade || "—"}
                 </p>
               </div>
 
-              <div className="bg-slate-950/60 p-5 rounded-2xl border border-white/5 text-center flex flex-col justify-center">
+              <div className="bg-slate-50 dark:bg-slate-950/60 p-5 rounded-2xl border border-slate-200/80 dark:border-white/5 text-center flex flex-col justify-center">
                 <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
                   Tua Autovalutazione
                 </p>
-                <p className="text-3xl font-display font-bold text-[#D4A55A] mt-2 tabular-nums">
+                <p className="text-3xl font-display font-bold text-[#9A6B20] dark:text-[#D4A55A] mt-2 tabular-nums">
                   {studentSelfGrade}/10
                 </p>
               </div>
 
-              <div className="bg-slate-950/60 p-5 rounded-2xl border border-white/5 text-center flex flex-col justify-center">
+              <div className="bg-slate-50 dark:bg-slate-950/60 p-5 rounded-2xl border border-slate-200/80 dark:border-white/5 text-center flex flex-col justify-center">
                 <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
                   {examType === "quiz" ? "Punteggio Crocette" : "Fill-in-blank"}
                 </p>
-                <p className="text-2xl font-display font-bold text-white mt-2">
+                <p className="text-2xl font-display font-bold text-slate-900 dark:text-white mt-2">
                   {deferSolutionsSession && !solutionsReleased ? (
-                    <span className="text-base text-amber-300 font-bold">🔒 Differito</span>
+                    <span className="text-base text-amber-700 dark:text-amber-300 font-bold">🔒 Differito</span>
                   ) : examType === "quiz" ? (() => {
                     const allMcQs = collectExamMultipleChoice(examData);
                     const keyedCount = allMcQs.filter((q: any) => evaluateMcSelection(q, 0).hasCorrectKey).length;
                     if (allMcQs.length > 0 && keyedCount === 0) {
-                      return <span className="text-base text-amber-300 font-bold">🔒 Protetto</span>;
+                      return <span className="text-base text-amber-700 dark:text-amber-300 font-bold">🔒 Protetto</span>;
                     }
                     const mcHits = allMcQs.reduce((acc, q: any) => (evaluateMcSelection(q, answers.mc?.[q.id]).isCorrect ? acc + 1 : acc), 0);
                     return (
@@ -9311,24 +9311,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* General Overall feedback */}
             {evaluation?.overallFeedback && (
-              <div className="bg-[#111622] border border-white/[0.08] p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-[#D4A55A] uppercase">
+              <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-5 rounded-2xl space-y-2">
+                <h4 className="text-xs font-semibold tracking-wider text-[#9A6B20] dark:text-[#D4A55A] uppercase">
                   Giudizio Generale
                 </h4>
                 <div 
-                  className="text-sm text-[#D7E0EE] leading-relaxed"
+                  className="text-sm text-slate-800 dark:text-[#D7E0EE] leading-relaxed"
                   dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.overallFeedback) }}
                 />
               </div>
             )}
 
             {evaluation?.openEndedEvaluation && (
-              <div className="bg-[#111622] border border-white/[0.08] p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">
+              <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] p-5 rounded-2xl space-y-2">
+                <h4 className="text-xs font-semibold tracking-wider text-emerald-700 dark:text-emerald-400 uppercase">
                   Giudizio Aperte complessivo
                 </h4>
                 <div 
-                  className="text-sm text-[#D7E0EE] leading-relaxed"
+                  className="text-sm text-slate-800 dark:text-[#D7E0EE] leading-relaxed"
                   dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.openEndedEvaluation) }}
                 />
               </div>
@@ -9336,12 +9336,12 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* Critical Errors recap (hidden until deferred solutions are unlocked) */}
             {(!deferSolutionsSession || solutionsReleased) && evaluation?.mainErrors && (
-              <div className="bg-rose-950/30 border border-rose-500/20 p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-rose-300 uppercase">
+              <div className="bg-rose-50/80 dark:bg-rose-950/30 border border-rose-500/20 p-5 rounded-2xl space-y-2">
+                <h4 className="text-xs font-semibold tracking-wider text-rose-700 dark:text-rose-300 uppercase">
                   Errori Principali Rilevati
                 </h4>
                 <div 
-                  className="text-sm text-rose-100/90 leading-relaxed"
+                  className="text-sm text-rose-900 dark:text-rose-100/90 leading-relaxed"
                   dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.mainErrors) }}
                 />
               </div>
@@ -9349,14 +9349,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* Deferred Solutions Live Lock Notice */}
             {deferSolutionsSession && !solutionsReleased && (
-              <div className="bg-amber-950/40 border border-amber-500/35 rounded-2xl p-4 sm:p-5 space-y-2.5">
-                <div className="flex items-center gap-2 text-amber-300">
+              <div className="bg-amber-50/90 dark:bg-amber-950/40 border border-amber-500/35 rounded-2xl p-4 sm:p-5 space-y-2.5">
+                <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
                   <Lock className="w-4 h-4 shrink-0" />
                   <h4 className="text-xs font-bold uppercase tracking-wider">
                     Soluzioni Differite dal Docente (Sessione in Corso)
                   </h4>
                 </div>
-                <p className="text-xs text-amber-100/90 leading-relaxed">
+                <p className="text-xs text-amber-900 dark:text-amber-100/90 leading-relaxed">
                   Per tutelare chi sta ancora svolgendo la verifica in classe, le risposte corrette e le spiegazioni restano nascoste fino allo sblocco da parte del docente{sessionAutoRelease ? " o alla scadenza automatica della prova" : ""}. Questa pagina si aggiornerà automaticamente appena verranno pubblicate.
                   {sessionAutoRelease && (() => {
                     const baseExpiryIso =
@@ -9375,7 +9375,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       minute: "2-digit",
                     });
                     return (
-                      <span className="block mt-1.5 text-amber-200 font-semibold">
+                      <span className="block mt-1.5 text-amber-800 dark:text-amber-200 font-semibold">
                         ⏰ Pubblicazione automatica prevista alle {clockStr} (al termine del tempo della classe).
                       </span>
                     );
@@ -9383,7 +9383,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 </p>
                 {unlockSolutionsError && (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-amber-500/20">
-                    <span className="text-xs text-rose-300">{unlockSolutionsError}</span>
+                    <span className="text-xs text-rose-700 dark:text-rose-300">{unlockSolutionsError}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -9391,7 +9391,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         setRemoteSolutionsReady(true);
                         setUnlockRetryNonce((n) => n + 1);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+                      className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-800 dark:text-amber-200 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
                     >
                       Riprova sblocco soluzioni
                     </button>
@@ -9402,11 +9402,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* Real-time AI Personalized Study & Recovery Plan Section directly on the report card */}
             {(allowRecoveryPlanSession || Boolean(activePlanHtml)) && (
-            <div className="bg-[#0B0F17] border border-white/[0.08] p-5 rounded-2xl space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
-                <div className="flex items-center gap-2 text-emerald-300">
-                  <GraduationCap className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <h4 className="text-xs font-semibold text-[#F3F5F8]">Docenza Tutor: Piano di recupero personalizzato</h4>
+            <div className="bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] p-5 rounded-2xl space-y-4">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-200/90 dark:border-white/[0.07] pb-3">
+                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                  <GraduationCap className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                  <h4 className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8]">Docenza Tutor: Piano di recupero personalizzato</h4>
                 </div>
                 {!activePlanHtml && !isEvaluationPending(evaluation) && (!deferSolutionsSession || solutionsReleased) && (
                   <button
@@ -9478,7 +9478,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       }
                     }}
                     disabled={generatingPlan}
-                    className="text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-[#04140E] disabled:bg-[#1C2538] disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+                    className="text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-[#04140E] disabled:bg-slate-200 dark:disabled:bg-[#1C2538] disabled:text-slate-400 dark:disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
                     {generatingPlan ? (
                       <>
@@ -9497,25 +9497,25 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
               {activePlanHtml ? (
                 <div className="space-y-3">
-                  <p className="text-xs text-[#8E9AAE] leading-relaxed">
+                  <p className="text-xs text-slate-600 dark:text-[#8E9AAE] leading-relaxed">
                     Analisi e piano di consolidamento generati all'istante dall'IA per aiutarti a ripassare gli argomenti più fragili di questa prova:
                   </p>
                   <div 
-                    className="text-xs text-[#D7E0EE] space-y-2 leading-relaxed bg-[#111622] p-4 border border-white/[0.08] rounded-xl"
+                    className="text-xs text-slate-800 dark:text-[#D7E0EE] space-y-2 leading-relaxed bg-white dark:bg-[#111622] p-4 border border-slate-200 dark:border-white/[0.08] rounded-xl"
                     dangerouslySetInnerHTML={{ __html: formatMarkdown(activePlanHtml) }}
                   />
                 </div>
               ) : (
-                <div className="text-xs text-slate-400 leading-relaxed py-1">
+                <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed py-1">
                   {generatingPlan ? (
                     <div className="space-y-1.5">
-                      <p className="text-emerald-400 font-mono animate-pulse flex items-center gap-2">
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                      <p className="text-emerald-700 dark:text-emerald-400 font-mono animate-pulse flex items-center gap-2">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-700 dark:text-emerald-400" />
                         {recoveryProgressLabel(recoveryProgress)}
                       </p>
-                      <p className="text-[11px] text-slate-400">{recoveryProgressHint(recoveryProgress)}</p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">{recoveryProgressHint(recoveryProgress)}</p>
                       {recoveryProgress && recoveryProgress.position > 0 && (
-                        <div className="h-1 w-full max-w-xs bg-slate-800 rounded-full overflow-hidden">
+                        <div className="h-1 w-full max-w-xs bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                           <div
                             className="h-full bg-emerald-500 transition-all duration-700 ease-out"
                             style={{ width: `${recoveryProgressPercent(recoveryProgress)}%` }}
@@ -9524,7 +9524,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-1.5 border-l border-white/5 pl-3">
+                    <div className="space-y-1.5 border-l border-slate-200/80 dark:border-white/5 pl-3">
                       <p>Vuoi migliorare la tua preparazione o ripassare i punti in cui hai faticato?</p>
                       <p className="text-[11px] text-slate-500">Clicca sul pulsante sopra per generare una diagnosi dettagliata con argomenti mirati di ripasso e compiti di recupero consigliati dal docente tutor virtuale.</p>
                     </div>
@@ -9537,7 +9537,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             {/* MCQ Quiz/Workbook detailed correctness recap */}
             {((examData?.multipleChoice && examData.multipleChoice.length > 0) || (examData?.sections && examData.sections.some((s: any) => s.multipleChoice && s.multipleChoice.length > 0))) && (
               <div className="space-y-3.5 pt-2">
-                <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                   Dettaglio Risposte Sezione Multipla:
                 </h4>
                 <div className="grid grid-cols-1 gap-2.5">
@@ -9552,35 +9552,35 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         key={q.id || iIdx}
                         className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
                           hideDetail
-                            ? "bg-slate-900/50 border-white/10 text-slate-300"
+                            ? "bg-slate-50/90 dark:bg-slate-900/50 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300"
                             : isCorrect
-                            ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-300"
-                            : "bg-red-950/15 border-red-500/20 text-red-300"
+                            ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                            : "bg-red-950/15 border-red-500/20 text-red-700 dark:text-red-300"
                         }`}
                       >
                         <span className="font-bold text-sm">
                           {hideSol ? "📝" : !sel.hasCorrectKey ? "🔒" : isCorrect ? "✅" : "❌"}
                         </span>
                         <div>
-                          <p className="font-semibold text-slate-200">{iIdx + 1}. {q.question}</p>
+                          <p className="font-semibold text-slate-800 dark:text-slate-200">{iIdx + 1}. {q.question}</p>
                           <QuestionFigure src={examData?.images?.[q.id]} />
                           <p className="mt-1">
-                            La tua risposta: <span className="font-mono font-bold bg-slate-900/60 px-1.5 py-0.5 rounded">{uAns}</span>
+                            La tua risposta: <span className="font-mono font-bold bg-white/90 dark:bg-slate-900/60 px-1.5 py-0.5 rounded">{uAns}</span>
                           </p>
                           {!hideSol && !sel.hasCorrectKey && (
-                            <p className="mt-1 text-amber-300/90 text-[11px]">
+                            <p className="mt-1 text-amber-700 dark:text-amber-300/90 text-[11px]">
                               Chiave di correzione protetta.
                             </p>
                           )}
                           {!hideDetail && !isCorrect && sel.correctText && (
-                            <p className="mt-1 text-emerald-400">
+                            <p className="mt-1 text-emerald-700 dark:text-emerald-400">
                               Risposta corretta: <span className="font-semibold">{sel.correctText}</span>
                             </p>
                           )}
                           {!hideDetail && q.explanation && (
-                            <div className="mt-2 text-[11px] text-slate-300 bg-black/30 p-2 rounded-lg border border-white/5 flex items-start gap-1.5">
+                            <div className="mt-2 text-[11px] text-slate-700 dark:text-slate-300 bg-slate-100/80 dark:bg-black/30 p-2 rounded-lg border border-slate-200/80 dark:border-white/5 flex items-start gap-1.5">
                               <span className="shrink-0">💡</span>
-                              <span><strong className="text-slate-200">Spiegazione:</strong> {q.explanation}</span>
+                              <span><strong className="text-slate-800 dark:text-slate-200">Spiegazione:</strong> {q.explanation}</span>
                             </div>
                           )}
                         </div>
@@ -9604,7 +9604,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               if (entries.length === 0) return null;
               return (
                 <div className="space-y-4 pt-2">
-                  <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                  <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                     Dettaglio Punteggi Domande Aperte:
                   </h4>
                   <div className="space-y-4">
@@ -9618,18 +9618,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
 
                       return (
-                        <div key={entry.id || iIdx} className="bg-slate-950/40 border border-white/5 rounded-2xl p-4.5 space-y-3">
-                          <p className="text-xs font-bold font-mono text-slate-300">
+                        <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
+                          <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
                             DOMANDA APERTA {mcOffset + iIdx + 1}
                           </p>
-                          {entry.question?.question && <p className="font-semibold text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
+                          {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
                           <QuestionFigure src={examData?.images?.[entry.id]} />
-                          <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5 line-clamp-3">
+                          <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5 line-clamp-3">
                             &ldquo;{displayAnswer}&rdquo;
                           </div>
-                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
+                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#111622] p-4 rounded-xl border border-slate-200 dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
                             <div className="flex-1 space-y-1 leading-relaxed">
-                              <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
+                              <span className="font-bold text-[10px] uppercase tracking-wider text-teal-700 dark:text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                               <p
                                 dangerouslySetInnerHTML={{
                                   __html: !hasEvaluation
@@ -9642,10 +9642,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             </div>
                             <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
                               !hasEvaluation
-                                ? "bg-slate-500/10 text-slate-300 border-slate-500/30"
+                                ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
                                 : (score ?? 0) >= 6
-                                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                : "bg-red-500/10 text-red-400 border-red-500/20"
+                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
+                                : "bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/20"
                             }`}>
                               Voto: {hasEvaluation ? `${score}/10` : "N.V."}
                             </div>
@@ -9681,25 +9681,25 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       key={fib.id || fIdx}
                       className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
                         hideFibDetail
-                          ? "bg-slate-900/50 border-white/10 text-slate-300"
+                          ? "bg-slate-50/90 dark:bg-slate-900/50 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300"
                           : isCorrect
-                          ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-300"
-                          : "bg-red-950/15 border-red-500/20 text-red-300"
+                          ? "bg-emerald-950/15 border-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                          : "bg-red-950/15 border-red-500/20 text-red-700 dark:text-red-300"
                       }`}
                     >
                       <span className="font-bold text-sm shrink-0">
                         {hideSol ? "📝" : !hasExpected ? "🔒" : isCorrect ? "✅" : "❌"}
                       </span>
                       <div className="space-y-1.5 flex-1">
-                        <p className="font-semibold text-slate-200">
+                        <p className="font-semibold text-slate-800 dark:text-slate-200">
                           {before}
                           <span
                             className={`inline-block font-mono font-bold px-2 py-0.5 rounded mx-1 text-xs border ${
                               hideFibDetail
-                                ? "bg-slate-800 text-slate-200 border-white/15"
+                                ? "bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-white/15"
                                 : isCorrect
-                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                                : "bg-red-500/20 text-red-200 border-red-500/30"
+                                ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                : "bg-red-500/20 text-red-800 dark:text-red-200 border-red-500/30"
                             }`}
                           >
                             {val || "[Nessuna risposta]"}
@@ -9708,16 +9708,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         </p>
                         <QuestionFigure src={examData?.images?.[fib.id]} />
                         <div className="text-[11px] space-y-0.5">
-                          <p className="text-slate-400">
-                            La tua risposta: <span className="font-mono font-bold text-slate-200 bg-slate-900/60 px-1.5 py-0.5 rounded">{val || "Nessuna data"}</span>
+                          <p className="text-slate-600 dark:text-slate-400">
+                            La tua risposta: <span className="font-mono font-bold text-slate-800 dark:text-slate-200 bg-white/90 dark:bg-slate-900/60 px-1.5 py-0.5 rounded">{val || "Nessuna data"}</span>
                           </p>
                           {!hideFibDetail && !isCorrect && expected && (
-                            <p className="text-emerald-400">
+                            <p className="text-emerald-700 dark:text-emerald-400">
                               Risposta attesa / accettata: <span className="font-semibold">{expected}</span>
                             </p>
                           )}
                           {!hideFibDetail && isSynonymAcceptance && (
-                            <p className="text-teal-300 text-[10.5px] italic">
+                            <p className="text-teal-700 dark:text-teal-300 text-[10.5px] italic">
                               💡 Risposta accettata con flessibilità didattica come sinonimo o variante valida del termine atteso ({expected}).
                             </p>
                           )}
@@ -9729,7 +9729,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
               return (
                 <div className="space-y-4 pt-2">
-                  <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                  <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                     Dettaglio Risposte & Correzioni Singole: Completamento
                   </h4>
                   <div className="space-y-4">
@@ -9741,7 +9741,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                     {secGroups.map((sec: any, sIdx: number) => (
                       <div key={`active-fib-sec-${sIdx}`} className="space-y-3">
                         {secGroups.length > 1 && (
-                          <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-white/5 pb-1">
+                          <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-white/5 pb-1">
                             {sec.title || `Sezione ${sIdx + 1}`}
                           </p>
                         )}
@@ -9768,7 +9768,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               if (entries.length === 0) return null;
               return (
                 <div className="space-y-4 pt-2">
-                  <h4 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
+                  <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
                     Dettaglio Punteggi Riflessioni Workbook:
                   </h4>
                   <div className="space-y-4">
@@ -9782,17 +9782,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
 
                       return (
-                        <div key={entry.id || iIdx} className="bg-slate-950/40 border border-white/5 rounded-2xl p-4.5 space-y-3">
-                          <p className="text-xs font-bold font-mono text-slate-300">
+                        <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
+                          <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
                             RIFLESSIONE CRITICA {iIdx + 1}
                           </p>
-                          {entry.question?.question && <p className="font-semibold text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
-                          <div className="p-3 bg-black/30 text-slate-400 text-xs italic rounded-xl border border-white/5">
+                          {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
+                          <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5">
                             &ldquo;{displayAnswer}&rdquo;
                           </div>
-                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-[#111622] p-4 rounded-xl border border-white/[0.08] text-xs text-[#D7E0EE]">
+                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#111622] p-4 rounded-xl border border-slate-200 dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
                             <div className="flex-1 space-y-1 leading-relaxed">
-                              <span className="font-bold text-[10px] uppercase tracking-wider text-teal-400 block mb-0.5">Analisi Didattica IA</span>
+                              <span className="font-bold text-[10px] uppercase tracking-wider text-teal-700 dark:text-teal-400 block mb-0.5">Analisi Didattica IA</span>
                               <p
                                 dangerouslySetInnerHTML={{
                                   __html: !hasEvaluation
@@ -9805,10 +9805,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             </div>
                             <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
                               !hasEvaluation
-                                ? "bg-slate-500/10 text-slate-300 border-slate-500/30"
+                                ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
                                 : (score ?? 0) >= 6
-                                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                : "bg-red-500/10 text-red-400 border-red-500/20"
+                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
+                                : "bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/20"
                             }`}>
                               Voto: {hasEvaluation ? `${score}/10` : "N.V."}
                             </div>
@@ -9822,23 +9822,23 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             })()}
 
             {/* Anti copy violation overview on final report card */}
-            <div className="bg-yellow-500/5 border border-yellow-500/25 p-5 rounded-2xl space-y-3 text-xs leading-relaxed text-slate-300">
-              <h4 className="font-display font-medium text-yellow-400 flex items-center gap-1.5 text-sm">
+            <div className="bg-yellow-500/5 border border-yellow-500/25 p-5 rounded-2xl space-y-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              <h4 className="font-display font-medium text-amber-700 dark:text-yellow-400 flex items-center gap-1.5 text-sm">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 Dati Monitoraggio Integrità Svolgimento
               </h4>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 font-semibold text-left">
-                <p>Uscite dalla pagina: <span className="text-yellow-400 font-mono font-bold">{behavior.tabSwitches}</span></p>
-                <p>Incolla intercettati: <span className="text-yellow-400 font-mono font-bold">{behavior.pasteAttempts}</span></p>
-                <p>Tasti destri disabilitati: <span className="text-yellow-400 font-mono font-bold">{behavior.rightClicks}</span></p>
+                <p>Uscite dalla pagina: <span className="text-amber-700 dark:text-yellow-400 font-mono font-bold">{behavior.tabSwitches}</span></p>
+                <p>Incolla intercettati: <span className="text-amber-700 dark:text-yellow-400 font-mono font-bold">{behavior.pasteAttempts}</span></p>
+                <p>Tasti destri disabilitati: <span className="text-amber-700 dark:text-yellow-400 font-mono font-bold">{behavior.rightClicks}</span></p>
               </div>
               
               {behavior.infractionsLog.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-yellow-500/20 space-y-1">
                   <p className="text-[10px] font-bold uppercase text-yellow-500">Cronologia Completa Infrazioni:</p>
-                  <div className="max-h-24 overflow-y-auto space-y-1 pr-1 font-mono text-[10px] text-slate-400">
+                  <div className="max-h-24 overflow-y-auto space-y-1 pr-1 font-mono text-[10px] text-slate-600 dark:text-slate-400">
                     {behavior.infractionsLog.map((inf, i) => (
-                      <div key={i} className="flex justify-between border-b border-white/5 py-0.5">
+                      <div key={i} className="flex justify-between border-b border-slate-200/80 dark:border-white/5 py-0.5">
                         <span>• Violazione: {inf.type.replace("_", " ")}{inf.durationSeconds ? ` (${inf.durationSeconds}s fuori app)` : ""}</span>
                         <span>Time: {inf.time}</span>
                       </div>
@@ -9853,8 +9853,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               <div
                 className={`p-3 px-4 rounded-xl text-center text-xs font-mono font-semibold select-none tracking-wide ${
                   pendingCloudSave
-                    ? "bg-amber-950/50 border border-amber-500/40 text-amber-200"
-                    : "bg-slate-950/60 text-slate-400"
+                    ? "bg-amber-50 dark:bg-amber-950/50 border border-amber-500/40 text-amber-800 dark:text-amber-200"
+                    : "bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400"
                 }`}
               >
                 {savingStatus}
@@ -9864,9 +9864,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             {pendingCloudSave && (
               <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/40 space-y-3">
                 <div className="flex items-start gap-2.5 text-left">
-                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="text-xs text-amber-100 leading-relaxed">
-                    <p className="font-bold text-amber-300">Consegna non ancora sincronizzata nel registro docente</p>
+                  <AlertTriangle className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="text-xs text-amber-900 dark:text-amber-100 leading-relaxed">
+                    <p className="font-bold text-amber-700 dark:text-amber-300">Consegna non ancora sincronizzata nel registro docente</p>
                     <p className="mt-1">
                       Il tuo voto e tutte le risposte sono già salvati in locale su questo dispositivo. Premi &ldquo;Riprova salvataggio&rdquo; appena torna disponibile il registro, oppure scarica la ricevuta JSON da inviare al docente (non rifarai la prova).
                     </p>
@@ -9894,7 +9894,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           setInfractionToastMsg("📥 Ricevuta consegna scaricata: consegnala al docente per l'importazione nel registro.");
                         }
                       }}
-                      className="flex-1 py-3 px-4 bg-slate-900 hover:bg-slate-800 border border-amber-400/50 text-amber-200 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
+                      className="flex-1 py-3 px-4 bg-white dark:bg-slate-900 hover:bg-slate-200/80 dark:hover:bg-slate-800 border border-amber-400/50 text-amber-800 dark:text-amber-200 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
                     >
                       <Download className="w-4 h-4" />
                       <span>Scarica ricevuta (.json)</span>
@@ -9906,7 +9906,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             <button
               onClick={handleRestart}
-              className="w-full py-4 bg-slate-800 text-white font-bold hover:bg-slate-700 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
+              className="w-full py-4 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold hover:bg-slate-200 dark:hover:bg-slate-700 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
             >
               <span>
                 {pendingCloudSave ? "Torna alla Home (salvataggio registro ancora in sospeso)" : "Concludi e Torna alla Home"}
@@ -9918,21 +9918,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Dedicated Desktop Fullscreen Enforcement Modal */}
       {isFullscreenBlocked && isExamActive && !isAppleMobile() && (
-        <div className="fixed inset-0 bg-[#06090F]/95 z-[99998] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm animate-fadeIn">
-          <div className="p-4 bg-amber-500/12 border border-amber-500/35 text-amber-400 rounded-2xl mb-5">
+        <div className="fixed inset-0 bg-slate-900/75 dark:bg-[#06090F]/95 z-[99998] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm animate-fadeIn">
+          <div className="p-4 bg-amber-500/12 border border-amber-500/35 text-amber-700 dark:text-amber-400 rounded-2xl mb-5">
             <Maximize2 className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2 uppercase tracking-wide">
             Schermo Intero Obbligatorio
           </h2>
-          <p className="text-sm text-amber-200/90 max-w-lg mb-4 leading-relaxed">
+          <p className="text-sm text-amber-800 dark:text-amber-200/90 max-w-lg mb-4 leading-relaxed">
             Sui computer fissi e postazioni PC scolastiche la prova deve svolgersi esclusivamente a <b>Schermo Intero</b> per garantire la regolarità del test ed impedire l'accesso ad altre finestre o applicazioni.
             <br />
-            <span className="text-rose-300 font-semibold mt-1.5 inline-block">
+            <span className="text-rose-700 dark:text-rose-300 font-semibold mt-1.5 inline-block">
               Attenzione: hai {sev.avvisoMaxSec} secondi per rientrare a schermo intero. Oltre i {sev.avvisoMaxSec} secondi la prova si bloccherà e richiederà lo sblocco del docente.
             </span>
           </p>
-          <div className="p-3 bg-[#111622] border border-white/[0.08] rounded-xl text-xs text-[#C6D0DF] font-mono mb-6 max-w-md">
+          <div className="p-3 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-xl text-xs text-slate-700 dark:text-[#C6D0DF] font-mono mb-6 max-w-md">
             Clicca sul pulsante qui sotto per riattivare immediatamente la modalità a Schermo Intero e continuare il test.
           </div>
           <button
@@ -9953,18 +9953,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Active Exam Split-Screen Blocking Overlay */}
       {isSplitScreenBlocked && isExamActive && (
-        <div className="fixed inset-0 bg-[#06090F]/95 z-[99999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm">
-          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-400 rounded-2xl mb-6">
+        <div className="fixed inset-0 bg-slate-900/75 dark:bg-[#06090F]/95 z-[99999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm">
+          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-700 dark:text-rose-400 rounded-2xl mb-6">
             <AlertTriangle className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2 uppercase tracking-wide">
             SCHERMO CONDIVISO RILEVATO
           </h2>
-          <p className="text-sm text-rose-200 max-w-lg mb-4 leading-relaxed">
+          <p className="text-sm text-rose-800 dark:text-rose-200 max-w-lg mb-4 leading-relaxed">
             È stata rilevata la modalità split-screen o un'altra applicazione (es. WhatsApp, chat, browser) affiancata al test d'esame.
             La prova è stata <b>temporaneamente sospesa</b> e la violazione è stata annotata nel registro ufficiale del docente.
           </p>
-          <div className="p-3 bg-rose-950/50 border border-rose-500/30 rounded-xl text-xs text-rose-300 font-mono mb-6 max-w-md">
+          <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-500/30 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-mono mb-6 max-w-md">
             Chiudi l'altra applicazione oppure trascina il separatore per espandere il test a tutto schermo.
           </div>
           <button
@@ -9986,35 +9986,35 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Hard exam lock: leaving the page freezes the exam until the teacher unlocks it directly from the live monitor */}
       {examLocked && activeScreen !== "evaluating" && activeScreen !== "results" && (
-        <div className="fixed inset-0 bg-[#06090F]/95 z-[100000] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm animate-fadeIn">
-          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-400 rounded-2xl mb-5">
+        <div className="fixed inset-0 bg-slate-900/75 dark:bg-[#06090F]/95 z-[100000] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm animate-fadeIn">
+          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-700 dark:text-rose-400 rounded-2xl mb-5">
             <Lock className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2 uppercase tracking-wide">
             Prova Bloccata
           </h2>
-          <p className="text-sm text-rose-100/90 max-w-lg mb-2 leading-relaxed">
+          <p className="text-sm text-rose-900 dark:text-rose-100/90 max-w-lg mb-2 leading-relaxed">
             La pagina o la modalità a schermo intero è stata abbandonata durante lo svolgimento della prova
             {lockReason ? ` (${lockReason})` : ""}. Le risposte salvate finora sono al sicuro.
           </p>
 
-          <div className="w-full max-w-md bg-[#111622] border border-white/[0.1] rounded-2xl p-5 my-3 space-y-3 text-left shadow-[0_24px_64px_rgba(0,0,0,0.6)]">
+          <div className="w-full max-w-md bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl p-5 my-3 space-y-3 text-left shadow-[0_24px_64px_rgba(0,0,0,0.6)]">
             <div className="flex items-center gap-3">
               <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shrink-0" />
-              <p className="text-xs font-bold text-emerald-300">
+              <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
                 In attesa dello sblocco da parte del docente...
               </p>
             </div>
-            <p className="text-xs text-[#C6D0DF] leading-relaxed">
+            <p className="text-xs text-slate-700 dark:text-[#C6D0DF] leading-relaxed">
               Avvisa il docente: sbloccherà la tua prova <b>con 1 click direttamente dal Monitor d'Aula</b> della sua postazione, senza bisogno di codici.
             </p>
-            <div className="flex items-center gap-2 pt-2 border-t border-white/[0.06] text-[11px] text-[#8E9AAE] font-mono">
-              <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <div className="flex items-center gap-2 pt-2 border-t border-slate-200/80 dark:border-white/[0.06] text-[11px] text-slate-600 dark:text-[#8E9AAE] font-mono">
+              <Wifi className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
               <span>Sincronizzazione real-time attiva: la schermata ripartirà automaticamente.</span>
             </div>
           </div>
 
-          <p className="text-[11px] text-[#6F7B91] max-w-sm leading-relaxed">
+          <p className="text-[11px] text-slate-500 dark:text-[#6F7B91] max-w-sm leading-relaxed">
             Non chiudere o ricaricare la pagina: appena il docente preme "Sblocca", riprenderai subito da dove eri rimasto.
           </p>
         </div>
@@ -10022,14 +10022,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
       {/* Screen infraction alerts overlay */}
       {infractionModalMsg && (
-        <div className="fixed inset-0 bg-[#1A080C]/95 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed">
-          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-400 rounded-2xl mb-6">
+        <div className="fixed inset-0 bg-rose-50 dark:bg-[#1A080C]/95 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed">
+          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-700 dark:text-rose-400 rounded-2xl mb-6">
             <AlertTriangle className="w-10 h-10" />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F3F5F8] mb-2 uppercase tracking-wide">
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2 uppercase tracking-wide">
             NOTIFICA DI VIOLAZIONE
           </h2>
-          <p className="text-base text-rose-200 max-w-md mb-8">
+          <p className="text-base text-rose-800 dark:text-rose-200 max-w-md mb-8">
             {infractionModalMsg}
           </p>
           <button
@@ -10048,22 +10048,22 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           aria-modal="true"
           aria-label="Quesiti ancora senza risposta"
           onClick={handleCloseMissingModal}
-          className="fixed inset-0 bg-[#06090F]/85 z-[9999] flex flex-col justify-center items-center p-4 sm:p-6 backdrop-blur-sm animate-fadeIn text-left"
+          className="fixed inset-0 bg-slate-900/50 dark:bg-[#06090F]/85 z-[9999] flex flex-col justify-center items-center p-4 sm:p-6 backdrop-blur-sm animate-fadeIn text-left"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#111622] border border-amber-500/35 rounded-2xl p-6 sm:p-8 max-w-xl w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col max-h-[90vh]"
+            className="bg-white dark:bg-[#111622] border border-amber-500/35 rounded-2xl p-6 sm:p-8 max-w-xl w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col max-h-[90vh]"
           >
             {/* Modal Header */}
-            <div className="flex items-start gap-4 mb-4 pb-4 border-b border-white/10">
-              <div className="p-3 bg-amber-500/15 border border-amber-500/30 text-amber-400 rounded-2xl shrink-0">
+            <div className="flex items-start gap-4 mb-4 pb-4 border-b border-slate-200 dark:border-white/10">
+              <div className="p-3 bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-400 rounded-2xl shrink-0">
                 <AlertCircle className="w-7 h-7" />
               </div>
               <div className="flex-1">
-                <h3 className="text-lg sm:text-xl font-display font-bold text-white">
+                <h3 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-white">
                   Completa tutti i quesiti prima di consegnare
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 mt-1 leading-relaxed">
                   Per procedere con la consegna ufficiale e ricevere la correzione, devi fornire una risposta a ogni domanda della prova.
                 </p>
               </div>
@@ -10071,10 +10071,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* Missing Questions Badge Count */}
             <div className="flex items-center justify-between mb-3 text-xs">
-              <span className="font-semibold text-amber-300">
+              <span className="font-semibold text-amber-700 dark:text-amber-300">
                 Quesiti ancora senza risposta ({missingQuestionsList.length}):
               </span>
-              <span className="text-[11px] text-slate-400 hidden sm:inline">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400 hidden sm:inline">
                 Clicca su &quot;Vai al quesito&quot; per rispondere subito
               </span>
             </div>
@@ -10084,24 +10084,24 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               {missingQuestionsList.map((item, idx) => (
                 <div
                   key={item.id || idx}
-                  className="p-3.5 bg-slate-950/70 border border-white/10 hover:border-amber-500/40 rounded-2xl flex items-center justify-between gap-3 transition-colors group"
+                  className="p-3.5 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 hover:border-amber-500/40 rounded-2xl flex items-center justify-between gap-3 transition-colors group"
                 >
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-white font-mono">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white font-mono">
                         {item.label}
                       </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-medium">
                         {item.domandaTipoLabel}
                       </span>
                       {item.sectionTitle && (
-                        <span className="text-[10px] text-slate-400">
+                        <span className="text-[10px] text-slate-600 dark:text-slate-400">
                           ({item.sectionTitle})
                         </span>
                       )}
                     </div>
                     {item.domandaText && (
-                      <p className="text-xs text-slate-300 truncate">
+                      <p className="text-xs text-slate-700 dark:text-slate-300 truncate">
                         {item.domandaText}
                       </p>
                     )}
@@ -10110,7 +10110,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   <button
                     type="button"
                     onClick={() => handleJumpToMissingQuestion(item.anchorId)}
-                    className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 text-xs font-bold transition-all border border-amber-500/30 hover:border-amber-500 shrink-0 flex items-center gap-1 cursor-pointer active:scale-95"
+                    className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500 text-amber-700 dark:text-amber-300 hover:text-slate-950 text-xs font-bold transition-all border border-amber-500/30 hover:border-amber-500 shrink-0 flex items-center gap-1 cursor-pointer active:scale-95"
                   >
                     <span>Vai al quesito</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -10120,8 +10120,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             </div>
 
             {/* Modal Actions */}
-            <div className="pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <span className="text-[11px] text-slate-400 text-center sm:text-left">
+            <div className="pt-4 border-t border-slate-200 dark:border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400 text-center sm:text-left">
                 💡 Tutte le tue risposte digitate finora sono già salvate automaticamente.
               </span>
               <button
@@ -10140,10 +10140,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           role="alertdialog"
           aria-modal="true"
           aria-label="Avviso applicazione"
-          className="fixed inset-0 bg-[#06090F]/85 backdrop-blur-sm z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed"
+          className="fixed inset-0 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed"
         >
-          <div className="bg-[#111622] border border-white/[0.1] rounded-2xl p-6 max-w-md w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
-            <p className="text-sm text-[#F3F5F8] max-w-md mb-6 whitespace-pre-line text-left leading-relaxed">
+          <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl p-6 max-w-md w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+            <p className="text-sm text-slate-900 dark:text-[#F3F5F8] max-w-md mb-6 whitespace-pre-line text-left leading-relaxed">
               {appAlert.msg}
             </p>
             <button
@@ -10160,14 +10160,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {(teacherNoticeBanner || classNoticeBanner) && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100010] w-[calc(100%-2rem)] max-w-xl space-y-2 pointer-events-none">
           {teacherNoticeBanner && (
-            <div className="pointer-events-auto p-3.5 rounded-xl bg-[#111622] border border-[#D4A55A]/50 text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
+            <div className="pointer-events-auto p-3.5 rounded-xl bg-white dark:bg-[#111622] border border-[#D4A55A]/50 text-slate-900 dark:text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
               <div className="flex items-start gap-2.5 text-left">
-                <Info className="w-5 h-5 text-[#D4A55A] shrink-0 mt-0.5" />
+                <Info className="w-5 h-5 text-[#9A6B20] dark:text-[#D4A55A] shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#D4A55A]">
+                  <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#9A6B20] dark:text-[#D4A55A]">
                     Avviso Personale del Docente
                   </p>
-                  <p className="text-sm text-[#F3F5F8] leading-relaxed mt-0.5">
+                  <p className="text-sm text-slate-900 dark:text-[#F3F5F8] leading-relaxed mt-0.5">
                     {teacherNoticeBanner.text}
                   </p>
                 </div>
@@ -10186,7 +10186,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       : "waiting";
                   void syncLiveProgressRef.current(currentStatus);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#F3F5F8] text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
+                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F3F5F8] text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
                 title="Chiudi e conferma lettura avviso"
               >
                 <X className="w-3.5 h-3.5" />
@@ -10196,16 +10196,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           )}
 
           {classNoticeBanner && (
-            <div className="pointer-events-auto p-3.5 rounded-xl bg-[#111622] border border-emerald-500/45 text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
+            <div className="pointer-events-auto p-3.5 rounded-xl bg-white dark:bg-[#111622] border border-emerald-500/45 text-slate-900 dark:text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
               <div className="flex items-start gap-2.5 text-left">
-                <Megaphone className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <Megaphone className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400">
+                  <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                     {classNoticeBanner.targetClass
                       ? `Avviso alla Classe ${classNoticeBanner.targetClass}`
                       : "Avviso a Tutta la Classe"}
                   </p>
-                  <p className="text-sm text-[#F3F5F8] leading-relaxed mt-0.5">
+                  <p className="text-sm text-slate-900 dark:text-[#F3F5F8] leading-relaxed mt-0.5">
                     {classNoticeBanner.text}
                   </p>
                 </div>
@@ -10224,7 +10224,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       : "waiting";
                   void syncLiveProgressRef.current(currentStatus);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#F3F5F8] text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
+                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F3F5F8] text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
                 title="Chiudi e conferma lettura avviso di classe"
               >
                 <X className="w-3.5 h-3.5" />
@@ -10242,16 +10242,16 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           aria-modal="true"
           aria-label="Centro avvisi del docente"
           onClick={() => setShowNoticeHistory(false)}
-          className="fixed inset-0 z-[100012] bg-[#06090F]/85 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100012] bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#111622] border border-white/[0.1] rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.65)] text-left"
+            className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.65)] text-left"
           >
-            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-3">
               <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-[#D4A55A]" />
-                <h3 className="text-sm font-display font-bold text-[#F3F5F8] uppercase tracking-wider">
+                <Bell className="w-4 h-4 text-[#9A6B20] dark:text-[#D4A55A]" />
+                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F3F5F8] uppercase tracking-wider">
                   Centro Avvisi del Docente ({noticeHistory.length})
                 </h3>
               </div>
@@ -10259,7 +10259,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 type="button"
                 aria-label="Chiudi centro avvisi"
                 onClick={() => setShowNoticeHistory(false)}
-                className="p-1.5 rounded-xl bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] text-[#8E9AAE] hover:text-[#F3F5F8] cursor-pointer"
+                className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -10270,23 +10270,23 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   key={item.id}
                   className={`p-3 rounded-2xl border text-xs space-y-1 ${
                     item.kind === "teacher"
-                      ? "bg-[#111622] border-[#D4A55A]/35 text-[#F3E2C1]"
-                      : "bg-emerald-950/35 border-emerald-500/30 text-emerald-100"
+                      ? "bg-white dark:bg-[#111622] border-[#D4A55A]/35 text-[#7A5110] dark:text-[#F3E2C1]"
+                      : "bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-500/30 text-emerald-900 dark:text-emerald-100"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
-                    <span className={item.kind === "teacher" ? "text-[#D4A55A]" : "text-emerald-300"}>
+                    <span className={item.kind === "teacher" ? "text-[#9A6B20] dark:text-[#D4A55A]" : "text-emerald-700 dark:text-emerald-300"}>
                       {item.kind === "teacher"
                         ? "📩 Avviso Personale"
                         : item.targetClass
                         ? `📢 Classe ${item.targetClass}`
                         : "📢 Avviso alla Classe"}
                     </span>
-                    <span className="font-mono text-slate-400">
+                    <span className="font-mono text-slate-600 dark:text-slate-400">
                       {formatItalianDateTime(item.at, "time", "")}
                     </span>
                   </div>
-                  <p className="text-sm text-white leading-relaxed">{item.text}</p>
+                  <p className="text-sm text-slate-900 dark:text-white leading-relaxed">{item.text}</p>
                 </div>
               ))}
             </div>
@@ -10294,7 +10294,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               <button
                 type="button"
                 onClick={() => setShowNoticeHistory(false)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-bold cursor-pointer"
               >
                 Torna alla Prova
               </button>
@@ -10304,7 +10304,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       )}
 
       {infractionToastMsg && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100015] max-w-md w-[calc(100%-2rem)] px-4 py-2.5 bg-[#111622] border border-amber-500/45 rounded-xl text-amber-100 text-xs text-center shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100015] max-w-md w-[calc(100%-2rem)] px-4 py-2.5 bg-white dark:bg-[#111622] border border-amber-500/45 rounded-xl text-amber-900 dark:text-amber-100 text-xs text-center shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
           {/^[🟢🛡️✅⚠️🔓📩⏳📌📢⏱]/u.test(infractionToastMsg) ? infractionToastMsg : `⚠️ ${infractionToastMsg}`}
         </div>
       )}

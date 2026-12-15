@@ -568,23 +568,23 @@ export default function AiExamGeneratorModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !isLoading) handleCloseModal();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#06090F]/85 backdrop-blur-sm animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm animate-fadeIn"
     >
-      <div className="bg-[#111622] border border-white/[0.1] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-left">
+      <div className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-left">
         {/* Header */}
-        <div className="p-5 border-b border-white/[0.08] flex items-center justify-between bg-[#0B0F17]">
+        <div className="p-5 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between bg-slate-100 dark:bg-[#0B0F17]">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#161D2C] border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+            <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-[#161D2C] border border-emerald-500/30 flex items-center justify-center text-emerald-700 dark:text-emerald-400">
               <Layers className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-base font-display font-bold text-[#F3F5F8] flex items-center gap-2 flex-wrap">
+              <h3 className="text-base font-display font-bold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-2 flex-wrap">
                 <span>Generatore verifiche assistito da IA</span>
-                <span className="text-xs font-mono font-medium text-[#D4A55A]">
+                <span className="text-xs font-mono font-medium text-[#9A6B20] dark:text-[#D4A55A]">
                   · Modello automatico
                 </span>
               </h3>
-              <p className="text-xs text-[#8E9AAE]">
+              <p className="text-xs text-slate-600 dark:text-[#8E9AAE]">
                 Crea quiz o workbook didattici completi partendo da testi, PDF o video.
               </p>
             </div>
@@ -593,7 +593,7 @@ export default function AiExamGeneratorModal({
             type="button"
             onClick={handleCloseModal}
             title={isLoading ? "Interrompi generazione e chiudi" : "Chiudi"}
-            className="p-2 text-[#8E9AAE] hover:text-white rounded-xl hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -602,7 +602,7 @@ export default function AiExamGeneratorModal({
         {/* Content */}
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
           {error && (
-            <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-2xl flex items-start gap-2 text-red-300">
+            <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-2xl flex items-start gap-2 text-red-700 dark:text-red-300">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -611,7 +611,7 @@ export default function AiExamGeneratorModal({
           {!generatedResult ? (
             <>
               {/* Source selection: topic/text vs PDF/notes vs video transcript */}
-              <div className="grid grid-cols-3 p-1 bg-slate-950/70 border border-white/10 rounded-2xl text-xs font-semibold gap-1">
+              <div className="grid grid-cols-3 p-1 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-2xl text-xs font-semibold gap-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -620,8 +620,8 @@ export default function AiExamGeneratorModal({
                   }}
                   className={`py-2 px-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                     sourceTab === "topic"
-                      ? "bg-[#161D2C] text-[#F3F5F8] border border-emerald-500/40 font-bold"
-                      : "text-slate-400 hover:text-white"
+                      ? "bg-slate-100 dark:bg-[#161D2C] text-slate-900 dark:text-[#F3F5F8] border border-emerald-500/40 font-bold"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                   }`}
                 >
                   <BookOpen className="w-3.5 h-3.5 shrink-0" />
@@ -636,7 +636,7 @@ export default function AiExamGeneratorModal({
                   className={`py-2 px-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                     sourceTab === "pdf"
                       ? "bg-amber-600 text-white shadow-md font-bold"
-                      : "text-slate-400 hover:text-white"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                   }`}
                 >
                   <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -651,7 +651,7 @@ export default function AiExamGeneratorModal({
                   className={`py-2 px-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                     sourceTab === "transcript"
                       ? "bg-teal-600 text-white shadow-md font-bold"
-                      : "text-slate-400 hover:text-white"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                   }`}
                 >
                   <Clapperboard className="w-3.5 h-3.5 shrink-0" />
@@ -660,7 +660,7 @@ export default function AiExamGeneratorModal({
               </div>
 
               {sourceTab === "pdf" && (
-                <div className="p-3.5 rounded-2xl bg-amber-950/25 border border-amber-500/25 space-y-2.5">
+                <div className="p-3.5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-500/25 space-y-2.5">
                   <input
                     ref={pdfInputRef}
                     type="file"
@@ -672,21 +672,21 @@ export default function AiExamGeneratorModal({
                     <button
                       type="button"
                       onClick={() => pdfInputRef.current?.click()}
-                      className="w-full py-4 px-3 rounded-xl border-2 border-dashed border-amber-500/40 hover:border-amber-400 hover:bg-amber-500/10 text-amber-200 text-xs font-semibold flex flex-col items-center gap-1.5 cursor-pointer transition-all"
+                      className="w-full py-4 px-3 rounded-xl border-2 border-dashed border-amber-500/40 hover:border-amber-400 hover:bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs font-semibold flex flex-col items-center gap-1.5 cursor-pointer transition-all"
                     >
                       <FileUp className="w-5 h-5" />
                       <span>Carica dispensa PDF o appunti del docente (.pdf, .txt, .md)</span>
-                      <span className="text-[10px] font-normal text-amber-300/75">
+                      <span className="text-[10px] font-normal text-amber-700/90 dark:text-amber-300/75">
                         PDF fino a 6 MB analizzati direttamente dal motore IA multimodale
                       </span>
                     </button>
                   ) : (
-                    <div className="flex items-center justify-between gap-2 p-2.5 bg-slate-950/60 border border-white/10 rounded-xl">
+                    <div className="flex items-center justify-between gap-2 p-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl">
                       <div className="flex items-center gap-2 min-w-0">
-                        <FileText className="w-4 h-4 text-amber-400 shrink-0" />
+                        <FileText className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
                         <div className="min-w-0">
-                          <p className="text-white text-xs font-semibold truncate">{pdfFileName}</p>
-                          <p className="text-[10px] text-slate-400 font-mono">
+                          <p className="text-slate-900 dark:text-white text-xs font-semibold truncate">{pdfFileName}</p>
+                          <p className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                             {pdfBase64 ? "PDF multimodale pronto" : "Testo estratto nell'editor"} • {pdfSizeKb} KB
                           </p>
                         </div>
@@ -695,7 +695,7 @@ export default function AiExamGeneratorModal({
                         <button
                           type="button"
                           onClick={() => pdfInputRef.current?.click()}
-                          className="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 text-[11px] font-bold rounded-lg border border-amber-500/30 cursor-pointer transition-colors"
+                          className="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-800 dark:text-amber-200 text-[11px] font-bold rounded-lg border border-amber-500/30 cursor-pointer transition-colors"
                         >
                           Cambia
                         </button>
@@ -703,7 +703,7 @@ export default function AiExamGeneratorModal({
                           type="button"
                           onClick={handleRemovePdf}
                           title="Rimuovi documento"
-                          className="p-1.5 text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
+                          className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -714,15 +714,15 @@ export default function AiExamGeneratorModal({
               )}
 
               {sourceTab === "transcript" && (
-                <div className="p-3.5 rounded-2xl bg-teal-950/30 border border-teal-500/20 space-y-3">
+                <div className="p-3.5 rounded-2xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-500/20 space-y-3">
                   {/* Direct YouTube Link Input */}
                   <div className="space-y-2">
-                    <label className="font-bold uppercase tracking-wider text-teal-300 text-[10px] flex items-center justify-between gap-2">
+                    <label className="font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 text-[10px] flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5">
-                        <Youtube className="w-3.5 h-3.5 text-rose-400" />
+                        <Youtube className="w-3.5 h-3.5 text-rose-700 dark:text-rose-400" />
                         <span>Link Video YouTube (Analisi diretta IA)</span>
                       </span>
-                      <span className="text-[10px] font-normal normal-case text-teal-300/75">
+                      <span className="text-[10px] font-normal normal-case text-teal-700/90 dark:text-teal-300/75">
                         Video pubblici
                       </span>
                     </label>
@@ -737,7 +737,7 @@ export default function AiExamGeneratorModal({
                           setGeneratedResult(null);
                         }}
                         placeholder="Incolla link YouTube (es. https://www.youtube.com/watch?v=... o https://youtu.be/...)"
-                        className="w-full pl-9 pr-9 py-2.5 bg-slate-950/80 border border-white/10 focus:border-teal-400 rounded-xl text-white text-xs outline-none placeholder:text-slate-600"
+                        className="w-full pl-9 pr-9 py-2.5 bg-slate-50/95 dark:bg-slate-950/80 border border-slate-200 dark:border-white/10 focus:border-teal-400 rounded-xl text-slate-900 dark:text-white text-xs outline-none placeholder:text-slate-400 dark:placeholder:text-slate-600"
                       />
                       {youtubeUrlInput && (
                         <button
@@ -748,7 +748,7 @@ export default function AiExamGeneratorModal({
                             setError(null);
                           }}
                           title="Rimuovi link YouTube"
-                          className="p-1 text-slate-400 hover:text-white absolute right-2 rounded-lg hover:bg-white/5 cursor-pointer"
+                          className="p-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white absolute right-2 rounded-lg hover:bg-slate-900/[0.04] dark:hover:bg-white/5 cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -756,48 +756,48 @@ export default function AiExamGeneratorModal({
                     </div>
 
                     {youtubeUrlInput.trim() && !parsedYoutube && (
-                      <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>Link non riconosciuto: incolla l'URL completo di un singolo video YouTube.</span>
                       </p>
                     )}
 
                     {parsedYoutube && (
-                      <div className="flex items-center gap-3 p-2.5 bg-slate-950/75 border border-teal-500/30 rounded-xl">
+                      <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-950/75 border border-teal-500/30 rounded-xl">
                         <img
                           src={youtubeMeta?.thumbnailUrl || parsedYoutube.thumbnailUrl}
                           alt="Anteprima video YouTube"
-                          className="w-24 h-14 object-cover rounded-lg border border-white/10 shrink-0 bg-slate-900"
+                          className="w-24 h-14 object-cover rounded-lg border border-slate-200 dark:border-white/10 shrink-0 bg-white dark:bg-slate-900"
                           loading="lazy"
                         />
                         <div className="min-w-0 flex-1 space-y-0.5">
                           {loadingYoutubeMeta ? (
-                            <p className="text-xs text-teal-300 flex items-center gap-1.5 font-medium">
+                            <p className="text-xs text-teal-700 dark:text-teal-300 flex items-center gap-1.5 font-medium">
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               <span>Verifica dettagli video...</span>
                             </p>
                           ) : youtubeMeta?.title ? (
                             <>
-                              <p className="text-white text-xs font-semibold line-clamp-1">{youtubeMeta.title}</p>
+                              <p className="text-slate-900 dark:text-white text-xs font-semibold line-clamp-1">{youtubeMeta.title}</p>
                               {youtubeMeta.authorName && (
-                                <p className="text-[10px] text-slate-400 truncate">Canale: {youtubeMeta.authorName}</p>
+                                <p className="text-[10px] text-slate-600 dark:text-slate-400 truncate">Canale: {youtubeMeta.authorName}</p>
                               )}
                             </>
                           ) : (
-                            <p className="text-white text-xs font-semibold">Video YouTube pronto per l'analisi IA</p>
+                            <p className="text-slate-900 dark:text-white text-xs font-semibold">Video YouTube pronto per l'analisi IA</p>
                           )}
-                          <p className="text-[10px] text-teal-400/90 font-mono">
+                          <p className="text-[10px] text-teal-700 dark:text-teal-400/90 font-mono">
                             ID: {parsedYoutube.videoId}
                             {parsedYoutube.startSeconds ? ` • Da ${formatYoutubeTimestamp(parsedYoutube.startSeconds)}` : ""}
                             {" • L'IA analizzerà audio e contenuti del video"}
                           </p>
                           {transcriptFileName && (
-                            <p className="text-[10px] text-teal-200/90">
+                            <p className="text-[10px] text-teal-800 dark:text-teal-200/90">
                               ✓ Trascrizione allegata: verrà usata insieme al video per la generazione.
                             </p>
                           )}
                           {youtubeMeta?.metadataUnavailable && !loadingYoutubeMeta && (
-                            <p className="text-[10px] text-amber-300">
+                            <p className="text-[10px] text-amber-700 dark:text-amber-300">
                               ⚠️ Titolo non rilevato: verifica che il video sia impostato come pubblico su YouTube.
                             </p>
                           )}
@@ -808,9 +808,9 @@ export default function AiExamGeneratorModal({
 
                   {/* Subtle separator between YouTube URL and local transcript upload */}
                   <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-                    <div className="h-px flex-1 bg-white/10" />
+                    <div className="h-px flex-1 bg-slate-900/[0.06] dark:bg-white/10" />
                     <span>oppure carica trascrizione locale</span>
-                    <div className="h-px flex-1 bg-white/10" />
+                    <div className="h-px flex-1 bg-slate-900/[0.06] dark:bg-white/10" />
                   </div>
 
                   <input
@@ -824,23 +824,23 @@ export default function AiExamGeneratorModal({
                     <button
                       type="button"
                       onClick={() => transcriptInputRef.current?.click()}
-                      className="w-full py-3 px-3 rounded-xl border-2 border-dashed border-teal-500/40 hover:border-teal-400 hover:bg-teal-500/10 text-teal-200 text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer transition-all"
+                      className="w-full py-3 px-3 rounded-xl border-2 border-dashed border-teal-500/40 hover:border-teal-400 hover:bg-teal-500/10 text-teal-800 dark:text-teal-200 text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer transition-all"
                     >
                       <FileUp className="w-4 h-4" />
                       <span>Carica trascrizione (.srt, .vtt o .txt)</span>
-                      <span className="text-[10px] font-normal text-teal-300/70">
+                      <span className="text-[10px] font-normal text-teal-700/90 dark:text-teal-300/70">
                         Utile anche per video privati o lezioni registrate — timestamp rimossi in automatico
                       </span>
                     </button>
                   ) : (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 p-2.5 bg-slate-950/60 border border-white/10 rounded-xl">
+                      <div className="flex items-center justify-between gap-2 p-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl">
                         <div className="flex items-center gap-2 min-w-0">
-                          <FileText className="w-4 h-4 text-teal-400 shrink-0" />
+                          <FileText className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
                           <div className="min-w-0">
-                            <p className="text-white text-xs font-semibold truncate">{transcriptFileName}</p>
+                            <p className="text-slate-900 dark:text-white text-xs font-semibold truncate">{transcriptFileName}</p>
                             {transcriptMeta && (
-                              <p className="text-[10px] text-slate-400 font-mono">
+                              <p className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                                 {transcriptMeta.format.toUpperCase()}
                                 {transcriptMeta.cues > 0 && ` • ${transcriptMeta.cues} battute`}
                                 {` • ${transcriptMeta.chars.toLocaleString("it-IT")} caratteri`}
@@ -852,7 +852,7 @@ export default function AiExamGeneratorModal({
                           <button
                             type="button"
                             onClick={() => transcriptInputRef.current?.click()}
-                            className="px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-200 text-[11px] font-bold rounded-lg border border-teal-500/30 cursor-pointer transition-colors"
+                            className="px-2.5 py-1.5 bg-teal-600/20 hover:bg-teal-600/30 text-teal-800 dark:text-teal-200 text-[11px] font-bold rounded-lg border border-teal-500/30 cursor-pointer transition-colors"
                           >
                             Cambia
                           </button>
@@ -860,14 +860,14 @@ export default function AiExamGeneratorModal({
                             type="button"
                             onClick={handleRemoveTranscript}
                             title="Rimuovi trascrizione"
-                            className="p-1.5 text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
+                            className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
                       {transcriptNotice && (
-                        <p className="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 leading-relaxed">
+                        <p className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 leading-relaxed">
                           ⚠️ {transcriptNotice}
                         </p>
                       )}
@@ -881,7 +881,7 @@ export default function AiExamGeneratorModal({
 
               {/* Topic / Prompt text */}
               <div className="space-y-1.5">
-                <label className="font-bold uppercase tracking-wider text-slate-400 text-[10px] flex items-center justify-between">
+                <label className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 text-[10px] flex items-center justify-between">
                   <span>
                     {sourceTab === "transcript"
                       ? parsedYoutube && !transcriptFileName
@@ -891,7 +891,7 @@ export default function AiExamGeneratorModal({
                       ? "Indicazioni aggiuntive sul PDF (facoltativo)"
                       : "Argomento della Verifica o Testo Didattico *"}
                   </span>
-                  <span className={`font-mono text-[10px] ${topic.length > MAX_TRANSCRIPT_CHARS ? "text-amber-300 font-bold" : "text-slate-400"}`}>
+                  <span className={`font-mono text-[10px] ${topic.length > MAX_TRANSCRIPT_CHARS ? "text-amber-700 dark:text-amber-300 font-bold" : "text-slate-600 dark:text-slate-400"}`}>
                     {topic.length > 0
                       ? `${topic.length.toLocaleString("it-IT")} / ${MAX_TRANSCRIPT_CHARS.toLocaleString("it-IT")} caratteri`
                       : "Italiano, Storia, Scienze, Diritto, ecc."}
@@ -906,10 +906,10 @@ export default function AiExamGeneratorModal({
                       ? "Facoltativo: specifica se concentrare i quesiti su un segmento del video (es. dal minuto 5 al 15), su definizioni chiave o su un taglio disciplinare specifico..."
                       : "Es. I primi 12 articoli della Costituzione Italiana: principi di democrazia, sovranità popolare, uguaglianza formale e sostanziale, diritto al lavoro e libertà personale... oppure incolla un riassunto o un capitolo."
                   }
-                  className="w-full p-3 bg-slate-950/80 border border-white/10 focus:border-emerald-400 rounded-2xl text-white outline-none resize-y leading-relaxed placeholder:text-slate-600 font-sans"
+                  className="w-full p-3 bg-slate-50/95 dark:bg-slate-950/80 border border-slate-200 dark:border-white/10 focus:border-emerald-400 rounded-2xl text-slate-900 dark:text-white outline-none resize-y leading-relaxed placeholder:text-slate-400 dark:placeholder:text-slate-600 font-sans"
                 />
                 {topic.length > MAX_TRANSCRIPT_CHARS && (
-                  <p className="text-[10px] text-amber-300">
+                  <p className="text-[10px] text-amber-700 dark:text-amber-300">
                     ⚠️ Il testo supera il limite massimo ({MAX_TRANSCRIPT_CHARS.toLocaleString("it-IT")} caratteri): durante la generazione verranno considerati i primi {MAX_TRANSCRIPT_CHARS.toLocaleString("it-IT")} caratteri.
                   </p>
                 )}
@@ -923,15 +923,15 @@ export default function AiExamGeneratorModal({
                   onClick={() => setExamType("quiz")}
                   className={`text-left p-3.5 rounded-2xl border cursor-pointer transition-all ${
                     examType === "quiz"
-                      ? "bg-emerald-950/35 border-emerald-400/50 shadow-md shadow-emerald-500/10 ring-1 ring-emerald-400/30"
-                      : "bg-slate-950/40 border-white/10 hover:border-white/20 text-slate-400"
+                      ? "bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-400/50 shadow-md shadow-emerald-500/10 ring-1 ring-emerald-400/30"
+                      : "bg-slate-50/80 dark:bg-slate-950/40 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 text-slate-600 dark:text-slate-400"
                   }`}
                 >
-                  <div className="flex items-center gap-2 font-bold text-white mb-1">
-                    <BookOpen className="w-4 h-4 text-emerald-400" />
+                  <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white mb-1">
+                    <BookOpen className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                     <span>Quiz a Risposta Multipla</span>
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-normal">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-normal">
                     Quesiti con 4 opzioni plausibili, spiegazione didattica ed eventuale riflessione aperta.
                   </p>
                 </button>
@@ -942,15 +942,15 @@ export default function AiExamGeneratorModal({
                   onClick={() => setExamType("workbook")}
                   className={`text-left p-3.5 rounded-2xl border cursor-pointer transition-all ${
                     examType === "workbook"
-                      ? "bg-teal-950/40 border-teal-400/50 shadow-md shadow-teal-500/10 ring-1 ring-teal-400/30"
-                      : "bg-slate-950/40 border-white/10 hover:border-white/20 text-slate-400"
+                      ? "bg-teal-50/90 dark:bg-teal-950/40 border-teal-400/50 shadow-md shadow-teal-500/10 ring-1 ring-teal-400/30"
+                      : "bg-slate-50/80 dark:bg-slate-950/40 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 text-slate-600 dark:text-slate-400"
                   }`}
                 >
-                  <div className="flex items-center gap-2 font-bold text-white mb-1">
-                    <Layers className="w-4 h-4 text-teal-400" />
+                  <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white mb-1">
+                    <Layers className="w-4 h-4 text-teal-700 dark:text-teal-400" />
                     <span>Workbook Interattivo</span>
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-normal">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-normal">
                     Sezioni tematiche con testi da completare (parole chiave mancanti) e domande argomentative.
                   </p>
                 </button>
@@ -960,13 +960,13 @@ export default function AiExamGeneratorModal({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {/* Grade Level */}
                 <div className="space-y-1">
-                  <label className="font-bold uppercase tracking-wider text-slate-400 text-[10px]">
+                  <label className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 text-[10px]">
                     Livello Scolastico
                   </label>
                   <select
                     value={gradeLevel}
                     onChange={(e) => setGradeLevel(e.target.value)}
-                    className="w-full p-2 bg-slate-950 border border-white/10 rounded-xl text-white outline-none"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none"
                   >
                     <option value="Scuola Secondaria di II Grado (Superiori - Triennio)">Superiori (Triennio)</option>
                     <option value="Scuola Secondaria di II Grado (Superiori - Biennio)">Superiori (Biennio)</option>
@@ -977,13 +977,13 @@ export default function AiExamGeneratorModal({
 
                 {/* Difficulty */}
                 <div className="space-y-1">
-                  <label className="font-bold uppercase tracking-wider text-slate-400 text-[10px]">
+                  <label className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 text-[10px]">
                     Difficoltà
                   </label>
                   <select
                     value={difficulty}
                     onChange={(e) => setDifficulty(e.target.value as any)}
-                    className="w-full p-2 bg-slate-950 border border-white/10 rounded-xl text-white outline-none"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none"
                   >
                     <option value="base">Base (Conoscenze essenziali)</option>
                     <option value="intermedio">Intermedio (Standard scolastico)</option>
@@ -993,14 +993,14 @@ export default function AiExamGeneratorModal({
 
                 {/* Question Count / Sections */}
                 <div className="space-y-1">
-                  <label className="font-bold uppercase tracking-wider text-slate-400 text-[10px]">
+                  <label className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 text-[10px]">
                     {examType === "quiz" ? "Numero Quesiti" : "Articolazione"}
                   </label>
                   {examType === "quiz" ? (
                     <select
                       value={numQuestions}
                       onChange={(e) => setNumQuestions(Number(e.target.value))}
-                      className="w-full p-2 bg-slate-950 border border-white/10 rounded-xl text-white outline-none"
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none"
                     >
                       <option value={5}>5 Quesiti (Verifica breve)</option>
                       <option value={8}>8 Quesiti (Consigliato)</option>
@@ -1008,7 +1008,7 @@ export default function AiExamGeneratorModal({
                       <option value={12}>12 Quesiti (Approfondita)</option>
                     </select>
                   ) : (
-                    <div className="p-2 bg-slate-950/60 border border-white/10 rounded-xl text-slate-300 font-mono text-[11px] text-center">
+                    <div className="p-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl text-slate-700 dark:text-slate-300 font-mono text-[11px] text-center">
                       2-3 Sezioni tematiche
                     </div>
                   )}
@@ -1018,7 +1018,7 @@ export default function AiExamGeneratorModal({
               {/* Extra toggles */}
               <div className="space-y-2.5">
                 {examType === "quiz" && (
-                  <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-950/50 border border-white/10 cursor-pointer hover:bg-slate-950/80 transition-colors">
+                  <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200 dark:border-white/10 cursor-pointer hover:bg-slate-950/80 transition-colors">
                     <input
                       type="checkbox"
                       checked={includeOpenEnded}
@@ -1026,8 +1026,8 @@ export default function AiExamGeneratorModal({
                       className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
                     />
                     <div>
-                      <span className="font-bold text-white">Includi domanda di riflessione critica aperta</span>
-                      <p className="text-[10px] text-slate-400">
+                      <span className="font-bold text-slate-900 dark:text-white">Includi domanda di riflessione critica aperta</span>
+                      <p className="text-[10px] text-slate-600 dark:text-slate-400">
                         Aggiunge 1 o 2 quesiti aperti per valutare la proprietà lessicale e l'argomentazione personale oltre alle crocette.
                       </p>
                     </div>
@@ -1035,7 +1035,7 @@ export default function AiExamGeneratorModal({
                 )}
 
                 {(sourceTab === "pdf" || sourceTab === "transcript") && (
-                  <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-amber-950/20 border border-amber-500/25 cursor-pointer hover:bg-amber-950/35 transition-colors">
+                  <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-500/25 cursor-pointer hover:bg-amber-100/80 dark:hover:bg-amber-950/35 transition-colors">
                     <input
                       type="checkbox"
                       checked={strictSourceOnly}
@@ -1043,18 +1043,18 @@ export default function AiExamGeneratorModal({
                       className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
                     />
                     <div>
-                      <span className="font-bold text-amber-200 flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+                      <span className="font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
                         <span>Ancora rigorosamente alla fonte</span>
                       </span>
-                      <p className="text-[10px] text-slate-300/80">
+                      <p className="text-[10px] text-slate-600 dark:text-slate-300/80">
                         I quesiti useranno esclusivamente i contenuti e le definizioni presenti nella tua dispensa, nel video YouTube o nella trascrizione, senza nozioni esterne.
                       </p>
                     </div>
                   </label>
                 )}
 
-                <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-[#161D2C]/80 border border-[#D4A55A]/30 cursor-pointer hover:bg-[#1C2538] transition-colors">
+                <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-100/90 dark:bg-[#161D2C]/80 border border-[#D4A55A]/30 cursor-pointer hover:bg-slate-200/80 dark:hover:bg-[#1C2538] transition-colors">
                   <input
                     type="checkbox"
                     checked={generateParallelVariant}
@@ -1062,11 +1062,11 @@ export default function AiExamGeneratorModal({
                     className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
                   />
                   <div>
-                    <span className="font-bold text-[#F3E2C1] flex items-center gap-1.5">
-                      <CopyPlus className="w-3.5 h-3.5 text-[#D4A55A]" />
+                    <span className="font-bold text-[#7A5110] dark:text-[#F3E2C1] flex items-center gap-1.5">
+                      <CopyPlus className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                       <span>Genera anche Variante Parallela (Fila B)</span>
                     </span>
-                    <p className="text-[10px] text-slate-300/80">
+                    <p className="text-[10px] text-slate-600 dark:text-slate-300/80">
                       Crea automaticamente una seconda versione equivalente (Fila B) e la salva nella tua Libreria Verifiche pronta per l'altra metà classe.
                     </p>
                   </div>
@@ -1077,19 +1077,19 @@ export default function AiExamGeneratorModal({
             /* Result Preview Screen */
             <div className="space-y-4 animate-fadeIn">
               <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <h4 className="font-bold text-emerald-300 text-sm">Verifica Didattica Generata con Successo!</h4>
-                  <p className="text-slate-300 text-xs">
+                  <h4 className="font-bold text-emerald-700 dark:text-emerald-300 text-sm">Verifica Didattica Generata con Successo!</h4>
+                  <p className="text-slate-700 dark:text-slate-300 text-xs">
                     Titolo: <b>{generatedResult.title}</b>
                   </p>
-                  <p className="text-slate-400 text-[11px]">
+                  <p className="text-slate-600 dark:text-slate-400 text-[11px]">
                     Tempo consigliato per gli studenti: ~{generatedResult.recommendedDurationMinutes} minuti.
                     {generatedResult.summaryDescription && ` ${generatedResult.summaryDescription}`}
                   </p>
                   {generatedResult.parallelVariant && (
-                    <p className="mt-1.5 text-[11px] text-[#F3E2C1] bg-[#D4A55A]/15 border border-[#D4A55A]/30 rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5">
-                      <CopyPlus className="w-3.5 h-3.5 text-[#D4A55A]" />
+                    <p className="mt-1.5 text-[11px] text-[#7A5110] dark:text-[#F3E2C1] bg-[#D4A55A]/15 border border-[#D4A55A]/30 rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5">
+                      <CopyPlus className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                       <span>Pronta anche la variante parallela: <b>{generatedResult.parallelVariant.title}</b></span>
                     </p>
                   )}
@@ -1116,7 +1116,7 @@ export default function AiExamGeneratorModal({
                 return (
                   <div className="space-y-2.5">
                     {!allKeysValid && (
-                      <div className="p-3 bg-amber-500/10 border border-amber-500/35 rounded-2xl text-amber-200 text-[11px] space-y-1">
+                      <div className="p-3 bg-amber-500/10 border border-amber-500/35 rounded-2xl text-amber-800 dark:text-amber-200 text-[11px] space-y-1">
                         <p className="font-bold">
                           ⚠️ Controlla le chiavi prima di avviare la sessione ({allIssues.length}{" "}
                           {allIssues.length === 1 ? "anomalia rilevata" : "anomalie rilevate"}):
@@ -1130,14 +1130,14 @@ export default function AiExamGeneratorModal({
                     )}
 
                     {generatedResult.variantWarning && (
-                      <div className="p-3 bg-amber-500/10 border border-amber-500/35 rounded-2xl text-amber-200 flex items-start gap-2 text-[11px]">
-                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                      <div className="p-3 bg-amber-500/10 border border-amber-500/35 rounded-2xl text-amber-800 dark:text-amber-200 flex items-start gap-2 text-[11px]">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
                         <span>{generatedResult.variantWarning}</span>
                       </div>
                     )}
 
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                         <span>
                           Anteprima Quesiti Generati (
                           {!isGeneratedWorkbook
@@ -1147,7 +1147,7 @@ export default function AiExamGeneratorModal({
                         </span>
                         <span
                           className={`font-mono ${
-                            allKeysValid ? "text-emerald-400" : "text-amber-300"
+                            allKeysValid ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"
                           }`}
                         >
                           {allKeysValid
@@ -1155,7 +1155,7 @@ export default function AiExamGeneratorModal({
                             : "⚠ Revisione chiavi richiesta"}
                         </span>
                       </div>
-                      <div className="p-3 bg-slate-950/80 rounded-2xl border border-white/10 max-h-56 overflow-y-auto space-y-2.5 font-mono text-[11px] text-slate-300">
+                      <div className="p-3 bg-slate-50/95 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-white/10 max-h-56 overflow-y-auto space-y-2.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">
                         {!isGeneratedWorkbook ? (
                           previewMc.length > 0 ? (
                             previewMc.map((mc: any, idx: number) => {
@@ -1167,16 +1167,16 @@ export default function AiExamGeneratorModal({
                                 mcCheck.correctIndex >= 0 &&
                                 mcCheck.correctIndex < mc.options.length;
                               return (
-                                <div key={mc?.id ?? idx} className="pb-2 border-b border-white/5 last:border-0 last:pb-0">
-                                  <p className="text-white font-sans font-bold">
+                                <div key={mc?.id ?? idx} className="pb-2 border-b border-slate-200/80 dark:border-white/5 last:border-0 last:pb-0">
+                                  <p className="text-slate-900 dark:text-white font-sans font-bold">
                                     {idx + 1}. {mc.question}
                                   </p>
                                   {hasKey ? (
-                                    <p className="text-teal-400 text-[10px]">
+                                    <p className="text-teal-700 dark:text-teal-400 text-[10px]">
                                       ✓ Risposta corretta: {mcCheck.correctText || mc.options[mcCheck.correctIndex!]}
                                     </p>
                                   ) : (
-                                    <p className="text-amber-300 text-[10px]">
+                                    <p className="text-amber-700 dark:text-amber-300 text-[10px]">
                                       ⚠ Chiave mancante o fuori intervallo: completa nell'Editor
                                     </p>
                                   )}
@@ -1185,8 +1185,8 @@ export default function AiExamGeneratorModal({
                             })
                           ) : (
                             previewOe.map((oe: any, idx: number) => (
-                              <div key={oe?.id ?? idx} className="pb-2 border-b border-white/5 last:border-0 last:pb-0">
-                                <p className="text-white font-sans font-bold">
+                              <div key={oe?.id ?? idx} className="pb-2 border-b border-slate-200/80 dark:border-white/5 last:border-0 last:pb-0">
+                                <p className="text-slate-900 dark:text-white font-sans font-bold">
                                   Aperta {idx + 1}. {oe.question}
                                 </p>
                               </div>
@@ -1194,9 +1194,9 @@ export default function AiExamGeneratorModal({
                           )
                         ) : (
                           previewObj?.sections?.map((sec: any, idx: number) => (
-                            <div key={idx} className="pb-2 border-b border-white/5 last:border-0 last:pb-0">
-                              <p className="text-white font-sans font-bold">{sec.title}</p>
-                              <p className="text-slate-400 text-[10px] font-sans line-clamp-2">{sec.sintesi}</p>
+                            <div key={idx} className="pb-2 border-b border-slate-200/80 dark:border-white/5 last:border-0 last:pb-0">
+                              <p className="text-slate-900 dark:text-white font-sans font-bold">{sec.title}</p>
+                              <p className="text-slate-600 dark:text-slate-400 text-[10px] font-sans line-clamp-2">{sec.sintesi}</p>
                             </div>
                           ))
                         )}
@@ -1210,13 +1210,13 @@ export default function AiExamGeneratorModal({
         </div>
 
         {/* Footer actions */}
-        <div className="p-4 border-t border-white/10 bg-slate-950/60 flex items-center justify-between gap-3">
+        <div className="p-4 border-t border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
           {!generatedResult ? (
             <>
               <button
                 type="button"
                 onClick={handleCloseModal}
-                className="px-4 py-2.5 rounded-xl border border-white/10 text-slate-400 hover:text-white hover:bg-white/5 text-xs font-semibold cursor-pointer transition-colors"
+                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/5 text-xs font-semibold cursor-pointer transition-colors"
               >
                 {isLoading ? "Interrompi" : "Annulla"}
               </button>
@@ -1231,7 +1231,7 @@ export default function AiExamGeneratorModal({
                     ? !parsedYoutube && !topic.trim()
                     : !topic.trim())
                 }
-                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-[#1C2538] disabled:text-[#6F7B91] text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-colors"
+                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-200 dark:disabled:bg-[#1C2538] disabled:text-slate-400 dark:disabled:text-[#6F7B91] text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-colors"
               >
                 {isLoading ? (
                   <>
@@ -1251,7 +1251,7 @@ export default function AiExamGeneratorModal({
               <button
                 type="button"
                 onClick={() => setGeneratedResult(null)}
-                className="px-4 py-2 rounded-xl border border-white/[0.1] bg-[#161D2C] text-[#C6D0DF] hover:text-white text-xs font-semibold cursor-pointer transition-colors"
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-[#161D2C] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer transition-colors"
               >
                 ← Modifica parametri
               </button>

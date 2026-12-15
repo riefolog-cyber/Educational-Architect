@@ -283,23 +283,23 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
       onClick={() => {
         if (!purging && !exporting) onClose();
       }}
-      className="fixed inset-0 z-50 bg-[#06090F]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#111622] border border-white/[0.1] rounded-2xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-[#C6D0DF] shadow-[0_24px_80px_rgba(0,0,0,0.65)] my-8"
+        className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-slate-700 dark:text-[#C6D0DF] shadow-[0_24px_80px_rgba(0,0,0,0.65)] my-8"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] pb-4">
           <div className="flex items-center gap-3.5">
-            <div className="p-2.5 bg-[#161D2C] border border-white/[0.08] text-[#D4A55A] rounded-xl shrink-0">
+            <div className="p-2.5 bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/[0.08] text-[#9A6B20] dark:text-[#D4A55A] rounded-xl shrink-0">
               <Archive className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base sm:text-lg font-display font-bold text-[#F3F5F8] tracking-tight">
+              <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-[#F3F5F8] tracking-tight">
                 Archivia e pulisci vecchie prove
               </h3>
-              <p className="text-xs text-[#8E9AAE] mt-0.5">
+              <p className="text-xs text-slate-600 dark:text-[#8E9AAE] mt-0.5">
                 Esporta prima un backup sicuro (JSON + CSV) e poi libera il database attivo per ridurre le letture Firestore.
               </p>
             </div>
@@ -308,7 +308,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
             type="button"
             disabled={purging || exporting}
             onClick={onClose}
-            className="p-2 text-[#8E9AAE] hover:text-[#F3F5F8] bg-[#161D2C] hover:bg-[#1C2538] border border-white/[0.08] rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+            className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] rounded-xl transition-colors cursor-pointer disabled:opacity-40"
             aria-label="Chiudi modale archiviazione"
           >
             <X className="w-4 h-4" />
@@ -317,7 +317,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
 
         {/* Scope Selection */}
         <div className="space-y-2.5">
-          <p className="text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-[#8E9AAE]">
+          <p className="text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-slate-600 dark:text-[#8E9AAE]">
             01 · Scegli cosa archiviare
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -333,18 +333,18 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
                 }}
                 className={`text-left p-3 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
                   preset === opt.id
-                    ? "bg-[#161D2C] border-emerald-500/40 text-[#F3F5F8]"
-                    : "bg-[#0B0F17] border-white/[0.06] text-[#C6D0DF] hover:border-white/[0.14]"
+                    ? "bg-slate-100 dark:bg-[#161D2C] border-emerald-500/40 text-slate-900 dark:text-[#F3F5F8]"
+                    : "bg-slate-100 dark:bg-[#0B0F17] border-slate-200/80 dark:border-white/[0.06] text-slate-700 dark:text-[#C6D0DF] hover:border-white/[0.14]"
                 }`}
               >
                 <div className="text-xs font-bold">{opt.label}</div>
-                <div className="text-[10px] text-[#8E9AAE] mt-0.5">{opt.hint}</div>
+                <div className="text-[10px] text-slate-600 dark:text-[#8E9AAE] mt-0.5">{opt.hint}</div>
               </button>
             ))}
           </div>
 
           {preset === "custom_exams" && (
-            <div className="max-h-44 overflow-y-auto bg-slate-950/70 border border-white/10 rounded-xl p-2.5 space-y-1.5">
+            <div className="max-h-44 overflow-y-auto bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-xl p-2.5 space-y-1.5">
               {examOptions.length === 0 ? (
                 <p className="text-xs text-slate-500 text-center py-3">
                   Nessuna prova caricata nel registro.
@@ -357,8 +357,8 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
                       key={opt.key}
                       className={`flex items-center justify-between gap-2 p-2 rounded-lg cursor-pointer text-xs transition-colors ${
                         checked
-                          ? "bg-emerald-500/12 border border-emerald-500/35 text-white"
-                          : "hover:bg-white/5 border border-transparent text-slate-300"
+                          ? "bg-emerald-500/12 border border-emerald-500/35 text-slate-900 dark:text-white"
+                          : "hover:bg-slate-900/[0.04] dark:hover:bg-white/5 border border-transparent text-slate-700 dark:text-slate-300"
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -371,12 +371,12 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
                         />
                         <span className="truncate font-semibold">{opt.title}</span>
                         {opt.pin && opt.pin !== "—" && opt.pin !== "-" && opt.pin !== "Senza PIN" && (
-                          <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                          <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400 shrink-0">
                             PIN {opt.pin}
                           </span>
                         )}
                       </span>
-                      <span className="text-[10px] text-slate-400 shrink-0">
+                      <span className="text-[10px] text-slate-600 dark:text-slate-400 shrink-0">
                         {opt.count} consegne · {opt.latestDate}
                       </span>
                     </label>
@@ -386,7 +386,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
             </div>
           )}
 
-          <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-950/50 border border-white/5 text-xs text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200/80 dark:border-white/5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={includeSessions}
@@ -404,19 +404,19 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
         </div>
 
         {/* Impact Preview */}
-        <div className="p-4 rounded-xl bg-[#0B0F17] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
-            <p className="text-xs font-bold text-[#F3F5F8] tabular-nums">
+            <p className="text-xs font-bold text-slate-900 dark:text-[#F3F5F8] tabular-nums">
               Elementi pronti per archiviazione:{" "}
-              <span className="text-emerald-400">{matchingSubmissions.length} consegne</span>
+              <span className="text-emerald-700 dark:text-emerald-400">{matchingSubmissions.length} consegne</span>
               {matchingSessions.length > 0 && (
                 <>
                   {" "}
-                  + <span className="text-[#D4A55A]">{matchingSessions.length} sessioni chiuse</span>
+                  + <span className="text-[#9A6B20] dark:text-[#D4A55A]">{matchingSessions.length} sessioni chiuse</span>
                 </>
               )}
             </p>
-            <p className="text-[11px] text-[#8E9AAE]">
+            <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE]">
               {matchingSubmissions.length > 0
                 ? `Riduce fino a ~${matchingSubmissions.length} letture Firestore ad ogni sincronizzazione completa.`
                 : "Nessuna consegna corrisponde al criterio selezionato."}
@@ -445,17 +445,17 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
         <div
           className={`p-4 rounded-2xl border space-y-3 transition-opacity ${
             hasExportedCurrentSelection
-              ? "bg-rose-950/25 border-rose-500/35"
-              : "bg-slate-950/40 border-white/5 opacity-60"
+              ? "bg-rose-50/80 dark:bg-rose-950/25 border-rose-500/35"
+              : "bg-slate-50/80 dark:bg-slate-950/40 border-slate-200/80 dark:border-white/5 opacity-60"
           }`}
         >
           <div className="flex items-start gap-2.5">
-            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <ShieldAlert className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
             <div className="space-y-1 text-xs">
-              <p className="font-bold text-rose-200">
+              <p className="font-bold text-rose-800 dark:text-rose-200">
                 3. Rimozione definitiva dal database attivo
               </p>
-              <p className="text-[11px] text-slate-300 leading-relaxed">
+              <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
                 {hasExportedCurrentSelection
                   ? "Backup ZIP verificato per questa selezione. Puoi ora rimuovere gli elementi archiviati dal Cloud."
                   : "Scarica prima l'archivio ZIP qui sopra per abilitare la rimozione in sicurezza."}
@@ -465,7 +465,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
 
           {hasExportedCurrentSelection && (
             <div className="space-y-3 pt-1">
-              <label className="flex items-center gap-2 text-xs text-rose-100 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-rose-900 dark:text-rose-100 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={confirmSavedZip}
@@ -508,14 +508,14 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
           <div
             className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
               statusMessage.type === "success"
-                ? "bg-emerald-950/40 border-emerald-500/35 text-emerald-200"
-                : "bg-rose-950/40 border-rose-500/35 text-rose-200"
+                ? "bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-500/35 text-emerald-800 dark:text-emerald-200"
+                : "bg-rose-50/90 dark:bg-rose-950/40 border-rose-500/35 text-rose-800 dark:text-rose-200"
             }`}
           >
             {statusMessage.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
             ) : (
-              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <ShieldAlert className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
             )}
             <span>{statusMessage.text}</span>
           </div>

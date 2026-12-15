@@ -24,8 +24,11 @@ import {
   AlertCircle,
   ArrowRight,
   X,
-  KeyRound
+  KeyRound,
+  Sun,
+  Moon
 } from "lucide-react";
+import { applyAppTheme, readStoredTheme, THEME_STORAGE_KEY, type AppTheme } from "./utils/theme";
 
 import HERO_ATELIER_IMG from "./assets/images/hero_academic_atelier_1796575467549.webp";
 import EMBLEM_ATELIER_IMG from "./assets/images/motif_blueprint_emblem_1796575465979.webp";
@@ -87,9 +90,9 @@ function checkIsInAppBrowser(): boolean {
 // Fallback shown while the lazy role bundles load
 function LoadingScreen() {
   return (
-    <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 text-slate-400">
+    <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 text-slate-600 dark:text-slate-400">
       <div className="w-9 h-9 border-2 border-emerald-500/25 border-t-emerald-400 rounded-full animate-spin" />
-      <p className="text-sm font-medium text-slate-300">Caricamento in corso…</p>
+      <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Caricamento in corso…</p>
     </div>
   );
 }
@@ -132,15 +135,15 @@ class LazyModuleErrorBoundary extends React.Component<LazyBoundaryProps, LazyBou
   render() {
     if (this.state.hasError) {
       return (
-        <div className="max-w-lg mx-auto my-12 bg-slate-900/80 border border-amber-500/30 rounded-3xl p-6 sm:p-8 text-center space-y-4">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+        <div className="max-w-lg mx-auto my-12 bg-white/95 dark:bg-slate-900/80 border border-amber-500/30 rounded-3xl p-6 sm:p-8 text-center space-y-4">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-700 dark:text-amber-400">
             <AlertCircle className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h3 className="text-base font-bold text-white">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
               Caricamento modulo interrotto
             </h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               Si è verificato un problema temporaneo nel scaricare questa sezione. Ricarica la pagina per ripristinare i file aggiornati.
             </p>
           </div>
@@ -158,7 +161,7 @@ class LazyModuleErrorBoundary extends React.Component<LazyBoundaryProps, LazyBou
                 this.setState({ hasError: false, errorMessage: "" });
                 this.props.onBack();
               }}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+              className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
             >
               Torna alla Home
             </button>
@@ -201,10 +204,33 @@ export default function App() {
 
   const [activePane, setActivePane] = useState<"home" | "student" | "teacher">("home");
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [theme, setTheme] = useState<AppTheme>(() => readStoredTheme());
   const [inAppBrowserDetected, setInAppBrowserDetected] = useState(false);
   const [appleMobileDetected, setAppleMobileDetected] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [emblemImgFailed, setEmblemImgFailed] = useState(false);
+
+  useEffect(() => {
+    applyAppTheme(theme, false);
+  }, [theme]);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === THEME_STORAGE_KEY && (e.newValue === "light" || e.newValue === "dark")) {
+        setTheme(e.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next: AppTheme = prev === "dark" ? "light" : "dark";
+      applyAppTheme(next, true);
+      return next;
+    });
+  };
 
   useEffect(() => {
     setInAppBrowserDetected(checkIsInAppBrowser());
@@ -771,9 +797,9 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between text-[#ECEFF4]">
+    <div className="min-h-screen flex flex-col justify-between text-slate-900 dark:text-[#ECEFF4]">
       {/* Strict Three-Zone Top Bar Contract */}
-      <header className="w-full border-b border-white/[0.08] bg-[#0B0F17]/90 backdrop-blur-md sticky top-0 z-40">
+      <header className="w-full border-b border-slate-200 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md sticky top-0 z-40">
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
@@ -790,14 +816,14 @@ export default function App() {
                 decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setEmblemImgFailed(true)}
-                className="w-7 h-7 rounded-md object-cover border border-white/[0.1] shrink-0"
+                className="w-7 h-7 rounded-md object-cover border border-slate-200 dark:border-white/[0.1] shrink-0"
               />
             ) : (
-              <span className="w-7 h-7 rounded-md bg-[#111622] border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+              <span className="w-7 h-7 rounded-md bg-white dark:bg-[#111622] border border-emerald-500/30 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
                 <GraduationCap className="w-4 h-4" />
               </span>
             )}
-            <span className="font-display font-semibold text-base sm:text-lg tracking-tight text-white group-hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0">
+            <span className="font-display font-semibold text-base sm:text-lg tracking-tight text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0">
               Educational Architect
             </span>
           </button>
@@ -805,40 +831,59 @@ export default function App() {
           {/* Zone 2: 4 concise single-line text nav links */}
           <nav
             aria-label="Navigazione principale"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-400"
+            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-400"
           >
             <button
               type="button"
               onClick={() => scrollToSection("piattaforma-hero")}
-              className="hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hover:text-slate-900 dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Piattaforma
             </button>
             <button
               type="button"
               onClick={() => scrollToSection("guida-zeropii")}
-              className="hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hover:text-slate-900 dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Pseudonimizzazione
             </button>
             <button
               type="button"
               onClick={() => setShowPrivacyModal(true)}
-              className="hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hover:text-slate-900 dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Privacy
             </button>
             <button
               type="button"
               onClick={() => setShowWorkspaceModal(true)}
-              className="hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hover:text-slate-900 dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Assistenza
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Theme Switcher + Primary Action */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"}
+              title={theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"}
+              className="h-9 px-2.5 sm:px-3 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] font-medium text-xs transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {theme === "dark" ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300 shrink-0" />
+                  <span className="hidden sm:inline">Chiaro</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+                  <span className="hidden sm:inline">Scuro</span>
+                </>
+              )}
+            </button>
             {!user ? (
               <button
                 type="button"
@@ -851,7 +896,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="px-4 py-2 rounded-lg bg-[#161D2C] hover:bg-[#1E273A] text-slate-200 border border-white/[0.1] font-medium text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] font-medium text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Disconnetti
               </button>
@@ -863,9 +908,9 @@ export default function App() {
       {/* Primary Workspace Container */}
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex-1 flex flex-col justify-start">
         {authLoading ? (
-          <div className="max-w-md mx-auto my-16 p-10 text-center select-none bg-[#111622] border border-white/[0.08] rounded-2xl">
-            <div className="w-9 h-9 rounded-full border-2 border-white/10 border-t-emerald-400 animate-spin mx-auto mb-4" />
-            <p className="text-sm text-slate-300">Avvio della piattaforma scolastica…</p>
+          <div className="max-w-md mx-auto my-16 p-10 text-center select-none bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-2xl">
+            <div className="w-9 h-9 rounded-full border-2 border-slate-200 dark:border-white/10 border-t-emerald-400 animate-spin mx-auto mb-4" />
+            <p className="text-sm text-slate-700 dark:text-slate-300">Avvio della piattaforma scolastica…</p>
           </div>
         ) : (
           <main className="w-full flex-1 flex flex-col justify-start">
@@ -879,46 +924,46 @@ export default function App() {
                   {(inAppBrowserDetected || (appleMobileDetected && !inAppBrowserDetected) || authError) && (
                     <div className="space-y-3">
                       {inAppBrowserDetected && (
-                        <div className="bg-amber-950/50 border border-amber-500/35 p-4 rounded-2xl text-left text-xs leading-relaxed text-amber-100 space-y-2">
-                          <div className="flex items-center gap-2 font-semibold text-amber-300">
+                        <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-500/35 p-4 rounded-2xl text-left text-xs leading-relaxed text-amber-900 dark:text-amber-100 space-y-2">
+                          <div className="flex items-center gap-2 font-semibold text-amber-700 dark:text-amber-300">
                             <Smartphone className="w-4 h-4 shrink-0" />
                             <span>Browser interno rilevato (WhatsApp o Classroom)</span>
                           </div>
-                          <p className="text-amber-100/90">
+                          <p className="text-amber-900 dark:text-amber-100/90">
                             Google blocca l&apos;accesso OAuth nei browser interni (errore <i>disallowed_useragent</i>). Tocca i tre puntini <b>⋮</b> in alto a destra e scegli <b>Apri in Chrome</b> o <b>Apri in Safari</b>, oppure usa la scheda <b>Studente</b> qui sotto.
                           </p>
                         </div>
                       )}
 
                       {appleMobileDetected && !inAppBrowserDetected && (
-                        <div className="bg-rose-950/40 border border-rose-500/30 p-4 rounded-2xl text-left text-xs leading-relaxed text-rose-100 space-y-2">
-                          <div className="flex items-center gap-2 font-semibold text-rose-200">
+                        <div className="bg-rose-50/90 dark:bg-rose-950/40 border border-rose-500/30 p-4 rounded-2xl text-left text-xs leading-relaxed text-rose-900 dark:text-rose-100 space-y-2">
+                          <div className="flex items-center gap-2 font-semibold text-rose-800 dark:text-rose-200">
                             <Smartphone className="w-4 h-4 shrink-0" />
                             <span>Indicazioni per iPhone e iPad su Safari</span>
                           </div>
-                          <p className="text-rose-100/90">
+                          <p className="text-rose-900 dark:text-rose-100/90">
                             Se Safari blocca l&apos;accesso Google, disattiva <b>Impedisci tracciamento tra siti</b> in <i>Impostazioni &rarr; Safari</i>, usa Chrome per iOS oppure accedi direttamente con la scheda <b>Studente</b>.
                           </p>
                         </div>
                       )}
 
                       {authError && (
-                        <div className="bg-rose-950/50 border border-rose-500/35 p-4 rounded-2xl text-left text-xs leading-relaxed text-rose-100 space-y-2">
+                        <div className="bg-rose-50 dark:bg-rose-950/50 border border-rose-500/35 p-4 rounded-2xl text-left text-xs leading-relaxed text-rose-900 dark:text-rose-100 space-y-2">
                           <div className="flex items-start justify-between gap-3">
-                            <p className="font-semibold flex items-center gap-2 text-rose-300">
-                              <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
+                            <p className="font-semibold flex items-center gap-2 text-rose-700 dark:text-rose-300">
+                              <ShieldAlert className="w-4 h-4 shrink-0 text-rose-700 dark:text-rose-400" />
                               <span>Avviso autenticazione Google</span>
                             </p>
                             <button
                               type="button"
                               onClick={() => setAuthError("")}
-                              className="text-rose-300 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
+                              className="text-rose-700 dark:text-rose-300 hover:text-slate-900 dark:hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
                               aria-label="Chiudi avviso"
                             >
                               <X className="w-4 h-4" />
                             </button>
                           </div>
-                          <p className="text-rose-100/90">{authError}</p>
+                          <p className="text-rose-900 dark:text-rose-100/90">{authError}</p>
                           <div className="pt-1">
                             <button
                               type="button"
@@ -944,29 +989,29 @@ export default function App() {
                     {/* Left Column: Editorial Thesis + Atelier Architectural Photography */}
                     <div className="lg:col-span-7 flex flex-col justify-between gap-7 text-left">
                       <div className="space-y-4">
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-400">
-                          <span className="text-[#D4A55A]">Ferraris Fermi, Verona</span>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-600 dark:text-slate-400">
+                          <span className="text-[#9A6B20] dark:text-[#D4A55A]">Ferraris Fermi, Verona</span>
                           <span aria-hidden="true" className="text-slate-600">·</span>
                           <span>Prof. Giovanni Riefolo</span>
                           <span aria-hidden="true" className="text-slate-600">·</span>
                           <span>Piattaforma di valutazione scolastica</span>
                         </div>
 
-                        <h1 className="font-display font-semibold tracking-tight text-white text-[clamp(2.15rem,3.6vw,3.35rem)] leading-[1.08] max-w-2xl">
+                        <h1 className="font-display font-semibold tracking-tight text-slate-900 dark:text-white text-[clamp(2.15rem,3.6vw,3.35rem)] leading-[1.08] max-w-2xl">
                           Valutazione scolastica, progettata con rigore.
                         </h1>
 
-                        <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-[62ch]">
+                        <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300 leading-relaxed max-w-[62ch]">
                           Un laboratorio didattico pensato per l&apos;aula reale: pianifica e somministra{" "}
-                          <strong className="text-white font-semibold">Quiz</strong> e{" "}
-                          <strong className="text-white font-semibold">Workbook</strong>, accompagna l&apos;autovalutazione
+                          <strong className="text-slate-900 dark:text-white font-semibold">Quiz</strong> e{" "}
+                          <strong className="text-slate-900 dark:text-white font-semibold">Workbook</strong>, accompagna l&apos;autovalutazione
                           metacognitiva degli studenti e mantieni il pieno controllo umano su ogni voto, nel rispetto del{" "}
                           D.M. 215/2026.
                         </p>
                       </div>
 
                       {/* Bespoke Architectural Studio Visual with Measured Scrim */}
-                      <div className="relative rounded-2xl overflow-hidden border border-white/[0.08] bg-[#111622] min-h-[240px] sm:min-h-[290px] lg:flex-1">
+                      <div className="relative rounded-2xl overflow-hidden border border-slate-200/90 dark:border-white/[0.08] bg-[#111622] min-h-[240px] sm:min-h-[290px] lg:flex-1">
                         {!heroImgFailed ? (
                           <img
                             src={HERO_ATELIER_IMG}
@@ -1014,18 +1059,18 @@ export default function App() {
                     {/* Right Column: Single-Elevation Access Workstation / Signed-In Switchboard */}
                     <div
                       ref={loginBoxRef}
-                      className="lg:col-span-5 bg-[#111622] border border-white/[0.08] rounded-2xl p-6 sm:p-7 flex flex-col justify-between text-left"
+                      className="lg:col-span-5 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-6 sm:p-7 flex flex-col justify-between text-left"
                     >
                       {!user ? (
                         <div className="space-y-5 flex-1 flex flex-col">
                           <div className="space-y-1.5">
-                            <h2 className="font-display text-xl font-semibold text-white tracking-tight">
+                            <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
                               Accesso alla piattaforma
                             </h2>
-                            <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                            <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600 dark:text-slate-400">
                               <span>Istituto Ferraris Fermi</span>
                               <span aria-hidden="true" className="text-slate-600">·</span>
-                              <span className="font-mono text-emerald-400">@ferrarisfermiclass.it</span>
+                              <span className="font-mono text-emerald-700 dark:text-emerald-400">@ferrarisfermiclass.it</span>
                             </div>
                           </div>
 
@@ -1033,7 +1078,7 @@ export default function App() {
                           <div
                             role="tablist"
                             aria-label="Modalità di accesso"
-                            className="flex items-center p-1 bg-[#0B0F17] border border-white/[0.08] rounded-xl gap-1"
+                            className="flex items-center p-1 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl gap-1"
                           >
                             <button
                               type="button"
@@ -1042,8 +1087,8 @@ export default function App() {
                               onClick={() => setLoginTab("direct")}
                               className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "direct"
-                                  ? "bg-[#1C2538] text-white border border-white/[0.1]"
-                                  : "text-slate-400 hover:text-slate-200 border border-transparent"
+                                  ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1]"
+                                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent"
                               }`}
                             >
                               <BookOpen className="w-3.5 h-3.5 shrink-0" />
@@ -1056,8 +1101,8 @@ export default function App() {
                               onClick={() => setLoginTab("zeropii")}
                               className={`shrink-0 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "zeropii"
-                                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/35"
-                                  : "text-slate-400 hover:text-emerald-300 border border-transparent"
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35"
+                                  : "text-slate-600 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-300 border border-transparent"
                               }`}
                               title="Accesso con solo Codice Anonimo (zero nomi/email nel cloud)"
                             >
@@ -1071,8 +1116,8 @@ export default function App() {
                               onClick={() => setLoginTab("google")}
                               className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "google"
-                                  ? "bg-[#1C2538] text-white border border-white/[0.1]"
-                                  : "text-slate-400 hover:text-slate-200 border border-transparent"
+                                  ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1]"
+                                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent"
                               }`}
                             >
                               <Globe className="w-3.5 h-3.5 shrink-0" />
@@ -1084,20 +1129,20 @@ export default function App() {
                           {loginTab === "direct" && (
                             <form onSubmit={handleDirectStudentLogin} className="space-y-4 flex-1 flex flex-col justify-between">
                               <div className="space-y-3.5">
-                                <p className="text-xs text-slate-400 leading-relaxed">
+                                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                                   Accesso immediato senza blocchi OAuth per tutti gli studenti: inserisci nome, cognome, classe ed email scolastica.
                                 </p>
 
                                 {directError && (
-                                  <div className="p-3 bg-rose-950/50 border border-rose-500/30 rounded-xl text-rose-200 text-xs flex items-start gap-2">
-                                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                                  <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-500/30 rounded-xl text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
+                                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-700 dark:text-rose-400" />
                                     <span>{directError}</span>
                                   </div>
                                 )}
 
                                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                                   <div>
-                                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                                       Nome
                                     </label>
                                     <input
@@ -1111,11 +1156,11 @@ export default function App() {
                                         if (directError) setDirectError("");
                                       }}
                                       placeholder="Marco"
-                                      className="w-full px-3 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400 rounded-xl text-white text-sm outline-none transition-colors placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                                       Cognome
                                     </label>
                                     <input
@@ -1129,11 +1174,11 @@ export default function App() {
                                         if (directError) setDirectError("");
                                       }}
                                       placeholder="Rossi"
-                                      className="w-full px-3 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400 rounded-xl text-white text-sm outline-none transition-colors placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                   <div className="col-span-2 sm:col-span-1">
-                                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                                       Classe
                                     </label>
                                     <input
@@ -1153,14 +1198,14 @@ export default function App() {
                                         if (norm) setDirectClass(norm);
                                       }}
                                       placeholder="3B"
-                                      className="w-full px-3 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400 rounded-xl text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                 </div>
 
                                 <div>
                                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                                    <label className="text-xs font-medium text-slate-300">
+                                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
                                       Email scolastica
                                     </label>
                                     <button
@@ -1187,7 +1232,7 @@ export default function App() {
                                           setDirectError("Scrivi prima il nome utente o compila Nome e Cognome, poi completa il dominio.");
                                         }
                                       }}
-                                      className="text-[11px] font-mono text-emerald-400 hover:text-emerald-300 underline underline-offset-2 transition-colors cursor-pointer"
+                                      className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 underline underline-offset-2 transition-colors cursor-pointer"
                                     >
                                       + @ferrarisfermiclass.it
                                     </button>
@@ -1206,11 +1251,11 @@ export default function App() {
                                       if (directError) setDirectError("");
                                     }}
                                     placeholder="mario.rossi@ferrarisfermiclass.it"
-                                    className="w-full px-3 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400 rounded-xl text-white text-sm font-mono outline-none transition-colors placeholder:text-slate-600"
+                                    className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                   />
                                 </div>
 
-                                <label className="flex items-start gap-2.5 py-2 text-xs text-slate-300 cursor-pointer select-none">
+                                <label className="flex items-start gap-2.5 py-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
                                   <input
                                     type="checkbox"
                                     checked={sharedPcMode}
@@ -1231,7 +1276,7 @@ export default function App() {
                                     className="mt-0.5 rounded accent-emerald-500 cursor-pointer"
                                   />
                                   <span className="leading-relaxed">
-                                    <strong className="text-white font-medium">Computer condiviso:</strong> non ricordare nome, classe o sessione alla chiusura della scheda.
+                                    <strong className="text-slate-900 dark:text-white font-medium">Computer condiviso:</strong> non ricordare nome, classe o sessione alla chiusura della scheda.
                                   </span>
                                 </label>
                               </div>
@@ -1250,21 +1295,21 @@ export default function App() {
                           {loginTab === "zeropii" && (
                             <form onSubmit={handleZeroPiiStudentLogin} className="space-y-4 flex-1 flex flex-col justify-between">
                               <div className="space-y-3.5">
-                                <p className="text-xs text-slate-300 leading-relaxed">
+                                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                                   Usa il codice del talloncino consegnato dal docente (es.{" "}
-                                  <code className="font-mono font-semibold text-emerald-300">3B-02</code>): nessun nome o email viene mai salvato nel cloud.
+                                  <code className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">3B-02</code>): nessun nome o email viene mai salvato nel cloud.
                                 </p>
 
                                 {zeroPiiError && (
-                                  <div className="p-3 bg-rose-950/50 border border-rose-500/30 rounded-xl text-rose-200 text-xs flex items-start gap-2">
-                                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                                  <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-500/30 rounded-xl text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
+                                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-700 dark:text-rose-400" />
                                     <span>{zeroPiiError}</span>
                                   </div>
                                 )}
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                   <div>
-                                    <label className="block text-xs font-medium text-emerald-300 mb-1.5">
+                                    <label className="block text-xs font-medium text-emerald-700 dark:text-emerald-300 mb-1.5">
                                       Codice anonimo
                                     </label>
                                     <input
@@ -1283,11 +1328,11 @@ export default function App() {
                                         if (zeroPiiError) setZeroPiiError("");
                                       }}
                                       placeholder="3B-02"
-                                      className="w-full px-3 py-2.5 bg-[#0B0F17] border border-emerald-500/35 focus:border-emerald-400 rounded-xl text-white text-sm font-mono uppercase tracking-wider outline-none transition-colors placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/35 focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase tracking-wider outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                                       Classe / Sezione
                                     </label>
                                     <input
@@ -1307,13 +1352,13 @@ export default function App() {
                                         if (norm) setZeroPiiClassInput(norm);
                                       }}
                                       placeholder="3B"
-                                      className="w-full px-3 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400 rounded-xl text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                 </div>
 
                                 <div>
-                                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                                     PIN verifica alla LIM <span className="text-slate-500 font-normal">(opzionale)</span>
                                   </label>
                                   <input
@@ -1325,11 +1370,11 @@ export default function App() {
                                     value={zeroPiiPinInput}
                                     onChange={(e) => setZeroPiiPinInput(e.target.value)}
                                     placeholder="K7M2P9"
-                                    className="w-full px-3 py-2.5 bg-[#0B0F17] border border-white/[0.1] focus:border-emerald-400 rounded-xl text-white text-sm font-mono uppercase tracking-widest outline-none transition-colors placeholder:text-slate-600"
+                                    className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase tracking-widest outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                   />
                                 </div>
 
-                                <p className="text-[11px] text-slate-400 leading-relaxed">
+                                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
                                   La protezione computer condiviso è sempre attiva: alla chiusura della scheda non rimane alcun dato sul dispositivo.
                                 </p>
                               </div>
@@ -1348,7 +1393,7 @@ export default function App() {
                           {loginTab === "google" && (
                             <div className="space-y-4 flex-1 flex flex-col justify-between">
                               <div className="space-y-3.5">
-                                <p className="text-xs text-slate-300 leading-relaxed">
+                                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                                   Accedi con il tuo account Google istituzionale per aprire la Dashboard Docente, gestire sessioni live e consultare il registro voti.
                                 </p>
 
@@ -1360,7 +1405,7 @@ export default function App() {
                                 >
                                   {isPopupSigningIn ? (
                                     <>
-                                      <div className="w-4 h-4 rounded-full border-2 border-[#0B0F17] border-t-transparent animate-spin" />
+                                      <div className="w-4 h-4 rounded-full border-2 border-slate-200 dark:border-[#0B0F17] border-t-transparent animate-spin" />
                                       <span>Connessione a Google…</span>
                                     </>
                                   ) : (
@@ -1371,15 +1416,15 @@ export default function App() {
                                   )}
                                 </button>
 
-                                <div className="pt-3 border-t border-white/[0.08] space-y-2">
-                                  <p className="text-xs text-slate-400">
+                                <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] space-y-2">
+                                  <p className="text-xs text-slate-600 dark:text-slate-400">
                                     Su smartphone o con pop-up bloccati usa l&apos;accesso diretto:
                                   </p>
                                   <button
                                     type="button"
                                     onClick={() => handleSignInGoogle(true)}
                                     disabled={isPopupSigningIn || isRedirectSigningIn}
-                                    className="w-full py-2.5 px-4 bg-[#161D2C] hover:bg-[#1E273A] disabled:opacity-60 text-slate-200 border border-white/[0.1] font-medium text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                                    className="w-full py-2.5 px-4 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] disabled:opacity-60 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] font-medium text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
                                   >
                                     {isRedirectSigningIn ? (
                                       <>
@@ -1388,7 +1433,7 @@ export default function App() {
                                       </>
                                     ) : (
                                       <>
-                                        <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                                        <Smartphone className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                                         <span>Accedi con reindirizzamento (mobile)</span>
                                       </>
                                     )}
@@ -1399,12 +1444,12 @@ export default function App() {
                           )}
 
                           {/* Troubleshooting Footer Links inside Access Workstation */}
-                          <div className="pt-4 mt-2 border-t border-white/[0.08] space-y-2.5">
+                          <div className="pt-4 mt-2 border-t border-slate-200 dark:border-white/[0.08] space-y-2.5">
                             <button
                               type="button"
                               onClick={() => setShowWorkspaceAccordion((prev) => !prev)}
                               aria-expanded={showWorkspaceAccordion}
-                              className="w-full text-left text-xs font-medium text-slate-400 hover:text-slate-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                              className="w-full text-left text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
                             >
                               <span>Problemi di accesso con Google Workspace?</span>
                               <span className="font-mono text-[11px] text-slate-500">
@@ -1413,17 +1458,17 @@ export default function App() {
                             </button>
 
                             {showWorkspaceAccordion && (
-                              <div className="pt-2 space-y-2 text-xs text-slate-400 leading-relaxed border-t border-white/[0.06] animate-fadeIn">
+                              <div className="pt-2 space-y-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed border-t border-slate-200/80 dark:border-white/[0.06] animate-fadeIn">
                                 <p>
-                                  <strong className="text-slate-200">Nessun limite di accessi:</strong> la piattaforma gestisce classi intere in simultanea.
+                                  <strong className="text-slate-800 dark:text-slate-200">Nessun limite di accessi:</strong> la piattaforma gestisce classi intere in simultanea.
                                 </p>
                                 <p>
-                                  <strong className="text-slate-200">Policy minori (&lt;18 anni):</strong> Google Workspace blocca spesso l&apos;accesso OAuth agli alunni minorenni; la scheda <strong className="text-emerald-300">Studente</strong> o <strong className="text-emerald-300">Pseudonimizzazione</strong> aggira subito il blocco.
+                                  <strong className="text-slate-800 dark:text-slate-200">Policy minori (&lt;18 anni):</strong> Google Workspace blocca spesso l&apos;accesso OAuth agli alunni minorenni; la scheda <strong className="text-emerald-700 dark:text-emerald-300">Studente</strong> o <strong className="text-emerald-700 dark:text-emerald-300">Pseudonimizzazione</strong> aggira subito il blocco.
                                 </p>
                                 <button
                                   type="button"
                                   onClick={() => setShowWorkspaceModal(true)}
-                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer pt-1"
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer pt-1"
                                 >
                                   <HelpCircle className="w-3.5 h-3.5" />
                                   <span>Apri la diagnostica completa</span>
@@ -1436,16 +1481,16 @@ export default function App() {
                         /* Signed-In Role Switchboard inside Right Column */
                         <div className="space-y-6 flex-1 flex flex-col justify-between">
                           <div className="space-y-4">
-                            <div className="pb-4 border-b border-white/[0.08] space-y-1">
-                              <p className="text-xs text-slate-400 flex items-center gap-1.5">
-                                <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <div className="pb-4 border-b border-slate-200 dark:border-white/[0.08] space-y-1">
+                              <p className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                                <UserCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                                 <span>Sessione attiva</span>
                               </p>
-                              <h2 className="font-display text-xl font-semibold text-white truncate">
+                              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white truncate">
                                 {user.displayName || "Utente Scolastico"}
                               </h2>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
-                                <span className="font-mono text-emerald-300 truncate max-w-[260px]">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
+                                <span className="font-mono text-emerald-700 dark:text-emerald-300 truncate max-w-[260px]">
                                   {user.isZeroPii && user.zeroPiiCode ? `Pseudonimizzazione · ${user.zeroPiiCode}` : user.email}
                                 </span>
                                 <span aria-hidden="true" className="text-slate-600">·</span>
@@ -1454,12 +1499,12 @@ export default function App() {
                             </div>
 
                             {/* Role 1: Student Workspace */}
-                            <div className="space-y-3 pb-4 border-b border-white/[0.08]">
+                            <div className="space-y-3 pb-4 border-b border-slate-200 dark:border-white/[0.08]">
                               <div className="flex items-center gap-2.5">
-                                <BookOpen className="w-4 h-4 text-sky-400 shrink-0" />
-                                <h3 className="font-display text-base font-semibold text-white">Area Studente</h3>
+                                <BookOpen className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
+                                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">Area Studente</h3>
                               </div>
-                              <p className="text-xs text-slate-400 leading-relaxed">
+                              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                                 Inserisci il PIN della verifica proiettato alla LIM, svolgi la prova protetta e consulta i tuoi esiti.
                               </p>
                               <button
@@ -1467,7 +1512,7 @@ export default function App() {
                                 onClick={() => setActivePane("student")}
                                 className={`w-full py-2.5 px-4 font-semibold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                                   role === "admin"
-                                    ? "bg-[#161D2C] hover:bg-[#1E273A] text-white border border-white/[0.1]"
+                                    ? "bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1]"
                                     : "bg-emerald-500 hover:bg-emerald-400 text-[#04140E]"
                                 }`}
                               >
@@ -1479,10 +1524,10 @@ export default function App() {
                             {/* Role 2: Teacher Dashboard */}
                             <div className="space-y-3">
                               <div className="flex items-center gap-2.5">
-                                <Settings className="w-4 h-4 text-emerald-400 shrink-0" />
-                                <h3 className="font-display text-base font-semibold text-white">Area Docente</h3>
+                                <Settings className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">Area Docente</h3>
                               </div>
-                              <p className="text-xs text-slate-400 leading-relaxed">
+                              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                                 Configura prove, monitora l&apos;aula live, gestisci i registri di pseudonimizzazione e convalida i voti.
                               </p>
 
@@ -1497,14 +1542,14 @@ export default function App() {
                                 </button>
                               ) : (
                                 <div className="space-y-2.5 pt-1">
-                                  <p className="text-xs text-slate-400">
+                                  <p className="text-xs text-slate-600 dark:text-slate-400">
                                     Accesso riservato ai docenti autorizzati dell&apos;istituto.
                                   </p>
                                   <button
                                     type="button"
                                     onClick={() => checkUserRoleAndBootstrap(user, true)}
                                     disabled={roleChecking}
-                                    className="w-full py-2 px-3 bg-[#161D2C] hover:bg-[#1E273A] text-emerald-300 border border-emerald-500/25 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 transition-colors"
+                                    className="w-full py-2 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 transition-colors"
                                   >
                                     {roleChecking ? (
                                       <>
@@ -1516,7 +1561,7 @@ export default function App() {
                                     )}
                                   </button>
                                   {roleError && (
-                                    <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                                    <p className="text-[11px] text-amber-700 dark:text-amber-300/90 leading-relaxed">
                                       Attendi qualche secondo per la propagazione dei permessi e riprova.
                                     </p>
                                   )}
@@ -1532,7 +1577,7 @@ export default function App() {
                   {/* Full-Width Secondary Reference Strip: Compliance & Zero-PII Classroom Guide */}
                   <section
                     aria-label="Conformità normativa e guida Pseudonimizzazione"
-                    className="pt-8 border-t border-white/[0.08] grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
+                    className="pt-8 border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
                   >
                     <div id="privacy-overview">
                       <PrivacyBannerBox onOpenModal={() => setShowPrivacyModal(true)} />
@@ -1593,21 +1638,28 @@ export default function App() {
       </div>
 
       {/* Clean Editorial Footer */}
-      <footer className="w-full border-t border-white/[0.06] mt-12">
+      <footer className="w-full border-t border-slate-200/80 dark:border-white/[0.06] mt-12">
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
           <span>Educational Architect · I.I.S. Ferraris Fermi, Verona</span>
           <div className="flex items-center gap-5">
             <button
               type="button"
+              onClick={toggleTheme}
+              className="hover:text-slate-800 dark:hover:text-slate-300 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {theme === "dark" ? "Tema chiaro" : "Tema scuro"}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowPrivacyModal(true)}
-              className="hover:text-slate-300 transition-colors cursor-pointer"
+              className="hover:text-slate-800 dark:hover:text-slate-300 transition-colors cursor-pointer"
             >
               Informativa Privacy &amp; D.M. 215/2026
             </button>
             <button
               type="button"
               onClick={() => setShowWorkspaceModal(true)}
-              className="hover:text-slate-300 transition-colors cursor-pointer"
+              className="hover:text-slate-800 dark:hover:text-slate-300 transition-colors cursor-pointer"
             >
               Supporto Accesso
             </button>
@@ -1632,77 +1684,77 @@ export default function App() {
           aria-modal="true"
           aria-label="Diagnostica accesso dominio scolastico"
           onClick={() => setShowWorkspaceModal(false)}
-          className="fixed inset-0 z-50 bg-[#0B0F17]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-[#0B0F17]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#111622] border border-white/[0.1] rounded-2xl max-w-xl w-full p-6 sm:p-7 space-y-5 text-left text-slate-200 text-xs relative my-8"
+            className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl max-w-xl w-full p-6 sm:p-7 space-y-5 text-left text-slate-800 dark:text-slate-200 text-xs relative my-8"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] pb-4">
               <div className="space-y-1">
-                <h3 className="text-lg font-display font-semibold text-white">
+                <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
                   Diagnostica accesso dominio scolastico
                 </h3>
-                <p className="text-xs text-slate-400">
-                  Le tre cause più frequenti con gli account <span className="font-mono text-emerald-400">@ferrarisfermiclass.it</span>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Le tre cause più frequenti con gli account <span className="font-mono text-emerald-700 dark:text-emerald-400">@ferrarisfermiclass.it</span>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowWorkspaceModal(false)}
                 aria-label="Chiudi"
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-5 max-h-[60vh] overflow-y-auto pr-1 leading-relaxed divide-y divide-white/[0.06]">
+            <div className="space-y-5 max-h-[60vh] overflow-y-auto pr-1 leading-relaxed divide-y divide-slate-200/80 dark:divide-white/[0.06]">
               {/* Cause 1 */}
               <div className="space-y-1.5">
-                <p className="text-sm font-display font-semibold text-white">
+                <p className="text-sm font-display font-semibold text-slate-900 dark:text-white">
                   01. Politiche Google Workspace per minori di 18 anni
                 </p>
-                <p className="text-xs text-slate-300">
+                <p className="text-xs text-slate-700 dark:text-slate-300">
                   Negli istituti scolastici, Google blocca per impostazione predefinita l&apos;accesso OAuth esterno agli studenti minorenni (<i>admin_policy_enforced</i>).
                 </p>
-                <p className="text-xs text-emerald-300/90">
+                <p className="text-xs text-emerald-700 dark:text-emerald-300/90">
                   <strong>Soluzione immediata:</strong> utilizza la scheda <b>Studente</b> oppure <b>Pseudonimizzazione</b>. Per sbloccare OAuth, l&apos;amministratore Google può autorizzare l&apos;app in <i>admin.google.com &rarr; Sicurezza &rarr; Controlli API</i>.
                 </p>
               </div>
 
               {/* Cause 2 */}
               <div className="pt-4 space-y-1.5">
-                <p className="text-sm font-display font-semibold text-white">
+                <p className="text-sm font-display font-semibold text-slate-900 dark:text-white">
                   02. Link aperto nel browser interno di WhatsApp o Classroom
                 </p>
-                <p className="text-xs text-slate-300">
-                  Se il link viene aperto dentro WhatsApp o Classroom (WebView), Google rifiuta l&apos;accesso con errore <code className="font-mono text-amber-300">403: disallowed_useragent</code>.
+                <p className="text-xs text-slate-700 dark:text-slate-300">
+                  Se il link viene aperto dentro WhatsApp o Classroom (WebView), Google rifiuta l&apos;accesso con errore <code className="font-mono text-amber-700 dark:text-amber-300">403: disallowed_useragent</code>.
                 </p>
-                <p className="text-xs text-emerald-300/90">
+                <p className="text-xs text-emerald-700 dark:text-emerald-300/90">
                   <strong>Soluzione:</strong> tocca i tre puntini <b>⋮</b> in alto a destra e seleziona <b>Apri in Chrome</b> o <b>Apri in Safari</b>, oppure usa la scheda <b>Studente</b>.
                 </p>
               </div>
 
               {/* Cause 3 */}
               <div className="pt-4 space-y-1.5">
-                <p className="text-sm font-display font-semibold text-white">
+                <p className="text-sm font-display font-semibold text-slate-900 dark:text-white">
                   03. Blocco dei pop-up su smartphone
                 </p>
-                <p className="text-xs text-slate-300">
+                <p className="text-xs text-slate-700 dark:text-slate-300">
                   Safari su iPhone e alcuni browser Android sopprimono le finestre pop-up di autenticazione.
                 </p>
-                <p className="text-xs text-emerald-300/90">
+                <p className="text-xs text-emerald-700 dark:text-emerald-300/90">
                   <strong>Soluzione:</strong> usa il pulsante <b>Accedi con reindirizzamento (mobile)</b> nella scheda Docente oppure la scheda <b>Studente</b>.
                 </p>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-white/[0.08] flex justify-end">
+            <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowWorkspaceModal(false)}
-                className="px-4 py-2 bg-[#161D2C] hover:bg-[#1E273A] text-white border border-white/[0.1] font-medium text-xs rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1] font-medium text-xs rounded-lg transition-colors cursor-pointer"
               >
                 Chiudi
               </button>
