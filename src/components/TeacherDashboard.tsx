@@ -121,6 +121,7 @@ const ExamLibraryPanel = lazyWithRetry(() => import("./ExamLibraryPanel"), "exam
 const AiExamGeneratorModal = lazyWithRetry(() => import("./AiExamGeneratorModal"), "ai_exam_gen");
 const ClassroomLiveMonitor = lazyWithRetry(() => import("./ClassroomLiveMonitor"), "live_monitor");
 const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "printable_report");
+const PrintableLedgerModal = lazyWithRetry(() => import("./PrintableLedgerModal"), "printable_ledger");
 const ExamItemAnalysisPanel = lazyWithRetry(() => import("./ExamItemAnalysisPanel"), "item_analysis");
 const SubmissionDetailModal = lazyWithRetry(() => import("./SubmissionDetailModal"), "submission_detail");
 const ExamPreviewModal = lazyWithRetry(() => import("./ExamPreviewModal"), "exam_preview");
@@ -663,6 +664,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [dashboardTab, setDashboardTab] = useState<"submissions" | "grouped_exams" | "grouped_classes" | "live_monitor">("grouped_exams");
   const [printableSub, setPrintableSub] = useState<SavedSubmission | null>(null);
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
+  const [printableLedgerScope, setPrintableLedgerScope] = useState<{
+    submissions: SavedSubmission[];
+    examTitle: string;
+    pin: string;
+    filterLabel?: string;
+  } | null>(null);
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
   const [showArchiveModal, setShowArchiveModal] = useState<boolean>(false);
   const [registerExportScope, setRegisterExportScope] = useState<{
@@ -684,6 +691,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showPreviewModal ||
       showArchiveModal ||
       showPrintModal ||
+      Boolean(printableLedgerScope) ||
       showAccessHelpModal ||
       showZeroPiiModal ||
       Boolean(registerExportScope);
@@ -8855,6 +8863,24 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                     <button
                                       type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPrintableLedgerScope({
+                                          submissions: cls.submissions,
+                                          examTitle: `Tabellone Classe ${cls.className}`,
+                                          pin: "MULTI",
+                                          filterLabel: `Classe ${cls.className}`,
+                                        });
+                                      }}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-sky-600/20 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                                      title={`Apri il Tabellone Scrutinio A4 della classe ${cls.className} per stampare o scaricare in PDF`}
+                                    >
+                                      <Printer className="w-3.5 h-3.5" />
+                                      <span className="hidden sm:inline">Tabellone PDF</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
                                       disabled={isExportingZip}
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -9394,22 +9420,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                     <button
                                       type="button"
-                                      onClick={async (e) => {
+                                      onClick={(e) => {
                                         e.stopPropagation();
-                                        try {
-                                          const { exportExamLedgerPdf } = await import("../utils/pdfExport");
-                                          await exportExamLedgerPdf(exam.submissions, {
-                                            examTitle: exam.title,
-                                            pin: exam.pin,
-                                            blindMode: blindGradingMode,
-                                          });
-                                          showNotify("success", `Tabellone Scrutinio PDF esportato per "${exam.title}".`);
-                                        } catch (err: any) {
-                                          showNotify("error", err?.message || "Impossibile generare il Tabellone PDF.");
-                                        }
+                                        setPrintableLedgerScope({
+                                          submissions: exam.submissions,
+                                          examTitle: exam.title,
+                                          pin: exam.pin,
+                                        });
                                       }}
                                       className="flex items-center gap-1 px-2.5 py-1.5 bg-sky-600/20 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
-                                      title="Esporta il Tabellone Scrutinio A4 in PDF (elenco studenti, fasce voti e firma docente)"
+                                      title="Apri il Tabellone Scrutinio A4 (anteprima, stampa diretta e download PDF con firma docente)"
                                     >
                                       <Printer className="w-3.5 h-3.5" />
                                       <span className="hidden sm:inline">Tabellone PDF</span>
@@ -9899,6 +9919,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         </Suspense>
         );
       })()}
+
+      {/* Printable A4 Exam / Class Ledger Modal ("Tabellone Scrutinio PDF") */}
+      {printableLedgerScope && (
+        <Suspense fallback={null}>
+          <PrintableLedgerModal
+            isOpen={Boolean(printableLedgerScope)}
+            onClose={() => setPrintableLedgerScope(null)}
+            submissions={printableLedgerScope.submissions}
+            examTitle={printableLedgerScope.examTitle}
+            pin={printableLedgerScope.pin}
+            filterLabel={printableLedgerScope.filterLabel}
+            blindMode={blindGradingMode}
+            onNotify={showNotify}
+          />
+        </Suspense>
+      )}
 
       {/* Zero-PII Local Roster & Encrypted Key Vault Modal */}
       {showZeroPiiModal && (

@@ -47,6 +47,24 @@ function sanitizeFilenameSlug(raw: unknown, fallback: string): string {
   );
 }
 
+/**
+ * Triggers a reliable PDF file download using a DOM-attached anchor and Blob URL.
+ * jsPDF's built-in `doc.save()` uses a detached `<a>` clicked inside `setTimeout(..., 0)`
+ * via `dispatchEvent(new MouseEvent('click'))`, which is silently dropped in sandboxed
+ * iframes, Safari, and strict browsers after an async `import('jspdf')`.
+ */
+export function savePdfDocument(doc: any, filename: string): void {
+  const safeName = filename.endsWith(".pdf") ? filename : `${filename}.pdf`;
+  if (typeof window !== "undefined" && typeof document !== "undefined" && typeof doc?.output === "function") {
+    const pdfBlob = doc.output("blob");
+    if (pdfBlob instanceof Blob) {
+      downloadBlobFile(pdfBlob, safeName, "application/pdf", 10_000);
+      return;
+    }
+  }
+  doc.save(safeName);
+}
+
 export interface PdfExportOptions {
   blindMode?: boolean;
   deferredSolutionsLocked?: boolean;
@@ -804,7 +822,7 @@ export async function exportSubmissionPdf(
     ? blindSlug
     : sanitizeFilenameSlug(sub.Nome, "studente");
   const pinSlug = sanitizeFilenameSlug(sub.Pin, "esame");
-  doc.save(`esito_ea_${formattedName}_pin_${pinSlug}.pdf`);
+  savePdfDocument(doc, `esito_ea_${formattedName}_pin_${pinSlug}.pdf`);
 }
 
 export async function exportSubmissionsZip(
@@ -1347,7 +1365,7 @@ export async function exportBlankExamPaperPdf(
   const trackSlug = trackLabel
     ? "_" + trackLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")
     : "";
-  doc.save(`traccia_${slug}${trackSlug}.pdf`);
+  savePdfDocument(doc, `traccia_${slug}${trackSlug}.pdf`);
 }
 
 export interface ExamLedgerPdfOptions {
@@ -1355,6 +1373,7 @@ export interface ExamLedgerPdfOptions {
   pin?: string;
   blindMode?: boolean;
   filterLabel?: string;
+  includeSignature?: boolean;
 }
 
 /**
@@ -1420,9 +1439,19 @@ export async function exportExamLedgerPdf(
   };
 
   // Header
+  doc.setFont("Helvetica", "normal");
+  doc.setFontSize(8.5);
+  const metaLineText = sanitizePdfText(
+    `PIN: ${summary.pin}  |  Tipo: ${summary.tipo}  |  Classi: ${summary.classes.join(", ")}  |  Filtro: ${summary.filterLabel}${
+      summary.blindMode ? "  |  GDPR CIECO" : ""
+    }`
+  );
+  const wrappedMetaLines: string[] = doc.splitTextToSize(metaLineText, 174).slice(0, 2);
+  const headerBoxHeight = wrappedMetaLines.length > 1 ? 32 : 28;
+
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(14, 14, 182, 28, 2.5, 2.5, "FD");
+  doc.roundedRect(14, 14, 182, headerBoxHeight, 2.5, 2.5, "FD");
 
   doc.setFont("Helvetica", "bold");
   doc.setFontSize(8.5);
@@ -1436,22 +1465,18 @@ export async function exportExamLedgerPdf(
   doc.setFont("Helvetica", "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
-  doc.text(
-    sanitizePdfText(
-      `PIN: ${summary.pin}  |  Tipo: ${summary.tipo}  |  Classi: ${summary.classes.join(", ")}  |  Filtro: ${summary.filterLabel}${
-        summary.blindMode ? "  |  GDPR CIECO" : ""
-      }`
-    ),
-    18,
-    34.5
-  );
+  let metaY = 34.5;
+  wrappedMetaLines.forEach((ln) => {
+    doc.text(ln, 18, metaY);
+    metaY += 4.2;
+  });
   doc.text(
     sanitizePdfText(`Generato il ${new Date().toLocaleString("it-IT")}  |  Studenti: ${summary.totalStudents}  |  Convalidati: ${summary.validatedCount}/${summary.totalStudents}`),
     18,
-    39.5
+    metaY + 0.8
   );
 
-  currentY = 48;
+  currentY = 14 + headerBoxHeight + 6;
 
   // KPI strip
   const avgFormatted =
@@ -1594,9 +1619,25 @@ export async function exportExamLedgerPdf(
     currentY += rowHeightMm;
   });
 
+  // Official Teacher Signature Footer Block
+  if (options?.includeSignature !== false) {
+    currentY += 8;
+    checkBreak(24);
+    doc.setDrawColor(203, 213, 225);
+    doc.line(14, currentY, 196, currentY);
+    currentY += 7;
+    doc.setFont("Helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(sanitizePdfText(`Data: ${new Date().toLocaleDateString("it-IT")}`), 16, currentY);
+    doc.text("Firma del Docente:", 124, currentY);
+    doc.setDrawColor(100, 116, 139);
+    doc.line(154, currentY + 0.5, 194, currentY + 0.5);
+  }
+
   const slug = sanitizeFilenameSlug(summary.examTitle, "tabellone");
   const pinSlug = sanitizeFilenameSlug(summary.pin, "esame");
-  doc.save(`tabellone_${slug}_pin_${pinSlug}.pdf`);
+  savePdfDocument(doc, `tabellone_${slug}_pin_${pinSlug}.pdf`);
 }
 
 export interface ReviewSheetPdfInput {
@@ -1801,5 +1842,5 @@ export async function exportReviewSheetPdf(
   const doc = createReviewSheetPdfDoc(sheet, jsPDF, options);
   const slug = sanitizeFilenameSlug(sheet.title || sheet.examTitle || "scheda_ripasso", "scheda_ripasso");
   const suffix = options?.includeSolutions ? "docente_soluzioni" : "alunni";
-  doc.save(`ripasso_${slug}_${suffix}.pdf`);
+  savePdfDocument(doc, `ripasso_${slug}_${suffix}.pdf`);
 }

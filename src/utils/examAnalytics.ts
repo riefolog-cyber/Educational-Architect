@@ -1102,12 +1102,18 @@ export function buildExamLedgerSummary(
   const filaEquity = computeFilaEquitySummary(safeList);
 
   const pin =
-    String(options?.pin || safeList.find((s) => s.Pin && s.Pin.trim())?.Pin || "—").trim() || "—";
+    String(
+      options?.pin ||
+        safeList.find((s) => String(s?.Pin ?? "").trim().length > 0)?.Pin ||
+        "—"
+    ).trim() || "—";
   const firstTitle =
     String(options?.examTitle || "").trim() ||
-    safeList.find((s) => s.Session_Titolo?.trim())?.Session_Titolo?.trim() ||
+    String(
+      safeList.find((s) => String(s?.Session_Titolo ?? "").trim().length > 0)?.Session_Titolo ?? ""
+    ).trim() ||
     "Verifica Didattica";
-  const types = new Set(safeList.map((s) => s.Tipo).filter(Boolean));
+  const types = new Set(safeList.map((s) => s?.Tipo).filter(Boolean));
   const tipo = types.size > 1 ? "Misto" : Array.from(types)[0] || "Quiz";
 
   const classSet = new Set<string>();
@@ -1115,8 +1121,12 @@ export function buildExamLedgerSummary(
   let totalViolations = 0;
 
   safeList.sort((a, b) => {
-    const labelA = blindMode ? getSubmissionBlindCode(a) : (a.Nome || "");
-    const labelB = blindMode ? getSubmissionBlindCode(b) : (b.Nome || "");
+    const labelA = blindMode
+      ? String(getSubmissionBlindCode(a))
+      : String(a?.Nome ?? "").trim() || "Anonimo";
+    const labelB = blindMode
+      ? String(getSubmissionBlindCode(b))
+      : String(b?.Nome ?? "").trim() || "Anonimo";
     return labelA.localeCompare(labelB, "it");
   });
 
@@ -1160,7 +1170,9 @@ export function buildExamLedgerSummary(
 
     return {
       submissionId: sub.id,
-      studentLabel: blindMode ? `Studente ${blindCode}` : (sub.Nome || "Anonimo"),
+      studentLabel: blindMode
+        ? `Studente ${blindCode}`
+        : String(sub.Nome ?? "").trim() || "Anonimo",
       secondaryLabel: blindMode ? blindCode : (formatSubmissionEmailOrCode(sub) || blindCode),
       className: cls,
       assignedFila: sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
@@ -1183,7 +1195,7 @@ export function buildExamLedgerSummary(
     totalStudents: safeList.length,
     validatedCount,
     totalViolations,
-    classes: Array.from(classSet),
+    classes: Array.from(classSet).sort((a, b) => a.localeCompare(b, "it", { numeric: true })),
     distribution,
     filaEquity,
     rows,

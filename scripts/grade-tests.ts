@@ -69,6 +69,7 @@ import {
 import {
   CLASS_LEDGER_TABLE_LAYOUT,
   resolveJsPdfImageFormat,
+  savePdfDocument,
   stripPdfListMarker,
 } from "../src/utils/pdfExport";
 import { prepareTextForSpeech, pickBestItalianSpeechVoice, TTS_VOICE_OPTIONS } from "../src/utils/speechUtils";
@@ -7408,6 +7409,45 @@ test("Anti-Cheat Audit: native form picker guard, beforeinput paste/drop blockin
     } as any),
     false
   );
+});
+
+test("Tabellone PDF: buildExamLedgerSummary gestisce Pin/Titolo/Nome non stringa e savePdfDocument normalizza il nome file", () => {
+  const dirtySubs: any[] = [
+    {
+      id: "l1",
+      Pin: 482910,
+      Session_Titolo: 2026,
+      Tipo: null,
+      Nome: 104,
+      Email: "s1@scuola.it",
+      Classe: "3A",
+      Voto_Suggerito: "7.5 (7½)",
+      Autovalutazione: "7",
+    },
+    {
+      id: "l2",
+      Pin: undefined,
+      Session_Titolo: undefined,
+      Tipo: "Workbook",
+      Nome: undefined,
+      Email: "",
+      Classe: "3B",
+      Voto_Suggerito: "5",
+    },
+  ];
+  const summary = buildExamLedgerSummary(dirtySubs);
+  assert.equal(summary.pin, "482910");
+  assert.equal(summary.examTitle, "2026");
+  assert.equal(summary.totalStudents, 2);
+  assert.deepEqual(summary.classes, ["3A", "3B"]);
+  assert.equal(summary.rows[0].studentLabel, "104");
+  assert.equal(summary.rows[1].studentLabel, "Anonimo");
+
+  // Fallback path when document is unavailable (Node/Bun test environment)
+  const savedNames: string[] = [];
+  savePdfDocument({ save: (n: string) => savedNames.push(n) }, "tabellone_prova");
+  savePdfDocument({ save: (n: string) => savedNames.push(n) }, "tabellone_prova.pdf");
+  assert.deepEqual(savedNames, ["tabellone_prova.pdf", "tabellone_prova.pdf"]);
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);
