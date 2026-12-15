@@ -658,10 +658,10 @@ export default function GoogleFormsImportModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
+        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
       >
         {/* Header */}
-        <div className="p-5 bg-slate-100 dark:bg-[#0B0F17] border-b border-slate-200 dark:border-white/[0.08] flex items-start justify-between gap-3">
+        <div className="p-5 bg-slate-100 dark:bg-[#090D14] border-b border-[#E2DFD6] dark:border-white/[0.08] flex items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-display font-bold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-2 tracking-tight">
               <FileUp className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
@@ -675,7 +675,7 @@ export default function GoogleFormsImportModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
             title="Chiudi"
           >
             <X className="w-4 h-4" />
@@ -692,7 +692,7 @@ export default function GoogleFormsImportModal({
           />
 
           {/* Primary path: Direct Google Forms import (private forms, answer keys, points & embedded images) */}
-          <div className="rounded-2xl bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200 dark:border-white/10 p-3.5 space-y-3">
+          <div className="rounded-2xl bg-slate-50/90 dark:bg-[#090D14]/50 border border-[#E2DFD6] dark:border-white/10 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[10px] uppercase font-bold tracking-wider text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
                 <Link2 className="w-3.5 h-3.5" />
@@ -766,7 +766,7 @@ export default function GoogleFormsImportModal({
                   }
                 }}
                 placeholder="https://docs.google.com/forms/d/…/edit"
-                className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-emerald-500"
+                className="flex-1 px-3 py-2 bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-emerald-500"
               />
               <button
                 type="button"
@@ -899,7 +899,7 @@ export default function GoogleFormsImportModal({
                         className={`text-[10px] px-2 py-1 rounded-lg border transition-colors cursor-pointer font-semibold ${
                           activeOnlyUnkeyed
                             ? "bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-400/50"
-                            : "bg-white dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-amber-400/40 hover:text-amber-800 dark:hover:text-amber-200"
+                            : "bg-white dark:bg-[#101622]/70 text-slate-700 dark:text-slate-300 border-[#E2DFD6] dark:border-white/10 hover:border-amber-400/40 hover:text-amber-800 dark:hover:text-amber-200"
                         }`}
                       >
                         {activeOnlyUnkeyed
@@ -912,7 +912,7 @@ export default function GoogleFormsImportModal({
                     type="button"
                     onClick={clearAllAnswers}
                     title="Rimuove tutte le chiavi quiz per importare il modulo come questionario interattivo"
-                    className="text-[10px] px-2 py-1 rounded-lg border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-teal-800 dark:hover:text-teal-200 hover:border-teal-400/40 bg-white dark:bg-slate-900/70 transition-colors cursor-pointer"
+                    className="text-[10px] px-2 py-1 rounded-lg border border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-teal-800 dark:hover:text-teal-200 hover:border-teal-400/40 bg-white dark:bg-[#101622]/70 transition-colors cursor-pointer"
                   >
                     Rimuovi tutte le chiavi (Questionario)
                   </button>
@@ -944,7 +944,7 @@ export default function GoogleFormsImportModal({
               )}
 
               {linked.description && (
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
                   {linked.description}
                 </div>
               )}
@@ -996,8 +996,8 @@ export default function GoogleFormsImportModal({
                       )}
 
                       <div
-                        className={`p-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border space-y-1.5 ${
-                          isChoice && !hasChoiceKey && keyedChoiceCount > 0 ? "border-amber-500/35" : "border-slate-200 dark:border-white/10"
+                        className={`p-2 rounded-xl bg-slate-50 dark:bg-[#090D14]/60 border space-y-1.5 ${
+                          isChoice && !hasChoiceKey && keyedChoiceCount > 0 ? "border-amber-500/35" : "border-[#E2DFD6] dark:border-white/10"
                         }`}
                       >
                         <div className="flex items-start gap-1.5">
@@ -1013,10 +1013,10 @@ export default function GoogleFormsImportModal({
                               </p>
                             )}
                             {q.kind === "grid" && q.grid && q.grid.rows.length > 0 && q.grid.columns.length > 0 && (
-                              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/70 mt-1">
+                              <div className="overflow-x-auto rounded-lg border border-[#E2DFD6] dark:border-white/10 bg-white dark:bg-[#101622]/70 mt-1">
                                 <table className="w-full border-collapse text-left text-[10px]">
                                   <thead>
-                                    <tr className="border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950/60">
+                                    <tr className="border-b border-[#E2DFD6] dark:border-white/10 bg-slate-50 dark:bg-[#090D14]/60">
                                       <th className="py-1.5 px-2 text-slate-600 dark:text-slate-400 font-semibold">
                                         Griglia ({q.grid.rows.length} righe)
                                       </th>
@@ -1054,7 +1054,7 @@ export default function GoogleFormsImportModal({
                               </div>
                             )}
                             {q.kind === "scale" && q.scale && q.scale.high >= q.scale.low && (
-                              <div className="mt-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/70 flex flex-wrap items-center gap-2 text-[10px] text-slate-700 dark:text-slate-300">
+                              <div className="mt-1 px-2 py-1.5 rounded-lg border border-[#E2DFD6] dark:border-white/10 bg-white dark:bg-[#101622]/70 flex flex-wrap items-center gap-2 text-[10px] text-slate-700 dark:text-slate-300">
                                 {q.scale.lowLabel && (
                                   <span className="text-slate-600 dark:text-slate-400">{q.scale.lowLabel}</span>
                                 )}
@@ -1065,7 +1065,7 @@ export default function GoogleFormsImportModal({
                                   ).map((val) => (
                                     <span
                                       key={val}
-                                      className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950/70 font-mono text-[10px] text-slate-800 dark:text-slate-200"
+                                      className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#090D14]/70 font-mono text-[10px] text-slate-800 dark:text-slate-200"
                                     >
                                       {val}
                                     </span>
@@ -1077,7 +1077,7 @@ export default function GoogleFormsImportModal({
                               </div>
                             )}
                           </div>
-                          <span className="shrink-0 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400">
+                          <span className="shrink-0 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border border-[#E2DFD6] dark:border-white/10 text-slate-600 dark:text-slate-400">
                             {kindBadgeLabel(q)}
                           </span>
                         </div>
@@ -1089,21 +1089,21 @@ export default function GoogleFormsImportModal({
                           <img
                             src={safeImage}
                             alt="Figura della domanda"
-                            className="max-h-24 w-auto max-w-full rounded-lg border border-slate-200 dark:border-white/10 bg-white p-1 object-contain"
+                            className="max-h-24 w-auto max-w-full rounded-lg border border-[#E2DFD6] dark:border-white/10 bg-white p-1 object-contain"
                           />
                           <div className="flex flex-col gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => pickImageFor(q.id)}
                               disabled={imageBusy}
-                              className="text-[10px] px-1.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 hover:border-teal-500/40 cursor-pointer disabled:opacity-40"
+                              className="text-[10px] px-1.5 py-1 rounded-lg border border-[#E2DFD6] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 hover:border-teal-500/40 cursor-pointer disabled:opacity-40"
                             >
                               Sostituisci
                             </button>
                             <button
                               type="button"
                               onClick={() => removeImage(q.id)}
-                              className="text-[10px] px-1.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 hover:border-red-500/40 cursor-pointer"
+                              className="text-[10px] px-1.5 py-1 rounded-lg border border-[#E2DFD6] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 hover:border-red-500/40 cursor-pointer"
                             >
                               Rimuovi
                             </button>
@@ -1115,7 +1115,7 @@ export default function GoogleFormsImportModal({
                           onClick={() => pickImageFor(q.id)}
                           disabled={imageBusy}
                           title="Allega la figura di questa domanda (pittogramma, schema, immagine)"
-                          className="ml-4 inline-flex items-center gap-1 text-[10px] px-1.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 hover:border-teal-500/40 cursor-pointer disabled:opacity-40"
+                          className="ml-4 inline-flex items-center gap-1 text-[10px] px-1.5 py-1 rounded-lg border border-[#E2DFD6] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 hover:border-teal-500/40 cursor-pointer disabled:opacity-40"
                         >
                           {uploadingImageId === q.id ? (
                             <Loader2 className="w-3 h-3 animate-spin" />
@@ -1140,7 +1140,7 @@ export default function GoogleFormsImportModal({
                                 className={`text-[10px] px-1.5 py-1 rounded-lg border transition-colors cursor-pointer max-w-full truncate ${
                                   active
                                     ? "bg-emerald-500 text-emerald-950 border-emerald-400 font-bold"
-                                    : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-emerald-500/40"
+                                    : "bg-white dark:bg-[#101622] text-slate-700 dark:text-slate-300 border-[#E2DFD6] dark:border-white/10 hover:border-emerald-500/40"
                                 }`}
                               >
                                 <span className="font-mono mr-1">{letter(oi)}</span>
@@ -1160,7 +1160,7 @@ export default function GoogleFormsImportModal({
                             className={`text-[10px] px-1.5 py-1 rounded-lg border transition-colors cursor-pointer ${
                               typeof answers[q.id] !== "number" || (answers[q.id] as number) < 0
                                 ? "bg-teal-500/15 text-teal-800 dark:text-teal-200 border-teal-400/45 font-semibold"
-                                : "border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-teal-800 dark:hover:text-teal-200 hover:border-teal-500/40"
+                                : "border-[#E2DFD6] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-teal-800 dark:hover:text-teal-200 hover:border-teal-500/40"
                             }`}
                           >
                             Senza chiave
@@ -1178,7 +1178,7 @@ export default function GoogleFormsImportModal({
           )}
 
           {/* Script Web App: automatic answer key, works for private forms */}
-          <details className="rounded-2xl bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200 dark:border-white/10 p-3">
+          <details className="rounded-2xl bg-slate-50/90 dark:bg-[#090D14]/50 border border-[#E2DFD6] dark:border-white/10 p-3">
             <summary className="cursor-pointer text-[10px] uppercase font-bold tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
               <Link2 className="w-3.5 h-3.5" />
               Script privato (Web App): corrette automatiche
@@ -1216,7 +1216,7 @@ export default function GoogleFormsImportModal({
                     }
                   }}
                   placeholder="https://script.google.com/macros/s/…/exec"
-                  className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-teal-500"
+                  className="flex-1 px-3 py-2 bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-teal-500"
                 />
                 <button
                   type="button"
@@ -1246,7 +1246,7 @@ export default function GoogleFormsImportModal({
           </details>
 
           {/* Secondary path: CSV produced by the Apps Script */}
-          <details className="rounded-2xl bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200 dark:border-white/10 p-3">
+          <details className="rounded-2xl bg-slate-50/90 dark:bg-[#090D14]/50 border border-[#E2DFD6] dark:border-white/10 p-3">
             <summary className="cursor-pointer text-[10px] uppercase font-bold tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
               <FileText className="w-3.5 h-3.5" />
               In alternativa: CSV dello script
@@ -1298,7 +1298,7 @@ export default function GoogleFormsImportModal({
                   setError(null);
                 }}
                 placeholder={"Il contenuto del CSV comparirà qui dopo il caricamento."}
-                className="w-full min-h-[110px] p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-teal-500"
+                className="w-full min-h-[110px] p-3 bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-teal-500"
               />
 
               <p className="text-[10px] text-slate-500 flex items-start gap-1.5 leading-relaxed">
@@ -1315,19 +1315,19 @@ export default function GoogleFormsImportModal({
                 Importazione pronta
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[11px]">
-                <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5">
+                <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5">
                   <p className="text-slate-600 dark:text-slate-400">Tipo</p>
                   <p className="font-bold text-slate-900 dark:text-white">{result.examType}</p>
                 </div>
-                <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5">
+                <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5">
                   <p className="text-slate-600 dark:text-slate-400">Crocette</p>
                   <p className="font-bold text-slate-900 dark:text-white">{result.multipleChoiceCount}</p>
                 </div>
-                <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5">
+                <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5">
                   <p className="text-slate-600 dark:text-slate-400">Aperte</p>
                   <p className="font-bold text-slate-900 dark:text-white">{result.openEndedCount}</p>
                 </div>
-                <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5">
+                <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5">
                   <p className="text-slate-600 dark:text-slate-400">Totale</p>
                   <p className="font-bold text-slate-900 dark:text-white">{result.questionCount}</p>
                 </div>
@@ -1360,11 +1360,11 @@ export default function GoogleFormsImportModal({
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-200/80 dark:border-white/5 bg-slate-50 dark:bg-slate-950 flex flex-col sm:flex-row justify-end gap-2">
+        <div className="p-4 border-t border-slate-200/80 dark:border-white/5 bg-slate-50 dark:bg-[#090D14] flex flex-col sm:flex-row justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
           >
             Annulla
           </button>
@@ -1375,7 +1375,7 @@ export default function GoogleFormsImportModal({
                   type="button"
                   onClick={handleAnalyze}
                   disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
-                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Riepilogo

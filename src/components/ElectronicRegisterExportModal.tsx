@@ -296,10 +296,10 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-slate-100 dark:bg-[#0D1119] border border-slate-200 dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.7)] overflow-hidden"
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-slate-100 dark:bg-[#0D1119] border border-[#E2DFD6] dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.7)] overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#111622] flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-[#E2DFD6] dark:border-white/[0.08] bg-white dark:bg-[#101622] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="p-2 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 shrink-0">
               <FileSpreadsheet className="w-5 h-5" />
@@ -373,12 +373,12 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
                     className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                       active
                         ? "bg-emerald-500/12 border-emerald-500/45 text-slate-900 dark:text-[#F3F5F8]"
-                        : "bg-white dark:bg-[#111622] border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-[#C6D0DF] hover:border-white/[0.18]"
+                        : "bg-white dark:bg-[#101622] border-[#E2DFD6] dark:border-white/[0.08] text-slate-700 dark:text-[#C6D0DF] hover:border-slate-300 dark:hover:border-white/[0.18]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold">{opt.label}</span>
-                      {active && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
+                      {active && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
                     </div>
                     <p className="text-[10px] font-mono text-[#9A6B20] dark:text-[#D4A55A] mt-0.5">{opt.vendor}</p>
                     <p className="text-[10.5px] text-slate-600 dark:text-[#8E9AAE] mt-1.5 leading-snug">{opt.desc}</p>
@@ -390,7 +390,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
 
           {/* Step 2: Rounding & Validation Filter */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-3.5 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] space-y-2.5">
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] space-y-2.5">
               <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 dark:text-[#8E9AAE]">
                 2. Arrotondamento Docimologico Voti
               </label>
@@ -405,7 +405,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
                       className={`px-2 py-2 rounded-lg border text-center transition-colors cursor-pointer ${
                         active
                           ? "bg-emerald-500 text-[#04140E] border-emerald-400 font-bold"
-                          : "bg-slate-100 dark:bg-[#0B0F17] text-slate-700 dark:text-[#C6D0DF] border-slate-200 dark:border-white/[0.08] hover:border-white/[0.18]"
+                          : "bg-slate-100 dark:bg-[#090D14] text-slate-700 dark:text-[#C6D0DF] border-[#E2DFD6] dark:border-white/[0.08] hover:border-white/[0.18]"
                       }`}
                     >
                       <span className="block text-[11px] leading-tight">{r.label}</span>
@@ -422,7 +422,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] flex flex-col justify-between gap-2.5">
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] flex flex-col justify-between gap-2.5">
               <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 dark:text-[#8E9AAE]">
                 3. Filtri di Esportazione
               </label>
@@ -477,7 +477,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
             </div>
 
             {preview.totalDataRows === 0 ? (
-              <div className="p-6 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] text-center text-xs text-slate-600 dark:text-[#8E9AAE]">
+              <div className="p-6 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] text-center text-xs text-slate-600 dark:text-[#8E9AAE]">
                 {onlyValidated
                   ? "Nessuna consegna risulta ancora convalidata dal docente in questa selezione. Disattiva il filtro convalida oppure convalida prima i voti."
                   : excludePending && pendingNvCount > 0
@@ -485,10 +485,10 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
                   : "Nessuna consegna disponibile per l'esportazione."}
               </div>
             ) : (
-              <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0B0F17] overflow-x-auto">
+              <div className="rounded-xl border border-[#E2DFD6] dark:border-white/[0.08] bg-slate-100 dark:bg-[#090D14] overflow-x-auto">
                 <table className="w-full text-left border-collapse text-[11px]">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#111622]">
+                    <tr className="border-b border-[#E2DFD6] dark:border-white/[0.08] bg-white dark:bg-[#101622]">
                       {preview.headers.map((h, i) => (
                         <th
                           key={i}
@@ -521,11 +521,11 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#111622] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-5 py-3.5 border-t border-[#E2DFD6] dark:border-white/[0.08] bg-white dark:bg-[#101622] flex flex-wrap items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.04] hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] cursor-pointer transition-colors"
+            className="px-3.5 py-2 rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.04] hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.08] border border-[#E2DFD6] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] cursor-pointer transition-colors"
           >
             Annulla
           </button>
@@ -535,7 +535,7 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
               type="button"
               disabled={activeSubmissions.length === 0}
               onClick={handleCopyTsv}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] disabled:opacity-40 border border-slate-200 dark:border-white/[0.1] text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] disabled:opacity-40 border border-[#E2DFD6] dark:border-white/[0.1] text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
               title="Copia la tabella negli appunti pronta da incollare in Excel, Google Sheets o nel registro"
             >
               {copiedTsv ? (

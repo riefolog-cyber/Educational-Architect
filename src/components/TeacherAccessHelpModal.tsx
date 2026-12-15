@@ -34,11 +34,11 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-fadeIn"
+        className="bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-fadeIn"
       >
-        <div className="flex justify-between items-center bg-slate-100 dark:bg-[#0B0F17] p-5 border-b border-slate-200 dark:border-white/[0.08]">
+        <div className="flex justify-between items-center bg-slate-100 dark:bg-[#090D14] p-5 border-b border-[#E2DFD6] dark:border-white/[0.08]">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/[0.08] text-[#9A6B20] dark:text-[#D4A55A] rounded-xl">
+            <div className="p-2 bg-slate-100 dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[#9A6B20] dark:text-[#D4A55A] rounded-xl">
               <HelpCircle className="w-5 h-5" />
             </div>
             <div>
@@ -128,7 +128,7 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
           </div>
         </div>
 
-        <div className="p-4 bg-slate-100 dark:bg-[#0B0F17] border-t border-slate-200 dark:border-white/[0.08] flex justify-end">
+        <div className="p-4 bg-slate-100 dark:bg-[#090D14] border-t border-[#E2DFD6] dark:border-white/[0.08] flex justify-end">
           <button
             type="button"
             onClick={onClose}

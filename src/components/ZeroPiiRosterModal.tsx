@@ -720,9 +720,9 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
       aria-modal="true"
       aria-label="Gestione Registri Locali di Pseudonimizzazione"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[90vh] bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="p-5 sm:p-6 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0B0F17] flex items-start justify-between gap-4">
+        <div className="p-5 sm:p-6 border-b border-[#E2DFD6] dark:border-white/[0.08] bg-slate-100 dark:bg-[#090D14] flex items-start justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div className="p-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 shrink-0">
               <KeyRound className="w-5 h-5" />
@@ -742,7 +742,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
             aria-label="Chiudi finestra Pseudonimizzazione"
           >
             <X className="w-4 h-4" />
@@ -750,13 +750,13 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
         </div>
 
         {/* Status Bar + Tabs */}
-        <div className="px-5 pt-4 pb-3 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#0B0F17]/60 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] text-xs font-semibold">
+        <div className="px-5 pt-4 pb-3 border-b border-[#E2DFD6] dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#090D14]/60 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] text-xs font-semibold">
             <button
               type="button"
               onClick={() => setActiveTab("rosters")}
               className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer ${
-                activeTab === "rosters" ? "bg-slate-100 dark:bg-[#161D2C] text-slate-900 dark:text-[#F3F5F8] border border-emerald-500/35" : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-transparent"
+                activeTab === "rosters" ? "bg-slate-100 dark:bg-[#161E2E] text-slate-900 dark:text-[#F3F5F8] border border-emerald-500/35" : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-transparent"
               }`}
             >
               <Users className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
@@ -766,7 +766,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               type="button"
               onClick={() => setActiveTab("vault")}
               className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer ${
-                activeTab === "vault" ? "bg-slate-100 dark:bg-[#161D2C] text-slate-900 dark:text-[#F3F5F8] border border-[#D4A55A]/45" : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-transparent"
+                activeTab === "vault" ? "bg-slate-100 dark:bg-[#161E2E] text-slate-900 dark:text-[#F3F5F8] border border-[#D4A55A]/45" : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-transparent"
               }`}
             >
               <KeyRound className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
@@ -796,7 +796,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                 </button>
               </>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-white/10">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] text-slate-600 dark:text-slate-400 border border-[#E2DFD6] dark:border-white/10">
                 <Lock className="w-3.5 h-3.5" />
                 <span>Nessuna chiave locale caricata</span>
               </span>
@@ -848,7 +848,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               {/* Generator form */}
               <form
                 onSubmit={handleGenerateRoster}
-                className="p-4 rounded-2xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/10 space-y-3"
+                className="p-4 rounded-2xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/10 space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
@@ -881,13 +881,13 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                           : "es. 3B"
                       }
                       maxLength={30}
-                      className={`w-full px-3 py-2 rounded-xl bg-white dark:bg-[#111622] border text-xs text-slate-900 dark:text-white font-mono uppercase focus:border-emerald-400 outline-none ${
+                      className={`w-full px-3 py-2 rounded-xl bg-white dark:bg-[#101622] border text-xs text-slate-900 dark:text-white font-mono uppercase focus:border-emerald-400 outline-none ${
                         !pendingMultiClassImport &&
                         !pastedMultiClassPreview &&
                         parsedNamesPreviewCount > 0 &&
                         normalizeClassLabel(classNameInput).length < 2
                           ? "border-amber-400/70 ring-1 ring-amber-400/35"
-                          : "border-slate-200 dark:border-white/10"
+                          : "border-[#E2DFD6] dark:border-white/10"
                       }`}
                     />
                   </div>
@@ -901,7 +901,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       onChange={(e) => setSchoolYearInput(e.target.value)}
                       placeholder="2026/2027"
                       maxLength={20}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:border-emerald-400 outline-none"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/10 text-xs text-slate-900 dark:text-white focus:border-emerald-400 outline-none"
                     />
                   </div>
                 </div>
@@ -928,7 +928,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                         type="button"
                         disabled={importingRosterDoc}
                         onClick={() => rosterCsvInputRef.current?.click()}
-                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#111622] hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.08] disabled:opacity-50 border border-slate-200 dark:border-white/10 text-[10px] font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#101622] hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.08] disabled:opacity-50 border border-[#E2DFD6] dark:border-white/10 text-[10px] font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
                         title="Carica localmente un file CSV, TXT, DOC o DOCX (anche multi-classe con email: elaborazione 100% locale nel browser)"
                       >
                         <Upload className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
@@ -944,7 +944,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       if (pendingMultiClassImport) setPendingMultiClassImport(null);
                     }}
                     placeholder={"Bianchi Luca\nConti Sara\nRossi Marco\n(supporta file Word .doc/.docx, CSV/Excel e anche elenchi multi-classe con email, es. Classe 3B + Cognome Nome email@scuola.it)"}
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:border-emerald-400 outline-none resize-y font-sans"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/10 text-xs text-slate-900 dark:text-white focus:border-emerald-400 outline-none resize-y font-sans"
                   />
 
                   {pendingMultiClassImport && (
@@ -970,7 +970,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                         {pendingMultiClassImport.classes.map((grp) => (
                           <span
                             key={grp.className}
-                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/30 text-[11px] font-mono text-emerald-800 dark:text-emerald-200"
+                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#090D14] border border-emerald-500/30 text-[11px] font-mono text-emerald-800 dark:text-emerald-200"
                           >
                             {grp.className} ({grp.names.length})
                           </span>
@@ -1025,7 +1025,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     <span className="text-emerald-800 dark:text-emerald-200">
                       La classe <b>{matchingExistingRoster.className}</b> ha già {matchingExistingRoster.entries.length} alunni.
                     </span>
-                    <div className="inline-flex rounded-lg bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/10 p-0.5 text-[10px] font-bold">
+                    <div className="inline-flex rounded-lg bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/10 p-0.5 text-[10px] font-bold">
                       <button
                         type="button"
                         onClick={() => setExistingClassMode("merge")}
@@ -1089,7 +1089,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               {sortedRosters.length > 0 && (
                 <div className="space-y-3">
                   {nonEmptyRosters.length >= 2 && (
-                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/25 space-y-2.5">
+                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-emerald-500/25 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs text-slate-700 dark:text-slate-300">
                           <b className="text-slate-900 dark:text-white">{nonEmptyRosters.length} classi</b> pronte ({totalStudents} alunni · ogni classe su foglio A4 separato)
@@ -1110,7 +1110,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                           value={globalSearch}
                           onChange={(e) => setGlobalSearch(e.target.value)}
                           placeholder={`Cerca rapidamente cognome, nome o codice tra tutte le ${sortedRosters.length} classi...`}
-                          className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] placeholder:text-slate-400 dark:placeholder:text-[#6F7B91] focus:border-emerald-500/50 outline-none"
+                          className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] placeholder:text-slate-400 dark:placeholder:text-[#6F7B91] focus:border-emerald-500/50 outline-none"
                         />
                         {globalSearch && (
                           <button
@@ -1124,7 +1124,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                         )}
                       </div>
                       {globalSearch.trim().length > 0 && (
-                        <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/[0.08] divide-y divide-white/[0.05] bg-white dark:bg-[#111622]">
+                        <div className="max-h-44 overflow-y-auto rounded-xl border border-[#E2DFD6] dark:border-white/[0.08] divide-y divide-white/[0.05] bg-white dark:bg-[#101622]">
                           {globalSearchMatches.length === 0 ? (
                             <div className="px-3 py-3 text-center text-xs text-slate-600 dark:text-[#8E9AAE]">
                               Nessun alunno o codice trovato per &ldquo;{globalSearch.trim()}&rdquo;.
@@ -1160,7 +1160,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                                       setStudentSearch(hit.code);
                                       setGlobalSearch("");
                                     }}
-                                    className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#0B0F17] hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-300 shrink-0 cursor-pointer transition-colors"
+                                    className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#090D14] hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.08] border border-[#E2DFD6] dark:border-white/10 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-300 shrink-0 cursor-pointer transition-colors"
                                     title={`Apri classe ${hit.className}`}
                                   >
                                     {hit.className}
@@ -1187,7 +1187,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                           selectedRoster?.id === r.id
                             ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/40"
-                            : "bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-[#8E9AAE] border-slate-200 dark:border-white/[0.08] hover:text-slate-900 dark:hover:text-[#F3F5F8]"
+                            : "bg-slate-100 dark:bg-[#090D14] text-slate-600 dark:text-[#8E9AAE] border-[#E2DFD6] dark:border-white/[0.08] hover:text-slate-900 dark:hover:text-[#F3F5F8]"
                         }`}
                       >
                         {r.className} ({r.entries.length})
@@ -1196,7 +1196,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                   </div>
 
                   {selectedRoster && (
-                    <div className="p-4 rounded-2xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] space-y-3">
+                    <div className="p-4 rounded-2xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h4 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1222,7 +1222,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setActiveTab("vault")}
-                            className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.1] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                            className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-[#E2DFD6] dark:border-white/[0.1] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                             <span>Salva Chiave Cifrata</span>
@@ -1240,7 +1240,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteRosterId(null)}
-                                className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] text-[10px] font-semibold cursor-pointer transition-colors"
+                                className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] text-[10px] font-semibold cursor-pointer transition-colors"
                               >
                                 No
                               </button>
@@ -1265,7 +1265,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                           onChange={(e) => setSingleStudentName(e.target.value)}
                           placeholder={`Aggiungi un nuovo alunno a ${selectedRoster.className} (es. Verdi Marco)...`}
                           maxLength={120}
-                          className="flex-1 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
+                          className="flex-1 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
                         />
                         <button
                           type="submit"
@@ -1284,12 +1284,12 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                             value={studentSearch}
                             onChange={(e) => setStudentSearch(e.target.value)}
                             placeholder={`Cerca alunno o codice in ${selectedRoster.className}...`}
-                            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] placeholder:text-slate-400 dark:placeholder:text-[#6F7B91] focus:border-emerald-500/50 outline-none"
+                            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] placeholder:text-slate-400 dark:placeholder:text-[#6F7B91] focus:border-emerald-500/50 outline-none"
                           />
                         </div>
                       )}
 
-                      <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/[0.08] divide-y divide-white/[0.05] bg-white dark:bg-[#111622]">
+                      <div className="max-h-56 overflow-y-auto rounded-xl border border-[#E2DFD6] dark:border-white/[0.08] divide-y divide-white/[0.05] bg-white dark:bg-[#101622]">
                         {(() => {
                           const q = studentSearch.trim().toLowerCase();
                           const visibleEntries = q
@@ -1341,7 +1341,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                                       }}
                                       maxLength={120}
                                       autoFocus
-                                      className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/45 text-xs text-slate-900 dark:text-[#F3F5F8] outline-none"
+                                      className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#090D14] border border-emerald-500/45 text-xs text-slate-900 dark:text-[#F3F5F8] outline-none"
                                     />
                                   ) : (
                                     <span className="text-slate-900 dark:text-[#F3F5F8] font-medium truncate">{entry.fullName}</span>
@@ -1409,7 +1409,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               {/* Export Encrypted Vault */}
               <form
                 onSubmit={handleExportVault}
-                className="p-4 rounded-2xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] space-y-3"
+                className="p-4 rounded-2xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] space-y-3"
               >
                 <div className="flex items-center gap-2 text-[#9A6B20] dark:text-[#D4A55A] font-bold text-xs uppercase tracking-wider">
                   <Download className="w-4 h-4" />
@@ -1424,14 +1424,14 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     value={exportPass}
                     onChange={(e) => setExportPass(e.target.value)}
                     placeholder="Password locale (min. 6 caratteri)"
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
                   />
                   <input
                     type="password"
                     value={exportPassConfirm}
                     onChange={(e) => setExportPassConfirm(e.target.value)}
                     placeholder="Conferma password"
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
                   />
                 </div>
                 <button
@@ -1446,7 +1446,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
               {/* Import Encrypted Vault */}
               <form
                 onSubmit={handleImportVault}
-                className="p-4 rounded-2xl bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/25 space-y-3"
+                className="p-4 rounded-2xl bg-slate-100 dark:bg-[#090D14] border border-emerald-500/25 space-y-3"
               >
                 <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold text-xs uppercase tracking-wider">
                   <Upload className="w-4 h-4" />
@@ -1471,7 +1471,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     value={importPass}
                     onChange={(e) => setImportPass(e.target.value)}
                     placeholder="Password del file chiave"
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] text-xs text-slate-900 dark:text-[#F3F5F8] focus:border-emerald-500/50 outline-none"
                   />
                 </div>
                 <button

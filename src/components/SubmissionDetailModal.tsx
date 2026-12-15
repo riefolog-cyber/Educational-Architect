@@ -586,10 +586,10 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col max-h-[90vh]"
+        className="bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col max-h-[90vh]"
       >
         {/* Modal Header */}
-        <div className="flex justify-between items-center bg-slate-100 dark:bg-[#0B0F17] p-5 border-b border-slate-200 dark:border-white/[0.08]">
+        <div className="flex justify-between items-center bg-slate-100 dark:bg-[#090D14] p-5 border-b border-[#E2DFD6] dark:border-white/[0.08]">
           <div className="text-left">
             <div className="flex items-center gap-2 flex-wrap">
               <p className="text-[10px] font-bold font-mono uppercase tracking-[0.14em] text-emerald-700 dark:text-emerald-400">
@@ -613,7 +613,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     setClassEditError(null);
                     setClassEditOpen(true);
                   }}
-                  className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.08] cursor-pointer flex items-center gap-1"
+                  className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-[#E2DFD6] dark:border-white/[0.08] cursor-pointer flex items-center gap-1"
                   title="Assegna o correggi la classe di appartenenza"
                 >
                   <Pencil className="w-2.5 h-2.5" />
@@ -663,7 +663,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     }}
                     onKeyDown={(e) => e.key === "Enter" && handleSaveCodeEdit()}
                     placeholder="es. 3B-02"
-                    className="w-32 px-2 py-1 bg-white dark:bg-slate-900 border border-emerald-400/50 rounded-lg text-slate-900 dark:text-white text-xs font-mono uppercase outline-none"
+                    className="w-32 px-2 py-1 bg-white dark:bg-[#101622] border border-emerald-400/50 rounded-lg text-slate-900 dark:text-white text-xs font-mono uppercase outline-none"
                     autoFocus
                   />
                   <button
@@ -682,7 +682,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                       setCodeEditOpen(false);
                       setCodeEditError(null);
                     }}
-                    className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-300 text-[10px] cursor-pointer"
+                    className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-300 text-[10px] cursor-pointer"
                   >
                     Annulla
                   </button>
@@ -705,7 +705,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     }}
                     onKeyDown={(e) => e.key === "Enter" && handleSaveClassEdit()}
                     placeholder="es. 3A, 4B INF"
-                    className="w-32 px-2 py-1 bg-white dark:bg-slate-900 border border-teal-400/50 rounded-lg text-slate-900 dark:text-white text-xs font-mono uppercase outline-none"
+                    className="w-32 px-2 py-1 bg-white dark:bg-[#101622] border border-teal-400/50 rounded-lg text-slate-900 dark:text-white text-xs font-mono uppercase outline-none"
                     autoFocus
                   />
                   <datalist id="sub-detail-class-suggestions">
@@ -729,7 +729,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                       setClassEditOpen(false);
                       setClassEditError(null);
                     }}
-                    className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-300 text-[10px] cursor-pointer"
+                    className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-300 text-[10px] cursor-pointer"
                   >
                     Annulla
                   </button>
@@ -763,7 +763,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
           </div>
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
             {onNavigate && typeof currentIndex === "number" && typeof totalCount === "number" && totalCount > 1 && (
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl px-1.5 py-1">
+              <div className="flex items-center gap-1 bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/10 rounded-xl px-1.5 py-1">
                 <button
                   type="button"
                   onClick={() => onNavigate("prev")}
@@ -874,7 +874,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               <>
                 {/* Quick grades grid */}
                 <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-slate-50 dark:bg-slate-950/60 p-4 rounded-xl border border-slate-200/80 dark:border-white/5 text-center">
+                  <div className="bg-slate-50 dark:bg-[#090D14]/60 p-4 rounded-xl border border-slate-200/80 dark:border-white/5 text-center">
                     <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
                       {submission.Voto_Originale_IA
                         ? "Voto Finale (Ritoccato Docente)"
@@ -891,7 +891,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     </p>
                     {objectiveScoreLabel && (
                       <span
-                        className="inline-block mt-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 dark:bg-slate-800/90 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/10"
+                        className="inline-block mt-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 dark:bg-[#161E2E]/90 text-slate-800 dark:text-slate-200 border border-[#E2DFD6] dark:border-white/10"
                         title={`Quesiti oggettivi giusti: ${objectiveScoreLabel}`}
                       >
                         Quesiti giusti: {objectiveScoreLabel}
@@ -903,7 +903,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                       </p>
                     )}
                   </div>
-                  <div className="bg-slate-50 dark:bg-slate-950/60 p-4 rounded-xl border border-slate-200/80 dark:border-white/5 text-center">
+                  <div className="bg-slate-50 dark:bg-[#090D14]/60 p-4 rounded-xl border border-slate-200/80 dark:border-white/5 text-center">
                     <p className="text-[10px] tracking-wider uppercase text-slate-500 font-bold">
                       Autovalutazione Studente
                     </p>
@@ -975,7 +975,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#090D14]/70 border border-[#E2DFD6] dark:border-white/10 text-[11px]">
             <div className="flex flex-wrap items-center gap-3 text-slate-700 dark:text-slate-300">
               <span>
                 Pseudonimo IA: <b className="font-mono text-amber-700 dark:text-amber-300">{blindCode}</b>
@@ -1052,7 +1052,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   setGradeEditError(null);
                   setGradeEditOpen(true);
                 }}
-                className="px-3 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.1] font-semibold rounded-xl text-xs cursor-pointer transition-colors flex items-center gap-1.5"
+                className="px-3 py-2 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-[#E2DFD6] dark:border-white/[0.1] font-semibold rounded-xl text-xs cursor-pointer transition-colors flex items-center gap-1.5"
               >
                 <Pencil className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
                 <span>Ritocca voto finale</span>
@@ -1086,7 +1086,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                   }
                 }}
                 title="Copia voto e giudizio sintetico pronti da incollare nelle note del registro elettronico (rispetta Correzione Cieca)"
-                className="px-3 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.1] font-semibold rounded-xl text-xs cursor-pointer transition-colors flex items-center gap-1.5"
+                className="px-3 py-2 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-[#E2DFD6] dark:border-white/[0.1] font-semibold rounded-xl text-xs cursor-pointer transition-colors flex items-center gap-1.5"
               >
                 {copiedRegisterNote ? (
                   <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
@@ -1142,7 +1142,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               )}
             </div>
           ) : (
-            <div className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-white/10 rounded-xl space-y-2">
+            <div className="p-3 bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 rounded-xl space-y-2">
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -1158,7 +1158,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     }
                   }}
                   placeholder="es. 6, 6+, 7½"
-                  className="flex-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-lg text-slate-900 dark:text-white text-sm font-mono outline-none focus:border-amber-400"
+                  className="flex-1 px-3 py-2 bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/10 rounded-lg text-slate-900 dark:text-white text-sm font-mono outline-none focus:border-amber-400"
                 />
                 <button
                   type="button"
@@ -1257,16 +1257,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                         const isAbsence = inf.type === "uscita_schermo_intero" || inf.type === "abbandono_pagina";
 
                         return (
-                          <div key={idx} className="flex items-start gap-1.5 py-0.5 border-l-2 border-slate-200 dark:border-white/10 pl-2">
-                            <span
-                              className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${
-                                inf.severity === "lieve"
-                                  ? "bg-amber-400"
-                                  : inf.severity === "grave"
-                                  ? "bg-rose-400"
-                                  : "bg-slate-500"
-                              }`}
-                            />
+                          <div key={idx} className="flex items-start gap-2 py-1 border-b border-slate-200/70 dark:border-white/[0.06] last:border-b-0">
                             <div className="text-[11px] leading-snug">
                               <span className="font-mono text-slate-600 dark:text-slate-400">[{inf.time}]</span>{" "}
                               <span className="font-bold text-slate-800 dark:text-slate-200">{label}</span>
@@ -1285,7 +1276,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                   className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans font-medium inline-flex items-center gap-1 ${
                                     hasDuration && inf.durationSeconds > 0
                                       ? "bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40 font-semibold"
-                                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700"
+                                      : "bg-slate-100 dark:bg-[#161E2E] text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700"
                                   }`}
                                 >
                                   ⏱️ Tempo fuori pagina: {hasDuration ? formatDuration(inf.durationSeconds) : "non registrato"}
@@ -1307,14 +1298,14 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
 
           <div className="space-y-4">
               {evalObj?.overallFeedback && (
-                <div className="p-4 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-xl">
+                <div className="p-4 bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl">
                   <p className="font-bold uppercase text-[10px] text-[#9A6B20] dark:text-[#D4A55A] tracking-wider mb-1.5">Giudizio Globale</p>
                   <div dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.overallFeedback) }} />
                 </div>
               )}
 
               {evalObj?.openEndedEvaluation && (
-                <div className="p-4 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-xl">
+                <div className="p-4 bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl">
                   <p className="font-bold uppercase text-[10px] text-emerald-700 dark:text-emerald-400 tracking-wider mb-1.5">Giudizio Globale Aperte</p>
                   <div dangerouslySetInnerHTML={{ __html: formatMarkdown(evalObj.openEndedEvaluation) }} />
                 </div>
@@ -1375,7 +1366,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                               return (
                                 <div
                                   key={q.id ?? idx}
-                                  className={`p-3 bg-slate-50 dark:bg-slate-950/60 border ${
+                                  className={`p-3 bg-slate-50 dark:bg-[#090D14]/60 border ${
                                     !sel.hasCorrectKey
                                       ? "border-amber-500/25"
                                       : isCorrect
@@ -1455,7 +1446,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                               const isEditing = editingItemKey === itemKey;
 
                               return (
-                                <div key={entry.id ?? idx} className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-2">
+                                <div key={entry.id ?? idx} className="p-3 bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-2">
                                   <div className="flex items-center justify-between gap-2">
                                     <p className="font-bold text-slate-700 dark:text-slate-300 font-mono text-[10px]">
                                       {itemBadgeLabel}
@@ -1464,7 +1455,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                       <button
                                         type="button"
                                         onClick={() => startItemRetouch(itemKey, score, entry.detail?.feedback || "")}
-                                        className="px-2 py-0.5 text-[10px] font-semibold bg-slate-900/[0.03] dark:bg-white/5 hover:bg-amber-500/20 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200 border border-slate-200 dark:border-white/10 rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
+                                        className="px-2 py-0.5 text-[10px] font-semibold bg-slate-900/[0.03] dark:bg-white/5 hover:bg-amber-500/20 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200 border border-[#E2DFD6] dark:border-white/10 rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
                                         title="Modifica manualmente punteggio e giudizio di questo quesito (ricalcola il voto finale)"
                                       >
                                         <Pencil className="w-3 h-3" />
@@ -1476,7 +1467,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                     <p className="text-slate-700 dark:text-slate-300 text-[11px] mb-1 whitespace-pre-line">{entry.question.question}</p>
                                   )}
                                   {isMultilineAns ? (
-                                    <div className="p-2.5 bg-white dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/5 rounded-lg space-y-1">
+                                    <div className="p-2.5 bg-white dark:bg-[#101622]/70 border border-slate-200/80 dark:border-white/5 rounded-lg space-y-1">
                                       <p className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wide">
                                         Risposta studente:
                                       </p>
@@ -1491,7 +1482,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                   )}
 
                                   {isEditing ? (
-                                    <div className="p-3 bg-white dark:bg-slate-900 border border-amber-500/30 rounded-lg space-y-2">
+                                    <div className="p-3 bg-white dark:bg-[#101622] border border-amber-500/30 rounded-lg space-y-2">
                                       <div className="flex items-center gap-2">
                                         <label className="text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase">
                                           Punteggio (0-10):
@@ -1506,7 +1497,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                             setItemScoreInput(e.target.value);
                                             if (itemRetouchError) setItemRetouchError(null);
                                           }}
-                                          className="w-20 px-2 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-white/15 rounded-lg text-slate-900 dark:text-white font-mono text-xs outline-none focus:border-amber-400"
+                                          className="w-20 px-2 py-1 bg-slate-50 dark:bg-[#090D14] border border-slate-300 dark:border-white/15 rounded-lg text-slate-900 dark:text-white font-mono text-xs outline-none focus:border-amber-400"
                                         />
                                       </div>
                                       <textarea
@@ -1514,7 +1505,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                         value={itemFeedbackInput}
                                         onChange={(e) => setItemFeedbackInput(e.target.value)}
                                         placeholder="Nota didattica per lo studente (opzionale)..."
-                                        className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-white/15 rounded-lg text-xs text-slate-800 dark:text-slate-200 outline-none focus:border-amber-400"
+                                        className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-[#090D14] border border-slate-300 dark:border-white/15 rounded-lg text-xs text-slate-800 dark:text-slate-200 outline-none focus:border-amber-400"
                                       />
                                       {itemRetouchError && (
                                         <p className="text-[11px] text-rose-700 dark:text-rose-300 font-medium">{itemRetouchError}</p>
@@ -1542,7 +1533,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                       </div>
                                     </div>
                                   ) : hasEvaluation ? (
-                                    <div className="p-3 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-800 dark:text-[#D7E0EE] text-[11px]">
+                                    <div className="p-3 bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] rounded-lg text-slate-800 dark:text-[#D7E0EE] text-[11px]">
                                       <p className="font-bold text-[9px] text-teal-700 dark:text-teal-400 uppercase">
                                         {entry.detail?.teacherEdited ? `Valutazione Docente: (${score}/10)` : `Valutazione IA: (${score}/10)`}
                                       </p>
@@ -1594,7 +1585,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                       const { before, after } = getFibSentenceParts(fib.sentence, expected);
 
                       return (
-                        <div key={fib.id ?? fIdx} className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-1">
+                        <div key={fib.id ?? fIdx} className="p-3 bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-1">
                           <p className="font-bold text-slate-700 dark:text-slate-300 font-mono text-[10px]">FIB {fIdx + 1}</p>
                           <p className="text-slate-700 dark:text-slate-300 text-[11px] leading-relaxed">
                             <span>{before}</span>
@@ -1643,7 +1634,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                             return (
                               <div
                                 key={q.id ?? idx}
-                                className={`p-3 bg-slate-50 dark:bg-slate-950/60 border ${
+                                className={`p-3 bg-slate-50 dark:bg-[#090D14]/60 border ${
                                   !sel.hasCorrectKey
                                     ? "border-amber-500/25"
                                     : isCorrect
@@ -1734,7 +1725,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                             const isEditing = editingItemKey === itemKey;
 
                             return (
-                              <div key={entry.id ?? idx} className="p-3 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-2">
+                              <div key={entry.id ?? idx} className="p-3 bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                   <p className="font-bold text-slate-700 dark:text-slate-300 font-mono text-[10px]">
                                     RIFLESSIONE CRITICA {idx + 1}
@@ -1743,7 +1734,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                     <button
                                       type="button"
                                       onClick={() => startItemRetouch(itemKey, score, entry.detail?.feedback || "")}
-                                      className="px-2 py-0.5 text-[10px] font-semibold bg-slate-900/[0.03] dark:bg-white/5 hover:bg-amber-500/20 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200 border border-slate-200 dark:border-white/10 rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
+                                      className="px-2 py-0.5 text-[10px] font-semibold bg-slate-900/[0.03] dark:bg-white/5 hover:bg-amber-500/20 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200 border border-[#E2DFD6] dark:border-white/10 rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
                                       title="Modifica manualmente punteggio e giudizio di questa riflessione (ricalcola il voto finale)"
                                     >
                                       <Pencil className="w-3 h-3" />
@@ -1759,7 +1750,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                 </p>
 
                                 {isEditing ? (
-                                  <div className="p-3 bg-white dark:bg-slate-900 border border-amber-500/30 rounded-lg space-y-2">
+                                  <div className="p-3 bg-white dark:bg-[#101622] border border-amber-500/30 rounded-lg space-y-2">
                                     <div className="flex items-center gap-2">
                                       <label className="text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase">
                                         Punteggio (0-10):
@@ -1774,7 +1765,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                           setItemScoreInput(e.target.value);
                                           if (itemRetouchError) setItemRetouchError(null);
                                         }}
-                                        className="w-20 px-2 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-white/15 rounded-lg text-slate-900 dark:text-white font-mono text-xs outline-none focus:border-amber-400"
+                                        className="w-20 px-2 py-1 bg-slate-50 dark:bg-[#090D14] border border-slate-300 dark:border-white/15 rounded-lg text-slate-900 dark:text-white font-mono text-xs outline-none focus:border-amber-400"
                                       />
                                     </div>
                                     <textarea
@@ -1782,7 +1773,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                       value={itemFeedbackInput}
                                       onChange={(e) => setItemFeedbackInput(e.target.value)}
                                       placeholder="Nota didattica per lo studente (opzionale)..."
-                                      className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-white/15 rounded-lg text-xs text-slate-800 dark:text-slate-200 outline-none focus:border-amber-400"
+                                      className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-[#090D14] border border-slate-300 dark:border-white/15 rounded-lg text-xs text-slate-800 dark:text-slate-200 outline-none focus:border-amber-400"
                                     />
                                     {itemRetouchError && (
                                       <p className="text-[11px] text-rose-700 dark:text-rose-300 font-medium">{itemRetouchError}</p>
@@ -1810,7 +1801,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                     </div>
                                   </div>
                                 ) : hasEvaluation ? (
-                                  <div className="p-3 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-800 dark:text-[#D7E0EE] text-[11px]">
+                                  <div className="p-3 bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] rounded-lg text-slate-800 dark:text-[#D7E0EE] text-[11px]">
                                     <p className="font-bold text-[9px] text-teal-700 dark:text-teal-400 uppercase">
                                       {entry.detail?.teacherEdited ? `Valutazione Docente: (${score}/10)` : `Valutazione IA: (${score}/10)`}
                                     </p>
@@ -1837,13 +1828,13 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-100 dark:bg-[#0B0F17] p-4 border-t border-slate-200 dark:border-white/[0.08] flex flex-col sm:flex-row justify-between items-center gap-3">
+        <div className="bg-slate-100 dark:bg-[#090D14] p-4 border-t border-[#E2DFD6] dark:border-white/[0.08] flex flex-col sm:flex-row justify-between items-center gap-3">
           <span className="text-[10px] font-mono text-slate-500 dark:text-[#6F7B91]">ID record: {submission.id}</span>
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={() => onOpenPrintModal(effectiveSubmission)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.08] font-semibold rounded-xl transition-colors cursor-pointer text-xs"
+              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-900 dark:text-[#F3F5F8] border border-[#E2DFD6] dark:border-white/[0.08] font-semibold rounded-xl transition-colors cursor-pointer text-xs"
               title="Stampa Scheda Valutazione Didattica Ufficiale"
             >
               <Printer className="w-4 h-4 text-[#9A6B20] dark:text-[#D4A55A]" />
@@ -1861,7 +1852,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               type="button"
               onClick={handleSafeClose}
               disabled={isBusySaving}
-              className="px-4 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] disabled:opacity-40 text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-slate-200 dark:border-white/[0.08] font-semibold rounded-xl transition-colors cursor-pointer text-xs"
+              className="px-4 py-2 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] disabled:opacity-40 text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-[#E2DFD6] dark:border-white/[0.08] font-semibold rounded-xl transition-colors cursor-pointer text-xs"
             >
               Chiudi Esame
             </button>

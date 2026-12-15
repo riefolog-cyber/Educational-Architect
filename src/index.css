@@ -6,34 +6,46 @@
   --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-atelier-canvas: #0B0F17;
-  --color-atelier-surface: #111622;
-  --color-atelier-elevated: #161D2C;
+  --color-atelier-canvas: #090D14;
+  --color-atelier-surface: #101622;
+  --color-atelier-elevated: #161E2E;
   --color-atelier-brass: #D4A55A;
   --color-atelier-emerald: #10B981;
 }
 
 :root {
-  --ea-canvas: #F4F6FA;
-  --ea-ink: #0F172A;
-  --ea-grid-line: rgba(15, 23, 42, 0.042);
-  --ea-zenith-glow: rgba(16, 185, 129, 0.065);
+  --ea-canvas: #F5F4EF;
+  --ea-surface: #FFFFFF;
+  --ea-surface-elevated: #F0EEE7;
+  --ea-border: #E2DFD6;
+  --ea-ink: #111827;
+  --ea-ink-muted: #475569;
+  --ea-grid-line: rgba(17, 24, 39, 0.036);
+  --ea-zenith-glow: rgba(5, 150, 105, 0.055);
+  --ea-brass-glow: rgba(154, 107, 32, 0.045);
   --ea-select-bg: #FFFFFF;
-  --ea-select-ink: #0F172A;
-  --ea-scroll-thumb: rgba(15, 23, 42, 0.18);
-  --ea-scroll-thumb-hover: rgba(15, 23, 42, 0.34);
+  --ea-select-ink: #111827;
+  --ea-scroll-thumb: rgba(17, 24, 39, 0.18);
+  --ea-scroll-thumb-hover: rgba(17, 24, 39, 0.34);
+  --ea-card-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 28px -20px rgba(17, 24, 39, 0.14);
   color-scheme: light;
 }
 
 html.dark {
-  --ea-canvas: #0B0F17;
-  --ea-ink: #ECEFF4;
-  --ea-grid-line: rgba(255, 255, 255, 0.024);
-  --ea-zenith-glow: rgba(16, 185, 129, 0.07);
-  --ea-select-bg: #111622;
-  --ea-select-ink: #ECEFF4;
+  --ea-canvas: #090D14;
+  --ea-surface: #101622;
+  --ea-surface-elevated: #161E2E;
+  --ea-border: rgba(255, 255, 255, 0.08);
+  --ea-ink: #EFF3F8;
+  --ea-ink-muted: #94A3B8;
+  --ea-grid-line: rgba(255, 255, 255, 0.022);
+  --ea-zenith-glow: rgba(16, 185, 129, 0.075);
+  --ea-brass-glow: rgba(212, 165, 90, 0.04);
+  --ea-select-bg: #101622;
+  --ea-select-ink: #EFF3F8;
   --ea-scroll-thumb: rgba(255, 255, 255, 0.14);
   --ea-scroll-thumb-hover: rgba(255, 255, 255, 0.28);
+  --ea-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 14px 36px -24px rgba(0, 0, 0, 0.65);
   color-scheme: dark;
 }
 
@@ -48,16 +60,22 @@ html {
 body {
   font-family: var(--font-sans);
   background-color: var(--ea-canvas);
-  /* Architectural drafting blueprint grid: ultra-subtle, domain-authentic in both daylight and dark themes */
+  /* Architectural drafting blueprint grid + subtle editorial light field */
   background-image:
     linear-gradient(to right, var(--ea-grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--ea-grid-line) 1px, transparent 1px),
-    radial-gradient(ellipse 80% 50% at 50% -10%, var(--ea-zenith-glow) 0%, transparent 70%);
-  background-size: 48px 48px, 48px 48px, 100% 100%;
+    radial-gradient(ellipse 75% 46% at 50% -12%, var(--ea-zenith-glow) 0%, transparent 68%),
+    radial-gradient(ellipse 45% 32% at 88% 0%, var(--ea-brass-glow) 0%, transparent 65%);
+  background-size: 48px 48px, 48px 48px, 100% 100%, 100% 100%;
   background-attachment: fixed;
   color: var(--ea-ink);
-  letter-spacing: 0.005em;
+  letter-spacing: 0.004em;
   min-height: 100vh;
+}
+
+/* Subtle optical compensation for light typography on dark surfaces */
+html.dark body {
+  letter-spacing: 0.01em;
 }
 
 /* Balanced display headlines (prevent orphan trailing words) */
@@ -72,17 +90,30 @@ table th {
   font-variant-numeric: tabular-nums;
 }
 
+/* Refined single-elevation editorial surface */
+.ea-surface {
+  background-color: var(--ea-surface);
+  border: 1px solid var(--ea-border);
+  box-shadow: var(--ea-card-shadow);
+}
+
+/* Paint performance helper for long scrolling submission/exam cards */
+.ea-cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
 /* Consistent accessible focus rings across interactive controls */
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid rgba(5, 150, 105, 0.8);
+  outline: 2px solid rgba(5, 150, 105, 0.85);
   outline-offset: 2px;
 }
 
-/* Subtle settling fade animation for modals and tabs */
+/* Subtle settling fade animation for modals and tabs (compositor-only, <= 180ms) */
 @keyframes atelierFadeIn {
   from {
     opacity: 0;
@@ -95,7 +126,7 @@ textarea:focus-visible {
 }
 
 .animate-fadeIn {
-  animation: atelierFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: atelierFadeIn 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Theme-aware native select dropdown options */

@@ -49,8 +49,8 @@ export class RootErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-100 dark:bg-[#0B0F17] text-slate-900 dark:text-[#E6ECF2] flex items-center justify-center p-4">
-          <div className="max-w-lg w-full bg-white dark:bg-[#111622] border border-amber-500/30 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-2xl">
+        <div className="min-h-screen bg-slate-100 dark:bg-[#090D14] text-slate-900 dark:text-[#E6ECF2] flex items-center justify-center p-4">
+          <div className="max-w-lg w-full bg-white dark:bg-[#101622] border border-amber-500/30 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-2xl">
             <div className="w-12 h-12 mx-auto rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-700 dark:text-amber-400">
               <AlertCircle className="w-6 h-6" />
             </div>
@@ -62,7 +62,7 @@ export class RootErrorBoundary extends React.Component<
                 L&apos;applicazione ha riscontrato un problema temporaneo. Le eventuali bozze locali restano salvate sul dispositivo: ricarica la pagina per riprendere.
               </p>
               {this.state.errorMessage && (
-                <p className="mt-2 text-xs text-slate-600 dark:text-[#8E9AAE] bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl px-3 py-2 font-mono break-words">
+                <p className="mt-2 text-xs text-slate-600 dark:text-[#8E9AAE] bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl px-3 py-2 font-mono break-words">
                   {this.state.errorMessage}
                 </p>
               )}
@@ -79,7 +79,7 @@ export class RootErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={() => this.setState({ hasError: false, errorMessage: "" })}
-                className="px-4 py-2.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] border border-slate-200 dark:border-white/[0.08] text-sm font-semibold rounded-xl transition-colors cursor-pointer"
+                className="px-4 py-2.5 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] border border-[#E2DFD6] dark:border-white/[0.08] text-sm font-semibold rounded-xl transition-colors cursor-pointer"
               >
                 Riprova
               </button>

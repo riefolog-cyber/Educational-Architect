@@ -12,6 +12,7 @@ import {
   OFFLINE_RECEIPT_SCHEMA,
 } from "../src/utils/offlineReceipt";
 import { createFirestoreQuotaCircuit } from "../server/firestoreQuota";
+import { THEME_COLORS, readStoredTheme } from "../src/utils/theme";
 import {
   evaluateSplitScreenGeometry,
   isValidRemoteUnlockForCurrentLock,
@@ -7448,6 +7449,12 @@ test("Tabellone PDF: buildExamLedgerSummary gestisce Pin/Titolo/Nome non stringa
   savePdfDocument({ save: (n: string) => savedNames.push(n) }, "tabellone_prova");
   savePdfDocument({ save: (n: string) => savedNames.push(n) }, "tabellone_prova.pdf");
   assert.deepEqual(savedNames, ["tabellone_prova.pdf", "tabellone_prova.pdf"]);
+});
+
+test("Editorial Atelier 2.0 Theme: THEME_COLORS e readStoredTheme gestiscono fallback SSR/Node senza crash", () => {
+  assert.equal(THEME_COLORS.light, "#F5F4EF");
+  assert.equal(THEME_COLORS.dark, "#090D14");
+  assert.equal(readStoredTheme(), "dark");
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

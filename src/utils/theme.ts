@@ -1,8 +1,10 @@
 export type AppTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "ea_theme";
-const LIGHT_THEME_COLOR = "#F4F6FA";
-const DARK_THEME_COLOR = "#0B0F17";
+export const THEME_COLORS: Record<AppTheme, string> = {
+  light: "#F5F4EF",
+  dark: "#090D14",
+};
 
 export function readStoredTheme(): AppTheme {
   if (typeof window === "undefined") return "dark";
@@ -10,10 +12,13 @@ export function readStoredTheme(): AppTheme {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (raw === "light" || raw === "dark") return raw;
   } catch {
-    // Private browsing or blocked storage: fall back to DOM class or default dark
+    // Private browsing or blocked storage: fall back to DOM class / OS preference
   }
   if (typeof document !== "undefined") {
     return document.documentElement.classList.contains("dark") ? "dark" : "light";
+  }
+  if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches) {
+    return "light";
   }
   return "dark";
 }
@@ -30,7 +35,7 @@ export function applyAppTheme(theme: AppTheme, persist = true): void {
 
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", theme === "dark" ? DARK_THEME_COLOR : LIGHT_THEME_COLOR);
+      meta.setAttribute("content", THEME_COLORS[theme]);
     }
   }
 

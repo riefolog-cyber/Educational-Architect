@@ -44,10 +44,10 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
       <div
         id="privacy-modal-card"
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto max-h-[90vh] flex flex-col text-left animate-fadeIn"
+        className="bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto max-h-[90vh] flex flex-col text-left animate-fadeIn"
       >
           {/* Header */}
-          <div className="bg-slate-100 dark:bg-[#0B0F17] p-5 sm:p-6 border-b border-slate-200 dark:border-white/[0.08] flex items-start justify-between gap-4 shrink-0">
+          <div className="bg-slate-100 dark:bg-[#090D14] p-5 sm:p-6 border-b border-[#E2DFD6] dark:border-white/[0.08] flex items-start justify-between gap-4 shrink-0">
             <div className="flex items-center gap-3.5">
               <div className="p-2.5 bg-emerald-500/12 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 rounded-xl shrink-0">
                 <ShieldCheck className="w-5 h-5" />
@@ -71,7 +71,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
               type="button"
               id="close-privacy-modal-btn"
               onClick={onClose}
-              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] rounded-xl transition-colors cursor-pointer shrink-0"
+              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl transition-colors cursor-pointer shrink-0"
               aria-label="Chiudi finestra privacy"
             >
               <X className="w-4 h-4" />
@@ -100,7 +100,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
 
               <div className="space-y-2.5">
                 {/* Step 1 */}
-                <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 rounded-2xl flex items-start gap-3">
+                <div className="p-3.5 bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5 rounded-2xl flex items-start gap-3">
                   <div className="w-7 h-7 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 font-mono font-bold text-xs flex items-center justify-center shrink-0">
                     1
                   </div>
@@ -118,7 +118,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                 </div>
 
                 {/* Step 2 */}
-                <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 rounded-2xl flex items-start gap-3">
+                <div className="p-3.5 bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5 rounded-2xl flex items-start gap-3">
                   <div className="w-7 h-7 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-700 dark:text-teal-400 font-mono font-bold text-xs flex items-center justify-center shrink-0">
                     2
                   </div>
@@ -159,7 +159,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                 </div>
 
                 {/* Step 4 */}
-                <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/5 rounded-2xl flex items-start gap-3">
+                <div className="p-3.5 bg-slate-50 dark:bg-[#090D14]/60 border border-slate-200/80 dark:border-white/5 rounded-2xl flex items-start gap-3">
                   <div className="w-7 h-7 rounded-xl bg-[#D4A55A]/12 border border-[#D4A55A]/30 text-[#8A5D16] dark:text-[#E6C282] font-mono font-bold text-xs flex items-center justify-center shrink-0">
                     4
                   </div>
@@ -198,7 +198,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
 
             {/* 3 Key Pillars */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="bg-slate-50 dark:bg-slate-950/70 p-3.5 rounded-2xl border border-slate-200/80 dark:border-white/5 space-y-1.5">
+              <div className="bg-slate-50 dark:bg-[#090D14]/70 p-3.5 rounded-2xl border border-slate-200/80 dark:border-white/5 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-teal-700 dark:text-teal-400 font-bold text-xs">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>Pseudonimo STU-XXXXXX</span>
@@ -208,7 +208,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                 </p>
               </div>
 
-              <div className="bg-slate-50 dark:bg-slate-950/70 p-3.5 rounded-2xl border border-slate-200/80 dark:border-white/5 space-y-1.5">
+              <div className="bg-slate-50 dark:bg-[#090D14]/70 p-3.5 rounded-2xl border border-slate-200/80 dark:border-white/5 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-bold text-xs">
                   <Scale className="w-3.5 h-3.5" />
                   <span>Filtro PII &amp; Blind Grading</span>
@@ -218,7 +218,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                 </p>
               </div>
 
-              <div className="bg-slate-50 dark:bg-slate-950/70 p-3.5 rounded-2xl border border-slate-200/80 dark:border-white/5 space-y-1.5">
+              <div className="bg-slate-50 dark:bg-[#090D14]/70 p-3.5 rounded-2xl border border-slate-200/80 dark:border-white/5 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-bold text-xs">
                   <GraduationCap className="w-3.5 h-3.5" />
                   <span>Controllo Docente &amp; Opzione Senza IA</span>
@@ -241,7 +241,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                <div className="bg-slate-50 dark:bg-slate-950/60 p-3 rounded-xl border border-slate-200/80 dark:border-white/5">
+                <div className="bg-slate-50 dark:bg-[#090D14]/60 p-3 rounded-xl border border-slate-200/80 dark:border-white/5">
                   <p className="font-bold text-cyan-800 dark:text-cyan-200 text-[11px] flex items-center gap-1.5 mb-1">
                     <Volume2 className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400 shrink-0" />
                     Lettura Vocale HD delle Domande
@@ -250,7 +250,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                     Opzionale e attivabile dal docente per la singola sessione: viene sintetizzato <b>solo il testo anonimo della domanda</b>, senza alcun dato dello studente.
                   </p>
                 </div>
-                <div className="bg-slate-50 dark:bg-slate-950/60 p-3 rounded-xl border border-slate-200/80 dark:border-white/5">
+                <div className="bg-slate-50 dark:bg-[#090D14]/60 p-3 rounded-xl border border-slate-200/80 dark:border-white/5">
                   <p className="font-bold text-emerald-700 dark:text-emerald-300 text-[11px] flex items-center gap-1.5 mb-1">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     Nessuna Registrazione Vocale Studenti
@@ -263,18 +263,18 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
             </div>
 
             {/* Architectural & Institutional Adoption Distinction (D.M. 215/2026) */}
-            <div className="p-4 bg-white/90 dark:bg-slate-950/90 border border-slate-200 dark:border-slate-700/60 rounded-2xl space-y-3">
+            <div className="p-4 bg-white/90 dark:bg-[#090D14]/90 border border-slate-200 dark:border-slate-700/60 rounded-2xl space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[11px] font-bold font-mono text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
                   <Cpu className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                   Perimetro d&apos;Uso: Sperimentazione Docente vs Adozione d&apos;Istituto
                 </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900/[0.03] dark:bg-white/5 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-white/10">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900/[0.03] dark:bg-white/5 text-slate-600 dark:text-slate-400 border border-[#E2DFD6] dark:border-white/10">
                   D.M. 215/2026 · Governance
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                <div className="bg-white dark:bg-slate-900/70 p-3 rounded-xl border border-slate-200/80 dark:border-white/5 space-y-1">
+                <div className="bg-white dark:bg-[#101622]/70 p-3 rounded-xl border border-slate-200/80 dark:border-white/5 space-y-1">
                   <p className="font-bold text-amber-800 dark:text-amber-200 text-[11px]">
                     1. Uso individuale / Sperimentazione docente
                   </p>
@@ -282,7 +282,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
                     Indicato per test didattici e verifica della piattaforma in autonomia. Il docente può attivare per ciascuna sessione la modalità <b>Valutazione senza IA (Aperte solo Docente)</b> evitando qualsiasi invio di elaborati a modelli generativi.
                   </p>
                 </div>
-                <div className="bg-white dark:bg-slate-900/70 p-3 rounded-xl border border-slate-200/80 dark:border-white/5 space-y-1">
+                <div className="bg-white dark:bg-[#101622]/70 p-3 rounded-xl border border-slate-200/80 dark:border-white/5 space-y-1">
                   <p className="font-bold text-teal-700 dark:text-teal-300 text-[11px]">
                     2. Adozione ufficiale su istanza della Scuola
                   </p>
@@ -299,7 +299,7 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
           </div>
 
           {/* Footer */}
-          <div className="bg-slate-100 dark:bg-[#0B0F17] p-4 sm:p-5 border-t border-slate-200 dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+          <div className="bg-slate-100 dark:bg-[#090D14] p-4 sm:p-5 border-t border-[#E2DFD6] dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
             <p className="text-[11px] text-slate-500 dark:text-[#6F7B91] font-mono text-center sm:text-left">
               D.M. 215/2026 &bull; GDPR (UE 2016/679) &bull; AI Act &bull; Garante n. 787/2026
             </p>

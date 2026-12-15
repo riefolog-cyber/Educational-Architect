@@ -200,16 +200,16 @@ export default function PrintableReportModal({
       className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm overflow-y-auto animate-fadeIn"
     >
       {/* Container */}
-      <div className="printable-report-shell bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
+      <div className="printable-report-shell bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
         {/* Modal Top Bar (Hidden during actual print) */}
-        <div className="print:hidden p-4 bg-slate-100 dark:bg-[#0B0F17] border-b border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="print:hidden p-4 bg-slate-100 dark:bg-[#090D14] border-b border-[#E2DFD6] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
             <GraduationCap className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
             <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F3F5F8] tracking-tight">Scheda di Valutazione Ufficiale (Formato Stampa / PDF)</h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {canShowRecoveryPlan && (
-              <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
+              <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={includeRecoveryPlan}
@@ -219,7 +219,7 @@ export default function PrintableReportModal({
                 <span>Piano di Recupero</span>
               </label>
             )}
-            <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
+            <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeSignatures}
@@ -239,7 +239,7 @@ export default function PrintableReportModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-xl bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] transition-colors cursor-pointer"
+              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -247,7 +247,7 @@ export default function PrintableReportModal({
         </div>
 
         {/* Printable Area - Designed for crisp A4 paper printing */}
-        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-100 dark:bg-[#0B0F17] text-left print:p-0 print:bg-white print:text-black">
+        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-100 dark:bg-[#090D14] text-left print:p-0 print:bg-white print:text-black">
           <div className="max-w-3xl mx-auto bg-white text-slate-900 p-6 sm:p-10 rounded-2xl shadow-xl print:shadow-none print:p-0 print:rounded-none print:max-w-none text-xs font-sans space-y-6">
             {/* School Header */}
             <div className="border-b-2 border-slate-900 pb-4 text-center space-y-1">

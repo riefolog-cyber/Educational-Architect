@@ -23,6 +23,7 @@ import {
   Globe,
   AlertCircle,
   ArrowRight,
+  ArrowUp,
   X,
   KeyRound,
   Sun,
@@ -30,8 +31,8 @@ import {
 } from "lucide-react";
 import { applyAppTheme, readStoredTheme, THEME_STORAGE_KEY, type AppTheme } from "./utils/theme";
 
-import HERO_ATELIER_IMG from "./assets/images/hero_academic_atelier_1796575467549.webp";
-import EMBLEM_ATELIER_IMG from "./assets/images/motif_blueprint_emblem_1796575465979.webp";
+import HERO_ATELIER_IMG from "./assets/images/hero_scholastic_desk_1797347875902.webp";
+import EMBLEM_ATELIER_IMG from "./assets/images/emblem_academic_crest_1797347875908.webp";
 
 import {
   auth,
@@ -135,7 +136,7 @@ class LazyModuleErrorBoundary extends React.Component<LazyBoundaryProps, LazyBou
   render() {
     if (this.state.hasError) {
       return (
-        <div className="max-w-lg mx-auto my-12 bg-white/95 dark:bg-slate-900/80 border border-amber-500/30 rounded-3xl p-6 sm:p-8 text-center space-y-4">
+        <div className="max-w-lg mx-auto my-12 bg-white/95 dark:bg-[#101622]/80 border border-amber-500/30 rounded-3xl p-6 sm:p-8 text-center space-y-4">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-700 dark:text-amber-400">
             <AlertCircle className="w-6 h-6" />
           </div>
@@ -161,7 +162,7 @@ class LazyModuleErrorBoundary extends React.Component<LazyBoundaryProps, LazyBou
                 this.setState({ hasError: false, errorMessage: "" });
                 this.props.onBack();
               }}
-              className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+              className="px-4 py-2.5 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
             >
               Torna alla Home
             </button>
@@ -209,6 +210,7 @@ export default function App() {
   const [appleMobileDetected, setAppleMobileDetected] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [emblemImgFailed, setEmblemImgFailed] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
     applyAppTheme(theme, false);
@@ -220,8 +222,29 @@ export default function App() {
         setTheme(e.newValue);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "t") {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        e.preventDefault();
+        setTheme((prev) => {
+          const next: AppTheme = prev === "dark" ? "light" : "dark";
+          applyAppTheme(next, true);
+          return next;
+        });
+      }
+    };
+    const onScroll = () => {
+      setShowScrollTop(window.scrollY > 560);
+    };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll);
+    };
   }, []);
 
   const toggleTheme = () => {
@@ -797,9 +820,9 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between text-slate-900 dark:text-[#ECEFF4]">
+    <div className="min-h-screen flex flex-col justify-between text-slate-900 dark:text-[#EFF3F8]">
       {/* Strict Three-Zone Top Bar Contract */}
-      <header className="w-full border-b border-slate-200 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md sticky top-0 z-40">
+      <header className="w-full border-b border-[#E2DFD6] dark:border-white/[0.08] bg-[#F5F4EF]/88 dark:bg-[#090D14]/88 backdrop-blur-md sticky top-0 z-40">
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
@@ -811,15 +834,15 @@ export default function App() {
               <img
                 src={EMBLEM_ATELIER_IMG}
                 alt="Emblema Educational Architect"
-                width={28}
-                height={28}
+                width={30}
+                height={30}
                 decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setEmblemImgFailed(true)}
-                className="w-7 h-7 rounded-md object-cover border border-slate-200 dark:border-white/[0.1] shrink-0"
+                className="w-7 h-7 rounded-lg object-cover ring-1 ring-[#9A6B20]/30 dark:ring-[#D4A55A]/30 shrink-0"
               />
             ) : (
-              <span className="w-7 h-7 rounded-md bg-white dark:bg-[#111622] border border-emerald-500/30 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-white dark:bg-[#101622] border border-emerald-600/30 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
                 <GraduationCap className="w-4 h-4" />
               </span>
             )}
@@ -863,32 +886,26 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Theme Switcher + Primary Action */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Zone 3: Compact Theme Toggle + Single Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label={theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"}
-              title={theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"}
-              className="h-9 px-2.5 sm:px-3 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] font-medium text-xs transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={theme === "dark" ? "Passa al tema chiaro (Alt+T)" : "Passa al tema scuro (Alt+T)"}
+              title={theme === "dark" ? "Passa al tema chiaro (Alt+T)" : "Passa al tema scuro (Alt+T)"}
+              className="w-9 h-9 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors inline-flex items-center justify-center shrink-0 cursor-pointer"
             >
               {theme === "dark" ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300 shrink-0" />
-                  <span className="hidden sm:inline">Chiaro</span>
-                </>
+                <Sun className="w-4 h-4 text-[#D4A55A]" />
               ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-slate-700 shrink-0" />
-                  <span className="hidden sm:inline">Scuro</span>
-                </>
+                <Moon className="w-4 h-4 text-slate-700" />
               )}
             </button>
             {!user ? (
               <button
                 type="button"
                 onClick={scrollToAccessPanel}
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-[#04140E] font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Accedi
               </button>
@@ -896,7 +913,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] font-medium text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-white dark:bg-[#161E2E] hover:bg-[#F0EEE7] dark:hover:bg-[#1E293B] text-slate-800 dark:text-slate-200 border border-[#E2DFD6] dark:border-white/[0.1] font-medium text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Disconnetti
               </button>
@@ -908,8 +925,8 @@ export default function App() {
       {/* Primary Workspace Container */}
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex-1 flex flex-col justify-start">
         {authLoading ? (
-          <div className="max-w-md mx-auto my-16 p-10 text-center select-none bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-2xl">
-            <div className="w-9 h-9 rounded-full border-2 border-slate-200 dark:border-white/10 border-t-emerald-400 animate-spin mx-auto mb-4" />
+          <div className="max-w-md mx-auto my-16 p-10 text-center select-none ea-surface rounded-2xl">
+            <div className="w-9 h-9 rounded-full border-2 border-[#E2DFD6] dark:border-white/10 border-t-emerald-500 animate-spin mx-auto mb-4" />
             <p className="text-sm text-slate-700 dark:text-slate-300">Avvio della piattaforma scolastica…</p>
           </div>
         ) : (
@@ -1011,13 +1028,13 @@ export default function App() {
                       </div>
 
                       {/* Bespoke Architectural Studio Visual with Measured Scrim */}
-                      <div className="relative rounded-2xl overflow-hidden border border-slate-200/90 dark:border-white/[0.08] bg-[#111622] min-h-[240px] sm:min-h-[290px] lg:flex-1">
+                      <div className="relative rounded-2xl overflow-hidden border border-[#E2DFD6] dark:border-white/[0.08] bg-[#101622] min-h-[250px] sm:min-h-[300px] lg:flex-1 shadow-[0_14px_38px_-24px_rgba(17,24,39,0.35)] dark:shadow-[0_18px_46px_-24px_rgba(0,0,0,0.75)]">
                         {!heroImgFailed ? (
                           <img
                             src={HERO_ATELIER_IMG}
-                            alt="Scrivania da studio scolastico con quaderno di verifica, compasso in ottone e lampada verde"
+                            alt="Scrivania da studio scolastico italiano con quaderno di valutazione, compasso in ottone e penna stilografica"
                             width={1200}
-                            height={670}
+                            height={675}
                             decoding="async"
                             fetchPriority="high"
                             referrerPolicy="no-referrer"
@@ -1025,7 +1042,7 @@ export default function App() {
                             className="w-full h-full object-cover object-center lg:absolute lg:inset-0"
                           />
                         ) : (
-                          <div className="w-full h-full min-h-[260px] flex flex-col items-center justify-center gap-3 bg-[#111622] p-8 text-center">
+                          <div className="w-full h-full min-h-[260px] flex flex-col items-center justify-center gap-3 bg-[#101622] p-8 text-center">
                             <GraduationCap className="w-10 h-10 text-emerald-400/70" />
                             <p className="font-display text-lg font-semibold text-white">
                               Laboratorio di autovalutazione
@@ -1034,18 +1051,18 @@ export default function App() {
                         )}
                         <div
                           aria-hidden="true"
-                          className="absolute inset-0 bg-gradient-to-t from-[#0B0F17]/95 via-[#0B0F17]/35 to-transparent"
+                          className="absolute inset-0 bg-gradient-to-t from-[#090D14]/92 via-[#090D14]/38 to-transparent"
                         />
                         <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                           <div className="space-y-1">
-                            <p className="text-sm font-display font-semibold text-white">
+                            <p className="text-sm font-display font-semibold text-white tracking-tight">
                               Laboratorio di autovalutazione
                             </p>
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-300">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-200/90">
                               <span>Quiz e Workbook</span>
-                              <span aria-hidden="true" className="text-slate-500">·</span>
+                              <span aria-hidden="true" className="text-slate-400">·</span>
                               <span>Tutela anti-copia calibrata</span>
-                              <span aria-hidden="true" className="text-slate-500">·</span>
+                              <span aria-hidden="true" className="text-slate-400">·</span>
                               <span>Correzione in cieco &amp; Pseudonimizzazione</span>
                             </div>
                           </div>
@@ -1059,7 +1076,7 @@ export default function App() {
                     {/* Right Column: Single-Elevation Access Workstation / Signed-In Switchboard */}
                     <div
                       ref={loginBoxRef}
-                      className="lg:col-span-5 bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-6 sm:p-7 flex flex-col justify-between text-left"
+                      className="lg:col-span-5 ea-surface rounded-2xl p-6 sm:p-7 flex flex-col justify-between text-left"
                     >
                       {!user ? (
                         <div className="space-y-5 flex-1 flex flex-col">
@@ -1069,7 +1086,7 @@ export default function App() {
                             </h2>
                             <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600 dark:text-slate-400">
                               <span>Istituto Ferraris Fermi</span>
-                              <span aria-hidden="true" className="text-slate-600">·</span>
+                              <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
                               <span className="font-mono text-emerald-700 dark:text-emerald-400">@ferrarisfermiclass.it</span>
                             </div>
                           </div>
@@ -1078,7 +1095,7 @@ export default function App() {
                           <div
                             role="tablist"
                             aria-label="Modalità di accesso"
-                            className="flex items-center p-1 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl gap-1"
+                            className="flex items-center p-1 bg-[#F0EEE7] dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl gap-1"
                           >
                             <button
                               type="button"
@@ -1087,7 +1104,7 @@ export default function App() {
                               onClick={() => setLoginTab("direct")}
                               className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "direct"
-                                  ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1]"
+                                  ? "bg-white dark:bg-[#1C2538] text-slate-900 dark:text-white border border-[#E2DFD6] dark:border-white/[0.1] shadow-xs"
                                   : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent"
                               }`}
                             >
@@ -1116,7 +1133,7 @@ export default function App() {
                               onClick={() => setLoginTab("google")}
                               className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "google"
-                                  ? "bg-slate-200/80 dark:bg-[#1C2538] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1]"
+                                  ? "bg-white dark:bg-[#1C2538] text-slate-900 dark:text-white border border-[#E2DFD6] dark:border-white/[0.1] shadow-xs"
                                   : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent"
                               }`}
                             >
@@ -1156,7 +1173,7 @@ export default function App() {
                                         if (directError) setDirectError("");
                                       }}
                                       placeholder="Marco"
-                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                   <div>
@@ -1174,7 +1191,7 @@ export default function App() {
                                         if (directError) setDirectError("");
                                       }}
                                       placeholder="Rossi"
-                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                   <div className="col-span-2 sm:col-span-1">
@@ -1198,7 +1215,7 @@ export default function App() {
                                         if (norm) setDirectClass(norm);
                                       }}
                                       placeholder="3B"
-                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                 </div>
@@ -1251,7 +1268,7 @@ export default function App() {
                                       if (directError) setDirectError("");
                                     }}
                                     placeholder="mario.rossi@ferrarisfermiclass.it"
-                                    className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                                    className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                   />
                                 </div>
 
@@ -1328,7 +1345,7 @@ export default function App() {
                                         if (zeroPiiError) setZeroPiiError("");
                                       }}
                                       placeholder="3B-02"
-                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/35 focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase tracking-wider outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-emerald-500/35 focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase tracking-wider outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                   <div>
@@ -1352,7 +1369,7 @@ export default function App() {
                                         if (norm) setZeroPiiClassInput(norm);
                                       }}
                                       placeholder="3B"
-                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                                      className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                     />
                                   </div>
                                 </div>
@@ -1370,7 +1387,7 @@ export default function App() {
                                     value={zeroPiiPinInput}
                                     onChange={(e) => setZeroPiiPinInput(e.target.value)}
                                     placeholder="K7M2P9"
-                                    className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase tracking-widest outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                                    className="w-full px-3 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.1] focus:border-emerald-400 rounded-xl text-slate-900 dark:text-white text-sm font-mono uppercase tracking-widest outline-none transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-600"
                                   />
                                 </div>
 
@@ -1401,7 +1418,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => handleSignInGoogle(false)}
                                   disabled={isPopupSigningIn || isRedirectSigningIn}
-                                  className="w-full py-3 px-4 bg-white hover:bg-slate-100 disabled:opacity-60 active:scale-[0.99] text-[#0B0F17] font-semibold text-sm rounded-xl flex items-center justify-center gap-2.5 cursor-pointer transition-all"
+                                  className="w-full py-3 px-4 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 disabled:opacity-60 active:scale-[0.99] text-white dark:text-[#090D14] font-semibold text-sm rounded-xl flex items-center justify-center gap-2.5 cursor-pointer transition-all"
                                 >
                                   {isPopupSigningIn ? (
                                     <>
@@ -1416,7 +1433,7 @@ export default function App() {
                                   )}
                                 </button>
 
-                                <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] space-y-2">
+                                <div className="pt-3 border-t border-[#E2DFD6] dark:border-white/[0.08] space-y-2">
                                   <p className="text-xs text-slate-600 dark:text-slate-400">
                                     Su smartphone o con pop-up bloccati usa l&apos;accesso diretto:
                                   </p>
@@ -1424,7 +1441,7 @@ export default function App() {
                                     type="button"
                                     onClick={() => handleSignInGoogle(true)}
                                     disabled={isPopupSigningIn || isRedirectSigningIn}
-                                    className="w-full py-2.5 px-4 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] disabled:opacity-60 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] font-medium text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                                    className="w-full py-2.5 px-4 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-[#1E273A] disabled:opacity-60 text-slate-800 dark:text-slate-200 border border-[#E2DFD6] dark:border-white/[0.1] font-medium text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
                                   >
                                     {isRedirectSigningIn ? (
                                       <>
@@ -1444,7 +1461,7 @@ export default function App() {
                           )}
 
                           {/* Troubleshooting Footer Links inside Access Workstation */}
-                          <div className="pt-4 mt-2 border-t border-slate-200 dark:border-white/[0.08] space-y-2.5">
+                          <div className="pt-4 mt-2 border-t border-[#E2DFD6] dark:border-white/[0.08] space-y-2.5">
                             <button
                               type="button"
                               onClick={() => setShowWorkspaceAccordion((prev) => !prev)}
@@ -1481,7 +1498,7 @@ export default function App() {
                         /* Signed-In Role Switchboard inside Right Column */
                         <div className="space-y-6 flex-1 flex flex-col justify-between">
                           <div className="space-y-4">
-                            <div className="pb-4 border-b border-slate-200 dark:border-white/[0.08] space-y-1">
+                            <div className="pb-4 border-b border-[#E2DFD6] dark:border-white/[0.08] space-y-1">
                               <p className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                                 <UserCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                                 <span>Sessione attiva</span>
@@ -1499,7 +1516,7 @@ export default function App() {
                             </div>
 
                             {/* Role 1: Student Workspace */}
-                            <div className="space-y-3 pb-4 border-b border-slate-200 dark:border-white/[0.08]">
+                            <div className="space-y-3 pb-4 border-b border-[#E2DFD6] dark:border-white/[0.08]">
                               <div className="flex items-center gap-2.5">
                                 <BookOpen className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
                                 <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">Area Studente</h3>
@@ -1512,7 +1529,7 @@ export default function App() {
                                 onClick={() => setActivePane("student")}
                                 className={`w-full py-2.5 px-4 font-semibold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                                   role === "admin"
-                                    ? "bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1]"
+                                    ? "bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-900 dark:text-white border border-[#E2DFD6] dark:border-white/[0.1]"
                                     : "bg-emerald-500 hover:bg-emerald-400 text-[#04140E]"
                                 }`}
                               >
@@ -1549,7 +1566,7 @@ export default function App() {
                                     type="button"
                                     onClick={() => checkUserRoleAndBootstrap(user, true)}
                                     disabled={roleChecking}
-                                    className="w-full py-2 px-3 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 transition-colors"
+                                    className="w-full py-2 px-3 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 transition-colors"
                                   >
                                     {roleChecking ? (
                                       <>
@@ -1574,10 +1591,44 @@ export default function App() {
                     </div>
                   </section>
 
+                  {/* Full-Width 3-Pillar Editorial Architecture Strip (Hairline-Divided, Zero Nested Cards) */}
+                  <section
+                    aria-label="Architettura didattica della piattaforma"
+                    className="pt-8 border-t border-[#E2DFD6] dark:border-white/[0.08] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E2DFD6] dark:divide-white/[0.08]"
+                  >
+                    <div className="pb-5 md:pb-0 md:pr-7 space-y-1.5">
+                      <p className="font-mono text-xs text-[#9A6B20] dark:text-[#D4A55A]">01 · Aula reale e tenuta offline</p>
+                      <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                        Somministrazione protetta e inclusiva
+                      </h2>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        Fila A/B con domande mescolate, timer con proroghe BES (+25% / +50%), sintesi vocale, bozze locali e consegna resiliente anche con Wi-Fi scolastico instabile.
+                      </p>
+                    </div>
+                    <div className="py-5 md:py-0 md:px-7 space-y-1.5">
+                      <p className="font-mono text-xs text-emerald-700 dark:text-emerald-400">02 · Trasparenza docimologica</p>
+                      <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                        Voto spiegato e controllo umano
+                      </h2>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        Ogni prova mostra il calcolo analitico del voto, il confronto con l&apos;autovalutazione dello studente, i piani di recupero e la convalida definitiva del docente.
+                      </p>
+                    </div>
+                    <div className="pt-5 md:pt-0 md:pl-7 space-y-1.5">
+                      <p className="font-mono text-xs text-sky-700 dark:text-sky-400">03 · Scrutinio e registro elettronico</p>
+                      <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                        Tabelloni A4 ed export immediati
+                      </h2>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        Esportazione pronta per Argo DidUP, ClasseViva e Axios, tabelloni di scrutinio A4 stampabili con firma docente e archivio ZIP delle verifiche.
+                      </p>
+                    </div>
+                  </section>
+
                   {/* Full-Width Secondary Reference Strip: Compliance & Zero-PII Classroom Guide */}
                   <section
                     aria-label="Conformità normativa e guida Pseudonimizzazione"
-                    className="pt-8 border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
+                    className="pt-8 border-t border-[#E2DFD6] dark:border-white/[0.08] grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
                   >
                     <div id="privacy-overview">
                       <PrivacyBannerBox onOpenModal={() => setShowPrivacyModal(true)} />
@@ -1638,28 +1689,28 @@ export default function App() {
       </div>
 
       {/* Clean Editorial Footer */}
-      <footer className="w-full border-t border-slate-200/80 dark:border-white/[0.06] mt-12">
-        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <footer className="w-full border-t border-[#E2DFD6] dark:border-white/[0.06] mt-12">
+        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-500">
           <span>Educational Architect · I.I.S. Ferraris Fermi, Verona</span>
           <div className="flex items-center gap-5">
             <button
               type="button"
               onClick={toggleTheme}
-              className="hover:text-slate-800 dark:hover:text-slate-300 transition-colors cursor-pointer whitespace-nowrap"
+              className="hover:text-slate-900 dark:hover:text-slate-300 transition-colors cursor-pointer whitespace-nowrap"
             >
               {theme === "dark" ? "Tema chiaro" : "Tema scuro"}
             </button>
             <button
               type="button"
               onClick={() => setShowPrivacyModal(true)}
-              className="hover:text-slate-800 dark:hover:text-slate-300 transition-colors cursor-pointer"
+              className="hover:text-slate-900 dark:hover:text-slate-300 transition-colors cursor-pointer"
             >
               Informativa Privacy &amp; D.M. 215/2026
             </button>
             <button
               type="button"
               onClick={() => setShowWorkspaceModal(true)}
-              className="hover:text-slate-800 dark:hover:text-slate-300 transition-colors cursor-pointer"
+              className="hover:text-slate-900 dark:hover:text-slate-300 transition-colors cursor-pointer"
             >
               Supporto Accesso
             </button>
@@ -1684,13 +1735,13 @@ export default function App() {
           aria-modal="true"
           aria-label="Diagnostica accesso dominio scolastico"
           onClick={() => setShowWorkspaceModal(false)}
-          className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-[#0B0F17]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-[#090D14]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl max-w-xl w-full p-6 sm:p-7 space-y-5 text-left text-slate-800 dark:text-slate-200 text-xs relative my-8"
+            className="ea-surface rounded-2xl max-w-xl w-full p-6 sm:p-7 space-y-5 text-left text-slate-800 dark:text-slate-200 text-xs relative my-8"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] pb-4">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E2DFD6] dark:border-white/[0.08] pb-4">
               <div className="space-y-1">
                 <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
                   Diagnostica accesso dominio scolastico
@@ -1703,13 +1754,13 @@ export default function App() {
                 type="button"
                 onClick={() => setShowWorkspaceModal(false)}
                 aria-label="Chiudi"
-                className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-5 max-h-[60vh] overflow-y-auto pr-1 leading-relaxed divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+            <div className="space-y-5 max-h-[60vh] overflow-y-auto pr-1 leading-relaxed divide-y divide-[#E2DFD6] dark:divide-white/[0.06]">
               {/* Cause 1 */}
               <div className="space-y-1.5">
                 <p className="text-sm font-display font-semibold text-slate-900 dark:text-white">
@@ -1750,11 +1801,11 @@ export default function App() {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex justify-end">
+            <div className="pt-3 border-t border-[#E2DFD6] dark:border-white/[0.08] flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowWorkspaceModal(false)}
-                className="px-4 py-2 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200 dark:hover:bg-[#1E273A] text-slate-900 dark:text-white border border-slate-200 dark:border-white/[0.1] font-medium text-xs rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 bg-[#F0EEE7] dark:bg-[#161E2E] hover:bg-[#E7E4DA] dark:hover:bg-[#1E293B] text-slate-900 dark:text-white border border-[#E2DFD6] dark:border-white/[0.1] font-medium text-xs rounded-lg transition-colors cursor-pointer"
               >
                 Chiudi
               </button>
@@ -1762,6 +1813,20 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Subtle Scroll-to-Top Control for Long Dashboards & Exams */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          aria-label="Torna in cima alla pagina"
+          title="Torna su"
+          className="print:hidden fixed bottom-5 right-5 z-30 w-10 h-10 rounded-xl ea-surface text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-300 hover:border-emerald-500/40 inline-flex items-center justify-center transition-all cursor-pointer animate-fadeIn"
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
+      )}
+
       <OfflineBanner />
     </div>
   );

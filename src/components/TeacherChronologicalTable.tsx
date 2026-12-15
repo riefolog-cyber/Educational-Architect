@@ -52,7 +52,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
   return (
     <div className="space-y-3 animate-fadeIn">
       {chronologicalSortBy === "grade_desc" && (
-        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-emerald-500/25 rounded-xl text-xs">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-emerald-500/25 rounded-xl text-xs">
           <span className="flex items-center gap-2 text-slate-700 dark:text-[#C6D0DF]">
             <Award className="w-4 h-4 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
             <span>
@@ -65,7 +65,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
         </div>
       )}
       {chronologicalSortBy === "recent" && (
-        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] rounded-xl text-xs">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl text-xs">
           <span className="flex items-center gap-2 text-slate-700 dark:text-[#C6D0DF]">
             <Clock className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <span>
@@ -77,10 +77,10 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
           </span>
         </div>
       )}
-      <div className="overflow-x-auto border border-slate-200 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#111622]">
+      <div className="overflow-x-auto border border-[#E2DFD6] dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#101622]">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
-            <tr className="bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-[#8E9AAE] font-semibold text-[11px] border-b border-slate-200 dark:border-white/[0.08] select-none">
+            <tr className="bg-slate-100 dark:bg-[#090D14] text-slate-600 dark:text-[#8E9AAE] font-semibold text-[11px] border-b border-[#E2DFD6] dark:border-white/[0.08] select-none">
               <th className="p-2.5 sm:p-3 text-center w-12 font-mono">#</th>
               <th
                 onClick={() => setChronologicalSortBy((prev) => (prev === "name_asc" ? "recent" : "name_asc"))}
@@ -165,7 +165,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                     : "text-emerald-700 dark:text-emerald-300";
 
                 return (
-                  <tr key={sub.id} className="hover:bg-slate-900/[0.03] dark:hover:bg-white/[0.025] transition-colors group">
+                  <tr key={sub.id} className="ea-cv-auto hover:bg-[#F5F4EF]/80 dark:hover:bg-white/[0.025] transition-colors group">
                     <td className="p-2.5 sm:p-3 text-center font-mono tabular-nums text-xs">
                       {chronologicalSortBy === "grade_desc" && sIdx < 3 ? (
                         <span
@@ -321,7 +321,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] font-medium text-[10px] rounded-md transition-colors cursor-pointer select-none"
+                              className="px-2 py-1 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-700 dark:text-[#C6D0DF] font-medium text-[10px] rounded-md transition-colors cursor-pointer select-none"
                             >
                               No
                             </button>
@@ -334,7 +334,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                                 e.stopPropagation();
                                 onPrintSubmission(sub);
                               }}
-                              className="p-1.5 bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-600 dark:text-[#A3AFBF] hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-slate-200 dark:border-white/[0.08]"
+                              className="p-1.5 bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] text-slate-600 dark:text-[#A3AFBF] hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-[#E2DFD6] dark:border-white/[0.08]"
                               title="Stampa scheda valutazione A4 / PDF"
                             >
                               <Printer className="w-3.5 h-3.5" />

@@ -287,12 +287,12 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] rounded-2xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-slate-700 dark:text-[#C6D0DF] shadow-[0_24px_80px_rgba(0,0,0,0.65)] my-8"
+        className="bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] rounded-2xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-slate-700 dark:text-[#C6D0DF] shadow-[0_24px_80px_rgba(0,0,0,0.65)] my-8"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] pb-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[#E2DFD6] dark:border-white/[0.08] pb-4">
           <div className="flex items-center gap-3.5">
-            <div className="p-2.5 bg-slate-100 dark:bg-[#161D2C] border border-slate-200 dark:border-white/[0.08] text-[#9A6B20] dark:text-[#D4A55A] rounded-xl shrink-0">
+            <div className="p-2.5 bg-slate-100 dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[#9A6B20] dark:text-[#D4A55A] rounded-xl shrink-0">
               <Archive className="w-5 h-5" />
             </div>
             <div>
@@ -308,7 +308,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
             type="button"
             disabled={purging || exporting}
             onClick={onClose}
-            className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] bg-slate-100 dark:bg-[#161D2C] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-200 dark:border-white/[0.08] rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+            className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl transition-colors cursor-pointer disabled:opacity-40"
             aria-label="Chiudi modale archiviazione"
           >
             <X className="w-4 h-4" />
@@ -333,8 +333,8 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
                 }}
                 className={`text-left p-3 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
                   preset === opt.id
-                    ? "bg-slate-100 dark:bg-[#161D2C] border-emerald-500/40 text-slate-900 dark:text-[#F3F5F8]"
-                    : "bg-slate-100 dark:bg-[#0B0F17] border-slate-200/80 dark:border-white/[0.06] text-slate-700 dark:text-[#C6D0DF] hover:border-white/[0.14]"
+                    ? "bg-slate-100 dark:bg-[#161E2E] border-emerald-500/40 text-slate-900 dark:text-[#F3F5F8]"
+                    : "bg-slate-100 dark:bg-[#090D14] border-slate-200/80 dark:border-white/[0.06] text-slate-700 dark:text-[#C6D0DF] hover:border-white/[0.14]"
                 }`}
               >
                 <div className="text-xs font-bold">{opt.label}</div>
@@ -344,7 +344,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
           </div>
 
           {preset === "custom_exams" && (
-            <div className="max-h-44 overflow-y-auto bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 rounded-xl p-2.5 space-y-1.5">
+            <div className="max-h-44 overflow-y-auto bg-slate-50 dark:bg-[#090D14]/70 border border-[#E2DFD6] dark:border-white/10 rounded-xl p-2.5 space-y-1.5">
               {examOptions.length === 0 ? (
                 <p className="text-xs text-slate-500 text-center py-3">
                   Nessuna prova caricata nel registro.
@@ -386,7 +386,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
             </div>
           )}
 
-          <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/50 border border-slate-200/80 dark:border-white/5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50/90 dark:bg-[#090D14]/50 border border-slate-200/80 dark:border-white/5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={includeSessions}
@@ -404,7 +404,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
         </div>
 
         {/* Impact Preview */}
-        <div className="p-4 rounded-xl bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
             <p className="text-xs font-bold text-slate-900 dark:text-[#F3F5F8] tabular-nums">
               Elementi pronti per archiviazione:{" "}
@@ -446,7 +446,7 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
           className={`p-4 rounded-2xl border space-y-3 transition-opacity ${
             hasExportedCurrentSelection
               ? "bg-rose-50/80 dark:bg-rose-950/25 border-rose-500/35"
-              : "bg-slate-50/80 dark:bg-slate-950/40 border-slate-200/80 dark:border-white/5 opacity-60"
+              : "bg-slate-50/80 dark:bg-[#090D14]/40 border-slate-200/80 dark:border-white/5 opacity-60"
           }`}
         >
           <div className="flex items-start gap-2.5">

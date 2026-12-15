@@ -37,6 +37,7 @@ app.set("query parser", "simple");
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
   res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=()");
   const fwdProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
   if (req.secure || fwdProto === "https") {
@@ -827,8 +828,8 @@ async function readPersistedJobSnapshot(jobId: string): Promise<Omit<EvaluationJ
   }
 }
 
-function isValidJobToken(job: Pick<EvaluationJob, "jobToken">, provided: unknown): boolean {
-  if (!job.jobToken) return true;
+export function isValidJobToken(job: Pick<EvaluationJob, "jobToken">, provided: unknown): boolean {
+  if (typeof job.jobToken !== "string" || !job.jobToken.trim()) return false;
   if (typeof provided !== "string") return false;
   const candidate = provided.trim();
   if (!candidate) return false;
@@ -2883,11 +2884,12 @@ function processQueue() {
 // Never cache dynamic API responses (exams, keys, evaluations, teacher AI) in browsers or intermediaries
 app.use("/api", (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Pragma", "no-cache");
   next();
 });
 
 // Health & Queue API Endpoints
-app.get("/api/health", (_req, res) => {
+app.get("/api/health", liveRelayRateLimiter, (_req, res) => {
   res.json({
     ok: true,
     status: "healthy",
@@ -2896,7 +2898,7 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.get("/api/evaluate/warmup", (_req, res) => {
+app.get("/api/evaluate/warmup", liveRelayRateLimiter, (_req, res) => {
   res.json({
     warmedUp: true,
     serverTimeMs: Date.now(),
@@ -3057,6 +3059,7 @@ function parseFirestoreLiveStudentDoc(docObj: any): LiveRelayStudent | null {
     currentProgressPercent: parseFsNumber(f.currentProgressPercent, 0),
     tabSwitches: parseFsNumber(f.tabSwitches, 0),
     pasteAttempts: parseFsNumber(f.pasteAttempts, 0),
+    splitScreenAttempts: parseFsNumber(f.splitScreenAttempts, 0),
     lastHeartbeat: lastHbIso,
     lastHeartbeatServerMs: serverMs,
     status,
@@ -3066,11 +3069,13 @@ function parseFirestoreLiveStudentDoc(docObj: any): LiveRelayStudent | null {
     lockState: isLocked ? "locked" : "unlocked",
     lockReason: parseFsString(f.lockReason),
     lockedAt: parseFsString(f.lockedAt),
+    lockId: parseFsString(f.lockId) || undefined,
     assignedFila: rawFila === "A" || rawFila === "B" ? rawFila : undefined,
     besExpiryIso: parseFsString(f.besExpiryIso) || undefined,
     extendedExpiryIso: parseFsString(f.extendedExpiryIso) || undefined,
     remoteUnlockId: parseFsString(f.remoteUnlockId) || undefined,
     unlockedAt: parseFsString(f.unlockedAt) || undefined,
+    unlockedLockId: parseFsString(f.unlockedLockId) || undefined,
     teacherNotice: f.teacherNotice?.stringValue !== undefined ? String(f.teacherNotice.stringValue) : undefined,
     teacherNoticeAt: parseFsString(f.teacherNoticeAt) || undefined,
     teacherNoticeAckAt: parseFsString(f.teacherNoticeAckAt) || undefined,
@@ -3209,6 +3214,7 @@ async function mirrorLiveHeartbeatToFirestore(
       currentProgressPercent: { integerValue: String(rec.currentProgressPercent) },
       tabSwitches: { integerValue: String(rec.tabSwitches) },
       pasteAttempts: { integerValue: String(rec.pasteAttempts) },
+      splitScreenAttempts: { integerValue: String(rec.splitScreenAttempts || 0) },
       lastHeartbeat: { stringValue: rec.lastHeartbeat },
       lastHeartbeatServer: { timestampValue: rec.lastHeartbeat },
       joinedAt: { stringValue: rec.joinedAt || rec.lastHeartbeat },
@@ -3247,6 +3253,9 @@ async function mirrorLiveHeartbeatToFirestore(
       fields.lockState = { stringValue: "locked" };
       fields.lockReason = { stringValue: rec.lockReason || "" };
       fields.lockedAt = { stringValue: rec.lockedAt || rec.lastHeartbeat };
+      if (rec.lockId) {
+        fields.lockId = { stringValue: rec.lockId.slice(0, 128) };
+      }
     }
     return fields;
   };
@@ -4502,6 +4511,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       }
       // When the teacher UI already passes explicit studentIds of locked students, patch them directly
       // without burning a full live_students collection read on Firestore.
+      const fsLockIds = new Map<string, string>();
       if (filterIdSet) {
         for (const sid of filterIdSet) lockedIds.add(sid);
       } else {
@@ -4511,25 +4521,32 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         }
         if (fsRead.students) {
           for (const st of fsRead.students) {
-            if (st.locked) lockedIds.add(st.id);
+            if (st.locked) {
+              lockedIds.add(st.id);
+              if (st.lockId) fsLockIds.set(st.id, st.lockId);
+            }
           }
         }
       }
       const targetRoom = getOrCreateLiveRoom(cleanPin);
+      const unlockedLockIdByStudent = new Map<string, string>();
       for (const sid of lockedIds) {
         const stInRam = targetRoom.students.get(sid);
+        const resolvedLockId = (stInRam?.unlockedLockId || stInRam?.lockId || fsLockIds.get(sid) || "").slice(0, 128);
+        if (resolvedLockId) unlockedLockIdByStudent.set(sid, resolvedLockId);
         recordRoomRecentUnlock(targetRoom, sid, {
           remoteUnlockId: `${baseId}_${sid}`.slice(0, 128),
           unlockedAt: nowIso,
-          unlockedLockId: stInRam?.unlockedLockId || stInRam?.lockId || undefined,
+          unlockedLockId: resolvedLockId || undefined,
         });
       }
       targetRoom.updatedAt = Date.now();
       let fsSyncedCount = 0;
       if (lockedIds.size > 0) {
         const results = await Promise.allSettled(
-          Array.from(lockedIds).map((sid) =>
-            patchFirestoreLiveDocAsTeacher(
+          Array.from(lockedIds).map((sid) => {
+            const boundLockId = unlockedLockIdByStudent.get(sid);
+            return patchFirestoreLiveDocAsTeacher(
               cleanPin,
               sid,
               {
@@ -4537,10 +4554,11 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
                 lockState: { stringValue: "unlocked" },
                 remoteUnlockId: { stringValue: `${baseId}_${sid}`.slice(0, 128) },
                 unlockedAt: { stringValue: nowIso },
+                ...(boundLockId ? { unlockedLockId: { stringValue: boundLockId } } : {}),
               },
               authHeader
-            )
-          )
+            );
+          })
         );
         for (const r of results) {
           if (r.status === "fulfilled") {
@@ -4563,7 +4581,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       const unlockId = String(body.remoteUnlockId || `u_${Date.now()}`).slice(0, 128);
       const nowIso = new Date().toISOString();
       const targetRoom = getOrCreateLiveRoom(cleanPin);
-      const prevLockId = target?.lockId || "";
+      const prevLockId = String(target?.lockId || "").slice(0, 128);
       if (target) {
         target.unlockedLockId = prevLockId;
         target.locked = false;
@@ -4585,6 +4603,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
           lockState: { stringValue: "unlocked" },
           remoteUnlockId: { stringValue: unlockId },
           unlockedAt: { stringValue: nowIso },
+          ...(prevLockId ? { unlockedLockId: { stringValue: prevLockId } } : {}),
         },
         authHeader
       );
@@ -4691,6 +4710,7 @@ async function waitBrieflyForJob(job: EvaluationJob, waitMs: number): Promise<vo
 app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ 
       error: "Method Not Allowed. Il browser ha momentaneamente perso la sessione a causa dei cookie nel blocco iframe. La connessione è stata ripristinata con successo. Clicca nuovamente su Consegna per procedere!" 
     });
@@ -5516,9 +5536,11 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
   }
 });
 
-// API endpoint for generating a personalized study/recovery plan
-app.get("/api/generate-recovery-plan", (_req, res) => {
-  res.status(405).json({ error: "Questo endpoint richiede una richiesta POST con payload JSON per la generazione del piano." });
+// API endpoint for generating a personalized study/recovery plan (reject non-POST methods cleanly with Allow header)
+app.all("/api/generate-recovery-plan", evalRateLimiter, (req, res, next) => {
+  if (req.method === "POST") return next();
+  res.setHeader("Allow", "POST");
+  return res.status(405).json({ error: "Questo endpoint richiede una richiesta POST con payload JSON per la generazione del piano." });
 });
 
 /**
@@ -7684,7 +7706,12 @@ async function fetchFormPage(startUrl: string): Promise<{ html: string; finalUrl
       if (!location) {
         throw new FormImportError("Il link del modulo non è valido: reindirizzamento senza destinazione.");
       }
-      const next = new URL(location, current).toString();
+      let next: string;
+      try {
+        next = new URL(location, current).toString();
+      } catch {
+        throw new FormImportError("Il link del modulo non è valido: reindirizzamento malformato.", 400);
+      }
       if (!isAllowedFormHost(next)) {
         throw new FormImportError("Il link rimanda a un sito diverso da Google Moduli.");
       }
@@ -8116,6 +8143,22 @@ async function readResponseBytesWithLimit(response: Response, maxBytes: number):
   }
 }
 
+/** Reads and parses an upstream JSON Response with an enforced Content-Length + streaming byte cap. */
+export async function readJsonResponseWithLimit<T = any>(response: Response, maxBytes: number): Promise<T | null> {
+  const declaredLen = Number(response.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  const bytes = await readResponseBytesWithLimit(response, maxBytes);
+  if (!bytes || bytes.length === 0) return null;
+  try {
+    return JSON.parse(bytes.toString("utf-8")) as T;
+  } catch {
+    return null;
+  }
+}
+
 function isAllowedGoogleImageHost(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
@@ -8338,6 +8381,28 @@ async function downloadFormImage(uri: string, accessToken: string): Promise<{ da
   }
 }
 
+/** Downloads allowlisted Google Forms images concurrently while enforcing per-form image count and total byte budgets. */
+async function downloadFormImagesMap(
+  formData: unknown,
+  accessToken: string
+): Promise<{ uris: Set<string>; toDownloadCount: number; images: Map<string, string> }> {
+  const uris = new Set<string>();
+  collectFormImageUris(formData, uris);
+  const images = new Map<string, string>();
+  const toDownload = [...uris].slice(0, MAX_FORM_IMAGES);
+  const downloaded = await Promise.all(
+    toDownload.map(async (uri) => ({ uri, result: await downloadFormImage(uri, accessToken) }))
+  );
+  let totalImageBytes = 0;
+  downloaded.forEach(({ uri, result }) => {
+    if (result && totalImageBytes + result.byteLength <= MAX_TOTAL_FORM_IMAGES_BYTES) {
+      totalImageBytes += result.byteLength;
+      images.set(uri, result.dataUrl);
+    }
+  });
+  return { uris, toDownloadCount: toDownload.length, images };
+}
+
 /** Traduce un rifiuto della Forms API nell'azione da fare. */
 function explainFormsApiFailure(status: number, detail: string): string {
   const safeDetail = String(detail || "")
@@ -8418,7 +8483,7 @@ app.post("/api/google/forms-direct", teacherAiRateLimiter, requireTeacherAuthStr
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    const formData = (await formResponse.json().catch(() => null)) as any;
+    const formData = await readJsonResponseWithLimit<any>(formResponse, 5 * 1024 * 1024);
     if (!formResponse.ok) {
       const detail = String(formData?.error?.message || "");
       console.warn(`[Forms Direct] Google Forms API HTTP ${formResponse.status}: ${detail.slice(0, 200)}`);
@@ -8428,21 +8493,11 @@ app.post("/api/google/forms-direct", teacherAiRateLimiter, requireTeacherAuthStr
         ...(formResponse.status === 401 ? { authExpired: true } : {}),
       });
     }
+    if (!formData || typeof formData !== "object") {
+      return res.status(502).json({ error: "Risposta non valida o troppo grande da Google Moduli." });
+    }
 
-    const uris = new Set<string>();
-    collectFormImageUris(formData, uris);
-    const images = new Map<string, string>();
-    const toDownload = [...uris].slice(0, MAX_FORM_IMAGES);
-    const downloaded = await Promise.all(
-      toDownload.map(async (uri) => ({ uri, result: await downloadFormImage(uri, googleAccessToken) }))
-    );
-    let totalImageBytes = 0;
-    downloaded.forEach(({ uri, result }) => {
-      if (result && totalImageBytes + result.byteLength <= MAX_TOTAL_FORM_IMAGES_BYTES) {
-        totalImageBytes += result.byteLength;
-        images.set(uri, result.dataUrl);
-      }
-    });
+    const { uris, toDownloadCount, images } = await downloadFormImagesMap(formData, googleAccessToken);
 
     const form = buildLinkedFormFromApi(formData, {
       sourceUrl: `https://docs.google.com/forms/d/${editorFormId}/edit`,
@@ -8451,7 +8506,7 @@ app.post("/api/google/forms-direct", teacherAiRateLimiter, requireTeacherAuthStr
     if (!form) {
       return res.status(400).json({ error: "Il modulo non contiene domande importabili (solo immagini o titoli)." });
     }
-    if (uris.size > toDownload.length) {
+    if (uris.size > toDownloadCount) {
       form.skipped.push(`Immagini oltre il limite di ${MAX_FORM_IMAGES}: le altre vanno allegate a mano.`);
     }
     const missing = uris.size - images.size;
@@ -8474,6 +8529,7 @@ app.post("/api/google/forms-direct", teacherAiRateLimiter, requireTeacherAuthStr
 });
 
 app.get("/api/google/oauth/start", teacherAiRateLimiter, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const base = publicBaseUrl(req);
   const cfg = googleOAuthConfig();
   const fail = (message: string) => {
@@ -8515,6 +8571,7 @@ app.get("/api/google/oauth/start", teacherAiRateLimiter, (req, res) => {
 });
 
 app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const base = publicBaseUrl(req);
   const cfg = googleOAuthConfig();
   const isHttps = base.startsWith("https://");
@@ -8564,9 +8621,11 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    const tokenData = (await tokenResponse.json().catch(() => null)) as
-      | { access_token?: string; error?: string; error_description?: string }
-      | null;
+    const tokenData = await readJsonResponseWithLimit<{
+      access_token?: string;
+      error?: string;
+      error_description?: string;
+    }>(tokenResponse, 64 * 1024);
 
     if (!tokenResponse.ok || !tokenData?.access_token) {
       const safeDetail =
@@ -8587,27 +8646,17 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    const formData = (await formResponse.json().catch(() => null)) as any;
+    const formData = await readJsonResponseWithLimit<any>(formResponse, 5 * 1024 * 1024);
     if (!formResponse.ok) {
       const detail = String(formData?.error?.message || "");
       return fail(explainFormsApiFailure(formResponse.status, detail));
     }
+    if (!formData || typeof formData !== "object") {
+      return fail("Google Moduli ha restituito una risposta non valida o troppo grande: riprova.");
+    }
 
     // Immagini: si scaricano prima di costruire il payload (il convertitore è sincrono).
-    const uris = new Set<string>();
-    collectFormImageUris(formData, uris);
-    const images = new Map<string, string>();
-    const toDownload = [...uris].slice(0, MAX_FORM_IMAGES);
-    const downloaded = await Promise.all(
-      toDownload.map(async (uri) => ({ uri, result: await downloadFormImage(uri, tokenData.access_token as string) }))
-    );
-    let totalImageBytes = 0;
-    downloaded.forEach(({ uri, result }) => {
-      if (result && totalImageBytes + result.byteLength <= MAX_TOTAL_FORM_IMAGES_BYTES) {
-        totalImageBytes += result.byteLength;
-        images.set(uri, result.dataUrl);
-      }
-    });
+    const { uris, toDownloadCount, images } = await downloadFormImagesMap(formData, tokenData.access_token);
 
     const form = buildLinkedFormFromApi(formData, {
       sourceUrl: `https://docs.google.com/forms/d/${state.formId}/edit`,
@@ -8616,7 +8665,7 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
     if (!form) {
       return fail("Il modulo non contiene domande importabili (solo immagini o titoli).");
     }
-    if (uris.size > toDownload.length) {
+    if (uris.size > toDownloadCount) {
       form.skipped.push(`Immagini oltre il limite di ${MAX_FORM_IMAGES}: le altre vanno allegate a mano.`);
     }
     const missing = uris.size - images.size;
@@ -8813,15 +8862,15 @@ async function startServer() {
       res.status(404).json({ error: "Risorsa non trovata." });
     });
   } else {
-    // Production Mode
-    const distPath = fs.existsSync(path.join(process.cwd(), "dist"))
-      ? path.join(process.cwd(), "dist")
-      : process.cwd();
+    // Production Mode — strictly serve only the compiled dist/ directory (never fall back to workspace root)
+    const distPath = path.resolve(process.cwd(), "dist");
+    const indexHtmlPath = path.join(distPath, "index.html");
 
     console.log(`[Educational Architect] Serving static production files from: ${distPath}`);
 
     app.use(
       express.static(distPath, {
+        dotfiles: "deny",
         setHeaders(res, filePath) {
           const normalized = filePath.replace(/\\/g, "/");
           if (normalized.includes("/assets/")) {
@@ -8838,9 +8887,16 @@ async function startServer() {
       })
     );
 
-    app.get("*", (_req, res) => {
+    app.get("*", (req, res) => {
+      if (req.path.startsWith("/api/")) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(404).json({ error: "Risorsa API non trovata." });
+      }
       res.setHeader("Cache-Control", "no-cache");
-      res.sendFile(path.join(distPath, "index.html"));
+      if (!fs.existsSync(indexHtmlPath)) {
+        return res.status(503).type("text/plain").send("Build di produzione non disponibile.");
+      }
+      return res.sendFile(indexHtmlPath);
     });
 
     // Catch-all for POST requests that fell through

@@ -93,6 +93,8 @@ async function main() {
     withJobWatchdog,
     getRequestHash,
     sanitizePromptTag,
+    isValidJobToken,
+    readJsonResponseWithLimit,
   } = await import("../server");
 
   const sampleRawExam = {
@@ -5963,6 +5965,117 @@ async function main() {
       });
       assert.equal(variantBadRes.status, 400);
       assert.equal(variantBadRes.headers.get("cache-control"), "no-store");
+    });
+
+    await runTest("Round 6 Security Hardening: fail-closed jobToken, OAuth no-store, cross-domain policy header e dist/ static isolation", async () => {
+      // 1. isValidJobToken fails closed when jobToken is missing/blank and verifies exact token in constant time
+      assert.equal(isValidJobToken({ jobToken: "" }, ""), false, "jobToken vuoto non deve mai autorizzare");
+      assert.equal(isValidJobToken({ jobToken: "   " }, "anything"), false, "jobToken whitespace non deve autorizzare");
+      assert.equal(isValidJobToken({ jobToken: undefined as any }, "anything"), false, "jobToken mancante deve fallire chiuso");
+      assert.equal(isValidJobToken({ jobToken: "tok_secret_12345" }, "tok_wrong_12345"), false);
+      assert.equal(isValidJobToken({ jobToken: "tok_secret_12345" }, "tok_secret_12345"), true);
+
+      // 2. Baseline header X-Permitted-Cross-Domain-Policies: none is always emitted
+      const healthRes = await originalFetch(`http://127.0.0.1:${port}/api/health`, {
+        headers: { "X-Forwarded-For": "203.0.113.87" },
+      });
+      assert.equal(healthRes.status, 200);
+      assert.equal(healthRes.headers.get("x-permitted-cross-domain-policies"), "none");
+      assert.equal(healthRes.headers.get("x-content-type-options"), "nosniff");
+
+      // 3. OAuth start & callback always emit Cache-Control: no-store even on redirect
+      const oauthStart = await originalFetch(`http://127.0.0.1:${port}/api/google/oauth/start`, {
+        redirect: "manual",
+        headers: { "X-Forwarded-For": "203.0.113.87" },
+      });
+      assert.equal(oauthStart.headers.get("cache-control"), "no-store");
+
+      const oauthCallback = await originalFetch(`http://127.0.0.1:${port}/api/google/oauth/callback?error=access_denied`, {
+        redirect: "manual",
+        headers: { "X-Forwarded-For": "203.0.113.87" },
+      });
+      assert.equal(oauthCallback.headers.get("cache-control"), "no-store");
+
+      // 4. Production static server never falls back to process.cwd() and enforces dotfiles: "deny"
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(
+        !serverSrc.includes(': process.cwd()'),
+        "server.ts non deve mai usare process.cwd() come fallback di express.static"
+      );
+      assert.ok(
+        serverSrc.includes('dotfiles: "deny"'),
+        'express.static deve impostare dotfiles: "deny"'
+      );
+      assert.ok(
+        serverSrc.includes('status(503)'),
+        "La rotta SPA di produzione deve rispondere 503 se dist/index.html manca"
+      );
+    });
+
+    await runTest("Round 7 Hardening & Durability: Pragma no-cache, Allow: POST su 405, bounded JSON reader e regole Firestore splitScreen/unlockedLockId", async () => {
+      // 1. /api/health and /api/evaluate/warmup emit both Cache-Control: no-store and Pragma: no-cache
+      for (const probePath of ["/api/health", "/api/evaluate/warmup"]) {
+        const probeRes = await originalFetch(`http://127.0.0.1:${port}${probePath}`, {
+          headers: { "X-Forwarded-For": "203.0.113.88" },
+        });
+        assert.equal(probeRes.status, 200);
+        assert.equal(probeRes.headers.get("cache-control"), "no-store");
+        assert.equal(probeRes.headers.get("pragma"), "no-cache");
+      }
+
+      // 2. Non-POST methods on /api/evaluate/enqueue and /api/generate-recovery-plan return 405 with Allow: POST
+      for (const postOnlyPath of ["/api/evaluate/enqueue", "/api/generate-recovery-plan"]) {
+        for (const method of ["GET", "PUT"]) {
+          const res405 = await originalFetch(`http://127.0.0.1:${port}${postOnlyPath}`, {
+            method,
+            headers: { "X-Forwarded-For": "203.0.113.88" },
+          });
+          assert.equal(res405.status, 405, `${method} ${postOnlyPath} deve rispondere 405`);
+          assert.equal(res405.headers.get("allow"), "POST", `${method} ${postOnlyPath} deve inviare Allow: POST`);
+          assert.equal(res405.headers.get("cache-control"), "no-store");
+        }
+      }
+
+      // 3. readJsonResponseWithLimit parses valid JSON within budget and rejects oversized payloads (Content-Length & streamed)
+      const validResp = new Response(JSON.stringify({ ok: true, count: 3 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+      const parsedValid = await readJsonResponseWithLimit<{ ok: boolean; count: number }>(validResp, 1024);
+      assert.deepEqual(parsedValid, { ok: true, count: 3 });
+
+      const headerOversizedResp = new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Content-Length": "999999" },
+      });
+      assert.equal(await readJsonResponseWithLimit(headerOversizedResp, 1024), null);
+
+      const streamOversizedResp = new Response(JSON.stringify({ blob: "A".repeat(2048) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+      assert.equal(await readJsonResponseWithLimit(streamOversizedResp, 512), null);
+
+      const malformedResp = new Response("{not-json", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+      assert.equal(await readJsonResponseWithLimit(malformedResp, 512), null);
+
+      // 4. firestore.rules enforces monotonic splitScreenAttempts and forbids student writes to unlockedLockId
+      const rulesSrc = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"), "utf8");
+      assert.ok(
+        rulesSrc.includes("splitScreenAttempts"),
+        "firestore.rules deve validare e rendere persistente splitScreenAttempts"
+      );
+      assert.ok(
+        rulesSrc.includes("incoming().get('splitScreenAttempts', 0) >= existing().get('splitScreenAttempts', 0)"),
+        "firestore.rules deve rendere splitScreenAttempts monotono sugli aggiornamenti studente"
+      );
+      assert.ok(
+        rulesSrc.includes("!('unlockedLockId' in data)") && rulesSrc.includes("'unlockedLockId'"),
+        "firestore.rules deve impedire agli studenti di scrivere unlockedLockId"
+      );
     });
   } finally {
     globalThis.fetch = originalFetch;

@@ -24,7 +24,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => void install()}
-        className="inline-flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#111622]/90 hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-emerald-400/35 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        className="inline-flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#101622]/90 hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-emerald-400/35 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
         title="Installa Educational Architect sul dispositivo per accesso rapido e tenuta offline"
       >
         <Download className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300 shrink-0" />
@@ -39,7 +39,7 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#111622]/90 hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-300 dark:border-white/[0.14] px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#101622]/90 hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-slate-300 dark:border-white/[0.14] px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Smartphone className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300 shrink-0" />
           <span>Installa su iOS</span>
@@ -55,7 +55,7 @@ export const PWAInstallButton: React.FC = () => {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-white/[0.1] p-6 shadow-2xl text-left space-y-4"
+              className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] p-6 shadow-2xl text-left space-y-4"
             >
               <div className="flex items-start justify-between gap-2">
                 <h3 className="text-base font-display font-bold text-slate-900 dark:text-[#F3F5F8]">
