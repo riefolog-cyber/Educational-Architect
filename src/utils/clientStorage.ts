@@ -390,6 +390,7 @@ const SHARED_PC_PREFIXES = [
   "ea_bes_expiry_",
   "ea_student_class_",
   "ea_stu_tok_",
+  "ea_pending_cloud_save_",
 ];
 
 function getScopedStudentSessionTokenKey(pin?: string | null, email?: string | null): string {

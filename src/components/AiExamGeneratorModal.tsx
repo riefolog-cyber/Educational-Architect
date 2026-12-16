@@ -287,8 +287,8 @@ export default function AiExamGeneratorModal({
         const result = String(event.target?.result || "");
         const commaIdx = result.indexOf(",");
         const base64Part = commaIdx >= 0 ? result.slice(commaIdx + 1) : result;
-        if (!base64Part) {
-          setError("Impossibile leggere il contenuto del file PDF.");
+        if (!base64Part || !base64Part.startsWith("JVBERi0")) {
+          setError("Il file selezionato non sembra un PDF valido (intestazione %PDF- assente o file danneggiato).");
           return;
         }
         setPdfBase64(base64Part);

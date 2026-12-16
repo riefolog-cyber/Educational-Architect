@@ -18,6 +18,70 @@ export function isBlockedSvgDataUrl(src: string): boolean {
   return /^\s*data:image\/svg\+xml\b/i.test(String(src || ""));
 }
 
+const ALLOWED_RASTER_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+]);
+
+const ALLOWED_RASTER_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
+
+/**
+ * Verifies the leading magic bytes of PNG, JPEG, GIF, or WebP files so
+ * disguised SVG/HTML/XML documents renamed to `.png`/`.jpg` are rejected
+ * before browser image decoding.
+ */
+export function hasValidRasterImageMagic(bytes: Uint8Array): boolean {
+  if (!bytes || bytes.length < 4) return false;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return true;
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return true;
+  }
+  // GIF87a / GIF89a
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return true;
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function isAllowedExamImageFile(file: { type?: string; name?: string; size?: number }): {
   allowed: boolean;
   reason?: string;
@@ -30,10 +94,12 @@ export function isAllowedExamImageFile(file: { type?: string; name?: string; siz
       reason: "I file SVG non sono supportati per sicurezza: carica PNG, JPG, WebP o GIF.",
     };
   }
-  if (!mime.startsWith("image/")) {
+  const hasAllowedMime = ALLOWED_RASTER_MIMES.has(mime);
+  const hasEmptyMimeWithRasterExt = !mime && ALLOWED_RASTER_EXT_RE.test(name);
+  if (!hasAllowedMime && !hasEmptyMimeWithRasterExt) {
     return {
       allowed: false,
-      reason: "Il file scelto non è un'immagine (usa PNG, JPG, WebP o GIF).",
+      reason: "Il file scelto non è un'immagine supportata (usa PNG, JPG, WebP o GIF).",
     };
   }
   if (typeof file.size === "number" && file.size > MAX_RAW_IMAGE_BYTES) {
@@ -55,19 +121,19 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Downscales and re-encodes a data URL. SVG data URLs are never passed through
- * un-rasterized to avoid embedded script/foreignObject payloads. On JPEG fallback,
- * fills a white background so transparent diagrams do not turn black.
+ * Downscales and re-encodes a raster data URL. SVG data URLs are strictly rejected
+ * before decoding to avoid embedded script/foreignObject payloads or decode bombs.
+ * On JPEG fallback, fills a white background so transparent diagrams do not turn black.
  */
 export async function compressImageSource(src: string, maxSide = MAX_IMAGE_SIDE): Promise<string> {
   if (typeof src !== "string") return "";
   const trimmed = src.trim();
   if (!trimmed) return "";
-  const isSvg = isBlockedSvgDataUrl(trimmed);
+  if (isBlockedSvgDataUrl(trimmed)) return "";
   if (!/^data:image\//i.test(trimmed)) {
     return normalizeQuestionImage(trimmed);
   }
-  const safeFallback = isSvg ? "" : normalizeQuestionImage(trimmed);
+  const safeFallback = normalizeQuestionImage(trimmed);
   if (typeof document === "undefined" || typeof Image === "undefined") {
     return safeFallback;
   }
@@ -97,8 +163,6 @@ export async function compressImageSource(src: string, maxSide = MAX_IMAGE_SIDE)
     }
     const safeOut = normalizeQuestionImage(out);
     if (!safeOut || isBlockedSvgDataUrl(safeOut)) return safeFallback;
-    // Never return raw SVG; for raster images, keep whichever representation is smaller.
-    if (isSvg) return safeOut;
     return !safeFallback || safeOut.length < safeFallback.length ? safeOut : safeFallback;
   } catch {
     return safeFallback;
@@ -119,6 +183,12 @@ export async function fileToExamImage(file: File): Promise<string> {
   const check = isAllowedExamImageFile(file);
   if (!check.allowed) {
     throw new Error(check.reason || "Il file scelto non è un'immagine valida.");
+  }
+  if (typeof file.slice === "function") {
+    const headerBuf = await file.slice(0, 16).arrayBuffer();
+    if (!hasValidRasterImageMagic(new Uint8Array(headerBuf))) {
+      throw new Error("Il contenuto del file non corrisponde a un'immagine PNG, JPG, WebP o GIF valida.");
+    }
   }
   const raw = await readFileAsDataUrl(file);
   if (!raw || isBlockedSvgDataUrl(raw)) {

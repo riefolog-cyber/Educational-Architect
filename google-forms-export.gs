@@ -333,7 +333,11 @@ function safeText(value) {
 }
 
 function csvCell(value, delimiter) {
-  var text = String(value === null || value === undefined ? "" : value);
+  var text = String(value === null || value === undefined ? "" : value).replace(/[\r\n]+/g, " ").trim();
+  var probe = text.replace(/^[\u200B-\u200D\uFEFF]+/, "");
+  if (/^[=+\-@\t|]/.test(probe)) {
+    text = "'" + text;
+  }
   if (text.indexOf('"') !== -1 || text.indexOf(delimiter) !== -1 || text.indexOf("\n") !== -1 || text.indexOf("\r") !== -1) {
     return '"' + text.replace(/"/g, '""') + '"';
   }
@@ -371,6 +375,9 @@ function doGet(e) {
       throw new Error(
         "Hai incollato l'ID del link \"pubblico\" (/e/1FAIpQLS…): quello non si usa qui. Passa l'ID del link di MODIFICA, quello in https://docs.google.com/forms/d/…/edit."
       );
+    }
+    if (formId && !/^[A-Za-z0-9_-]{10,120}$/.test(formId)) {
+      throw new Error("ID del modulo non valido: usa l'ID presente nell'indirizzo /forms/d/<ID>/edit.");
     }
     var form = formId ? FormApp.openById(formId) : FormApp.getActiveForm();
     if (!form) {
@@ -645,13 +652,18 @@ function normalizeSafeRasterImageMime(rawMime) {
   return "";
 }
 
-/** Scarica il contentUri dell'immagine e lo converte in data URL. */
+/** Scarica il contentUri dell'immagine solo da host Google consentiti e invia il token solo a forms.googleapis.com. */
 function scaricaImmagineApi(contentUri, token) {
   try {
-    var risposta = UrlFetchApp.fetch(contentUri, {
-      headers: { Authorization: "Bearer " + token },
-      muteHttpExceptions: true
-    });
+    var uri = String(contentUri || "").trim();
+    var isFormsApi = /^https:\/\/forms\.googleapis\.com\//i.test(uri);
+    var isGoogleUserContent = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//i.test(uri);
+    if (!isFormsApi && !isGoogleUserContent) return "";
+    var fetchOpts = { muteHttpExceptions: true };
+    if (isFormsApi) {
+      fetchOpts.headers = { Authorization: "Bearer " + token };
+    }
+    var risposta = UrlFetchApp.fetch(uri, fetchOpts);
     if (risposta.getResponseCode() !== 200) return "";
     var blob = risposta.getBlob();
     var bytes = blob.getBytes();

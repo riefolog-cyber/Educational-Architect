@@ -801,6 +801,8 @@ function safeJobFilePath(jobId: string): string | null {
   return resolved;
 }
 
+const MAX_JOB_SNAPSHOT_BYTES = 4 * 1024 * 1024; // 4 MB cap for disk job snapshots
+
 function persistJobSnapshot(job: EvaluationJob) {
   const filePath = safeJobFilePath(job.id);
   if (!filePath) return;
@@ -814,7 +816,9 @@ function persistJobSnapshot(job: EvaluationJob) {
       error: job.error,
       createdAt: job.createdAt,
     };
-    fs.promises.writeFile(filePath, JSON.stringify(compact), { encoding: "utf-8", mode: 0o600 }).catch(() => {});
+    const serialized = JSON.stringify(compact);
+    if (Buffer.byteLength(serialized, "utf8") > MAX_JOB_SNAPSHOT_BYTES) return;
+    fs.promises.writeFile(filePath, serialized, { encoding: "utf-8", mode: 0o600 }).catch(() => {});
   } catch {}
 }
 
@@ -822,9 +826,24 @@ async function readPersistedJobSnapshot(jobId: string): Promise<Omit<EvaluationJ
   const filePath = safeJobFilePath(jobId);
   if (!filePath) return null;
   try {
+    const stat = await fs.promises.lstat(filePath);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_JOB_SNAPSHOT_BYTES) {
+      return null;
+    }
     const raw = await fs.promises.readFile(filePath, "utf-8");
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed.createdAt !== "number") return null;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed) ||
+      parsed.id !== jobId ||
+      typeof parsed.jobToken !== "string" ||
+      !parsed.jobToken.trim() ||
+      typeof parsed.status !== "string" ||
+      typeof parsed.createdAt !== "number"
+    ) {
+      return null;
+    }
     if (Date.now() - parsed.createdAt > JOB_TTL_MS) {
       fs.promises.unlink(filePath).catch(() => {});
       return null;
@@ -1300,7 +1319,7 @@ async function fetchCachedFirestoreDoc(params: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const fsResp = await fetch(docUrl, { signal: controller.signal });
+    const fsResp = await fetch(docUrl, { redirect: "error", signal: controller.signal });
     if (!fsResp.ok) {
       if (fsResp.status === 429) {
         noteFirestoreRestQuotaStatus(429, quotaContext);
@@ -1314,7 +1333,7 @@ async function fetchCachedFirestoreDoc(params: {
       }
       return { ok: false, status: fsResp.status, fields: null };
     }
-    const fsDoc: any = await fsResp.json().catch(() => null);
+    const fsDoc = await readJsonResponseWithLimit<any>(fsResp, 5 * 1024 * 1024);
     const result = { ok: true, status: 200, fields: fsDoc?.fields || {} };
     if (useCache) {
       cache.set(cleanPin, { ...result, expiresAt: Date.now() + okTtlMs });
@@ -3280,17 +3299,10 @@ async function mirrorLiveHeartbeatToFirestore(
     return fetch(`${docUrlBase}?${maskParams}`, {
       method: "PATCH",
       headers,
+      redirect: "error",
       signal,
       body: JSON.stringify({ fields }),
     });
-  };
-  const readFsErrorSnippet = async (r: Response): Promise<string> => {
-    try {
-      const txt = await r.text();
-      return txt.replace(/\s+/g, " ").trim().slice(0, 220);
-    } catch {
-      return "";
-    }
   };
 
   const controller = new AbortController();
@@ -3298,21 +3310,22 @@ async function mirrorLiveHeartbeatToFirestore(
   try {
     const resp = await sendPatch(record, controller.signal);
     if (resp.ok) {
-      const updatedDoc = await resp.json().catch(() => null);
+      const updatedDoc = await readJsonResponseWithLimit<any>(resp, 1024 * 1024);
       return { synced: parseFirestoreLiveStudentDoc(updatedDoc), status: resp.status };
     }
     if (resp.status === 401) {
       console.warn(`[LiveRelay] Firestore mirror 401 (token scaduto) per PIN ${cleanPin}`);
       return { synced: null, authExpired: true, status: 401 };
     }
-    const errSnippet = await readFsErrorSnippet(resp);
+    const errSnippet = await readBoundedErrorSnippet(resp);
     // If update was rejected due to monotonic floor or lock state (e.g. cold container sent
-    // lower tabSwitches or pre-lock payload), read existing Firestore doc and retry PATCH once
-    // with reconciled floors so lastHeartbeat & progress stay fresh across deployments.
+    // lower tabSwitches/splitScreenAttempts or pre-lock payload), read existing Firestore doc
+    // and retry PATCH once with reconciled floors so lastHeartbeat & progress stay fresh across deployments.
     if (resp.status === 403) {
       const getResp = await fetch(docUrlBase, {
         method: "GET",
         headers,
+        redirect: "error",
         signal: controller.signal,
       });
       if (getResp.status === 429) {
@@ -3320,31 +3333,20 @@ async function mirrorLiveHeartbeatToFirestore(
         return { synced: null, status: 429 };
       }
       if (getResp.ok) {
-        const exDoc = await getResp.json().catch(() => null);
+        const exDoc = await readJsonResponseWithLimit<any>(getResp, 1024 * 1024);
         const existingFs = parseFirestoreLiveStudentDoc(exDoc);
         if (existingFs) {
-          const reconciled: LiveRelayStudent = {
-            ...record,
-            studentEmail: existingFs.studentEmail || record.studentEmail,
-            joinedAt: existingFs.joinedAt || record.joinedAt,
-            assignedFila: existingFs.assignedFila || record.assignedFila,
-            tabSwitches: Math.max(record.tabSwitches || 0, existingFs.tabSwitches || 0),
-            pasteAttempts: Math.max(record.pasteAttempts || 0, existingFs.pasteAttempts || 0),
-            locked: Boolean(record.locked || existingFs.locked),
-            lockState: record.locked || existingFs.locked ? "locked" : "unlocked",
-            lockReason: record.locked ? record.lockReason : existingFs.lockReason || "",
-            lockedAt: record.locked ? record.lockedAt : existingFs.lockedAt || "",
-          };
+          const reconciled = reconcileLiveStudentWithExistingFs(record, existingFs);
           const retryResp = await sendPatch(reconciled, controller.signal);
           if (retryResp.ok) {
-            const retryDoc = await retryResp.json().catch(() => null);
+            const retryDoc = await readJsonResponseWithLimit<any>(retryResp, 1024 * 1024);
             return { synced: parseFirestoreLiveStudentDoc(retryDoc) || existingFs, status: retryResp.status };
           }
           if (retryResp.status === 429) {
             noteFirestoreRestQuotaStatus(429, "live_heartbeat_mirror");
             return { synced: existingFs, status: 429 };
           }
-          const retrySnippet = await readFsErrorSnippet(retryResp);
+          const retrySnippet = await readBoundedErrorSnippet(retryResp);
           console.warn(`[LiveRelay] Firestore mirror retry HTTP ${retryResp.status} per PIN ${cleanPin}: ${retrySnippet}`);
           return { synced: existingFs, status: retryResp.status };
         }
@@ -3382,6 +3384,7 @@ async function fetchFirestoreLiveStudents(
     const resp = await fetch(url, {
       method: "GET",
       headers: { Authorization: authHeader },
+      redirect: "error",
       signal: controller.signal,
     });
     if (!resp.ok) {
@@ -3392,7 +3395,7 @@ async function fetchFirestoreLiveStudents(
       }
       return { students: null, status: resp.status };
     }
-    const data: any = await resp.json().catch(() => null);
+    const data = await readJsonResponseWithLimit<any>(resp, 5 * 1024 * 1024);
     const docs = Array.isArray(data?.documents) ? data.documents : [];
     const parsed: LiveRelayStudent[] = [];
     for (const d of docs) {
@@ -3427,6 +3430,7 @@ async function patchFirestoreLiveDocAsTeacher(
     const resp = await fetch(url, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Authorization: authHeader },
+      redirect: "error",
       signal: controller.signal,
       body: JSON.stringify({ fields }),
     });
@@ -3487,6 +3491,7 @@ async function patchFirestoreActiveSessionFields(
     const resp = await fetch(url, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Authorization: authHeader },
+      redirect: "error",
       signal: controller.signal,
       body: JSON.stringify({ fields }),
     });
@@ -3549,6 +3554,7 @@ async function deleteFirestoreLiveDocAsTeacher(
     const resp = await fetch(url, {
       method: "DELETE",
       headers: { Authorization: authHeader },
+      redirect: "error",
       signal: controller.signal,
     });
     if (resp.status === 429) {
@@ -4844,6 +4850,9 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
 app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const { jobId } = req.params;
+  if (!jobId || !/^[a-zA-Z0-9_-]{1,128}$/.test(jobId)) {
+    return res.status(404).json({ error: "Job non trovato." });
+  }
   const job = jobStore.get(jobId) || (await readPersistedJobSnapshot(jobId));
 
   if (!job) {
@@ -5207,6 +5216,7 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
       resp = await fetch(createUrl, {
         method: "POST",
         headers,
+        redirect: "error",
         signal: controller.signal,
         body: JSON.stringify({ fields }),
       });
@@ -5223,8 +5233,8 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
       return res.json({ ok: true, savedDocId: docId, alreadyExists: true });
     }
 
-    const errText = await resp.text().catch(() => "");
-    console.warn(`[submissions/save] Firestore REST HTTP ${resp.status}:`, errText.replace(/\s+/g, " ").trim().slice(0, 220));
+    const errSnippet = await readBoundedErrorSnippet(resp);
+    console.warn(`[submissions/save] Firestore REST HTTP ${resp.status}:`, errSnippet);
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "submissions_save");
       return res.status(429).json({
@@ -5283,6 +5293,7 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
     try {
       resp = await fetch(patchUrl, {
         method: "PATCH",
+        redirect: "error",
         signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
@@ -5298,8 +5309,8 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
       return res.json({ ok: true, docId });
     }
 
-    const errText = await resp.text().catch(() => "");
-    console.warn(`[submissions/update] Firestore REST HTTP ${resp.status}:`, errText.replace(/\s+/g, " ").trim().slice(0, 220));
+    const errSnippet = await readBoundedErrorSnippet(resp);
+    console.warn(`[submissions/update] Firestore REST HTTP ${resp.status}:`, errSnippet);
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "submissions_update");
       return res.status(429).json({
@@ -5379,6 +5390,7 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
     try {
       resp = await fetch(patchUrl, {
         method: "PATCH",
+        redirect: "error",
         signal: controller.signal,
         headers,
         body: JSON.stringify({
@@ -5394,8 +5406,8 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
     if (resp.ok) {
       return res.json({ ok: true, docId });
     }
-    const errText = await resp.text().catch(() => "");
-    console.warn(`[submissions/recovery-plan] Firestore REST HTTP ${resp.status}:`, errText.replace(/\s+/g, " ").trim().slice(0, 220));
+    const errSnippet = await readBoundedErrorSnippet(resp);
+    console.warn(`[submissions/recovery-plan] Firestore REST HTTP ${resp.status}:`, errSnippet);
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "submissions_recovery_plan");
       return res.status(429).json({
@@ -5507,6 +5519,7 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
       try {
         return await fetch(queryUrl, {
           method: "POST",
+          redirect: "error",
           signal: controller.signal,
           headers: { "Content-Type": "application/json", Authorization: authHeader },
           body: JSON.stringify({ structuredQuery: sq }),
@@ -5529,7 +5542,7 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
       const outStatus = resp.status === 401 ? 401 : resp.status === 403 ? 403 : 502;
       return res.status(outStatus).json({ error: `Errore lettura registro (HTTP ${resp.status}).` });
     }
-    const results = (await resp.json().catch(() => [])) as any[];
+    const results = (await readJsonResponseWithLimit<any[]>(resp, 25 * 1024 * 1024)) || [];
     if (Array.isArray(results)) {
       for (const item of results) {
         const parsed = decodeFirestoreDocToPlainObject(item?.document);
@@ -5762,8 +5775,12 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
   const rawStudentClass = String(sanitizedReqBody?.studentClass || "").trim();
   const studentEmailForGuard = String(sanitizedReqBody?.studentEmail || "").trim().toLowerCase();
   const studentClass = resolveAuthoritativeStudentClass(cleanPin, rawStudentClass, studentEmailForGuard);
+  const hasRecoveryAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
   const teacherCheck = await verifyTeacherFromRequest(req);
   if (!teacherCheck.ok) {
+    if (hasRecoveryAuthHeader && !cleanPin && "error" in teacherCheck && teacherCheck.status === 401) {
+      return res.status(401).json({ error: teacherCheck.error });
+    }
     if (!cleanPin) {
       return res.status(403).json({
         error: "PIN della sessione obbligatorio per richiedere il Piano di Recupero IA.",
@@ -5822,7 +5839,7 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
   }
 
   // Stessa consegna => stesso piano: un doppio clic non genera due testi.
-  const reqHash = "recovery_" + crypto.createHash("sha1").update(serializedRecoveryPayload).digest("hex");
+  const reqHash = "recovery_" + crypto.createHash("sha256").update(serializedRecoveryPayload).digest("hex");
   const existingJobId = reqToJobCache.get(reqHash);
   if (existingJobId) {
     const existingJob = jobStore.get(existingJobId);
@@ -6494,6 +6511,11 @@ app.all("/api/generate-exam", teacherAiRateLimiter, requireTeacherAuth, async (r
     }
     if (pdfBase64Raw.length > 9000000) {
       return res.status(413).json({ error: "Il PDF allegato supera il limite massimo di circa 6 MB." });
+    }
+    if (!isValidPdfBase64Header(pdfBase64Raw)) {
+      return res.status(400).json({
+        error: "Il file allegato non sembra un PDF valido (intestazione %PDF- mancante o codifica corrotta).",
+      });
     }
   }
   if (isGet && topic.trim().length > 2000) {
@@ -7707,6 +7729,7 @@ async function fetchFormPage(startUrl: string): Promise<{ html: string; finalUrl
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => {});
       if (!location) {
         throw new FormImportError("Il link del modulo non è valido: reindirizzamento senza destinazione.");
       }
@@ -7724,15 +7747,18 @@ async function fetchFormPage(startUrl: string): Promise<{ html: string; finalUrl
     }
 
     if (response.status === 404) {
+      await response.body?.cancel().catch(() => {});
       throw new FormImportError("Modulo non trovato (404): controlla il link o il suo ID.", 404);
     }
     if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel().catch(() => {});
       throw new FormImportError(
         "Il modulo non è pubblico: richiede l'accesso con un account Google, quindi la pagina pubblica non esiste. In Google Moduli apri “Invia” → “Chiunque abbia il link” e riprova, oppure usa il CSV dello script (funziona anche sui moduli riservati all'istituto).",
         403
       );
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       throw new FormImportError(
         `Google Moduli ha risposto con un errore (${response.status}). Riprova tra poco.`,
         502
@@ -7742,6 +7768,7 @@ async function fetchFormPage(startUrl: string): Promise<{ html: string; finalUrl
     const MAX_FORM_HTML_BYTES = 5 * 1024 * 1024;
     const declaredLen = Number(response.headers.get("content-length") || 0);
     if (Number.isFinite(declaredLen) && declaredLen > MAX_FORM_HTML_BYTES) {
+      await response.body?.cancel().catch(() => {});
       throw new FormImportError("La pagina del modulo supera il limite massimo consentito (5 MB).", 413);
     }
     const buf = await readResponseBytesWithLimit(response, MAX_FORM_HTML_BYTES);
@@ -7834,15 +7861,30 @@ interface AppsScriptAnswer {
   json: unknown | null;
 }
 
-function isAllowedAppsScriptHost(urlObj: URL): boolean {
+export function isValidPdfBase64Header(raw: string): boolean {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/^data:application\/pdf;base64,/i, "")
+    .replace(/\s+/g, "");
+  if (cleaned.length < 12) return false;
+  const prefix = cleaned.slice(0, 16);
+  if (!/^[A-Za-z0-9+/=]+$/.test(prefix)) return false;
+  try {
+    const header = Buffer.from(prefix, "base64").subarray(0, 5).toString("ascii");
+    return header === "%PDF-";
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedAppsScriptHost(urlObj: URL): boolean {
   if (urlObj.protocol !== "https:") return false;
-  if (urlObj.username || urlObj.password) return false;
+  if (urlObj.username || urlObj.password || urlObj.port) return false;
   const host = urlObj.hostname.toLowerCase();
   return (
     host === "script.google.com" ||
     host === "script.googleusercontent.com" ||
-    host === "accounts.google.com" ||
-    host.endsWith(".googleusercontent.com")
+    host === "accounts.google.com"
   );
 }
 
@@ -7873,6 +7915,7 @@ async function fetchAppsScriptAnswer(target: string): Promise<AppsScriptAnswer |
       });
       if (response.status >= 300 && response.status < 400) {
         const loc = response.headers.get("location");
+        await response.body?.cancel().catch(() => {});
         if (!loc) break;
         const nextUrl = new URL(loc, parsedUrl);
         if (!isAllowedAppsScriptHost(nextUrl)) {
@@ -8030,7 +8073,12 @@ app.get("/api/forms-script", teacherAiRateLimiter, requireTeacherAuthStrict, asy
     }
 
     if (data.ok === false && data.error) {
-      throw new FormImportError(`Lo script segnala: ${data.error}`, 502);
+      const safeScriptErr = String(data.error)
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 300);
+      throw new FormImportError(`Lo script segnala: ${safeScriptErr || "errore sconosciuto"}`, 502);
     }
 
     const payload = data.form ?? data;
@@ -8157,6 +8205,43 @@ export async function readJsonResponseWithLimit<T = any>(response: Response, max
     return parsed as T;
   }
   return null;
+}
+
+/** Reads a short sanitized error snippet from an upstream Response with a 32 KB streaming cap. */
+async function readBoundedErrorSnippet(response: Response, maxChars = 220): Promise<string> {
+  try {
+    const bytes = await readResponseBytesWithLimit(response, 32 * 1024);
+    const txt = bytes
+      ? bytes.toString("utf-8")
+      : typeof response?.text === "function"
+      ? await response.text().catch(() => "")
+      : "";
+    return txt.replace(/\s+/g, " ").trim().slice(0, maxChars);
+  } catch {
+    return "";
+  }
+}
+
+/** Reconciles an incoming live heartbeat record against existing Firestore monotonic anti-cheat floors. */
+export function reconcileLiveStudentWithExistingFs(
+  record: LiveRelayStudent,
+  existingFs: LiveRelayStudent
+): LiveRelayStudent {
+  const locked = Boolean(record.locked || existingFs.locked);
+  return {
+    ...record,
+    studentEmail: existingFs.studentEmail || record.studentEmail,
+    joinedAt: existingFs.joinedAt || record.joinedAt,
+    assignedFila: existingFs.assignedFila || record.assignedFila,
+    tabSwitches: Math.max(record.tabSwitches || 0, existingFs.tabSwitches || 0),
+    pasteAttempts: Math.max(record.pasteAttempts || 0, existingFs.pasteAttempts || 0),
+    splitScreenAttempts: Math.max(record.splitScreenAttempts || 0, existingFs.splitScreenAttempts || 0),
+    locked,
+    lockState: locked ? "locked" : "unlocked",
+    lockId: record.locked ? record.lockId || existingFs.lockId || "" : existingFs.lockId || "",
+    lockReason: record.locked ? record.lockReason : existingFs.lockReason || "",
+    lockedAt: record.locked ? record.lockedAt : existingFs.lockedAt || "",
+  };
 }
 
 function isAllowedGoogleImageHost(rawUrl: string): boolean {
@@ -8325,20 +8410,74 @@ function verifyGoogleState(state: string, expectedNonce: string, secret: string)
   }
 }
 
+/** Verifica la firma binaria (magic bytes) dei formati immagine raster supportati (PNG, JPEG, GIF, WebP, AVIF). */
+export function isValidRasterImageBytes(bytes: Uint8Array | Buffer): boolean {
+  if (!bytes || bytes.length < 12) return false;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return true;
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return true;
+  }
+  // GIF87a / GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return true;
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return true;
+  }
+  // AVIF / ISO BMFF: ....ftyp(avif|avis|mif1)
+  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (brand === "avif" || brand === "avis" || brand === "mif1") {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Raccoglie i `contentUri` delle immagini presenti nel payload della Forms API. */
-function collectFormImageUris(value: unknown, out: Set<string>) {
-  if (!value || typeof value !== "object") return;
+function collectFormImageUris(value: unknown, out: Set<string>, depth = 0) {
+  if (depth > 20 || !value || typeof value !== "object") return;
   if (Array.isArray(value)) {
-    value.forEach((entry) => collectFormImageUris(entry, out));
+    value.forEach((entry) => collectFormImageUris(entry, out, depth + 1));
     return;
   }
   const obj = value as Record<string, unknown>;
   const uri = obj.contentUri;
   if (typeof uri === "string" && /^https:\/\/forms\.googleapis\.com\//.test(uri)) out.add(uri);
-  Object.values(obj).forEach((entry) => collectFormImageUris(entry, out));
+  Object.values(obj).forEach((entry) => collectFormImageUris(entry, out, depth + 1));
 }
 
-/** Scarica una figura del modulo in data URL, con cap streaming e redirect allowlisted. */
+/** Scarica una figura del modulo in data URL, con cap streaming, magic-bytes check e redirect allowlisted. */
 async function downloadFormImage(uri: string, accessToken: string): Promise<{ dataUrl: string; byteLength: number } | null> {
   if (!isAllowedGoogleImageHost(uri)) return null;
   const controller = new AbortController();
@@ -8348,8 +8487,12 @@ async function downloadFormImage(uri: string, accessToken: string): Promise<{ da
     let response: Response | null = null;
     for (let hop = 0; hop < 4; hop++) {
       const headers: Record<string, string> = {};
-      if (current.startsWith("https://forms.googleapis.com/")) {
-        headers.Authorization = `Bearer ${accessToken}`;
+      try {
+        if (new URL(current).hostname.toLowerCase() === "forms.googleapis.com") {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
+      } catch {
+        return null;
       }
       response = await fetch(current, {
         headers,
@@ -8367,12 +8510,13 @@ async function downloadFormImage(uri: string, accessToken: string): Promise<{ da
       break;
     }
     if (!response || !response.ok) return null;
-    const contentType = (response.headers.get("content-type") || "image/png").split(";")[0].trim().toLowerCase();
+    const rawContentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const contentType = rawContentType || "image/png";
     if (!isAllowedFormImageContentType(contentType)) return null;
     const declaredLen = Number(response.headers.get("content-length") || "0");
     if (Number.isFinite(declaredLen) && declaredLen > MAX_FORM_IMAGE_BYTES) return null;
     const bytes = await readResponseBytesWithLimit(response, MAX_FORM_IMAGE_BYTES);
-    if (!bytes || bytes.length === 0) return null;
+    if (!bytes || bytes.length === 0 || !isValidRasterImageBytes(bytes)) return null;
     return { dataUrl: `data:${contentType};base64,${bytes.toString("base64")}`, byteLength: bytes.length };
   } catch {
     return null;
@@ -8381,7 +8525,7 @@ async function downloadFormImage(uri: string, accessToken: string): Promise<{ da
   }
 }
 
-/** Downloads allowlisted Google Forms images concurrently while enforcing per-form image count and total byte budgets. */
+/** Downloads allowlisted Google Forms images with bounded concurrency (4 workers) and early total-byte budget stop. */
 async function downloadFormImagesMap(
   formData: unknown,
   accessToken: string
@@ -8390,16 +8534,23 @@ async function downloadFormImagesMap(
   collectFormImageUris(formData, uris);
   const images = new Map<string, string>();
   const toDownload = [...uris].slice(0, MAX_FORM_IMAGES);
-  const downloaded = await Promise.all(
-    toDownload.map(async (uri) => ({ uri, result: await downloadFormImage(uri, accessToken) }))
-  );
+  let nextIdx = 0;
   let totalImageBytes = 0;
-  downloaded.forEach(({ uri, result }) => {
-    if (result && totalImageBytes + result.byteLength <= MAX_TOTAL_FORM_IMAGES_BYTES) {
-      totalImageBytes += result.byteLength;
-      images.set(uri, result.dataUrl);
-    }
-  });
+  const workerCount = Math.min(4, toDownload.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIdx < toDownload.length && totalImageBytes < MAX_TOTAL_FORM_IMAGES_BYTES) {
+        const uri = toDownload[nextIdx++];
+        const result = await downloadFormImage(uri, accessToken);
+        if (result && totalImageBytes + result.byteLength <= MAX_TOTAL_FORM_IMAGES_BYTES) {
+          totalImageBytes += result.byteLength;
+          images.set(uri, result.dataUrl);
+        }
+      }
+    })
+  );
+
   return { uris, toDownloadCount: toDownload.length, images };
 }
 
@@ -8605,7 +8756,9 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
   }
 
   const code = String(req.query.code || "").trim();
-  if (!code) return fail("Google non ha restituito il codice di autorizzazione: riprova.");
+  if (!code || code.length > 4096 || /[\s\r\n]/.test(code)) {
+    return fail("Google non ha restituito un codice di autorizzazione valido: riprova.");
+  }
 
   try {
     const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
@@ -8694,7 +8847,7 @@ app.get("/api/google/oauth/result", teacherAiRateLimiter, requireTeacherAuthStri
   cleanupPendingGoogleImports();
   const id = String(req.query.id || "").trim();
   res.setHeader("Cache-Control", "no-store");
-  const entry = id ? pendingGoogleImports.get(id) : undefined;
+  const entry = id && /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? pendingGoogleImports.get(id) : undefined;
   if (!entry) {
     return res.status(404).json({
       error:

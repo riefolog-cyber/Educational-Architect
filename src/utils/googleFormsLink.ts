@@ -320,7 +320,7 @@ export function isAllowedFormHost(url: string): boolean {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:") return false;
-    if (parsed.username || parsed.password) return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
     const host = parsed.hostname.toLowerCase();
     return ALLOWED_FORM_HOSTS.includes(host);
   } catch {
@@ -340,10 +340,18 @@ export function buildFormViewUrl(input: string): string {
     return `https://docs.google.com/forms/d/e/${raw}/viewform`;
   }
 
+  if (raw.includes("..")) {
+    throw new Error(FORM_LINK_ERROR);
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
   } catch {
+    throw new Error(FORM_LINK_ERROR);
+  }
+
+  if (parsed.username || parsed.password || parsed.port) {
     throw new Error(FORM_LINK_ERROR);
   }
 
@@ -352,7 +360,7 @@ export function buildFormViewUrl(input: string): string {
 
   if (host === "forms.gle") {
     const cleanPath = parsed.pathname.replace(/\/+$/, "");
-    if (!cleanPath || cleanPath === "/") throw new Error(FORM_LINK_ERROR);
+    if (!/^\/[A-Za-z0-9_-]{3,80}$/.test(cleanPath)) throw new Error(FORM_LINK_ERROR);
     return `https://forms.gle${cleanPath}`;
   }
 
@@ -565,7 +573,8 @@ const TYPE_LABEL: Record<number, string> = {
  * not contain the public form payload (private form, ended form, wrong URL).
  */
 /** Collects candidate image URLs buried anywhere inside a form item. */
-function collectImageUrls(value: unknown, found: string[]): void {
+function collectImageUrls(value: unknown, found: string[], depth = 0): void {
+  if (depth > 16) return;
   if (typeof value === "string") {
     const s = value.trim();
     if (!s) return;
@@ -574,18 +583,30 @@ function collectImageUrls(value: unknown, found: string[]): void {
       return;
     }
     if (/^https:\/\/[^"\s<>]+$/i.test(s)) {
-      const looksLikeImage =
-        /\.(png|jpe?g|gif|webp|avif)(\?|#|$)/i.test(s) ||
-        /googleusercontent|ggpht|forms\.google.*image/i.test(s);
-      if (looksLikeImage && !found.includes(s)) found.push(s);
+      try {
+        const parsed = new URL(s);
+        if (parsed.protocol !== "https:" || parsed.username || parsed.password) return;
+        const host = parsed.hostname.toLowerCase();
+        const isTrustedGoogleImageHost =
+          host.endsWith(".googleusercontent.com") ||
+          host.endsWith(".ggpht.com") ||
+          host === "docs.google.com" ||
+          host === "forms.google.com";
+        const hasImageExt = /\.(png|jpe?g|gif|webp|avif)$/i.test(parsed.pathname);
+        if ((isTrustedGoogleImageHost || hasImageExt) && !found.includes(s)) {
+          found.push(s);
+        }
+      } catch {
+        // Ignore malformed URLs inside FB_PUBLIC_LOAD_DATA_
+      }
     }
     return;
   }
   if (Array.isArray(value)) {
-    for (const v of value) collectImageUrls(v, found);
+    for (const v of value) collectImageUrls(v, found, depth + 1);
   } else if (value && typeof value === "object") {
     for (const k of Object.keys(value as Record<string, unknown>)) {
-      collectImageUrls((value as Record<string, unknown>)[k], found);
+      collectImageUrls((value as Record<string, unknown>)[k], found, depth + 1);
     }
   }
 }

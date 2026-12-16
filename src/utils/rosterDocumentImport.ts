@@ -288,6 +288,33 @@ function decodeCp1252Byte(byte: number): string {
   return String.fromCharCode(byte);
 }
 
+const RTF_SKIP_DESTINATIONS = new Set([
+  "fonttbl",
+  "colortbl",
+  "stylesheet",
+  "info",
+  "pict",
+  "object",
+  "header",
+  "footer",
+  "headerl",
+  "headerr",
+  "footerl",
+  "footerr",
+  "listtable",
+  "listoverridetable",
+  "revtbl",
+  "rsidtbl",
+  "mmathPr",
+  "themedata",
+  "colorschememapping",
+  "latentstyles",
+  "datastore",
+  "xmlnstbl",
+  "fldinst",
+]);
+const MAX_RTF_STACK_DEPTH = 256;
+
 /**
  * Extracts text from RTF documents (often saved with `.doc` extension by Word or school portals).
  */
@@ -295,34 +322,10 @@ export function extractTextFromRtf(rtf: string): string {
   const src = String(rtf || "");
   if (!src) return "";
 
-  const SKIP_DESTINATIONS = new Set([
-    "fonttbl",
-    "colortbl",
-    "stylesheet",
-    "info",
-    "pict",
-    "object",
-    "header",
-    "footer",
-    "headerl",
-    "headerr",
-    "footerl",
-    "footerr",
-    "listtable",
-    "listoverridetable",
-    "revtbl",
-    "rsidtbl",
-    "mmathPr",
-    "themedata",
-    "colorschememapping",
-    "latentstyles",
-    "datastore",
-    "xmlnstbl",
-    "fldinst",
-  ]);
-
   const out: string[] = [];
   const stack: Array<{ uc: number; skip: boolean }> = [{ uc: 1, skip: false }];
+  const controlWordRe = /\\([a-zA-Z]+)(-?\d+)? ?/y;
+  let overflowDepth = 0;
   let i = 0;
 
   while (i < src.length) {
@@ -330,12 +333,20 @@ export function extractTextFromRtf(rtf: string): string {
     const state = stack[stack.length - 1];
 
     if (ch === "{") {
-      stack.push({ uc: state.uc, skip: state.skip });
+      if (stack.length < MAX_RTF_STACK_DEPTH) {
+        stack.push({ uc: state.uc, skip: state.skip });
+      } else {
+        overflowDepth += 1;
+      }
       i += 1;
       continue;
     }
     if (ch === "}") {
-      if (stack.length > 1) stack.pop();
+      if (overflowDepth > 0) {
+        overflowDepth -= 1;
+      } else if (stack.length > 1) {
+        stack.pop();
+      }
       i += 1;
       continue;
     }
@@ -382,14 +393,15 @@ export function extractTextFromRtf(rtf: string): string {
         }
       }
 
-      // Parse control word
-      const cwMatch = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(src.slice(i));
+      // Parse control word in O(1) without slicing the remaining document
+      controlWordRe.lastIndex = i;
+      const cwMatch = controlWordRe.exec(src);
       if (cwMatch) {
         const word = cwMatch[1];
         const param = cwMatch[2] !== undefined ? Number.parseInt(cwMatch[2], 10) : null;
         i += cwMatch[0].length;
 
-        if (SKIP_DESTINATIONS.has(word)) {
+        if (RTF_SKIP_DESTINATIONS.has(word)) {
           state.skip = true;
           continue;
         }
@@ -552,25 +564,31 @@ function readOle2StreamMap(bytes: Uint8Array): Map<string, Uint8Array> | null {
   const FREESECT = 0xffffffff;
 
   const sectorOffset = (secId: number) => (secId + 1) * sectorSize;
+  const maxFileSectors = Math.max(1, Math.ceil(bytes.length / sectorSize));
+  const safeNumFatSectors = Math.min(numFatSectors, maxFileSectors);
 
   // Collect DIFAT sector IDs pointing to FAT sectors
   const fatSectorIds: number[] = [];
-  for (let i = 0; i < 109 && fatSectorIds.length < numFatSectors; i++) {
+  for (let i = 0; i < 109 && fatSectorIds.length < safeNumFatSectors; i++) {
     const sid = readUint32LE(bytes, 0x4c + i * 4);
     if (sid !== FREESECT && sid !== ENDOFCHAIN) fatSectorIds.push(sid);
   }
   let difatSec = firstDifatSector;
   let difatGuard = 0;
+  const visitedDifat = new Set<number>();
+  const maxDifatHops = Math.min(numDifatSectors + 2, maxFileSectors);
   const entriesPerSector = sectorSize / 4;
   while (
     difatSec !== ENDOFCHAIN &&
     difatSec !== FREESECT &&
-    fatSectorIds.length < numFatSectors &&
-    difatGuard < numDifatSectors + 2
+    !visitedDifat.has(difatSec) &&
+    fatSectorIds.length < safeNumFatSectors &&
+    difatGuard < maxDifatHops
   ) {
+    visitedDifat.add(difatSec);
     const off = sectorOffset(difatSec);
     if (off + sectorSize > bytes.length) break;
-    for (let i = 0; i < entriesPerSector - 1 && fatSectorIds.length < numFatSectors; i++) {
+    for (let i = 0; i < entriesPerSector - 1 && fatSectorIds.length < safeNumFatSectors; i++) {
       const sid = readUint32LE(bytes, off + i * 4);
       if (sid !== FREESECT && sid !== ENDOFCHAIN) fatSectorIds.push(sid);
     }
@@ -589,6 +607,10 @@ function readOle2StreamMap(bytes: Uint8Array): Map<string, Uint8Array> | null {
   }
 
   const readRegularChain = (startSec: number, expectedSize?: number): Uint8Array => {
+    const maxAllowed =
+      expectedSize !== undefined
+        ? Math.min(Math.max(0, expectedSize), MAX_ROSTER_DOC_BYTES)
+        : MAX_ROSTER_DOC_BYTES;
     const chunks: Uint8Array[] = [];
     const visited = new Set<number>();
     let sec = startSec;
@@ -600,10 +622,10 @@ function readOle2StreamMap(bytes: Uint8Array): Map<string, Uint8Array> | null {
       const end = Math.min(off + sectorSize, bytes.length);
       chunks.push(bytes.subarray(off, end));
       total += end - off;
-      if (expectedSize !== undefined && total >= expectedSize) break;
+      if (total >= maxAllowed) break;
       sec = fat[sec];
     }
-    const finalSize = expectedSize !== undefined ? Math.min(expectedSize, total) : total;
+    const finalSize = Math.min(maxAllowed, total);
     const out = new Uint8Array(finalSize);
     let pos = 0;
     for (const c of chunks) {
@@ -661,20 +683,21 @@ function readOle2StreamMap(bytes: Uint8Array): Map<string, Uint8Array> | null {
   }
 
   const readMiniChain = (startSec: number, expectedSize: number): Uint8Array => {
-    const out = new Uint8Array(expectedSize);
+    const safeExpected = Math.min(Math.max(0, expectedSize), miniStream.length, MAX_ROSTER_DOC_BYTES);
+    const out = new Uint8Array(safeExpected);
     const visited = new Set<number>();
     let sec = startSec;
     let pos = 0;
-    while (sec !== ENDOFCHAIN && sec !== FREESECT && !visited.has(sec) && pos < expectedSize) {
+    while (sec !== ENDOFCHAIN && sec !== FREESECT && !visited.has(sec) && pos < safeExpected) {
       visited.add(sec);
       const off = sec * miniSectorSize;
       if (off >= miniStream.length) break;
-      const take = Math.min(miniSectorSize, miniStream.length - off, expectedSize - pos);
+      const take = Math.min(miniSectorSize, miniStream.length - off, safeExpected - pos);
       out.set(miniStream.subarray(off, off + take), pos);
       pos += take;
       sec = sec < miniFat.length ? miniFat[sec] : ENDOFCHAIN;
     }
-    return out;
+    return pos < safeExpected ? out.subarray(0, pos) : out;
   };
 
   const map = new Map<string, Uint8Array>();
@@ -746,10 +769,12 @@ export function extractTextFromLegacyBinaryDoc(bytes: Uint8Array): string {
       if (lcbPcdt >= 16 && plcStart + lcbPcdt <= clxEnd) {
         const pieceCount = Math.floor((lcbPcdt - 4) / 12);
         const pcdArrayStart = plcStart + (pieceCount + 1) * 4;
+        const MAX_LEGACY_DOC_CHARS = 500_000;
         const pieces: string[] = [];
         let emittedChars = 0;
 
         for (let i = 0; i < pieceCount; i++) {
+          if (emittedChars >= MAX_LEGACY_DOC_CHARS) break;
           const cpStart = readUint32LE(tableStream, plcStart + i * 4);
           const cpEnd = readUint32LE(tableStream, plcStart + (i + 1) * 4);
           if (cpEnd <= cpStart) continue;
@@ -759,7 +784,8 @@ export function extractTextFromLegacyBinaryDoc(bytes: Uint8Array): string {
           const isCompressed = (fcRaw & 0x40000000) !== 0;
           const byteOffset = isCompressed ? (fcRaw & ~0x40000000) >>> 1 : fcRaw;
 
-          const remaining = ccpText > 0 ? Math.max(0, ccpText - emittedChars) : cpEnd - cpStart;
+          const docBudget = ccpText > 0 ? Math.min(ccpText, MAX_LEGACY_DOC_CHARS) : MAX_LEGACY_DOC_CHARS;
+          const remaining = Math.max(0, docBudget - emittedChars);
           const charCount = Math.min(cpEnd - cpStart, remaining);
           if (charCount <= 0) break;
 
@@ -777,7 +803,7 @@ export function extractTextFromLegacyBinaryDoc(bytes: Uint8Array): string {
           }
           pieces.push(pieceText);
           emittedChars += charCount;
-          if (ccpText > 0 && emittedChars >= ccpText) break;
+          if (emittedChars >= docBudget) break;
         }
 
         const joined = cleanWordBinaryText(pieces.join(""));

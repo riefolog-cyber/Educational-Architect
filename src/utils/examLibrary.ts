@@ -1194,11 +1194,30 @@ export function buildLibraryBackup(items: ExamLibraryItem[]): string {
   );
 }
 
+export const MAX_LIBRARY_BACKUP_BYTES = 15 * 1024 * 1024; // 15 MB total backup cap
+export const MAX_LIBRARY_BACKUP_ITEMS = 250;
+export const MAX_LIBRARY_EXAM_JSON_CHARS = 880_000; // aligned with firestore.rules <= 900000
+
+function stripUnsafeKeysDeep(val: unknown, depth = 0): unknown {
+  if (depth > 24 || val === null || typeof val !== "object") return val;
+  if (Array.isArray(val)) return val.map((item) => stripUnsafeKeysDeep(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(val as Record<string, unknown>)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    out[key] = stripUnsafeKeysDeep((val as Record<string, unknown>)[key], depth + 1);
+  }
+  return out;
+}
+
 /** Parses a backup file (full library bundle OR single exported exam JSON); throws a human-readable (Italian) error if invalid. */
 export function parseLibraryBackup(raw: string, teacherEmail: string): NewLibraryExam[] {
+  const rawStr = String(raw || "");
+  if (rawStr.length > MAX_LIBRARY_BACKUP_BYTES) {
+    throw new Error("Il file di backup supera la dimensione massima consentita (15 MB).");
+  }
   let data: any;
   try {
-    data = JSON.parse(raw);
+    data = JSON.parse(rawStr);
   } catch {
     throw new Error("Il file non è un JSON valido.");
   }
@@ -1216,13 +1235,17 @@ export function parseLibraryBackup(raw: string, teacherEmail: string): NewLibrar
       Array.isArray(data.reflectionQuestions));
 
   if (isSingleExamObject) {
-    const detected = countLibraryQuestions(data);
-    const sanitizedJson = sanitizeWorkbookExamJson(JSON.stringify(data, null, 2));
+    const cleanExamObj = stripUnsafeKeysDeep(data) as Record<string, any>;
+    const detected = countLibraryQuestions(cleanExamObj);
+    const sanitizedJson = sanitizeWorkbookExamJson(JSON.stringify(cleanExamObj, null, 2));
+    if (sanitizedJson.length > MAX_LIBRARY_EXAM_JSON_CHARS) {
+      throw new Error("La verifica supera il limite massimo salvabile nel registro Cloud (~880 KB). Riduci le immagini allegate e riprova.");
+    }
     return [
       {
         teacherEmail,
         title:
-          String(data.title || "Verifica importata")
+          String(cleanExamObj.title || "Verifica importata")
             .trim()
             .slice(0, 300) || "Verifica importata",
         examType: detected.type,
@@ -1237,21 +1260,31 @@ export function parseLibraryBackup(raw: string, teacherEmail: string): NewLibrar
   if (!Array.isArray(arr) || arr.length === 0) {
     throw new Error("Nessuna verifica trovata nel file di backup.");
   }
+  if (arr.length > MAX_LIBRARY_BACKUP_ITEMS) {
+    throw new Error(`Il file di backup contiene troppe verifiche (massimo ${MAX_LIBRARY_BACKUP_ITEMS} per importazione).`);
+  }
   return arr.map((it: any, idx: number) => {
-    if (!it || typeof it.examJson !== "string" || !it.examJson.trim()) {
+    if (!it || typeof it !== "object" || typeof it.examJson !== "string" || !it.examJson.trim()) {
       throw new Error(`Voce ${idx + 1} del backup senza esame valido.`);
+    }
+    if (it.examJson.length > MAX_LIBRARY_EXAM_JSON_CHARS) {
+      throw new Error(`Voce ${idx + 1} ("${String(it.title || "?").slice(0, 60)}") supera il limite massimo di ~880 KB.`);
     }
     let parsedExam: any;
     try {
       parsedExam = JSON.parse(it.examJson);
     } catch {
-      throw new Error(`Voce ${idx + 1} ("${it.title || "?"}") con JSON esame non valido.`);
+      throw new Error(`Voce ${idx + 1} ("${String(it.title || "?").slice(0, 60)}") con JSON esame non valido.`);
     }
     if (!parsedExam || typeof parsedExam !== "object" || Array.isArray(parsedExam)) {
-      throw new Error(`Voce ${idx + 1} ("${it.title || "?"}") non contiene una struttura esame valida.`);
+      throw new Error(`Voce ${idx + 1} ("${String(it.title || "?").slice(0, 60)}") non contiene una struttura esame valida.`);
     }
-    const sanitizedJson = sanitizeWorkbookExamJson(it.examJson);
-    const detected = countLibraryQuestions(parsedExam);
+    const cleanExam = stripUnsafeKeysDeep(parsedExam) as Record<string, any>;
+    const sanitizedJson = sanitizeWorkbookExamJson(JSON.stringify(cleanExam, null, 2));
+    if (sanitizedJson.length > MAX_LIBRARY_EXAM_JSON_CHARS) {
+      throw new Error(`Voce ${idx + 1} ("${String(it.title || "?").slice(0, 60)}") supera il limite massimo di ~880 KB.`);
+    }
+    const detected = countLibraryQuestions(cleanExam);
     const rawCount = Number(it.questionCount);
     const resolvedCount =
       Number.isFinite(rawCount) && rawCount > 0
@@ -1260,7 +1293,7 @@ export function parseLibraryBackup(raw: string, teacherEmail: string): NewLibrar
     return {
       teacherEmail,
       title:
-        String(it.title || parsedExam?.title || `Verifica importata ${idx + 1}`)
+        String(it.title || cleanExam?.title || `Verifica importata ${idx + 1}`)
           .trim()
           .slice(0, 300) || `Verifica importata ${idx + 1}`,
       examType: it.examType === "Workbook" || detected.type === "Workbook" ? "Workbook" : "Quiz",

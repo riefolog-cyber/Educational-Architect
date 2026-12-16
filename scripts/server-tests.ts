@@ -6143,6 +6143,398 @@ async function main() {
         "app.all(/api/generate-recovery-plan) non deve applicare evalRateLimiter due volte sulle richieste POST"
       );
     });
+
+    await runTest("Round 9 Security & Performance: riconciliazione splitScreenAttempts/lockId su 403, parser RTF O(N) con cap profondità, difesa OLE2 DIFAT/OOM e Firestore REST bounded", async () => {
+      const { reconcileLiveStudentWithExistingFs } = await import("../server");
+      const { extractTextFromRtf, extractTextFromLegacyBinaryDoc } = await import("../src/utils/rosterDocumentImport");
+
+      // 1. reconcileLiveStudentWithExistingFs preserves monotonic splitScreenAttempts, tabSwitches, pasteAttempts and lockId
+      const coldIncoming: any = {
+        studentId: "stu_r9",
+        studentName: "Marco Bianchi",
+        studentEmail: "marco@scuola.it",
+        answeredCount: 5,
+        totalQuestions: 10,
+        currentProgressPercent: 50,
+        tabSwitches: 0,
+        pasteAttempts: 0,
+        splitScreenAttempts: 0,
+        lastHeartbeat: new Date().toISOString(),
+        status: "in_progress",
+        locked: false,
+        lockState: "unlocked",
+      };
+      const existingCloud: any = {
+        ...coldIncoming,
+        assignedFila: "B",
+        tabSwitches: 2,
+        pasteAttempts: 1,
+        splitScreenAttempts: 3,
+        locked: true,
+        lockState: "locked",
+        lockId: "lk_split_99",
+        lockReason: "Schermo diviso rilevato",
+        lockedAt: "2026-12-15T10:00:00.000Z",
+      };
+      const reconciled = reconcileLiveStudentWithExistingFs(coldIncoming, existingCloud);
+      assert.equal(reconciled.splitScreenAttempts, 3, "splitScreenAttempts deve mantenere il massimo monotono di Firestore");
+      assert.equal(reconciled.tabSwitches, 2);
+      assert.equal(reconciled.pasteAttempts, 1);
+      assert.equal(reconciled.assignedFila, "B");
+      assert.equal(reconciled.locked, true);
+      assert.equal(reconciled.lockState, "locked");
+      assert.equal(reconciled.lockId, "lk_split_99", "lockId esistente deve essere preservato durante la riconciliazione 403");
+
+      // 2. extractTextFromRtf runs in O(N) on 15k control words + handles 1000 nested braces cleanly without stack blowup
+      const deepOpen = "{".repeat(1000);
+      const deepClose = "}".repeat(1000);
+      const manyControls = "\\fs24 \\b0 ".repeat(15000);
+      const rtfInput = `{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}${manyControls}${deepOpen}Rossi Mario\\par Bianchi Luca${deepClose}}`;
+      const t0 = Date.now();
+      const extractedRtf = extractTextFromRtf(rtfInput);
+      const elapsedMs = Date.now() - t0;
+      assert.ok(extractedRtf.includes("Rossi Mario") && extractedRtf.includes("Bianchi Luca"), "RTF deve estrarre correttamente i nominativi anche oltre il cap di profondità");
+      assert.ok(!extractedRtf.includes("Arial"), "Le destinazioni skip (fonttbl) devono restare escluse");
+      assert.ok(elapsedMs < 1500, `Parser RTF deve restare lineare O(N) (impiegati ${elapsedMs}ms)`);
+
+      // 3. extractTextFromLegacyBinaryDoc rejects crafted OLE2 header with cyclic DIFAT + huge numFatSectors/numDifatSectors without hanging or OOM
+      const craftedOle2 = new Uint8Array(1024);
+      const magic = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+      magic.forEach((b, idx) => (craftedOle2[idx] = b));
+      const view = new DataView(craftedOle2.buffer);
+      view.setUint16(0x1e, 9, true); // sectorShift = 9 (512 bytes)
+      view.setUint16(0x20, 6, true); // miniSectorShift = 6 (64 bytes)
+      view.setUint32(0x2c, 0x7fffffff, true); // numFatSectors = huge
+      view.setUint32(0x30, 0, true); // firstDirSector = 0
+      view.setUint32(0x38, 4096, true); // miniStreamCutoff
+      view.setUint32(0x44, 0, true); // firstDifatSector = 0 (points to sector 0 at offset 512)
+      view.setUint32(0x48, 0x7fffffff, true); // numDifatSectors = huge
+      // Make DIFAT sector 0 point back to sector 0 (self-loop cycle!)
+      view.setUint32(512 + 508, 0, true);
+      const tOle = Date.now();
+      assert.throws(() => extractTextFromLegacyBinaryDoc(craftedOle2), /non contiene un documento Word|non riconosciuto|Impossibile estrarre/i);
+      assert.ok(Date.now() - tOle < 500, "OLE2 DIFAT ciclico deve terminare immediatamente senza loop");
+
+      // 4. Server Firestore REST calls enforce redirect: 'error' and bounded JSON readers (no raw resp.json())
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(!/\bfsResp\.json\(/.test(serverSrc), "fetchCachedFirestoreDoc non deve usare fsResp.json() non limitato");
+      assert.ok(!/\bgetResp\.json\(/.test(serverSrc), "mirrorLiveHeartbeatToFirestore non deve usare getResp.json() non limitato");
+      assert.ok(!/\bretryResp\.json\(/.test(serverSrc), "mirrorLiveHeartbeatToFirestore retry non deve usare retryResp.json() non limitato");
+      assert.ok(serverSrc.includes("reconcileLiveStudentWithExistingFs"), "mirrorLiveHeartbeatToFirestore deve usare reconcileLiveStudentWithExistingFs");
+    });
+
+    await runTest("Round 10 Security & Performance: magic-bytes immagini raster, URL/host Google Forms rigorosi, wipe ea_pending_cloud_save_ su PC condiviso e Apps Script CSV", async () => {
+      const { isValidRasterImageBytes } = await import("../server");
+      const { buildFormViewUrl, parseFormHtml } = await import("../src/utils/googleFormsLink");
+      const { wipeSharedPcStudentStorage } = await import("../src/utils/clientStorage");
+
+      // 1. isValidRasterImageBytes accepts valid PNG/JPEG/GIF/WebP/AVIF and rejects HTML/SVG/text
+      const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+      const jpgMagic = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
+      const gifMagic = Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00", "binary");
+      const webpMagic = Buffer.from("RIFF\x24\x00\x00\x00WEBPVP8 ", "binary");
+      const avifMagic = Buffer.from("\x00\x00\x00\x1cftypavif\x00\x00\x00\x00", "binary");
+      const htmlFake = Buffer.from("<!DOCTYPE html><html><body>Login</body></html>", "utf8");
+      const svgFake = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "utf8");
+
+      assert.equal(isValidRasterImageBytes(pngMagic), true);
+      assert.equal(isValidRasterImageBytes(jpgMagic), true);
+      assert.equal(isValidRasterImageBytes(gifMagic), true);
+      assert.equal(isValidRasterImageBytes(webpMagic), true);
+      assert.equal(isValidRasterImageBytes(avifMagic), true);
+      assert.equal(isValidRasterImageBytes(htmlFake), false, "HTML spacciato per immagine deve essere rifiutato");
+      assert.equal(isValidRasterImageBytes(svgFake), false, "SVG deve essere rifiutato dai magic bytes raster");
+      assert.equal(isValidRasterImageBytes(Buffer.from("short")), false);
+
+      // 2. buildFormViewUrl rejects credentials, explicit ports, and malformed forms.gle paths
+      assert.throws(() => buildFormViewUrl("https://user:pass@docs.google.com/forms/d/1234567890abcd/edit"));
+      assert.throws(() => buildFormViewUrl("https://docs.google.com:8443/forms/d/1234567890abcd/edit"));
+      assert.throws(() => buildFormViewUrl("https://forms.gle/../../admin"));
+      assert.throws(() => buildFormViewUrl("https://forms.gle/ab/cd"));
+      assert.equal(buildFormViewUrl("https://forms.gle/AbCd12345/"), "https://forms.gle/AbCd12345");
+
+      // 3. parseFormHtml ignores spoofed substring image hostnames while keeping real Google image hosts
+      const spoofedPayload = [
+        null,
+        [
+          "Descrizione",
+          [
+            [
+              101,
+              "Domanda 1",
+              "",
+              0,
+              [[9001, null, 1]],
+              null,
+              "https://evil.example/googleusercontent/tracker",
+            ],
+            [
+              102,
+              "Domanda 2",
+              "",
+              0,
+              [[9002, null, 1]],
+              null,
+              "https://lh3.googleusercontent.com/real-diagram-id",
+            ],
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "Verifica Test Host",
+        ],
+      ];
+      const parsedForm = parseFormHtml(`<script>var FB_PUBLIC_LOAD_DATA_ = ${JSON.stringify(spoofedPayload)};</script>`);
+      assert.equal(parsedForm.questions[0].image, undefined, "Host fittizio con substring googleusercontent non deve essere estratto come immagine");
+      assert.equal(parsedForm.questions[1].image, "https://lh3.googleusercontent.com/real-diagram-id");
+
+      // 4. wipeSharedPcStudentStorage removes ea_pending_cloud_save_* entries
+      const mem = new Map<string, string>([
+        ["ea_pending_cloud_save_mario@scuola.it", '{"rescue":{}}'],
+        ["ea_theme", "dark"],
+      ]);
+      const mockStore = {
+        getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+        setItem: (k: string, v: string) => void mem.set(k, v),
+        removeItem: (k: string) => void mem.delete(k),
+        get length() {
+          return mem.size;
+        },
+        key: (idx: number) => Array.from(mem.keys())[idx] ?? null,
+      };
+      const removed = wipeSharedPcStudentStorage(mockStore, null);
+      assert.equal(removed, 1);
+      assert.equal(mem.has("ea_pending_cloud_save_mario@scuola.it"), false, "ea_pending_cloud_save_* deve essere rimosso nel wipe PC condiviso");
+      assert.equal(mem.get("ea_theme"), "dark", "Preferenze non-studente come il tema devono restare intatte");
+
+      // 5. google-forms-export.gs neutralizes CSV formulas and restricts Bearer auth to forms.googleapis.com
+      const gsSrc = fs.readFileSync(path.resolve(process.cwd(), "google-forms-export.gs"), "utf8");
+      assert.ok(gsSrc.includes("/^[=+\\-@\\t|]/"), "google-forms-export.gs deve neutralizzare formula injection CSV");
+      assert.ok(gsSrc.includes("if (isFormsApi)"), "google-forms-export.gs deve inviare il token Bearer solo a forms.googleapis.com");
+    });
+
+    await runTest("Round 11 Security & Reliability: allowlist ricevute offline, magic-bytes client immagini/SVG, validazione vault Zero-PII e hardening snapshot/status/OAuth", async () => {
+      const {
+        parseOfflineSubmissionReceipts,
+        MAX_OFFLINE_RECEIPT_BATCH_ITEMS,
+      } = await import("../src/utils/offlineReceipt");
+      const {
+        hasValidRasterImageMagic,
+        isAllowedExamImageFile,
+        compressImageSource,
+        fileToExamImage,
+      } = await import("../src/utils/imageData");
+      const {
+        encryptZeroPiiVault,
+        decryptZeroPiiVault,
+      } = await import("../src/utils/zeroPiiRoster");
+
+      // 1. parseOfflineSubmissionReceipts strips prototype-pollution, teacher-only validation fields, and unknown keys; normalizes 1-char Classe
+      const hostileReceiptJson =
+        '{"docId":"sub_r11_safe","submissionData":{"Email":"stud@scuola.it","Tipo":"Quiz","Timestamp":"2026-12-16T08:00:00.000Z","Classe":"A","Voto_Suggerito":"8","Convalida_Docente_At":"2026-12-16T08:01:00.000Z","Convalida_Docente_Email":"evil@scuola.it","Voto_Originale_IA":"4","extraInjected":"boom","__proto__":{"polluted":true},"Assigned_Fila":"C","AntiCopia_TabSwitch":999999}}';
+      const parsedHostile = parseOfflineSubmissionReceipts(hostileReceiptJson);
+      assert.equal(parsedHostile.invalidCount, 0);
+      assert.equal(parsedHostile.receipts.length, 1);
+      const subData = parsedHostile.receipts[0].submissionData;
+      assert.equal(({} as any).polluted, undefined, "Nessuna prototype pollution");
+      assert.equal("Convalida_Docente_At" in subData, false, "Campi di convalida docente vanno rimossi in importazione");
+      assert.equal("Convalida_Docente_Email" in subData, false);
+      assert.equal("Voto_Originale_IA" in subData, false);
+      assert.equal("extraInjected" in subData, false, "Campi non in allowlist vanno rimossi");
+      assert.equal("Assigned_Fila" in subData, false, "Assigned_Fila non valido va scartato");
+      assert.equal(subData.Classe, "N.D.", "Classe di 1 carattere deve normalizzarsi a N.D. per rispettare firestore.rules");
+      assert.equal(subData.AntiCopia_TabSwitch, 10000, "Contatori interi devono essere limitati al cap di Firestore");
+
+      // Batch overflow beyond MAX_OFFLINE_RECEIPT_BATCH_ITEMS is capped and counted in invalidCount
+      const overflowBatch = Array.from({ length: MAX_OFFLINE_RECEIPT_BATCH_ITEMS + 5 }, (_, i) => ({
+        docId: `sub_batch_${i}`,
+        submissionData: {
+          Email: `s${i}@scuola.it`,
+          Tipo: "Quiz",
+          Timestamp: "2026-12-16T08:00:00.000Z",
+          Classe: "3A",
+        },
+      }));
+      const parsedOverflow = parseOfflineSubmissionReceipts(JSON.stringify(overflowBatch));
+      assert.equal(parsedOverflow.receipts.length, MAX_OFFLINE_RECEIPT_BATCH_ITEMS);
+      assert.equal(parsedOverflow.invalidCount, 5);
+
+      // 2. Client imageData: raster magic bytes, MIME allowlist, SVG hard block even with DOM globals stubbed, disguised SVG File rejected
+      assert.equal(hasValidRasterImageMagic(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), true);
+      assert.equal(hasValidRasterImageMagic(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), true);
+      assert.equal(hasValidRasterImageMagic(new TextEncoder().encode("<svg onload=alert(1)>")), false);
+      assert.equal(isAllowedExamImageFile({ type: "image/tiff", name: "scan.tiff", size: 1024 }).allowed, false);
+      assert.equal(isAllowedExamImageFile({ type: "", name: "schema.webp", size: 2048 }).allowed, true);
+
+      // Even if a browser Image constructor exists, compressImageSource must never invoke it for SVG data URLs
+      let svgImageLoaded = false;
+      const prevDoc = (globalThis as any).document;
+      const prevImg = (globalThis as any).Image;
+      try {
+        (globalThis as any).document = {};
+        (globalThis as any).Image = class FakeImage {
+          set src(_v: string) {
+            svgImageLoaded = true;
+          }
+        };
+        const svgOut = await compressImageSource("data:image/svg+xml;base64,PHN2Zy8+");
+        assert.equal(svgOut, "");
+        assert.equal(svgImageLoaded, false, "compressImageSource non deve mai passare data:image/svg+xml a new Image()");
+      } finally {
+        (globalThis as any).document = prevDoc;
+        (globalThis as any).Image = prevImg;
+      }
+
+      const spoofedSvgAsPng = new File(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], "diagram.png", {
+        type: "image/png",
+      });
+      await assert.rejects(
+        () => fileToExamImage(spoofedSvgAsPng),
+        /non corrisponde a un'immagine PNG, JPG, WebP o GIF valida/i
+      );
+
+      // 3. Zero-PII vault decrypt validates salt/IV length & sanitizes malformed decrypted rosters
+      const badIvEnvelope = JSON.stringify({
+        format: "ea-zeropii-vault-v1",
+        kdf: "PBKDF2-SHA256",
+        iterations: 210000,
+        salt: Buffer.alloc(16, 1).toString("base64"),
+        iv: Buffer.alloc(4, 2).toString("base64"), // invalid: AES-GCM requires 12 bytes
+        ciphertext: Buffer.alloc(32, 3).toString("base64"),
+      });
+      await assert.rejects(() => decryptZeroPiiVault(badIvEnvelope, "Passphrase123!"), /Formato file chiave/i);
+
+      const validVault = await encryptZeroPiiVault(
+        [
+          {
+            id: "roster_3b",
+            className: "3B",
+            schoolYear: "2026/2027",
+            createdAt: "2026-12-16T08:00:00.000Z",
+            updatedAt: "2026-12-16T08:00:00.000Z",
+            entries: [
+              { code: "3B-01", fullName: "Rossi Mario" },
+              { code: "!", fullName: "X" } as any, // malformed entry should be sanitized out
+            ],
+          },
+        ],
+        "ChiaveScuola2026!"
+      );
+      const decVault = await decryptZeroPiiVault(validVault, "ChiaveScuola2026!");
+      assert.equal(decVault.rosters.length, 1);
+      assert.equal(decVault.rosters[0].entries.length, 1);
+      assert.equal(decVault.rosters[0].entries[0].code, "3B-01");
+
+      // 4. Server fast-rejects invalid jobId format and malformed OAuth result IDs
+      const badJobRes = await httpJsonRequest(port, "GET", "/api/evaluate/status/bad!job@id");
+      assert.equal(badJobRes.status, 404);
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(serverSrc.includes("MAX_JOB_SNAPSHOT_BYTES"), "server.ts deve limitare la dimensione degli snapshot job su disco");
+      assert.ok(serverSrc.includes("fs.promises.lstat(filePath)"), "readPersistedJobSnapshot deve usare lstat per rifiutare symlink o file anomali");
+    });
+
+    await runTest("Round 12 Security & Reliability: host/porta Apps Script e Forms rigorosi, magic-bytes PDF, 401 refresh parity recovery-plan, SHA-256, cap backup libreria e serializzazione profonda", async () => {
+      const { isAllowedAppsScriptHost, isValidPdfBase64Header } = await import("../server");
+      const { isAllowedFormHost } = await import("../src/utils/googleFormsLink");
+      const {
+        parseLibraryBackup,
+        MAX_LIBRARY_BACKUP_ITEMS,
+        MAX_LIBRARY_EXAM_JSON_CHARS,
+      } = await import("../src/utils/examLibrary");
+      const { serializeExamForSubmission } = await import("../src/utils/submissionSerialization");
+
+      // 1. isAllowedAppsScriptHost blocks wildcard *.bc.googleusercontent.com VMs, custom ports, HTTP, and credentials
+      assert.equal(isAllowedAppsScriptHost(new URL("https://script.google.com/macros/s/abc/exec")), true);
+      assert.equal(isAllowedAppsScriptHost(new URL("https://script.googleusercontent.com/macros/echo?user_content_key=1")), true);
+      assert.equal(isAllowedAppsScriptHost(new URL("https://accounts.google.com/ServiceLogin")), true);
+      assert.equal(isAllowedAppsScriptHost(new URL("https://1.2.3.4.bc.googleusercontent.com/pwn")), false, "Host arbitrari *.googleusercontent.com devono essere bloccati");
+      assert.equal(isAllowedAppsScriptHost(new URL("https://script.google.com:8443/macros/s/abc/exec")), false, "Porte non standard su Apps Script devono essere bloccate");
+      assert.equal(isAllowedAppsScriptHost(new URL("http://script.google.com/macros/s/abc/exec")), false);
+      assert.equal(isAllowedAppsScriptHost(new URL("https://user:pass@script.google.com/macros/s/abc/exec")), false);
+
+      // isAllowedFormHost also rejects custom ports on 3xx redirects
+      assert.equal(isAllowedFormHost("https://docs.google.com/forms/d/abc/viewform"), true);
+      assert.equal(isAllowedFormHost("https://docs.google.com:8443/forms/d/abc/viewform"), false, "isAllowedFormHost deve rifiutare porte esplicite");
+
+      // 2. isValidPdfBase64Header validates %PDF- magic header; /api/generate-exam rejects fake PDF with HTTP 400
+      const realPdfB64 = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n", "utf8").toString("base64");
+      const fakeHtmlB64 = Buffer.from("<!DOCTYPE html><html><body>fake</body></html>", "utf8").toString("base64");
+      assert.equal(isValidPdfBase64Header(realPdfB64), true);
+      assert.equal(isValidPdfBase64Header(`data:application/pdf;base64,${realPdfB64}`), true);
+      assert.equal(isValidPdfBase64Header(fakeHtmlB64), false);
+      assert.equal(isValidPdfBase64Header("not-base64!!!"), false);
+
+      const fakePdfRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/generate-exam",
+        {
+          examType: "quiz",
+          pdfBase64: fakeHtmlB64,
+          pdfMimeType: "application/pdf",
+        },
+        { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.91" }
+      );
+      assert.equal(fakePdfRes.status, 400);
+      assert.match(String(fakePdfRes.data?.error || ""), /%PDF-/i);
+
+      // 3. /api/generate-recovery-plan returns 401 (refresh parity) on expired teacher Bearer without PIN, and 403 when unauthenticated without PIN
+      const expiredRecoveryRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/generate-recovery-plan",
+        { evaluation: { suggestedGrade: "5" } },
+        { Authorization: "Bearer expired-token-test-r12", "X-Forwarded-For": "203.0.113.91" }
+      );
+      assert.equal(expiredRecoveryRes.status, 401, "Bearer scaduto su /api/generate-recovery-plan senza PIN deve restituire 401 per refresh automatico");
+
+      const anonRecoveryRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/generate-recovery-plan",
+        { evaluation: { suggestedGrade: "5" } },
+        { "X-Forwarded-For": "203.0.113.91" }
+      );
+      assert.equal(anonRecoveryRes.status, 403, "Chiamante anonimo senza PIN deve continuare a ricevere 403");
+
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(!serverSrc.includes('createHash("sha1")'), "server.ts non deve più usare SHA-1 legacy");
+
+      // 4. parseLibraryBackup enforces item count cap, per-exam Firestore size cap, and strips __proto__
+      const hostileSingleExam =
+        '{"title":"Verifica Pulita","__proto__":{"pollutedLib":true},"multipleChoice":[{"id":"mc1","question":"2+2?","options":["3","4"],"correctIndex":1}]}';
+      const parsedLib = parseLibraryBackup(hostileSingleExam, "prof@scuola.it");
+      assert.equal(parsedLib.length, 1);
+      assert.equal(({} as any).pollutedLib, undefined);
+      assert.ok(!parsedLib[0].examJson.includes("__proto__"));
+
+      const oversizedItems = Array.from({ length: MAX_LIBRARY_BACKUP_ITEMS + 2 }, (_, i) => ({
+        title: `Test ${i}`,
+        examJson: '{"title":"T","multipleChoice":[]}',
+      }));
+      assert.throws(() => parseLibraryBackup(JSON.stringify({ items: oversizedItems }), "prof@scuola.it"), /troppe verifiche/i);
+
+      const hugeExamJson = JSON.stringify({
+        title: "Gigante",
+        multipleChoice: [{ id: "mc1", question: "Q", options: ["A", "B"], correctIndex: 0 }],
+        pad: "X".repeat(MAX_LIBRARY_EXAM_JSON_CHARS + 500),
+      });
+      assert.throws(() => parseLibraryBackup(hugeExamJson, "prof@scuola.it"), /limite massimo/i);
+
+      // 5. serializeExamForSubmission handles >40-level nesting without stack overflow and strips __proto__ + base64 images
+      let deep: any = { leaf: "ok", img: `data:image/png;base64,${"A".repeat(800)}` };
+      for (let i = 0; i < 45; i++) deep = { child: deep };
+      const serializedDeep = serializeExamForSubmission({
+        title: "Test Profondo",
+        multipleChoice: [],
+        extra: deep,
+      });
+      assert.doesNotThrow(() => JSON.parse(serializedDeep));
+      assert.ok(!serializedDeep.includes("data:image/png;base64,AAAA"));
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -6,16 +6,19 @@
 
 const HARD_MAX_STORED_EXAM_CHARS = 580_000;
 
-function stripInlineBase64ImagesDeep(val: any): any {
+const MAX_SERIALIZE_DEPTH = 32;
+
+function stripInlineBase64ImagesDeep(val: any, depth = 0): any {
+  if (depth > MAX_SERIALIZE_DEPTH) return null;
   if (typeof val === "string") {
     return val.startsWith("data:image/") && val.length > 512 ? "" : val;
   }
-  if (Array.isArray(val)) return val.map(stripInlineBase64ImagesDeep);
+  if (Array.isArray(val)) return val.map((item) => stripInlineBase64ImagesDeep(item, depth + 1));
   if (val && typeof val === "object") {
     const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (k === "images") continue;
-      out[k] = stripInlineBase64ImagesDeep(v);
+    for (const k of Object.keys(val)) {
+      if (k === "images" || k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      out[k] = stripInlineBase64ImagesDeep(val[k], depth + 1);
     }
     return out;
   }

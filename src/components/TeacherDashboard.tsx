@@ -73,7 +73,7 @@ import {
 import { SavedSubmission, LiveSessionSummary, ExamSummary, StudentSummary, ClassSummary, AiModalPrefill, BesOptions } from "../types";
 import { TTS_VOICE_OPTIONS, TtsVoiceName, pickBestItalianSpeechVoice } from "../utils/speechUtils";
 import { serializeExamForSubmission, serializeBoundedJson } from "../utils/submissionSerialization";
-import { parseOfflineSubmissionReceipts } from "../utils/offlineReceipt";
+import { MAX_OFFLINE_RECEIPT_JSON_BYTES, parseOfflineSubmissionReceipts } from "../utils/offlineReceipt";
 import {
   normalizeClassLabel,
   parseAllowedClassList,
@@ -887,6 +887,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       const blob = await resp.blob();
       if (!mountedRef.current || controller.signal.aborted || previewAbortRef.current !== controller) return;
       const url = URL.createObjectURL(blob);
+      if (previewAudioUrlRef.current) {
+        try {
+          URL.revokeObjectURL(previewAudioUrlRef.current);
+        } catch {}
+      }
       previewAudioUrlRef.current = url;
       const audio = new Audio(url);
       previewAudioRef.current = audio;
@@ -1246,10 +1251,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const newlyMerged: SavedSubmission[] = [];
 
     try {
-      const fileList: File[] = Array.from(files);
+      const fileList: File[] = Array.from<File>(files).slice(0, 50);
       for (const file of fileList) {
         if (quotaStopped) break;
-        if (file.size > 5 * 1024 * 1024) {
+        if (file.size > MAX_OFFLINE_RECEIPT_JSON_BYTES) {
           invalidCount += 1;
           continue;
         }

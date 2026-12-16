@@ -5436,7 +5436,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         submissionData: builtSubmissionData,
       };
       setPendingCloudSave(nextPending);
-      if (!isSharedPc) {
+      if (!sharedPcActive) {
         try {
           const emailKey = String(user?.email || "").trim().toLowerCase();
           if (emailKey) {
@@ -5463,7 +5463,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const autoRetryCountRef = useRef(0);
 
   useEffect(() => {
-    if (pendingCloudRestoredRef.current || isSharedPc) return;
+    if (pendingCloudRestoredRef.current || sharedPcActive) return;
     const emailKey = String(user?.email || "").trim().toLowerCase();
     if (!emailKey) return;
     pendingCloudRestoredRef.current = true;

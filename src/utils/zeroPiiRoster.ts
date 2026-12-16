@@ -1100,18 +1100,67 @@ export async function encryptZeroPiiVault(
   return JSON.stringify(envelope, null, 2);
 }
 
+const MAX_ZERO_PII_VAULT_BYTES = 5 * 1024 * 1024;
+const MAX_ZERO_PII_ROSTERS = 120;
+const MAX_ZERO_PII_STUDENTS_PER_ROSTER = 200;
+
+function sanitizeZeroPiiRosters(rawRosters: unknown): ZeroPiiClassRoster[] {
+  if (!Array.isArray(rawRosters)) return [];
+  const nowIso = new Date().toISOString();
+  const out: ZeroPiiClassRoster[] = [];
+
+  for (const item of rawRosters.slice(0, MAX_ZERO_PII_ROSTERS)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const className = normalizeClassLabel(String(rec.className || "").trim().slice(0, 40));
+    if (!className) continue;
+
+    const rawEntries = Array.isArray(rec.entries) ? rec.entries : [];
+    const entries: ZeroPiiStudentEntry[] = [];
+    const seenCodes = new Set<string>();
+    for (const rawEntry of rawEntries.slice(0, MAX_ZERO_PII_STUDENTS_PER_ROSTER)) {
+      if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
+      const e = rawEntry as Record<string, unknown>;
+      const code = normalizeZeroPiiCode(String(e.code || ""));
+      const fullName = String(e.fullName || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!isValidZeroPiiCode(code) || fullName.length < 2 || seenCodes.has(code)) continue;
+      seenCodes.add(code);
+      const note = typeof e.note === "string" && e.note.trim() ? e.note.trim().slice(0, 200) : undefined;
+      entries.push(note ? { code, fullName, note } : { code, fullName });
+    }
+
+    const rawId = String(rec.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+    out.push({
+      id: rawId || `roster_${buildClassCodePrefix(className).toLowerCase()}_${out.length + 1}`,
+      className,
+      schoolYear: String(rec.schoolYear || getDefaultSchoolYear()).trim().slice(0, 20) || getDefaultSchoolYear(),
+      createdAt: String(rec.createdAt || nowIso).trim().slice(0, 64) || nowIso,
+      updatedAt: String(rec.updatedAt || nowIso).trim().slice(0, 64) || nowIso,
+      entries,
+    });
+  }
+
+  return out;
+}
+
 export async function decryptZeroPiiVault(
   fileContent: string,
   passphrase: string
 ): Promise<ZeroPiiVaultPayload> {
+  const rawContent = String(fileContent || "");
+  if (!rawContent || rawContent.length > MAX_ZERO_PII_VAULT_BYTES) {
+    throw new Error("Il file selezionato supera la dimensione consentita o è vuoto.");
+  }
   let parsed: any;
   try {
-    parsed = JSON.parse(String(fileContent || ""));
+    parsed = JSON.parse(rawContent);
   } catch {
     throw new Error("Il file selezionato non è un file chiave di pseudonimizzazione valido (.zeropii.json).");
   }
   if (
     !parsed ||
+    typeof parsed !== "object" ||
+    Array.isArray(parsed) ||
     parsed.format !== ZERO_PII_VAULT_FORMAT ||
     typeof parsed.salt !== "string" ||
     typeof parsed.iv !== "string" ||
@@ -1120,13 +1169,19 @@ export async function decryptZeroPiiVault(
     throw new Error("Formato file chiave di pseudonimizzazione non riconosciuto.");
   }
   const iterations =
-    typeof parsed.iterations === "number" && parsed.iterations >= 50_000 && parsed.iterations <= 1_000_000
+    typeof parsed.iterations === "number" &&
+    Number.isInteger(parsed.iterations) &&
+    parsed.iterations >= 50_000 &&
+    parsed.iterations <= 1_000_000
       ? parsed.iterations
       : ZERO_PII_PBKDF2_ITERATIONS;
   try {
     const salt = base64ToBytes(parsed.salt);
     const iv = base64ToBytes(parsed.iv);
     const ciphertext = base64ToBytes(parsed.ciphertext);
+    if (salt.length < 16 || salt.length > 64 || iv.length !== 12 || ciphertext.length < 16) {
+      throw new Error("Formato file chiave di pseudonimizzazione non riconosciuto.");
+    }
     const key = await deriveVaultKey(String(passphrase || ""), salt, iterations);
     const plainBuf = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: iv.buffer as ArrayBuffer },
@@ -1134,12 +1189,16 @@ export async function decryptZeroPiiVault(
       ciphertext.buffer as ArrayBuffer
     );
     const decoded = JSON.parse(new TextDecoder().decode(plainBuf));
-    if (!decoded || decoded.version !== 1 || !Array.isArray(decoded.rosters)) {
+    if (!decoded || typeof decoded !== "object" || decoded.version !== 1 || !Array.isArray(decoded.rosters)) {
       throw new Error("Contenuto del file chiave corrotto.");
     }
-    return decoded as ZeroPiiVaultPayload;
+    return {
+      version: 1,
+      exportedAt: String(decoded.exportedAt || new Date().toISOString()).slice(0, 64),
+      rosters: sanitizeZeroPiiRosters(decoded.rosters),
+    };
   } catch (err: any) {
-    if (err?.message && err.message.includes("Contenuto")) throw err;
+    if (err?.message && (err.message.includes("Contenuto") || err.message.includes("Formato"))) throw err;
     throw new Error("Password errata oppure file chiave di pseudonimizzazione danneggiato.");
   }
 }
@@ -1162,9 +1221,9 @@ export function loadZeroPiiSessionCache(): ZeroPiiClassRoster[] {
   try {
     if (typeof sessionStorage === "undefined") return [];
     const raw = sessionStorage.getItem(ZERO_PII_SESSION_STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw || raw.length > MAX_ZERO_PII_VAULT_BYTES) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return sanitizeZeroPiiRosters(parsed);
   } catch {
     return [];
   }
