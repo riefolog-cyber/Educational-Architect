@@ -62,13 +62,44 @@ function trackedFiles(): string[] {
 
 const offenders: Array<{ file: string; line: number; match: string; label: string }> = [];
 
-const PUBLIC_FORBIDDEN_DOC_RE = /\.(pdf|docx?|odt|rtf|csv|tsv|xlsx?|zpkey\.json)$/i;
+const PUBLIC_FORBIDDEN_DOC_RE = /\.(pdf|docx?|odt|rtf|csv|tsv|xlsx?|zpkey\.json|zeropii\.json)$/i;
 const publicDocOffenders: string[] = [];
+const strayPublicUploadOffenders: string[] = [];
 
-for (const file of trackedFiles()) {
+const filesToScan = Array.from(
+  new Set([
+    ...trackedFiles(),
+    ...(existsSync("public") ? walkWorkspace("public", process.cwd()) : []),
+  ])
+);
+
+const referenceCorpusParts: string[] = [];
+if (existsSync("index.html")) {
+  try {
+    referenceCorpusParts.push(readFileSync("index.html", "utf8"));
+  } catch {}
+}
+if (existsSync("src")) {
+  for (const srcFile of walkWorkspace("src", process.cwd())) {
+    if (!/\.(ts|tsx|js|jsx|css|html|json)$/i.test(srcFile)) continue;
+    try {
+      referenceCorpusParts.push(readFileSync(srcFile, "utf8"));
+    } catch {}
+  }
+}
+const referenceCorpus = referenceCorpusParts.join("\n");
+
+for (const file of filesToScan) {
   const norm = file.replace(/\\/g, "/");
   if (norm.startsWith("public/") && PUBLIC_FORBIDDEN_DOC_RE.test(norm)) {
     publicDocOffenders.push(norm);
+  }
+  if (norm.startsWith("public/assets/aistudio/")) {
+    const publicWebPath = `/${norm.slice("public/".length)}`;
+    const baseName = path.basename(norm);
+    if (!referenceCorpus.includes(publicWebPath) && !referenceCorpus.includes(baseName)) {
+      strayPublicUploadOffenders.push(norm);
+    }
   }
   let content: string;
   try {
@@ -91,12 +122,23 @@ for (const file of trackedFiles()) {
 
 if (publicDocOffenders.length > 0) {
   console.error(
-    "\n[check:secrets] Trovato/i file documento o elenco in public/ (verrebbero serviti pubblicamente senza autenticazione):\n"
+    "\n[check:secrets] Trovato/i file documento o chiave locale in public/ (verrebbero serviti pubblicamente senza autenticazione):\n"
   );
   for (const f of publicDocOffenders) {
     console.error(`  - ${f}`);
   }
   console.error("\nRimuovi questi file da public/ prima di pubblicare l'app.\n");
+  process.exit(1);
+}
+
+if (strayPublicUploadOffenders.length > 0) {
+  console.error(
+    "\n[check:secrets] Trovato/i allegato/i temporanei non referenziati in public/assets/aistudio/ (verrebbero copiati in dist/ pubblicamente):\n"
+  );
+  for (const f of strayPublicUploadOffenders) {
+    console.error(`  - ${f}`);
+  }
+  console.error("\nRimuovi questi file temporanei da public/assets/aistudio/ prima di pubblicare l'app.\n");
   process.exit(1);
 }
 

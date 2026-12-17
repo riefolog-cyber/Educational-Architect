@@ -50,6 +50,7 @@ import {
   computeZeroPiiRollCall,
   extractZeroPiiCodeFromEntity,
   formatSubmissionEmailOrCode,
+  isZeroPiiSyntheticEmail,
   resolveZeroPiiDisplayName,
   type ZeroPiiResolvedEntry,
 } from "../utils/zeroPiiRoster";
@@ -107,6 +108,7 @@ interface ClassroomLiveMonitorProps {
   onToggleQuestionReadAloud?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleRecoveryPlan?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onToggleDisableAiOpenGrading?: (pin: string, nextDisabled: boolean) => Promise<void>;
+  onToggleZeroPiiMode?: (pin: string, nextEnabled: boolean) => Promise<void>;
   onExtendSessionTime?: (pin: string, minutesToAdd: number) => Promise<void>;
   onSessionMaxExtended?: (pin: string, nextMaxIso: string) => void;
   terminatingPin?: string | null;
@@ -117,6 +119,7 @@ interface ClassroomLiveMonitorProps {
   togglingReadAloudPin?: string | null;
   togglingRecoveryPlanPin?: string | null;
   togglingDisableAiOpenPin?: string | null;
+  togglingZeroPiiPin?: string | null;
   extendingSessionPin?: string | null;
   onFinalizeExpiredSession?: (
     pin: string,
@@ -147,6 +150,7 @@ export default function ClassroomLiveMonitor({
   onToggleQuestionReadAloud,
   onToggleRecoveryPlan,
   onToggleDisableAiOpenGrading,
+  onToggleZeroPiiMode,
   onExtendSessionTime,
   onSessionMaxExtended,
   terminatingPin = null,
@@ -157,6 +161,7 @@ export default function ClassroomLiveMonitor({
   togglingReadAloudPin = null,
   togglingRecoveryPlanPin = null,
   togglingDisableAiOpenPin = null,
+  togglingZeroPiiPin = null,
   extendingSessionPin = null,
   onFinalizeExpiredSession,
   finalizingExpiredPin = null,
@@ -1338,11 +1343,19 @@ export default function ClassroomLiveMonitor({
     }
   };
 
+  const zeroPiiLiveCount = useMemo(
+    () => resolvedStudents.reduce((acc, s) => acc + (isZeroPiiSyntheticEmail(s.studentEmail) ? 1 : 0), 0),
+    [resolvedStudents]
+  );
+  const hasAnyZeroPiiLiveStudent = zeroPiiLiveCount > 0;
+
   const activeRollCall =
-    activeMonitoredSession?.zeroPiiMode && zeroPiiLookupMap && zeroPiiLookupMap.size > 0
+    (activeMonitoredSession?.zeroPiiMode || hasAnyZeroPiiLiveStudent) &&
+    zeroPiiLookupMap &&
+    zeroPiiLookupMap.size > 0
       ? computeZeroPiiRollCall(zeroPiiLookupMap, resolvedStudents, {
-          allowedClasses: activeMonitoredSession.allowedClasses,
-          targetClass: activeMonitoredSession.targetClass,
+          allowedClasses: activeMonitoredSession?.allowedClasses,
+          targetClass: activeMonitoredSession?.targetClass,
           activeClassFilter: classFilter,
         })
       : null;
@@ -2408,7 +2421,39 @@ export default function ClassroomLiveMonitor({
                 </button>
               );
             })()}
-          {activeMonitoredSession?.zeroPiiMode && onOpenZeroPiiModal && (
+          {activeMonitoredSession &&
+            onToggleZeroPiiMode &&
+            (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (() => {
+              const zeroPiiOn = !!activeMonitoredSession.zeroPiiMode;
+              const isBusyZeroPii = togglingZeroPiiPin === activeMonitoredSession.pin;
+              return (
+                <button
+                  type="button"
+                  disabled={isBusyZeroPii}
+                  onClick={() => onToggleZeroPiiMode(activeMonitoredSession.pin, !zeroPiiOn)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                    zeroPiiOn
+                      ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/30"
+                      : "bg-slate-50 dark:bg-[#090D14]/70 border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-emerald-400/40"
+                  }`}
+                  title={
+                    zeroPiiOn
+                      ? "Pseudonimizzazione obbligatoria (D.M. 215/2026): i nuovi accessi accettano solo codici anonimi. Clicca per consentire anche Nome/Email."
+                      : "Accesso Standard + Codici anonimi: gli studenti possono accedere sia con email sia con codice di pseudonimizzazione. Clicca per rendere obbligatori solo i codici anonimi."
+                  }
+                >
+                  {isBusyZeroPii ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : zeroPiiOn ? (
+                    <Lock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                  ) : (
+                    <Unlock className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
+                  )}
+                  <span>{zeroPiiOn ? "Pseudonimizzazione: Obbligatoria" : "Accesso: Standard + Codici"}</span>
+                </button>
+              );
+            })()}
+          {(activeMonitoredSession?.zeroPiiMode || hasAnyZeroPiiLiveStudent) && onOpenZeroPiiModal && (
             <button
               type="button"
               onClick={onOpenZeroPiiModal}
@@ -2426,7 +2471,9 @@ export default function ClassroomLiveMonitor({
               )}
               <span>
                 {zeroPiiLookupMap && zeroPiiLookupMap.size > 0
-                  ? `Pseudonimizzazione: Decodifica Locale (${zeroPiiLookupMap.size})`
+                  ? `Pseudonimizzazione: Decodifica Locale (${zeroPiiLookupMap.size}${!activeMonitoredSession?.zeroPiiMode && zeroPiiLiveCount > 0 ? ` · ${zeroPiiLiveCount} in aula` : ""})`
+                  : !activeMonitoredSession?.zeroPiiMode && zeroPiiLiveCount > 0
+                  ? `Decodifica ${zeroPiiLiveCount} ${zeroPiiLiveCount === 1 ? "alunno anonimo" : "alunni anonimi"} (Chiave Locale)`
                   : "Pseudonimizzazione: Carica Chiave Locale"}
               </span>
             </button>

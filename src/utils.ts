@@ -188,11 +188,14 @@ export function formatItalianDateTime(
   }
 }
 
+export const MAX_FORMAT_MARKDOWN_CHARS = 100_000;
+
 // Simple markup formatter supporting bold (**text**), italics (*text*), backticks (`code`), line breaks, headings, and list bullets
 export function formatMarkdown(text: unknown, variant: "dark" | "print" = "dark"): string {
   if (text === null || text === undefined) return "";
-  const raw = typeof text === "string" ? text : String(text);
-  if (!raw) return "";
+  const rawFull = typeof text === "string" ? text : String(text);
+  if (!rawFull) return "";
+  const raw = rawFull.length > MAX_FORMAT_MARKDOWN_CHARS ? rawFull.slice(0, MAX_FORMAT_MARKDOWN_CHARS) : rawFull;
 
   const isPrint = variant === "print";
   const h4Class = isPrint ? "text-xs font-bold text-emerald-900 mt-2.5 mb-1" : "text-sm font-bold text-[#9A6B20] dark:text-[#D4A55A] mt-3 mb-1";
@@ -211,6 +214,14 @@ export function formatMarkdown(text: unknown, variant: "dark" | "print" = "dark"
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
+  // Extract inline code spans first so `*` inside code (e.g. `a * b * c`) is never turned into <em>
+  const codePlaceholders: string[] = [];
+  formatted = formatted.replace(/`([^`\n]+?)`/g, (_m, codeBody: string) => {
+    const idx = codePlaceholders.length;
+    codePlaceholders.push(`<code class='${codeClass}'>${codeBody}</code>`);
+    return `\u0000CODE_${idx}\u0000`;
+  });
+
   // Support simple Markdown headers: ### Heading, ## Heading, # Heading
   formatted = formatted.replace(/^\s*###\s+(.*?)$/gm, `<h4 class='${h4Class}'>$1</h4>`);
   formatted = formatted.replace(/^\s*##\s+(.*?)$/gm, `<h3 class='${h3Class}'>$1</h3>`);
@@ -220,13 +231,15 @@ export function formatMarkdown(text: unknown, variant: "dark" | "print" = "dark"
   formatted = formatted.replace(/^\s*[-*]\s+(.*?)$/gm, `<li class='${liClass}'>$1</li>`);
 
   // Bold
-  formatted = formatted.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  formatted = formatted.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
 
-  // Italics
-  formatted = formatted.replace(/\*(.*?)\*/g, "<em>$1</em>");
+  // Italics (require non-space immediately inside `*...*` so math expressions like `3 * 4 + 5 * 6` stay intact)
+  formatted = formatted.replace(/\*(?!\s)([^*\n]+?)(?<!\s)\*/g, "<em>$1</em>");
 
-  // Code backticks
-  formatted = formatted.replace(/`(.*?)`/g, `<code class='${codeClass}'>$1</code>`);
+  // Restore protected inline code spans
+  if (codePlaceholders.length > 0) {
+    formatted = formatted.replace(/\u0000CODE_(\d+)\u0000/g, (_m, idxStr: string) => codePlaceholders[Number(idxStr)] || "");
+  }
 
   // Line breaks
   formatted = formatted.replace(/\n/g, "<br />");

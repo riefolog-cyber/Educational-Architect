@@ -646,7 +646,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [allowQuestionReadAloud, setAllowQuestionReadAloud] = useState<boolean>(false);
   const [allowRecoveryPlan, setAllowRecoveryPlan] = useState<boolean>(false);
   const [disableAiOpenGrading, setDisableAiOpenGrading] = useState<boolean>(false);
-  const [zeroPiiMode, setZeroPiiMode] = useState<boolean>(false);
+  const [zeroPiiMode, setZeroPiiMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ea_teacher_zero_pii_pref") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [zeroPiiRosters, setZeroPiiRosters] = useState<ZeroPiiClassRoster[]>(() => loadZeroPiiSessionCache());
   const [showZeroPiiModal, setShowZeroPiiModal] = useState<boolean>(false);
   const [zeroPiiModalClassHint, setZeroPiiModalClassHint] = useState<string>("");
@@ -658,6 +664,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [togglingReadAloudPin, setTogglingReadAloudPin] = useState<string | null>(null);
   const [togglingRecoveryPlanPin, setTogglingRecoveryPlanPin] = useState<string | null>(null);
   const [togglingDisableAiOpenPin, setTogglingDisableAiOpenPin] = useState<string | null>(null);
+  const [togglingZeroPiiPin, setTogglingZeroPiiPin] = useState<string | null>(null);
   const [togglingSolutionsPin, setTogglingSolutionsPin] = useState<string | null>(null);
   const [togglingAutoReleasePin, setTogglingAutoReleasePin] = useState<string | null>(null);
   const [togglingMinSubmitPin, setTogglingMinSubmitPin] = useState<string | null>(null);
@@ -2248,6 +2255,30 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       showNotify("error", `Impossibile aggiornare la modalità valutazione IA: ${err?.message || "errore"}`);
     } finally {
       setTogglingDisableAiOpenPin(null);
+    }
+  };
+
+  // Live toggle of strict Zero-PII mode for an active session (D.M. 215/2026)
+  const handleToggleZeroPiiMode = async (targetPin: string, nextEnabled: boolean) => {
+    const cleanPin = (targetPin || "").trim().toUpperCase();
+    if (!cleanPin || togglingZeroPiiPin === cleanPin) return;
+    setTogglingZeroPiiPin(cleanPin);
+    try {
+      const patch = { zeroPiiMode: nextEnabled };
+      await persistActiveSessionAction(cleanPin, { action: "update_session_flags", flags: patch }, patch);
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.pin === cleanPin ? { ...s, zeroPiiMode: nextEnabled } : s))
+      );
+      showNotify(
+        "success",
+        nextEnabled
+          ? `Pseudonimizzazione obbligatoria attivata per ${cleanPin}: i nuovi accessi richiedono solo il codice anonimo.`
+          : `Accesso misto (Standard + Codici anonimi) attivo per ${cleanPin}: gli alunni possono entrare sia con codice sia con email.`
+      );
+    } catch (err: any) {
+      showNotify("error", `Impossibile aggiornare la modalità Pseudonimizzazione: ${err?.message || "errore"}`);
+    } finally {
+      setTogglingZeroPiiPin(null);
     }
   };
 
@@ -6979,7 +7010,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     <input
                       type="checkbox"
                       checked={zeroPiiMode}
-                      onChange={(e) => setZeroPiiMode(e.target.checked)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setZeroPiiMode(checked);
+                        try {
+                          localStorage.setItem("ea_teacher_zero_pii_pref", String(checked));
+                        } catch {}
+                      }}
                       className="w-4 h-4 mt-0.5 accent-emerald-500 rounded cursor-pointer shrink-0"
                     />
                     <div className="text-left">
@@ -7984,6 +8021,8 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   onToggleRecoveryPlan={handleToggleRecoveryPlan}
                   togglingDisableAiOpenPin={togglingDisableAiOpenPin}
                   onToggleDisableAiOpenGrading={handleToggleDisableAiOpenGrading}
+                  togglingZeroPiiPin={togglingZeroPiiPin}
+                  onToggleZeroPiiMode={handleToggleZeroPiiMode}
                   extendingSessionPin={extendingSessionPin}
                   onFinalizeExpiredSession={handleFinalizeExpiredSessionGrades}
                   finalizingExpiredPin={finalizingExpiredPin}

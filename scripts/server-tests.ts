@@ -6817,6 +6817,209 @@ async function main() {
       const viteSrc = fs.readFileSync(path.resolve(process.cwd(), "vite.config.ts"), "utf8");
       assert.ok(viteSrc.includes("/^\\/server(\\/|\\.)/i"), "Workbox navigateFallbackDenylist deve escludere /server*");
     });
+
+    await runTest("Pseudonimizzazione mista + toggle live zeroPiiMode: alunni pseudonimizzati ammessi nelle sessioni standard, blocco inverso preservato", async () => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+
+      // 1. Live toggle zeroPiiMode via /api/live/action/:pin updates RAM overlay returned by /api/live/sessions
+      const pinZp = "ZP16";
+      const origFetch = globalThis.fetch;
+      let lastPatchedZeroPii: boolean | undefined;
+      try {
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const url = String(input || "");
+          const method = String(init?.method || "GET").toUpperCase();
+          if (url.includes(`/documents/active_sessions/${pinZp}`) && method === "PATCH") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            lastPatchedZeroPii = body?.fields?.zeroPiiMode?.booleanValue;
+            return new Response(JSON.stringify({ name: `projects/p/databases/d/documents/active_sessions/${pinZp}`, fields: body.fields || {} }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (url.includes("/documents/active_sessions?pageSize=30") && method === "GET") {
+            return new Response(
+              JSON.stringify({
+                documents: [
+                  {
+                    name: `projects/p/databases/d/documents/active_sessions/${pinZp}`,
+                    fields: {
+                      pin: { stringValue: pinZp },
+                      title: { stringValue: "Verifica Mista 3A0" },
+                      active: { booleanValue: true },
+                      teacherEmail: { stringValue: "riefolog@gmail.com" },
+                      zeroPiiMode: { booleanValue: false },
+                    },
+                  },
+                ],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          return origFetch(input, init);
+        }) as typeof fetch;
+
+        const toggleOn = await httpJsonRequest(
+          port,
+          "POST",
+          `/api/live/action/${pinZp}`,
+          { action: "update_session_flags", flags: { zeroPiiMode: true } },
+          { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.95" }
+        );
+        assert.equal(toggleOn.status, 200);
+        assert.equal(toggleOn.data?.ok, true);
+        assert.equal(lastPatchedZeroPii, true);
+
+        const sessionsAfterOn = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/sessions?force=1",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.95" }
+        );
+        assert.equal(sessionsAfterOn.status, 200);
+        const foundOn = (sessionsAfterOn.data?.sessions || []).find((s: any) => s.pin === pinZp);
+        assert.equal(foundOn?.zeroPiiMode, true, "Il RAM overlay deve riflettere zeroPiiMode=true");
+
+        const toggleOff = await httpJsonRequest(
+          port,
+          "POST",
+          `/api/live/action/${pinZp}`,
+          { action: "update_session_flags", flags: { zeroPiiMode: false } },
+          { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.95" }
+        );
+        assert.equal(toggleOff.status, 200);
+        assert.equal(lastPatchedZeroPii, false);
+
+        const sessionsAfterOff = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/sessions?force=1",
+          undefined,
+          { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.95" }
+        );
+        const foundOff = (sessionsAfterOff.data?.sessions || []).find((s: any) => s.pin === pinZp);
+        assert.equal(foundOff?.zeroPiiMode, false, "Il RAM overlay deve riflettere zeroPiiMode=false");
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 2. Source invariants: strict Zero-PII session still blocks Name/Email logins,
+      //    but standard sessions allow pseudonymized students without error.
+      const studentViewSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      assert.ok(
+        studentViewSrc.includes("if (sessionData.zeroPiiMode && !isZeroPiiUser)"),
+        "Le sessioni in modalità Pseudonimizzazione obbligatoria devono continuare a bloccare gli accessi con Nome/Email"
+      );
+      assert.equal(
+        studentViewSrc.includes("if (!sessionData.zeroPiiMode && isZeroPiiUser)"),
+        false,
+        "Le sessioni standard non devono più bloccare gli studenti autenticati tramite Pseudonimizzazione"
+      );
+
+      const monitorSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
+      assert.ok(
+        monitorSrc.includes("hasAnyZeroPiiLiveStudent"),
+        "ClassroomLiveMonitor deve rilevare studenti pseudonimizzati anche nelle sessioni standard miste"
+      );
+    });
+
+    await runTest("Round 15 hardening: Bearer token length/control guard, array/PIN input guards, formatMarkdown math/code & cap, fetch body cancel e public/ scanner", async () => {
+      const { extractSafeBearerToken } = await import("../server");
+      const { formatMarkdown, MAX_FORMAT_MARKDOWN_CHARS } = await import("../src/utils");
+
+      // 1. extractSafeBearerToken rejects oversized (>8192) and whitespace/control-char tokens before upstream fetch
+      assert.equal(extractSafeBearerToken({ headers: { authorization: "Bearer valid.jwt.token-123" } } as any), "valid.jwt.token-123");
+      assert.equal(extractSafeBearerToken({ headers: { authorization: `Bearer ${"a".repeat(8193)}` } } as any), null);
+      assert.equal(extractSafeBearerToken({ headers: { authorization: "Bearer bad token with space" } } as any), null);
+      assert.equal(extractSafeBearerToken({ headers: { authorization: "Bearer bad\rtoken" } } as any), null);
+
+      let identityToolkitCalled = false;
+      const origFetch = globalThis.fetch;
+      try {
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const url = String(input || "");
+          if (url.includes("identitytoolkit.googleapis.com")) {
+            identityToolkitCalled = true;
+          }
+          return origFetch(input, init);
+        }) as typeof fetch;
+
+        const oversizedAuthRes = await httpJsonRequest(
+          port,
+          "GET",
+          "/api/live/sessions",
+          undefined,
+          { Authorization: `Bearer ${"x".repeat(9000)}`, "X-Forwarded-For": "203.0.113.96" }
+        );
+        assert.equal(oversizedAuthRes.status, 401);
+        assert.equal(identityToolkitCalled, false, "Un Bearer token > 8192 byte non deve mai raggiungere Identity Toolkit");
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 2. Array body guard on /api/evaluate/enqueue and PIN/array guards on /api/session/unlock-solutions & /api/generate-recovery-plan
+      const arrayEnqueueRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/evaluate/enqueue",
+        [],
+        { "X-Forwarded-For": "203.0.113.96" }
+      );
+      assert.equal(arrayEnqueueRes.status, 400);
+
+      const badPinUnlockRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/session/unlock-solutions",
+        { pin: "../BAD", examData: { multipleChoice: [] } },
+        { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.96" }
+      );
+      assert.equal(badPinUnlockRes.status, 400);
+
+      const arrayExamUnlockRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/session/unlock-solutions",
+        { pin: "R15OK", examData: [] },
+        { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.96" }
+      );
+      assert.equal(arrayExamUnlockRes.status, 400);
+
+      const badPinRecoveryRes = await httpJsonRequest(
+        port,
+        "POST",
+        "/api/generate-recovery-plan",
+        { pin: "../BAD", studentName: "Test", score: 5 },
+        { Authorization: "Bearer test-student-token", "X-Forwarded-For": "203.0.113.96" }
+      );
+      assert.equal(badPinRecoveryRes.status, 400);
+
+      // 3. formatMarkdown protects math expressions & inline code spans, renders markdown, escapes HTML, and caps length
+      const mathHtml = formatMarkdown("Calcola 3 * 4 + 5 * 6 = 42");
+      assert.equal(mathHtml.includes("<em>"), false, "Le espressioni matematiche con asterischi spaziati non devono diventare corsivo");
+      const codeHtml = formatMarkdown("Usa `a * b * c` e **grassetto** con *enfasi*");
+      assert.ok(codeHtml.includes(">a * b * c</code>"), "Gli inline code span non devono essere alterati da regex italic");
+      assert.ok(codeHtml.includes("<strong>grassetto</strong>"));
+      assert.ok(codeHtml.includes("<em>enfasi</em>"));
+      const xssHtml = formatMarkdown('<script>alert("xss")</script>');
+      assert.equal(xssHtml.includes("<script>"), false);
+      assert.ok(xssHtml.includes("&lt;script&gt;"));
+      const cappedMd = formatMarkdown("B".repeat(MAX_FORMAT_MARKDOWN_CHARS + 5000));
+      assert.equal(cappedMd.length, MAX_FORMAT_MARKDOWN_CHARS);
+
+      // 4. Source invariants: cancelResponseBody in server.ts, disk scan + stray upload guard in check-secrets.ts, PIN Unicode cleanup & mixed Zero-PII counter
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(serverSrc.includes("function cancelResponseBody("), "server.ts deve cancellare i body non letti delle risposte Firestore REST");
+      const secretsSrc = fs.readFileSync(path.resolve(process.cwd(), "scripts/check-secrets.ts"), "utf8");
+      assert.ok(secretsSrc.includes("zeropii\\.json"), "check-secrets.ts deve bloccare eventuali file *.zeropii.json in public/");
+      assert.ok(secretsSrc.includes("public/assets/aistudio/"), "check-secrets.ts deve rilevare screenshot orfani in public/assets/aistudio/");
+      const studentSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      assert.ok(studentSrc.includes("\\u200B-\\u200D\\uFEFF"), "StudentView deve rimuovere caratteri invisibili dal PIN prima del lookup Firestore");
+      const monitorSrc2 = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
+      assert.ok(monitorSrc2.includes("zeroPiiLiveCount"), "ClassroomLiveMonitor deve mostrare il conteggio degli alunni anonimi nelle sessioni miste");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

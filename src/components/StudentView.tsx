@@ -3485,12 +3485,21 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setStudentClassInput(declaredClass);
     saveScopedStudentClass(user?.email, declaredClass, undefined, undefined, sharedPcActive);
 
-    if (!pin.trim()) {
+    const formattedPin = pin
+      .replace(/[\u200B-\u200D\uFEFF\s]+/g, "")
+      .trim()
+      .toUpperCase();
+    if (!formattedPin) {
       setPinError("Inserisci un PIN valido.");
       return;
     }
-    
-    const formattedPin = pin.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{1,40}$/.test(formattedPin)) {
+      setPinError("Formato PIN non valido: usa solo lettere, numeri, trattini o underscore (senza spazi o simboli).");
+      return;
+    }
+    if (formattedPin !== pin) {
+      setPin(formattedPin);
+    }
     setPinError("");
     setPinLoading(true);
 
@@ -3550,13 +3559,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             return;
           }
 
-          if (!sessionData.zeroPiiMode && isZeroPiiUser) {
-            setPinError(
-              "Questa verifica usa la modalità standard (Nome, Cognome ed Email). Torna alla Home, scegli la scheda \"Studente\" ed entra con i tuoi dati e questo PIN."
-            );
-            setPinLoading(false);
-            return;
-          }
+          // Note: Pseudonymized (Zero-PII) students are always permitted to join standard sessions
+          // (`!sessionData.zeroPiiMode && isZeroPiiUser`) because anonymous codes transmit strictly less PII
+          // than Name/Email, mark submissions with `Zero_PII: true`, and decode locally on the teacher monitor.
 
           const currentRunIdForInit = String(sessionData.sessionId || sessionData.sessionRunId || "");
 

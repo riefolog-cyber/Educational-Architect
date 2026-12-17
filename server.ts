@@ -461,6 +461,28 @@ function noteFirestoreRestQuotaStatus(status: number, context: string): void {
   firestoreRestQuotaCircuit.noteStatus(status, context);
 }
 
+/** Releases unread Node/Undici fetch response bodies promptly to avoid socket pool stalls. */
+function cancelResponseBody(resp: Response | null | undefined): void {
+  try {
+    resp?.body?.cancel?.().catch(() => {});
+  } catch {
+    // Ignore already-closed or synthetic test response streams
+  }
+}
+
+const MAX_BEARER_TOKEN_CHARS = 8192;
+
+/** Extracts and validates an Authorization: Bearer token before hashing or upstream calls. */
+export function extractSafeBearerToken(req: express.Request): string | null {
+  const authHeader = String(req.headers.authorization || "");
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const idToken = match?.[1]?.trim();
+  if (!idToken || idToken.length > MAX_BEARER_TOKEN_CHARS || /[\s\u0000-\u001f\u007f]/.test(idToken)) {
+    return null;
+  }
+  return idToken;
+}
+
 async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: string): Promise<boolean> {
   if (isFirestoreRestQuotaCoolingDown()) return false;
   try {
@@ -485,6 +507,7 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
           headers: { Authorization: `Bearer ${idToken}` },
         });
         if (resp.status === 429) {
+          cancelResponseBody(resp);
           noteFirestoreRestQuotaStatus(429, "docenti_role");
           return false;
         }
@@ -494,6 +517,8 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
           if (roleVal === "admin" || roleVal === "teacher") {
             return true;
           }
+        } else {
+          cancelResponseBody(resp);
         }
       } catch {
         // Continue to next candidate
@@ -531,10 +556,14 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
         }),
       });
       if (resp.status === 429) {
+        cancelResponseBody(resp);
         noteFirestoreRestQuotaStatus(429, "docenti_role_query");
         return false;
       }
-      if (!resp.ok) return false;
+      if (!resp.ok) {
+        cancelResponseBody(resp);
+        return false;
+      }
       const rows = await readJsonResponseWithLimit<any[]>(resp, 256 * 1024);
       return Array.isArray(rows) && rows.some((r) => ["admin", "teacher"].includes(String(r?.document?.fields?.role?.stringValue || "")));
     } finally {
@@ -548,9 +577,7 @@ async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: s
 async function verifyTeacherFromRequest(
   req: express.Request
 ): Promise<{ ok: true; email: string; uid: string } | { ok: false; status: number; error: string }> {
-  const authHeader = String(req.headers.authorization || "");
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  const idToken = match?.[1]?.trim();
+  const idToken = extractSafeBearerToken(req);
   if (!idToken) {
     return {
       ok: false,
@@ -642,9 +669,7 @@ const firebaseEmailAuthCache = new Map<string, { email: string; emailVerified: b
 async function verifyFirebaseEmailFromRequest(
   req: express.Request
 ): Promise<{ ok: true; email: string; emailVerified: boolean } | { ok: false }> {
-  const authHeader = String(req.headers.authorization || "");
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  const idToken = match?.[1]?.trim();
+  const idToken = extractSafeBearerToken(req);
   if (!idToken) return { ok: false };
 
   const tokenHash = crypto.createHash("sha256").update(idToken).digest("hex");
@@ -2986,6 +3011,7 @@ interface LiveRelaySessionFlags {
   releasedClasses?: string[];
   autoReleaseSolutions?: boolean;
   enforceMinSubmitTime?: boolean;
+  zeroPiiMode?: boolean;
 }
 
 interface LiveRelayUnlockTombstone {
@@ -3315,6 +3341,7 @@ async function mirrorLiveHeartbeatToFirestore(
       return { synced: parseFirestoreLiveStudentDoc(updatedDoc), status: resp.status };
     }
     if (resp.status === 401) {
+      cancelResponseBody(resp);
       console.warn(`[LiveRelay] Firestore mirror 401 (token scaduto) per PIN ${cleanPin}`);
       return { synced: null, authExpired: true, status: 401 };
     }
@@ -3330,6 +3357,7 @@ async function mirrorLiveHeartbeatToFirestore(
         signal: controller.signal,
       });
       if (getResp.status === 429) {
+        cancelResponseBody(getResp);
         noteFirestoreRestQuotaStatus(429, "live_heartbeat_mirror");
         return { synced: null, status: 429 };
       }
@@ -3344,6 +3372,7 @@ async function mirrorLiveHeartbeatToFirestore(
             return { synced: parseFirestoreLiveStudentDoc(retryDoc) || existingFs, status: retryResp.status };
           }
           if (retryResp.status === 429) {
+            cancelResponseBody(retryResp);
             noteFirestoreRestQuotaStatus(429, "live_heartbeat_mirror");
             return { synced: existingFs, status: 429 };
           }
@@ -3351,6 +3380,8 @@ async function mirrorLiveHeartbeatToFirestore(
           console.warn(`[LiveRelay] Firestore mirror retry HTTP ${retryResp.status} per PIN ${cleanPin}: ${retrySnippet}`);
           return { synced: existingFs, status: retryResp.status };
         }
+      } else {
+        cancelResponseBody(getResp);
       }
       console.warn(`[LiveRelay] Firestore mirror 403 per PIN ${cleanPin} (get fallback HTTP ${getResp.status}): ${errSnippet}`);
       return { synced: null, status: 403 };
@@ -3389,6 +3420,7 @@ async function fetchFirestoreLiveStudents(
       signal: controller.signal,
     });
     if (!resp.ok) {
+      cancelResponseBody(resp);
       if (resp.status === 429) {
         noteFirestoreRestQuotaStatus(429, "live_students_read");
       } else {
@@ -3435,6 +3467,7 @@ async function patchFirestoreLiveDocAsTeacher(
       signal: controller.signal,
       body: JSON.stringify({ fields }),
     });
+    cancelResponseBody(resp);
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "live_action_patch");
     }
@@ -3496,6 +3529,7 @@ async function patchFirestoreActiveSessionFields(
       signal: controller.signal,
       body: JSON.stringify({ fields }),
     });
+    cancelResponseBody(resp);
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, quotaContext);
     }
@@ -3558,6 +3592,7 @@ async function deleteFirestoreLiveDocAsTeacher(
       redirect: "error",
       signal: controller.signal,
     });
+    cancelResponseBody(resp);
     if (resp.status === 429) {
       noteFirestoreRestQuotaStatus(429, "live_student_delete");
       return false;
@@ -4040,6 +4075,7 @@ function overlayLiveRoomOnSession(session: any): any {
     if (typeof fl.solutionsReleasedAt === "string") out.solutionsReleasedAt = fl.solutionsReleasedAt || null;
     if (typeof fl.autoReleaseSolutions === "boolean") out.autoReleaseSolutions = fl.autoReleaseSolutions;
     if (typeof fl.enforceMinSubmitTime === "boolean") out.enforceMinSubmitTime = fl.enforceMinSubmitTime;
+    if (typeof fl.zeroPiiMode === "boolean") out.zeroPiiMode = fl.zeroPiiMode;
     if (Array.isArray(fl.releasedClasses)) out.releasedClasses = fl.releasedClasses;
   }
   return out;
@@ -4088,6 +4124,7 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
         signal: controller.signal,
       });
       if (!resp.ok) {
+        cancelResponseBody(resp);
         if (resp.status === 429) {
           noteFirestoreRestQuotaStatus(429, "live_sessions");
           if (cached) {
@@ -4441,6 +4478,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         "solutionsReleased",
         "autoReleaseSolutions",
         "enforceMinSubmitTime",
+        "zeroPiiMode",
       ] as const;
       for (const k of boolKeys) {
         if (typeof rawFlags[k] === "boolean") {
@@ -4731,7 +4769,7 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
       error: "Method Not Allowed. Il browser ha momentaneamente perso la sessione a causa dei cookie nel blocco iframe. La connessione è stata ripristinata con successo. Clicca nuovamente su Consegna per procedere!" 
     });
   }
-  if (!req.body || typeof req.body !== "object") {
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
     return res.status(400).json({ error: "Richiesta di valutazione priva dei dati della consegna." });
   }
 
@@ -5226,11 +5264,13 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
     }
 
     if (resp.ok) {
+      cancelResponseBody(resp);
       return res.json({ ok: true, savedDocId: docId });
     }
 
     // Idempotent duplicate check (409 ALREADY_EXISTS)
     if (resp.status === 409) {
+      cancelResponseBody(resp);
       return res.json({ ok: true, savedDocId: docId, alreadyExists: true });
     }
 
@@ -5307,6 +5347,7 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
     }
 
     if (resp.ok) {
+      cancelResponseBody(resp);
       return res.json({ ok: true, docId });
     }
 
@@ -5405,6 +5446,7 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
     }
 
     if (resp.ok) {
+      cancelResponseBody(resp);
       return res.json({ ok: true, docId });
     }
     const errSnippet = await readBoundedErrorSnippet(resp);
@@ -5784,9 +5826,9 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
     if (hasRecoveryAuthHeader && !cleanPin && "error" in teacherCheck && teacherCheck.status === 401) {
       return res.status(401).json({ error: teacherCheck.error });
     }
-    if (!cleanPin) {
+    if (!cleanPin || !VALID_LIVE_PIN_RE.test(cleanPin)) {
       return res.status(403).json({
-        error: "PIN della sessione obbligatorio per richiedere il Piano di Recupero IA.",
+        error: "PIN della sessione obbligatorio o non valido per richiedere il Piano di Recupero IA.",
       });
     }
     const fsResult = await fetchActiveSessionDoc(cleanPin);
@@ -6907,8 +6949,8 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
     const answers = req.body?.answers;
     const tipo = String(req.body?.tipo || "Quiz");
 
-    if (!cleanPin || !examData || typeof examData !== "object") {
-      return res.status(400).json({ error: "Parametri sessione mancanti." });
+    if (!cleanPin || !VALID_LIVE_PIN_RE.test(cleanPin) || !examData || typeof examData !== "object" || Array.isArray(examData)) {
+      return res.status(400).json({ error: "Parametri sessione mancanti o non validi." });
     }
 
     let cachedFields: any = null;
