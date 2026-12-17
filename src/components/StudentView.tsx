@@ -1160,6 +1160,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             }
           }
         }
+        const prevUrl = ttsBlobCacheRef.current.get(cacheKey);
+        if (prevUrl && prevUrl !== objectUrl) {
+          try { URL.revokeObjectURL(prevUrl); } catch {}
+        }
         ttsBlobCacheRef.current.set(cacheKey, objectUrl);
         if (ttsAbortRef.current === controller) {
           ttsAbortRef.current = null;

@@ -872,7 +872,7 @@ export async function exportSubmissionsZip(
   });
 
   const cleanZipName = sanitizeFilenameSlug(zipBaseName, "verifiche_classe");
-  downloadBlobFile(zipBlob, `${cleanZipName}.zip`, "application/zip", 1000);
+  downloadBlobFile(zipBlob, `${cleanZipName}.zip`, "application/zip", 15_000);
 
   return cleanZipName;
 }

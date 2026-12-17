@@ -98,8 +98,11 @@ export function parseYoutubeUrl(raw: string): ParsedYoutubeLink | null {
     return null;
   }
 
-  // Disallow embedded credentials in URL
+  // Disallow embedded credentials and non-standard ports in URL
   if (parsed.username || parsed.password) {
+    return null;
+  }
+  if (parsed.port && parsed.port !== "443" && parsed.port !== "80") {
     return null;
   }
 

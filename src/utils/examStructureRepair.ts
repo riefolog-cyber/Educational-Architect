@@ -458,15 +458,27 @@ function repairJsonSyntax(text: string): string {
   return r;
 }
 
+export const MAX_REPAIR_JSON_CHARS = 2_000_000;
+
+function safeJsonReviver(key: string, value: unknown): unknown {
+  if (key === "__proto__" || key === "constructor" || key === "prototype") {
+    return undefined;
+  }
+  return value;
+}
+
 /**
  * Tries to parse JSON with fallback for common syntax mistakes
  * (trailing commas, markdown fences, smart quotes, comments,
  * unescaped inner quotes, missing commas, truncated output).
  */
 export function tolerantJsonParse(rawText: string): any {
+  if (typeof rawText === "string" && rawText.length > MAX_REPAIR_JSON_CHARS) {
+    throw new Error(`JSON troppo grande (${rawText.length} caratteri, limite ${MAX_REPAIR_JSON_CHARS}).`);
+  }
   const cleaned = cleanRawJsonText(rawText);
   const errors: any[] = [];
-  const tryParse = (candidate: string) => JSON.parse(candidate);
+  const tryParse = (candidate: string) => JSON.parse(candidate, safeJsonReviver);
 
   // 1. Direct parse
   try {

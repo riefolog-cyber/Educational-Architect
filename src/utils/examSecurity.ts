@@ -10,7 +10,9 @@ export interface ExtractedAnswerKey {
 }
 
 function deepCloneJson<T>(val: T): T {
-  return JSON.parse(JSON.stringify(val));
+  return JSON.parse(JSON.stringify(val), (key, value) =>
+    key === "__proto__" || key === "constructor" || key === "prototype" ? undefined : value
+  );
 }
 
 /**

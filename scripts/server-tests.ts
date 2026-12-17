@@ -6535,6 +6535,288 @@ async function main() {
       assert.doesNotThrow(() => JSON.parse(serializedDeep));
       assert.ok(!serializedDeep.includes("data:image/png;base64,AAAA"));
     });
+
+    await runTest("Round 13 Security & Reliability: isolamento dist/server.cjs, ZIP bomb streaming, limiti Google Moduli, reviver anti-prototype, Apps Script magic-bytes", async () => {
+      const { isForbiddenStaticAssetPath } = await import("../server");
+      const {
+        extractTextFromRosterFile,
+        readBoundedZipEntryAsUtf8,
+        MAX_ZIP_ENTRIES,
+      } = await import("../src/utils/rosterDocumentImport");
+      const {
+        parseGoogleFormsImport,
+        MAX_GOOGLE_FORMS_IMPORT_CHARS,
+        MAX_GOOGLE_FORMS_IMPORT_ROWS,
+      } = await import("../src/utils/googleFormsImport");
+      const { tolerantJsonParse, MAX_REPAIR_JSON_CHARS } = await import("../src/utils/examStructureRepair");
+      const { stripExamAnswers } = await import("../src/utils/examSecurity");
+      const JSZip = (await import("jszip")).default;
+
+      // 1. Production static bundle isolation
+      for (const blocked of [
+        "/server.cjs",
+        "/server.cjs.map",
+        "/SERVER.CJS",
+        "/%73erver.cjs",
+        "/server.cjs.%6dap",
+        "/assets/app.js.map",
+        "/server/firestoreQuota.ts",
+        "/.env.production",
+        "/firestore.rules",
+        "/package.json",
+        "/../server.ts",
+      ]) {
+        assert.equal(isForbiddenStaticAssetPath(blocked), true, `Il percorso ${blocked} deve essere bloccato`);
+      }
+      for (const allowed of [
+        "/",
+        "/index.html",
+        "/assets/index-AbC123.js",
+        "/assets/index-AbC123.css",
+        "/sw.js",
+        "/manifest.webmanifest",
+        "/icons/icon-192.png",
+      ]) {
+        assert.equal(isForbiddenStaticAssetPath(allowed), false, `Il percorso legittimo ${allowed} deve restare consentito`);
+      }
+
+      // 2. Bounded streaming ZIP extraction & entry count cap
+      const makeMockFile = (name: string, buf: Uint8Array) =>
+        ({
+          name,
+          size: buf.byteLength,
+          arrayBuffer: async () =>
+            buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+        }) as unknown as File;
+
+      // Valid minimal DOCX still works
+      const validZip = new JSZip();
+      validZip.file(
+        "word/document.xml",
+        "<w:document><w:body><w:p><w:r><w:t>Rossi Mario</w:t></w:r></w:p></w:body></w:document>"
+      );
+      const validBuf = await validZip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+      const extractedOk = await extractTextFromRosterFile(makeMockFile("elenco.docx", validBuf));
+      assert.equal(extractedOk.format, "docx");
+      assert.match(extractedOk.text, /Rossi Mario/);
+
+      // Entry count bomb (> MAX_ZIP_ENTRIES) rejected
+      const manyEntriesZip = new JSZip();
+      for (let i = 0; i < MAX_ZIP_ENTRIES + 5; i++) {
+        manyEntriesZip.file(`f_${i}.txt`, "x");
+      }
+      const manyBuf = await manyEntriesZip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+      await assert.rejects(
+        () => extractTextFromRosterFile(makeMockFile("many.docx", manyBuf)),
+        /troppi elementi interni/i
+      );
+
+      // Decompression bomb (>15 MB uncompressed XML inside a small compressed ZIP) rejected
+      const bombZip = new JSZip();
+      bombZip.file("word/document.xml", `<w:t>${"A".repeat(16 * 1024 * 1024)}</w:t>`);
+      const bombBuf = await bombZip.generateAsync({
+        type: "uint8array",
+        compression: "DEFLATE",
+        compressionOptions: { level: 1 },
+      });
+      assert.ok(bombBuf.byteLength < 200 * 1024, "Il file ZIP di test deve essere compresso sotto i 200 KB");
+      await assert.rejects(
+        () => extractTextFromRosterFile(makeMockFile("bomb.docx", bombBuf)),
+        /limite di sicurezza locale/i
+      );
+
+      // Spoofed central-directory uncompressedSize = 0 is still caught mid-stream
+      const spoofZip = new JSZip();
+      spoofZip.file("word/document.xml", `<w:t>${"B".repeat(64 * 1024)}</w:t>`);
+      const spoofBuf = await spoofZip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+      const reloadedSpoof = await JSZip.loadAsync(spoofBuf);
+      const spoofEntry = reloadedSpoof.file("word/document.xml")!;
+      (spoofEntry as any)._data.uncompressedSize = 0;
+      await assert.rejects(
+        () => readBoundedZipEntryAsUtf8(spoofEntry, 4096, "STREAM_OVERFLOW_DETECTED"),
+        /STREAM_OVERFLOW_DETECTED/
+      );
+
+      // 3. Google Forms import bounds
+      assert.throws(
+        () => parseGoogleFormsImport("x".repeat(MAX_GOOGLE_FORMS_IMPORT_CHARS + 10)),
+        /troppo grande/i
+      );
+      const tooManyRowsCsv = [
+        "Tipo;Domanda;Opzione A;Opzione B;Corretta",
+        ...Array.from({ length: MAX_GOOGLE_FORMS_IMPORT_ROWS + 5 }, (_, i) => `mc;Domanda ${i + 1};Uno;Due;A`),
+      ].join("\n");
+      assert.throws(() => parseGoogleFormsImport(tooManyRowsCsv), /troppe domande/i);
+
+      // 4. Prototype-safe tolerantJsonParse + stripExamAnswers + size cap
+      assert.throws(
+        () => tolerantJsonParse(`{"a":"${"x".repeat(MAX_REPAIR_JSON_CHARS + 10)}"}`),
+        /troppo grande/i
+      );
+      const parsedProto = tolerantJsonParse(
+        '{"title":"Prova","__proto__":{"r13Polluted":true},"constructor":{"prototype":{"r13Polluted2":true}},"multipleChoice":[]}'
+      );
+      assert.equal(({} as any).r13Polluted, undefined);
+      assert.equal(({} as any).r13Polluted2, undefined);
+      assert.equal(Object.prototype.hasOwnProperty.call(parsedProto, "__proto__"), false);
+
+      const stripped = stripExamAnswers(
+        JSON.parse('{"title":"T","__proto__":{"r13Strip":true},"multipleChoice":[{"id":"q1","question":"Q","options":["A","B"],"correctIndex":0}]}')
+      );
+      assert.equal(({} as any).r13Strip, undefined);
+      assert.equal(Object.prototype.hasOwnProperty.call(stripped.sanitizedExam, "__proto__"), false);
+
+      // 5. google-forms-export.gs strict host allowlist, followRedirects: false, and magic-byte validation
+      const gsSrc = fs.readFileSync(path.resolve(process.cwd(), "google-forms-export.gs"), "utf8");
+      assert.ok(gsSrc.includes("followRedirects: false"), "google-forms-export.gs deve disabilitare i redirect automatici");
+      assert.ok(gsSrc.includes("detectRasterImageMimeFromBytes"), "google-forms-export.gs deve verificare i magic byte raster");
+      assert.ok(
+        gsSrc.includes("(lh[3-6]|docs|drive-thirdparty)\\.googleusercontent\\.com"),
+        "google-forms-export.gs deve consentire solo host CDN immagini Google Forms/Docs"
+      );
+      assert.ok(
+        !gsSrc.includes("[a-z0-9-]+\\.googleusercontent\\.com"),
+        "google-forms-export.gs non deve più consentire wildcard arbitrari *.googleusercontent.com"
+      );
+
+      // 6. server.ts wiring check for static bundle guard and recovery scrub depth guard
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      const guardIdx = serverSrc.indexOf("isForbiddenStaticAssetPath(req.path");
+      const staticIdx = serverSrc.indexOf("express.static(distPath");
+      assert.ok(guardIdx > 0 && staticIdx > guardIdx, "La guardia isForbiddenStaticAssetPath deve precedere express.static(distPath)");
+      assert.ok(serverSrc.includes("MAX_RECOVERY_SCRUB_DEPTH"), "scrubStringFieldsDeep deve limitare la profondità ricorsiva");
+    });
+
+    await runTest("Round 14 Security & Reliability: isolamento cross-docente /api/session/prepare, host immagini Google rigorosi, MIME reale, sanitizeAiHtml closing-tag, YouTube/PWA hardening", async () => {
+      const { isAllowedGoogleImageHost, detectRasterImageMime } = await import("../server");
+      const { sanitizeAiHtml, MAX_SANITIZE_AI_HTML_CHARS } = await import("../src/utils");
+      const { parseYoutubeUrl } = await import("../src/utils/youtubeLink");
+      const { normalizeQuestionImage } = await import("../src/utils/googleFormsLink");
+
+      // 1. Cross-teacher PIN isolation on POST /api/session/prepare
+      const ownerPin = "R14OWN";
+      const validExamPayload = {
+        title: "Verifica Isolata",
+        multipleChoice: [{ id: "q1", question: "2+2?", options: ["3", "4"], correctIndex: 1 }],
+      };
+      // Register active session owned by primary teacher in Firestore mock + put live notice in RAM
+      const ownerSessionRes = await httpJsonRequest(
+        port,
+        "POST",
+        `/api/live/action/${ownerPin}`,
+        { action: "class_notice", classNotice: "Avviso docente titolare" },
+        { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.94" }
+      );
+      assert.equal(ownerSessionRes.status, 200);
+
+      // Simulate Firestore doc ownership by primary teacher via mock map if verifyLiveSessionPin checks it;
+      // verify live room has the notice, then let secondary teacher attempt /api/session/prepare on primary's PIN
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : String(input?.url || "");
+        if (url.includes(`/active_sessions/${ownerPin}`)) {
+          return new Response(
+            JSON.stringify({
+              name: `projects/test/databases/(default)/documents/active_sessions/${ownerPin}`,
+              fields: {
+                teacherEmail: { stringValue: "riefolog@gmail.com" },
+                active: { booleanValue: true },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return origFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const hijackRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/session/prepare",
+          {
+            pin: ownerPin,
+            examData: validExamPayload,
+          },
+          { Authorization: "Bearer test-secondary-teacher-token", "X-Forwarded-For": "203.0.113.94" }
+        );
+        assert.equal(hijackRes.status, 403, "Un docente secondario non può preparare/resettare il PIN di un altro docente");
+
+        // Primary teacher's own prepare with invalid PIN format is rejected with 400
+        const badPinRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/session/prepare",
+          {
+            pin: "../BAD PIN!",
+            examData: validExamPayload,
+          },
+          { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.94" }
+        );
+        assert.equal(badPinRes.status, 400);
+
+        // Primary teacher's legitimate prepare still works and strips prototype keys
+        const okPrepRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/session/prepare",
+          {
+            pin: ownerPin,
+            examData: JSON.parse(
+              '{"title":"Verifica Pulita","__proto__":{"r14Prep":true},"multipleChoice":[{"id":"q1","question":"2+2?","options":["3","4"],"correctIndex":1}]}'
+            ),
+          },
+          { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.94" }
+        );
+        assert.equal(okPrepRes.status, 200);
+        assert.equal(({} as any).r14Prep, undefined);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 2. isAllowedGoogleImageHost blocks arbitrary *.googleusercontent.com VMs & non-standard ports
+      assert.equal(isAllowedGoogleImageHost("https://forms.googleapis.com/v1/forms/abc/image"), true);
+      assert.equal(isAllowedGoogleImageHost("https://lh3.googleusercontent.com/d/xyz"), true);
+      assert.equal(isAllowedGoogleImageHost("https://lh6.googleusercontent.com/d/xyz"), true);
+      assert.equal(isAllowedGoogleImageHost("https://docs.googleusercontent.com/docs/securesc/abc"), true);
+      assert.equal(isAllowedGoogleImageHost("https://drive-thirdparty.googleusercontent.com/16/type/image/png"), true);
+      assert.equal(isAllowedGoogleImageHost("https://1.2.3.4.bc.googleusercontent.com/evil.png"), false);
+      assert.equal(isAllowedGoogleImageHost("https://lh3.googleusercontent.com:8443/d/xyz"), false);
+      assert.equal(isAllowedGoogleImageHost("http://lh3.googleusercontent.com/d/xyz"), false);
+      assert.equal(isAllowedGoogleImageHost("https://user:pass@lh3.googleusercontent.com/d/xyz"), false);
+
+      // 3. detectRasterImageMime identifies real magic bytes and rejects disguised HTML/SVG
+      assert.equal(
+        detectRasterImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])),
+        "image/png"
+      );
+      assert.equal(
+        detectRasterImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])),
+        "image/jpeg"
+      );
+      assert.equal(detectRasterImageMime(Buffer.from("<svg onload=alert(1)></svg>")), "");
+
+      // 4. sanitizeAiHtml strips HTML5 closing tags with trailing attributes and respects max length cap
+      const dirtyHtml = '<p>Ciao</p><script>alert("xss")</script foo="bar"><style>body{display:none}</style x>';
+      const cleanHtml = sanitizeAiHtml(dirtyHtml);
+      assert.equal(cleanHtml, "<p>Ciao</p>");
+      const hugeClean = sanitizeAiHtml("A".repeat(MAX_SANITIZE_AI_HTML_CHARS + 5000));
+      assert.equal(hugeClean.length, MAX_SANITIZE_AI_HTML_CHARS);
+
+      // 5. parseYoutubeUrl rejects non-standard ports & normalizeQuestionImage rejects credentials / oversized URLs
+      assert.equal(parseYoutubeUrl("https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ"), null);
+      assert.ok(parseYoutubeUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+      assert.equal(normalizeQuestionImage("https://user:pass@example.com/img.png"), "");
+      assert.equal(normalizeQuestionImage(`https://example.com/${"a".repeat(2100)}.png`), "");
+      assert.equal(normalizeQuestionImage("data:image/svg+xml;base64,PHN2Zz4="), "");
+
+      // 6. Source wiring checks: /api/analyze-exam sanitizes sourceImages, downloadFormImage cancels unread bodies, vite PWA denylist blocks server bundles
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(serverSrc.includes("const safeSrc = normalizeQuestionImage(v);"), "/api/analyze-exam deve sanitizzare sourceImages");
+      assert.ok(serverSrc.includes("response.body?.cancel().catch(() => {})"), "downloadFormImage deve cancellare i body non letti su 3xx/errori");
+      const viteSrc = fs.readFileSync(path.resolve(process.cwd(), "vite.config.ts"), "utf8");
+      assert.ok(viteSrc.includes("/^\\/server(\\/|\\.)/i"), "Workbox navigateFallbackDenylist deve escludere /server*");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -73,7 +73,7 @@ export default defineConfig(() => {
           // excluding them from SW precache cuts initial classroom Wi-Fi download size.
           globIgnores: ['**/jspdf*.js', '**/jszip*.js', '**/*unused-jspdf*.js'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-          navigateFallbackDenylist: [/^\/api\//, /^\/node_modules\//, /^\/@/, /^\/src\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/node_modules\//, /^\/@/, /^\/src\//, /^\/server(\/|\.)/i, /\.(cjs|map)$/i],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

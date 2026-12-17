@@ -69,7 +69,7 @@ var WEB_APP_MAX_OPTIONS = 26;
 var MAX_IMAGE_BYTES = 900 * 1024;
 
 /** Versione dello script: l'app la mostra per capire se il deployment è vecchio. */
-var SCRIPT_VERSION = "2026-11-28 csv14col+raster+26opt";
+var SCRIPT_VERSION = "2026-12-16 csv14col+raster+26opt+magic";
 
 // ---------------------------------------------------------------------------
 
@@ -643,23 +643,67 @@ function leggiImmaginiDaApi(formId) {
   return risultato;
 }
 
-/** Consente solo formati immagine raster sicuri (mai SVG). */
-function normalizeSafeRasterImageMime(rawMime) {
-  var mime = String(rawMime || "").split(";")[0].trim().toLowerCase();
-  if (mime === "image/svg+xml" || mime.indexOf("svg") !== -1) return "";
-  if (/^image\/(png|jpe?g|webp|gif|avif)$/.test(mime)) return mime;
-  if (!mime || mime === "application/octet-stream") return "image/png";
+/** Verifica i magic byte reali di un formato immagine raster (mai SVG/HTML camuffati). */
+function detectRasterImageMimeFromBytes(bytes) {
+  if (!bytes || bytes.length < 12) return "";
+  var b0 = bytes[0] & 0xff;
+  var b1 = bytes[1] & 0xff;
+  var b2 = bytes[2] & 0xff;
+  var b3 = bytes[3] & 0xff;
+  var b4 = bytes[4] & 0xff;
+  var b5 = bytes[5] & 0xff;
+  var b6 = bytes[6] & 0xff;
+  var b7 = bytes[7] & 0xff;
+  var b8 = bytes[8] & 0xff;
+  var b9 = bytes[9] & 0xff;
+  var b10 = bytes[10] & 0xff;
+  var b11 = bytes[11] & 0xff;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47 &&
+      b4 === 0x0d && b5 === 0x0a && b6 === 0x1a && b7 === 0x0a) {
+    return "image/png";
+  }
+  // JPEG: FF D8 FF
+  if (b0 === 0xff && b1 === 0xd8 && b2 === 0xff) {
+    return "image/jpeg";
+  }
+  // GIF87a / GIF89a
+  if (b0 === 0x47 && b1 === 0x49 && b2 === 0x46 && b3 === 0x38 &&
+      (b4 === 0x37 || b4 === 0x39) && b5 === 0x61) {
+    return "image/gif";
+  }
+  // WebP: RIFF....WEBP
+  if (b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46 &&
+      b8 === 0x57 && b9 === 0x45 && b10 === 0x42 && b11 === 0x50) {
+    return "image/webp";
+  }
+  // AVIF: ....ftypavif / ....ftypavis
+  if (b4 === 0x66 && b5 === 0x74 && b6 === 0x79 && b7 === 0x70 &&
+      b8 === 0x61 && b9 === 0x76 && b10 === 0x69 && (b11 === 0x66 || b11 === 0x73)) {
+    return "image/avif";
+  }
   return "";
 }
 
-/** Scarica il contentUri dell'immagine solo da host Google consentiti e invia il token solo a forms.googleapis.com. */
+/** Consente solo formati immagine raster sicuri verificati dai magic byte (mai SVG o octet-stream non verificati). */
+function normalizeSafeRasterImageMime(rawMime, bytes) {
+  var mime = String(rawMime || "").split(";")[0].trim().toLowerCase();
+  if (mime === "image/svg+xml" || mime.indexOf("svg") !== -1) return "";
+  if (bytes !== undefined) {
+    return detectRasterImageMimeFromBytes(bytes);
+  }
+  if (/^image\/(png|jpe?g|webp|gif|avif)$/.test(mime)) return mime;
+  return "";
+}
+
+/** Scarica il contentUri dell'immagine solo da host Google Forms/Docs consentiti, senza redirect, inviando il token solo a forms.googleapis.com. */
 function scaricaImmagineApi(contentUri, token) {
   try {
     var uri = String(contentUri || "").trim();
     var isFormsApi = /^https:\/\/forms\.googleapis\.com\//i.test(uri);
-    var isGoogleUserContent = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//i.test(uri);
+    var isGoogleUserContent = /^https:\/\/(lh[3-6]|docs|drive-thirdparty)\.googleusercontent\.com\//i.test(uri);
     if (!isFormsApi && !isGoogleUserContent) return "";
-    var fetchOpts = { muteHttpExceptions: true };
+    var fetchOpts = { muteHttpExceptions: true, followRedirects: false };
     if (isFormsApi) {
       fetchOpts.headers = { Authorization: "Bearer " + token };
     }
@@ -668,7 +712,7 @@ function scaricaImmagineApi(contentUri, token) {
     var blob = risposta.getBlob();
     var bytes = blob.getBytes();
     if (!bytes || !bytes.length || bytes.length > MAX_IMAGE_BYTES) return "";
-    var tipo = normalizeSafeRasterImageMime(blob.getContentType());
+    var tipo = normalizeSafeRasterImageMime(blob.getContentType(), bytes);
     if (!tipo) return "";
     return "data:" + tipo + ";base64," + Utilities.base64Encode(bytes);
   } catch (e) {
@@ -691,7 +735,7 @@ function leggiImmagineItem(imageItem) {
           Math.round(MAX_IMAGE_BYTES / 1024) + " KB"
       };
     }
-    var tipo = normalizeSafeRasterImageMime(blob.getContentType());
+    var tipo = normalizeSafeRasterImageMime(blob.getContentType(), bytes);
     if (!tipo) return { src: "", motivo: "formato immagine non supportato (usa PNG, JPG, WebP o GIF)" };
     return { src: "data:" + tipo + ";base64," + Utilities.base64Encode(bytes), motivo: "" };
   } catch (e) {

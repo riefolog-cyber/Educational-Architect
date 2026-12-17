@@ -9,7 +9,7 @@ import firebaseConfig from "./firebase-applet-config.json";
 import { computeGradeBreakdown, detectGibberish, evaluateMcSelection, extractFibExpected, isFibAnswerCorrect, fibWeightedScore, mcWeightedScore, auditSubjectiveEvaluation, isValidNumericScore, snapHalfPointScore, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, isWorkbookExamData, sanitizeAiHtml, parseFlexibleTimestampMs } from "./src/utils";
 import { stripExamAnswers, restoreExamAnswers, reconstructExamMcOrder, validateExamKeysForLaunch } from "./src/utils/examSecurity";
 import { tolerantJsonParse, normalizeExamStructure } from "./src/utils/examStructureRepair";
-import { buildFormViewUrl, isAllowedFormHost, parseFormHtml, extractFormIdFromUrl, extractEditorFormIdFromUrl, applyFormDataAnswerKey, normalizeAppsScriptExecUrl, normalizeLinkedFormPayload } from "./src/utils/googleFormsLink";
+import { buildFormViewUrl, isAllowedFormHost, parseFormHtml, extractFormIdFromUrl, extractEditorFormIdFromUrl, applyFormDataAnswerKey, normalizeAppsScriptExecUrl, normalizeLinkedFormPayload, normalizeQuestionImage } from "./src/utils/googleFormsLink";
 import { buildLinkedFormFromApi } from "./src/utils/googleFormsApi";
 import { deriveStudentPseudonym, scrubPromptPii, scrubAnswersForAi } from "./src/utils/privacyPseudonym";
 import { isDeferredUnlockedForStudent } from "./src/utils/deferredSolutions";
@@ -2886,7 +2886,8 @@ function processQueue() {
           releaseJobHash(currentJob.id);
         } else {
           // Release hash from active deduplication cache after 30 seconds
-          setTimeout(() => releaseJobHash(currentJob.id), 30000);
+          const releaseTimer = setTimeout(() => releaseJobHash(currentJob.id), 30000);
+          if (typeof releaseTimer.unref === "function") releaseTimer.unref();
         }
       } catch (err: any) {
         currentJob.status = "failed";
@@ -5592,14 +5593,16 @@ async function runRecoveryCore(reqBody: any) {
     fullName: typeof reqBody?.studentName === "string" ? reqBody.studentName : undefined,
     email: typeof reqBody?.studentEmail === "string" ? reqBody.studentEmail : undefined,
   };
-  const scrubStringFieldsDeep = (val: any): any => {
+  const MAX_RECOVERY_SCRUB_DEPTH = 24;
+  const scrubStringFieldsDeep = (val: any, depth = 0): any => {
+    if (depth > MAX_RECOVERY_SCRUB_DEPTH) return null;
     if (typeof val === "string") return scrubPromptPii(val, piiIdentity).scrubbedText;
-    if (Array.isArray(val)) return val.map(scrubStringFieldsDeep);
+    if (Array.isArray(val)) return val.map((item) => scrubStringFieldsDeep(item, depth + 1));
     if (val && typeof val === "object") {
       const out: Record<string, any> = {};
       for (const [k, v] of Object.entries(val)) {
-        if (k === "images") continue; // Omit large image URLs from prompt payload
-        out[k] = scrubStringFieldsDeep(v);
+        if (k === "images" || k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        out[k] = scrubStringFieldsDeep(v, depth + 1);
       }
       return out;
     }
@@ -5917,7 +5920,9 @@ app.all("/api/analyze-exam", teacherAiRateLimiter, requireTeacherAuth, async (re
       if (parsedIn && typeof parsedIn === "object" && parsedIn.images && typeof parsedIn.images === "object") {
         const imgs: Record<string, string> = {};
         for (const [k, v] of Object.entries(parsedIn.images)) {
-          if (typeof v === "string" && v.trim()) imgs[k] = v;
+          if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+          const safeSrc = normalizeQuestionImage(v);
+          if (safeSrc) imgs[k] = safeSrc;
         }
         if (Object.keys(imgs).length > 0) sourceImages = imgs;
       }
@@ -6007,10 +6012,16 @@ Fornisci la risposta esclusivamente strutturata in formato JSON con il seguente 
     if (parsedObj) {
       delete parsedObj.attachedImageIds;
       normalizeExamStructure(parsedObj);
-      if (sourceImages && (!parsedObj.images || Object.keys(parsedObj.images).length === 0)) {
-        parsedObj.images = { ...sourceImages };
-      } else if (sourceImages && parsedObj.images && typeof parsedObj.images === "object") {
-        parsedObj.images = { ...sourceImages, ...parsedObj.images };
+      if (sourceImages) {
+        const mergedImages: Record<string, string> = { ...sourceImages };
+        if (parsedObj.images && typeof parsedObj.images === "object") {
+          for (const [k, v] of Object.entries(parsedObj.images)) {
+            if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+            const safeSrc = normalizeQuestionImage(v);
+            if (safeSrc) mergedImages[k] = safeSrc;
+          }
+        }
+        parsedObj.images = mergedImages;
       }
     }
 
@@ -6750,8 +6761,25 @@ REGOLE ESSENZIALI:
   }
 });
 
+const MAX_SESSION_PREPARE_JSON_CHARS = 4_000_000;
+
+function safeDeepCloneForPrepare(obj: unknown): { ok: true; value: any } | { ok: false; reason: "too_large" | "invalid" } {
+  try {
+    const serialized = JSON.stringify(obj);
+    if (!serialized || serialized.length > MAX_SESSION_PREPARE_JSON_CHARS) {
+      return { ok: false, reason: "too_large" };
+    }
+    const parsed = JSON.parse(serialized, (key, value) =>
+      key === "__proto__" || key === "constructor" || key === "prototype" ? undefined : value
+    );
+    return { ok: true, value: parsed };
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+}
+
 // Teacher-only: prepare student-safe sanitized exam + AES-256-GCM encrypted answer key vault (+ optional Fila B)
-app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req, res) => {
+app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     const rawExam = req.body?.examData;
@@ -6760,7 +6788,27 @@ app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req,
     if (!rawExam || typeof rawExam !== "object" || Array.isArray(rawExam)) {
       return res.status(400).json({ error: "Dati della prova non validi o mancanti." });
     }
-    const normalized = normalizeExamStructure(JSON.parse(JSON.stringify(rawExam)));
+    const vaultPin = String(req.body?.pin || "").trim().toUpperCase();
+    if (vaultPin && !VALID_LIVE_PIN_RE.test(vaultPin)) {
+      return res.status(400).json({ error: "PIN sessione non valido." });
+    }
+    const teacher = (req as any).teacherAuth as { email: string; uid: string } | undefined;
+    if (vaultPin && teacher?.email && !PRIMARY_TEACHER_EMAILS.has(teacher.email)) {
+      const pinInfo = await verifyLiveSessionPin(vaultPin);
+      if (pinInfo.exists && pinInfo.teacherEmail && pinInfo.teacherEmail !== teacher.email) {
+        return res.status(403).json({
+          error: "Non sei autorizzato a preparare o sovrascrivere una sessione di un altro docente.",
+        });
+      }
+    }
+
+    const clonedA = safeDeepCloneForPrepare(rawExam);
+    if ("reason" in clonedA) {
+      return res
+        .status(clonedA.reason === "too_large" ? 413 : 400)
+        .json({ error: clonedA.reason === "too_large" ? "La prova supera il limite massimo consentito." : "Dati della prova non validi." });
+    }
+    const normalized = normalizeExamStructure(clonedA.value);
     const checkA = validateExamKeysForLaunch(normalized);
     if (!checkA.valid) {
       return res.status(400).json({
@@ -6768,8 +6816,7 @@ app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req,
         validationErrors: checkA.errors,
       });
     }
-    const vaultPin = String(req.body?.pin || "").trim().toUpperCase();
-    const vaultSessionId = String(req.body?.sessionId || "").trim();
+    const vaultSessionId = String(req.body?.sessionId || "").trim().slice(0, 128);
     const vaultDefer = Boolean(req.body?.deferSolutions);
     const vaultDisableAiOpen = Boolean(req.body?.disableAiOpenGrading);
     const vaultZeroPii = Boolean(req.body?.zeroPiiMode);
@@ -6789,8 +6836,14 @@ app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuth, (req,
 
     let sanitizedFilaBExam: any = undefined;
     let encryptedFilaBAnswerKey: string | undefined = undefined;
-    if (rawFilaB && typeof rawFilaB === "object") {
-      const normalizedB = normalizeExamStructure(JSON.parse(JSON.stringify(rawFilaB)));
+    if (rawFilaB && typeof rawFilaB === "object" && !Array.isArray(rawFilaB)) {
+      const clonedB = safeDeepCloneForPrepare(rawFilaB);
+      if ("reason" in clonedB) {
+        return res
+          .status(clonedB.reason === "too_large" ? 413 : 400)
+          .json({ error: clonedB.reason === "too_large" ? "La variante Fila B supera il limite massimo consentito." : "Dati Fila B non validi." });
+      }
+      const normalizedB = normalizeExamStructure(clonedB.value);
       const checkB = validateExamKeysForLaunch(normalizedB);
       if (!checkB.valid) {
         return res.status(400).json({
@@ -8244,17 +8297,20 @@ export function reconcileLiveStudentWithExistingFs(
   };
 }
 
-function isAllowedGoogleImageHost(rawUrl: string): boolean {
+export function isAllowedGoogleImageHost(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== "https:") return false;
     if (u.username || u.password) return false;
+    if (u.port && u.port !== "443") return false;
     const h = u.hostname.toLowerCase();
     return (
       h === "forms.googleapis.com" ||
       h === "docs.google.com" ||
       h === "drive.google.com" ||
-      h.endsWith(".googleusercontent.com")
+      h === "docs.googleusercontent.com" ||
+      h === "drive-thirdparty.googleusercontent.com" ||
+      /^lh[3-6]\.googleusercontent\.com$/.test(h)
     );
   } catch {
     return false;
@@ -8410,9 +8466,9 @@ function verifyGoogleState(state: string, expectedNonce: string, secret: string)
   }
 }
 
-/** Verifica la firma binaria (magic bytes) dei formati immagine raster supportati (PNG, JPEG, GIF, WebP, AVIF). */
-export function isValidRasterImageBytes(bytes: Uint8Array | Buffer): boolean {
-  if (!bytes || bytes.length < 12) return false;
+/** Rileva il MIME raster reale dai magic bytes (PNG, JPEG, GIF, WebP, AVIF); restituisce "" per qualsiasi altro contenuto. */
+export function detectRasterImageMime(bytes: Uint8Array | Buffer): string {
+  if (!bytes || bytes.length < 12) return "";
   // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (
     bytes[0] === 0x89 &&
@@ -8424,11 +8480,11 @@ export function isValidRasterImageBytes(bytes: Uint8Array | Buffer): boolean {
     bytes[6] === 0x1a &&
     bytes[7] === 0x0a
   ) {
-    return true;
+    return "image/png";
   }
   // JPEG: FF D8 FF
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return true;
+    return "image/jpeg";
   }
   // GIF87a / GIF89a
   if (
@@ -8439,7 +8495,7 @@ export function isValidRasterImageBytes(bytes: Uint8Array | Buffer): boolean {
     (bytes[4] === 0x37 || bytes[4] === 0x39) &&
     bytes[5] === 0x61
   ) {
-    return true;
+    return "image/gif";
   }
   // WebP: RIFF....WEBP
   if (
@@ -8452,16 +8508,21 @@ export function isValidRasterImageBytes(bytes: Uint8Array | Buffer): boolean {
     bytes[10] === 0x42 &&
     bytes[11] === 0x50
   ) {
-    return true;
+    return "image/webp";
   }
   // AVIF / ISO BMFF: ....ftyp(avif|avis|mif1)
   if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
     const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
     if (brand === "avif" || brand === "avis" || brand === "mif1") {
-      return true;
+      return "image/avif";
     }
   }
-  return false;
+  return "";
+}
+
+/** Verifica la firma binaria (magic bytes) dei formati immagine raster supportati (PNG, JPEG, GIF, WebP, AVIF). */
+export function isValidRasterImageBytes(bytes: Uint8Array | Buffer): boolean {
+  return Boolean(detectRasterImageMime(bytes));
 }
 
 /** Raccoglie i `contentUri` delle immagini presenti nel payload della Forms API. */
@@ -8501,6 +8562,7 @@ async function downloadFormImage(uri: string, accessToken: string): Promise<{ da
       });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
+        response.body?.cancel().catch(() => {});
         if (!location) return null;
         const nextUrl = new URL(location, current).toString();
         if (!isAllowedGoogleImageHost(nextUrl)) return null;
@@ -8509,15 +8571,25 @@ async function downloadFormImage(uri: string, accessToken: string): Promise<{ da
       }
       break;
     }
-    if (!response || !response.ok) return null;
+    if (!response || !response.ok) {
+      response?.body?.cancel().catch(() => {});
+      return null;
+    }
     const rawContentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-    const contentType = rawContentType || "image/png";
-    if (!isAllowedFormImageContentType(contentType)) return null;
+    if (rawContentType && !isAllowedFormImageContentType(rawContentType)) {
+      response.body?.cancel().catch(() => {});
+      return null;
+    }
     const declaredLen = Number(response.headers.get("content-length") || "0");
-    if (Number.isFinite(declaredLen) && declaredLen > MAX_FORM_IMAGE_BYTES) return null;
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_FORM_IMAGE_BYTES) {
+      response.body?.cancel().catch(() => {});
+      return null;
+    }
     const bytes = await readResponseBytesWithLimit(response, MAX_FORM_IMAGE_BYTES);
-    if (!bytes || bytes.length === 0 || !isValidRasterImageBytes(bytes)) return null;
-    return { dataUrl: `data:${contentType};base64,${bytes.toString("base64")}`, byteLength: bytes.length };
+    if (!bytes || bytes.length === 0) return null;
+    const detectedMime = detectRasterImageMime(bytes);
+    if (!detectedMime) return null;
+    return { dataUrl: `data:${detectedMime};base64,${bytes.toString("base64")}`, byteLength: bytes.length };
   } catch {
     return null;
   } finally {
@@ -9022,6 +9094,17 @@ async function startServer() {
 
     console.log(`[Educational Architect] Serving static production files from: ${distPath}`);
 
+    // Defense-in-depth: dist/ also holds the compiled server bundle (dist/server.cjs and
+    // dist/server.cjs.map). Block any request for backend bundles, sourcemaps, or config files
+    // before express.static or the SPA fallback can ever touch them.
+    app.use((req, res, next) => {
+      if (isForbiddenStaticAssetPath(req.path || req.originalUrl || "")) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(404).type("text/plain").send("Not Found");
+      }
+      return next();
+    });
+
     app.use(
       express.static(distPath, {
         dotfiles: "deny",
@@ -9150,6 +9233,35 @@ export function allocateUniqueExamId(usedIds: Set<string>, prefix: string): stri
   }
   usedIds.add(candidate);
   return candidate;
+}
+
+export function isForbiddenStaticAssetPath(rawReqPath: string): boolean {
+  let pathname = String(rawReqPath || "").split(/[?#]/)[0];
+  // Decode up to 2 times to defeat percent-encoding bypasses (e.g. /%73erver.cjs or /server.cjs.%6dap)
+  for (let i = 0; i < 2; i++) {
+    if (!pathname.includes("%")) break;
+    try {
+      const decoded = decodeURIComponent(pathname);
+      if (decoded === pathname) break;
+      pathname = decoded;
+    } catch {
+      return true;
+    }
+  }
+  const normalized = pathname.replace(/\\/g, "/").replace(/\/{2,}/g, "/").toLowerCase();
+  if (/(^|\/)\.\.(\/|$)/.test(normalized)) return true;
+  if (/(^|\/)server(\/|$)/.test(normalized)) return true;
+  if (/(^|\/)server\.cjs(\.map)?$/.test(normalized)) return true;
+  if (/\.(cjs|map|ts|tsx|rules|env|pem|key|sqlite|db)$/.test(normalized)) return true;
+  if (/(^|\/)\.env(\.|$)/.test(normalized)) return true;
+  if (
+    /(^|\/)(package\.json|package-lock\.json|tsconfig\.json|firebase-blueprint\.json|firestore\.rules)$/.test(
+      normalized
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 if (process.env.DISABLE_AUTO_LISTEN !== "1") {

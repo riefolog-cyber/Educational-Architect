@@ -288,7 +288,16 @@ export function normalizeQuestionImage(value: unknown): string {
   if (/^data:image\/(png|jpe?g|webp|gif|avif);base64,[a-z0-9+/=\s]+$/i.test(src)) {
     return src.length <= MAX_IMAGE_CHARS ? src : "";
   }
-  if (/^https:\/\/[^\s"'<>]+$/i.test(src)) return src;
+  if (/^https:\/\/[^\s"'<>]+$/i.test(src) && src.length <= 2048) {
+    try {
+      const parsed = new URL(src);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+        return src;
+      }
+    } catch {
+      return "";
+    }
+  }
   return "";
 }
 

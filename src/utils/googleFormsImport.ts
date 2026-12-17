@@ -42,6 +42,9 @@ interface ParsedRow {
 }
 
 const DEFAULT_TITLE = "Attività importata da Google Moduli";
+export const MAX_GOOGLE_FORMS_IMPORT_CHARS = 1_500_000;
+export const MAX_GOOGLE_FORMS_IMPORT_ROWS = 400;
+export const MAX_GOOGLE_FORMS_EXAM_JSON_CHARS = 880_000;
 
 /** Lowercase, strip accents and punctuation: used for header/answer matching. */
 function norm(value: string): string {
@@ -583,6 +586,11 @@ export function parseGoogleFormsImport(
   raw: string,
   options: GoogleFormsImportOptions = {}
 ): GoogleFormsImportResult {
+  if (typeof raw === "string" && raw.length > MAX_GOOGLE_FORMS_IMPORT_CHARS) {
+    throw new Error(
+      "Il testo o file da importare è troppo grande (massimo 1,5 MB). Suddividi il modulo in più verifiche o rimuovi contenuti superflui."
+    );
+  }
   const text = (raw || "").replace(/\r\n/g, "\n").trim();
   if (!text) {
     throw new Error("Incolla le domande del modulo oppure carica un file CSV.");
@@ -614,6 +622,12 @@ export function parseGoogleFormsImport(
     );
   }
 
+  if (rows.length > MAX_GOOGLE_FORMS_IMPORT_ROWS) {
+    throw new Error(
+      `Il modulo contiene troppe domande (${rows.length}, massimo ${MAX_GOOGLE_FORMS_IMPORT_ROWS} per singola verifica). Suddividilo in più parti.`
+    );
+  }
+
   const fallbackTitle = (options.fallbackTitle || "").trim();
   const title = fallbackTitle || DEFAULT_TITLE;
 
@@ -631,6 +645,11 @@ export function parseGoogleFormsImport(
   const built = useWorkbook ? buildWorkbook(rows, title) : buildQuiz(rows, title, warnings);
 
   const examJson = JSON.stringify(built.exam, null, 2);
+  if (examJson.length > MAX_GOOGLE_FORMS_EXAM_JSON_CHARS) {
+    throw new Error(
+      `La verifica importata supera il limite massimo di salvataggio (${Math.round(MAX_GOOGLE_FORMS_EXAM_JSON_CHARS / 1000)} KB). Riduci il numero di domande o suddividi la prova in due parti.`
+    );
+  }
   const questionCount = built.multipleChoiceCount + built.openEndedCount;
 
   return {

@@ -242,6 +242,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             ttsBlobCacheRef.current.delete(oldestKey);
           }
         }
+        const prevUrl = ttsBlobCacheRef.current.get(cacheKey);
+        if (prevUrl && prevUrl !== blobUrl) {
+          try { URL.revokeObjectURL(prevUrl); } catch {}
+        }
         ttsBlobCacheRef.current.set(cacheKey, blobUrl);
         playBlobUrl(blobUrl);
       } catch {
