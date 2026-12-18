@@ -472,15 +472,20 @@ function cancelResponseBody(resp: Response | null | undefined): void {
 
 const MAX_BEARER_TOKEN_CHARS = 8192;
 
-/** Extracts and validates an Authorization: Bearer token before hashing or upstream calls. */
-export function extractSafeBearerToken(req: express.Request): string | null {
-  const authHeader = String(req.headers.authorization || "");
+/** Validates an Authorization: Bearer header string before hashing or forwarding upstream. */
+export function extractSafeBearerHeaderValue(rawAuthHeader: unknown): string | null {
+  const authHeader = typeof rawAuthHeader === "string" ? rawAuthHeader : "";
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   const idToken = match?.[1]?.trim();
   if (!idToken || idToken.length > MAX_BEARER_TOKEN_CHARS || /[\s\u0000-\u001f\u007f]/.test(idToken)) {
     return null;
   }
   return idToken;
+}
+
+/** Extracts and validates an Authorization: Bearer token before hashing or upstream calls. */
+export function extractSafeBearerToken(req: express.Request): string | null {
+  return extractSafeBearerHeaderValue(req.headers.authorization);
 }
 
 async function checkDocentiFirestoreRole(email: string, idToken: string, uid?: string): Promise<boolean> {
@@ -1346,6 +1351,7 @@ async function fetchCachedFirestoreDoc(params: {
   try {
     const fsResp = await fetch(docUrl, { redirect: "error", signal: controller.signal });
     if (!fsResp.ok) {
+      cancelResponseBody(fsResp);
       if (fsResp.status === 429) {
         noteFirestoreRestQuotaStatus(429, quotaContext);
         if (cached && cached.ok && cached.fields) {
@@ -3169,12 +3175,17 @@ function mergeTwoLiveStudents(a: LiveRelayStudent, b: LiveRelayStudent): LiveRel
   const maxUnlock = Math.max(unlockA || 0, unlockB || 0);
   const maxLock = Math.max(lockA || 0, lockB || 0);
   let mergedLocked = Boolean(newer.locked);
+  const hasUnlockProof = Boolean(a.remoteUnlockId || b.remoteUnlockId);
   if (a.locked !== b.locked) {
     if (maxUnlock > 0 && maxUnlock >= maxLock) {
       mergedLocked = false;
     } else if (maxLock > maxUnlock) {
       mergedLocked = true;
     }
+  } else if (mergedLocked && hasUnlockProof && maxUnlock > 0 && maxUnlock >= maxLock) {
+    // Guard against a stale locked heartbeat that overwrote Firestore's `locked` boolean
+    // while Firestore still holds a newer explicit teacher unlock.
+    mergedLocked = false;
   }
   const mergedStatus = a.status === "submitted" || b.status === "submitted" ? "submitted" : newer.status;
   let mergedDraft: string | undefined;
@@ -3315,8 +3326,9 @@ async function mirrorLiveHeartbeatToFirestore(
 
   const docUrlBase = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students/${encodeURIComponent(docId)}`;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (authHeader && /^Bearer\s+.+/i.test(authHeader)) {
-    headers.Authorization = authHeader;
+  const safeToken = extractSafeBearerHeaderValue(authHeader);
+  if (safeToken) {
+    headers.Authorization = `Bearer ${safeToken}`;
   }
   const sendPatch = (rec: LiveRelayStudent, signal: AbortSignal) => {
     const fields = buildFields(rec);
@@ -3395,6 +3407,49 @@ async function mirrorLiveHeartbeatToFirestore(
   } catch (err: any) {
     console.warn(`[LiveRelay] Firestore mirror error per PIN ${cleanPin}:`, err?.message || err);
     return { synced: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const lastLockedFsUnlockCheckMs = new Map<string, number>();
+
+async function fetchFirestoreSingleLiveStudent(
+  cleanPin: string,
+  docId: string,
+  authHeader?: string
+): Promise<{ student: LiveRelayStudent | null; status: number }> {
+  if (isFirestoreRestQuotaCoolingDown()) {
+    return { student: null, status: 429 };
+  }
+  const baseUrl = getFirestoreRestBaseUrl();
+  if (!baseUrl || !VALID_LIVE_DOC_ID_RE.test(docId)) return { student: null, status: 0 };
+  const url = `${baseUrl}/active_sessions/${encodeURIComponent(cleanPin)}/live_students/${encodeURIComponent(docId)}`;
+  const headers: Record<string, string> = {};
+  const safeToken = extractSafeBearerHeaderValue(authHeader);
+  if (safeToken) {
+    headers.Authorization = `Bearer ${safeToken}`;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const resp = await fetch(url, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      cancelResponseBody(resp);
+      if (resp.status === 429) {
+        noteFirestoreRestQuotaStatus(429, "live_unlock_probe");
+      }
+      return { student: null, status: resp.status };
+    }
+    const rawDoc = await readJsonResponseWithLimit<any>(resp, 1024 * 1024);
+    return { student: parseFirestoreLiveStudentDoc(rawDoc), status: resp.status };
+  } catch {
+    return { student: null, status: 0 };
   } finally {
     clearTimeout(timer);
   }
@@ -3745,7 +3800,10 @@ const lastLiveFirestoreMirrorMs = new Map<string, number>();
 app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const body = req.body && typeof req.body === "object" ? req.body : {};
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Parametri heartbeat non validi." });
+    }
+    const body = req.body;
     const cleanPin = String(body.pin || "").trim().toUpperCase();
     const docId = String(body.studentId || "").trim();
     const studentEmail = String(body.studentEmail || "").trim().slice(0, 200);
@@ -3851,7 +3909,7 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
         (Number.isFinite(recentUnlockMs) && (!Number.isFinite(incomingLockedAtMs) || incomingLockedAtMs <= recentUnlockMs + 3000))
       )
     );
-    const alreadyUnlockedThisLock = Boolean(
+    let alreadyUnlockedThisLock = Boolean(
       (
         incomingLockId &&
         existing?.unlockedLockId &&
@@ -3860,12 +3918,59 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       ) ||
       matchesRecentUnlock
     );
+
+    // Cross-instance / direct-Firestore unlock reconciliation:
+    // ONLY while a student reports `locked === true` and RAM doesn't already know of an unlock,
+    // probe the single Firestore live_students doc on cold containers or every 10s while locked.
+    // This guarantees a teacher unlock made via another container or direct Firestore fallback is
+    // delivered promptly and NEVER overwritten back to `locked: true` by a stale heartbeat.
+    let fsUnlockedOverride: LiveRelayUnlockTombstone | null = null;
+    if (body.locked === true && !alreadyUnlockedThisLock && !isFirestoreRestQuotaCoolingDown()) {
+      const unlockProbeKey = `${cleanPin}::${docId}`;
+      const lastUnlockProbe = lastLockedFsUnlockCheckMs.get(unlockProbeKey) || 0;
+      const probeIntervalMs = body.forceUnlockProbe === true ? 2_000 : 10_000;
+      const shouldProbeFsUnlock = !existing || (existing.locked === true && nowMs - lastUnlockProbe >= probeIntervalMs);
+      if (shouldProbeFsUnlock) {
+        lastLockedFsUnlockCheckMs.set(unlockProbeKey, nowMs);
+        if (lastLockedFsUnlockCheckMs.size > 4000) {
+          const cutoff = nowMs - 60 * 60_000;
+          for (const [k, ts] of lastLockedFsUnlockCheckMs) {
+            if (ts < cutoff) lastLockedFsUnlockCheckMs.delete(k);
+          }
+          while (lastLockedFsUnlockCheckMs.size > 4000) {
+            const oldestKey = lastLockedFsUnlockCheckMs.keys().next().value;
+            if (oldestKey !== undefined) lastLockedFsUnlockCheckMs.delete(oldestKey);
+            else break;
+          }
+        }
+        const authHeaderForProbe = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+        const fsProbe = await fetchFirestoreSingleLiveStudent(cleanPin, docId, authHeaderForProbe);
+        const fsStu = fsProbe.student;
+        if (fsStu && fsStu.locked === false && fsStu.remoteUnlockId) {
+          const fsUnlockedMs = fsStu.unlockedAt ? Date.parse(fsStu.unlockedAt) : NaN;
+          const fsMatchesIncomingLock = Boolean(
+            (incomingLockId && fsStu.unlockedLockId && incomingLockId === fsStu.unlockedLockId) ||
+            (Number.isFinite(fsUnlockedMs) && (!Number.isFinite(incomingLockedAtMs) || fsUnlockedMs >= incomingLockedAtMs - 3000))
+          );
+          if (fsMatchesIncomingLock) {
+            fsUnlockedOverride = {
+              remoteUnlockId: fsStu.remoteUnlockId.slice(0, 128),
+              unlockedAt: (fsStu.unlockedAt || nowIso).slice(0, 64),
+              unlockedLockId: (fsStu.unlockedLockId || incomingLockId || "").slice(0, 128) || undefined,
+            };
+            recordRoomRecentUnlock(room, docId, fsUnlockedOverride);
+            alreadyUnlockedThisLock = true;
+          }
+        }
+      }
+    }
+
     const requestedLock = body.locked === true && !alreadyUnlockedThisLock;
     if (requestedLock && recentUnlock) {
       // Genuinely newer lock incident supersedes any prior unlock tombstone
       room.recentUnlocks?.delete(docId);
     }
-    const isLocked = requestedLock ? true : Boolean(existing?.locked);
+    const isLocked = fsUnlockedOverride ? false : requestedLock ? true : Boolean(existing?.locked);
     const lockReason = requestedLock
       ? String(body.lockReason || existing?.lockReason || "").trim().slice(0, 400)
       : isLocked
@@ -3883,9 +3988,15 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
       : "";
     // When a brand-new lock is applied, clear any older remoteUnlockId so it can never unlock the new lock
     const isNewLockEvent = requestedLock && (!existing?.locked || (incomingLockId && incomingLockId !== existing?.lockId));
-    const effectiveRemoteUnlockId = isLocked || isNewLockEvent ? "" : (existing?.remoteUnlockId || recentUnlock?.remoteUnlockId || "");
-    const effectiveUnlockedAt = isLocked || isNewLockEvent ? "" : (existing?.unlockedAt || recentUnlock?.unlockedAt || "");
-    const effectiveUnlockedLockId = isLocked || isNewLockEvent ? "" : (existing?.unlockedLockId || recentUnlock?.unlockedLockId || "");
+    const effectiveRemoteUnlockId = isLocked || isNewLockEvent
+      ? ""
+      : (fsUnlockedOverride?.remoteUnlockId || existing?.remoteUnlockId || recentUnlock?.remoteUnlockId || "");
+    const effectiveUnlockedAt = isLocked || isNewLockEvent
+      ? ""
+      : (fsUnlockedOverride?.unlockedAt || existing?.unlockedAt || recentUnlock?.unlockedAt || "");
+    const effectiveUnlockedLockId = isLocked || isNewLockEvent
+      ? ""
+      : (fsUnlockedOverride?.unlockedLockId || existing?.unlockedLockId || recentUnlock?.unlockedLockId || "");
 
     const assignedFila =
       existing?.assignedFila === "A" || existing?.assignedFila === "B"
@@ -4361,7 +4472,10 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       }
     }
     const authHeader = String(req.headers.authorization || "");
-    const body = req.body && typeof req.body === "object" ? req.body : {};
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Richiesta azione live non valida." });
+    }
+    const body = req.body;
     const action = String(body.action || "");
     const room = liveRoomStore.get(cleanPin);
     firestoreLiveStudentsCache.delete(cleanPin);
@@ -4557,6 +4671,9 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
             st.unlockedLockId = st.lockId || "";
             st.locked = false;
             st.lockState = "unlocked";
+            st.lockId = "";
+            st.lockReason = "";
+            st.lockedAt = "";
             st.remoteUnlockId = `${baseId}_${st.id}`.slice(0, 128);
             st.unlockedAt = nowIso;
             lockedIds.add(st.id);
@@ -4599,7 +4716,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       if (lockedIds.size > 0) {
         const results = await Promise.allSettled(
           Array.from(lockedIds).map((sid) => {
-            const boundLockId = unlockedLockIdByStudent.get(sid);
+            const boundLockId = unlockedLockIdByStudent.get(sid) || "";
             return patchFirestoreLiveDocAsTeacher(
               cleanPin,
               sid,
@@ -4608,7 +4725,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
                 lockState: { stringValue: "unlocked" },
                 remoteUnlockId: { stringValue: `${baseId}_${sid}`.slice(0, 128) },
                 unlockedAt: { stringValue: nowIso },
-                ...(boundLockId ? { unlockedLockId: { stringValue: boundLockId } } : {}),
+                unlockedLockId: { stringValue: boundLockId },
               },
               authHeader
             );
@@ -4635,11 +4752,14 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
       const unlockId = String(body.remoteUnlockId || `u_${Date.now()}`).slice(0, 128);
       const nowIso = new Date().toISOString();
       const targetRoom = getOrCreateLiveRoom(cleanPin);
-      const prevLockId = String(target?.lockId || "").slice(0, 128);
+      const prevLockId = String(target?.locked ? (target?.lockId || "") : "").slice(0, 128);
       if (target) {
         target.unlockedLockId = prevLockId;
         target.locked = false;
         target.lockState = "unlocked";
+        target.lockId = "";
+        target.lockReason = "";
+        target.lockedAt = "";
         target.remoteUnlockId = unlockId;
         target.unlockedAt = nowIso;
       }
@@ -4657,7 +4777,7 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
           lockState: { stringValue: "unlocked" },
           remoteUnlockId: { stringValue: unlockId },
           unlockedAt: { stringValue: nowIso },
-          ...(prevLockId ? { unlockedLockId: { stringValue: prevLockId } } : {}),
+          unlockedLockId: { stringValue: prevLockId },
         },
         authHeader
       );
@@ -5241,11 +5361,9 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
     }
 
     const fields = encodeSubmissionFieldsWithAllowlist(submissionData, ALLOWED_SUBMISSION_CREATE_FIELDS);
-    const authHeader = typeof req.headers.authorization === "string" && /^Bearer\s+.+/i.test(req.headers.authorization)
-      ? req.headers.authorization
-      : undefined;
+    const safeBearerToken = extractSafeBearerToken(req);
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (authHeader) headers.Authorization = authHeader;
+    if (safeBearerToken) headers.Authorization = `Bearer ${safeBearerToken}`;
 
     const createUrl = `${baseUrl}/valutazioni?documentId=${encodeURIComponent(docId)}`;
     const controller = new AbortController();
@@ -5418,12 +5536,9 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
         error: "Quota giornaliera del database scolastico esaurita: il piano di recupero resta comunque visibile su questa schermata.",
       });
     }
-    const authHeader =
-      typeof req.headers.authorization === "string" && /^Bearer\s+.+/i.test(req.headers.authorization)
-        ? req.headers.authorization
-        : undefined;
+    const safeBearerToken = extractSafeBearerToken(req);
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (authHeader) headers.Authorization = authHeader;
+    if (safeBearerToken) headers.Authorization = `Bearer ${safeBearerToken}`;
 
     const patchUrl = `${baseUrl}/valutazioni/${encodeURIComponent(docId)}?updateMask.fieldPaths=Piano_Recupero&currentDocument.exists=true`;
     const controller = new AbortController();
@@ -5575,9 +5690,11 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
     let resp = await runQueryOnce(buildStructuredQuery(!cleanPin, maxDocs));
     // If non-primary teacher lacks a composite index on (Docente_Email, Timestamp), fall back to unordered wider fetch
     if (!resp.ok && resp.status === 400 && !isPrimary && !cleanPin) {
+      cancelResponseBody(resp);
       resp = await runQueryOnce(buildStructuredQuery(false, Math.max(maxDocs, 500)));
     }
     if (!resp.ok) {
+      cancelResponseBody(resp);
       if (resp.status === 429) {
         noteFirestoreRestQuotaStatus(429, "submissions_list");
         return res.status(429).json({ error: "Quota giornaliera Firestore esaurita." });
@@ -6481,6 +6598,7 @@ app.get("/api/youtube-metadata", teacherAiRateLimiter, requireTeacherAuthStrict,
       signal: controller.signal,
     });
     if (!resp.ok) {
+      cancelResponseBody(resp);
       return res.json({
         ...parsed,
         title: "",
@@ -6921,8 +7039,11 @@ app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuthStrict,
 app.post("/api/submissions/verify-integrity", teacherAiRateLimiter, requireTeacherAuth, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const sub = req.body?.submission;
-    if (!sub || typeof sub !== "object") {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Dati consegna mancanti." });
+    }
+    const sub = req.body.submission;
+    if (!sub || typeof sub !== "object" || Array.isArray(sub)) {
       return res.status(400).json({ error: "Dati consegna mancanti." });
     }
     const { status, issuedAt } = evaluateSubmissionIntegrity(sub);
@@ -7286,7 +7407,11 @@ app.post("/api/tts", ttsRateLimiter, async (req, res) => {
     return res.status(503).json({ error: "Servizio di sintesi vocale ad alta qualità non configurato." });
   }
 
-  const rawText = typeof req.body?.text === "string" ? req.body.text : "";
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(400).json({ error: "Testo da leggere mancante." });
+  }
+  const rawText = typeof req.body.text === "string" ? req.body.text : "";
   if (!rawText.trim()) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(400).json({ error: "Testo da leggere mancante." });
@@ -7433,6 +7558,9 @@ app.post("/api/tts", ttsRateLimiter, async (req, res) => {
 // Teacher-only: generate parallel Fila B variant from an existing Quiz or Workbook JSON
 app.post("/api/generate-variant", teacherAiRateLimiter, requireTeacherAuth, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Richiesta non valida." });
+  }
   const examJson = String(req.body?.examJson || "");
   const titleHint = sanitizePromptTag(req.body?.title || "", 150);
 
@@ -7452,7 +7580,7 @@ app.post("/api/generate-variant", teacherAiRateLimiter, requireTeacherAuth, asyn
   try {
     parsedSource = tolerantJsonParse(examJson);
   } catch {}
-  if (!parsedSource || typeof parsedSource !== "object") {
+  if (!parsedSource || typeof parsedSource !== "object" || Array.isArray(parsedSource)) {
     return res.status(400).json({ error: "Il JSON della prova sorgente non è valido." });
   }
 

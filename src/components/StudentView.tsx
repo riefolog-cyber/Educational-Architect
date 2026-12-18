@@ -789,11 +789,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   // It cannot be dismissed: it is released only by the teacher directly from the Live Monitor.
   const [examLocked, setExamLocked] = useState(false);
   const [lockReason, setLockReason] = useState("");
+  const [checkingUnlockStatus, setCheckingUnlockStatus] = useState(false);
+  const [unlockCheckFeedback, setUnlockCheckFeedback] = useState<string | null>(null);
   const lockedRef = useRef(false);
   const lockReasonRef = useRef("");
   const currentLockIdRef = useRef("");
   const lockTimestampIsoRef = useRef("");
   const lockAppliedAtRef = useRef(0);
+  const unlockGraceUntilRef = useRef(0);
   const remoteUnlockSeenRef = useRef<string | null>(null);
   const lastUserInteractionAtRef = useRef<number>(Date.now());
 
@@ -1668,6 +1671,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               lockState: "locked",
               lockReason: String(lockReasonRef.current || "").slice(0, 400),
               lockedAt: lockTimestampIsoRef.current || new Date().toISOString(),
+              ...(currentLockIdRef.current ? { lockId: currentLockIdRef.current.slice(0, 128) } : {}),
             }
           : {}),
         ...(activeBesExpiry ? { besExpiryIso: String(activeBesExpiry).slice(0, 64) } : {}),
@@ -1991,15 +1995,32 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     return () => clearInterval(waitingInterval);
   }, [sessionPin, examData, isExamActive, user?.email, activeScreen]);
 
-  // Heartbeat syncing during active exam (8s while locked so teacher unlock arrives quickly over relay too;
-  // 30s normally — well inside the 90s offline threshold while minimizing Firestore read/write quota usage)
+  // Heartbeat syncing during active exam (5s while locked so teacher unlock arrives quickly over relay too;
+  // 30s normally — well inside the 90s offline threshold while minimizing Firestore read/write quota usage).
+  // When locked, also re-sync immediately on focus/visibility/online transitions so mobile browsers that pause
+  // background timers pick up a teacher unlock the instant the student wakes the screen.
   useEffect(() => {
     if (!isExamActive || !sessionPin || !user?.email) return;
     void syncLiveProgressRef.current("in_progress");
     const interval = setInterval(() => {
       void syncLiveProgressRef.current("in_progress");
-    }, examLocked ? 8_000 : 30_000);
-    return () => clearInterval(interval);
+    }, examLocked ? 5_000 : 30_000);
+    if (!examLocked) {
+      return () => clearInterval(interval);
+    }
+    const triggerImmediateUnlockSync = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void syncLiveProgressRef.current("in_progress");
+    };
+    window.addEventListener("focus", triggerImmediateUnlockSync);
+    window.addEventListener("online", triggerImmediateUnlockSync);
+    document.addEventListener("visibilitychange", triggerImmediateUnlockSync);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", triggerImmediateUnlockSync);
+      window.removeEventListener("online", triggerImmediateUnlockSync);
+      document.removeEventListener("visibilitychange", triggerImmediateUnlockSync);
+    };
   }, [isExamActive, sessionPin, user?.email, examLocked]);
 
   // Fast infraction relay push: notify ClassroomLiveMonitor within ~1.5s when a new
@@ -2190,6 +2211,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     const cleanEmail = String(user.email || "").trim().slice(0, 200);
     const cleanReason = locked ? String(reason || "").slice(0, 400) : "";
 
+    const effectiveLockId = locked ? (lockId || currentLockIdRef.current || "").slice(0, 128) : "";
     const lockBody = JSON.stringify({
       pin: pinToUse,
       studentId: liveDocId,
@@ -2198,7 +2220,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       locked,
       lockReason: cleanReason,
       lockedAt: locked ? nowIso : "",
-      lockId: locked ? (lockId || currentLockIdRef.current || undefined) : undefined,
+      lockId: effectiveLockId || undefined,
     });
     let lockRelaySyncedToFirestore = false;
     try {
@@ -2214,8 +2236,27 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       );
       if (r.ok) {
         const data = await r.json().catch(() => null);
+        const srvMs = Number(data?.serverTimeMs);
+        if (Number.isFinite(srvMs) && srvMs > 1_700_000_000_000) {
+          serverClockOffsetMsRef.current = srvMs - Date.now();
+        }
         if (data?.studentSessionToken) {
           saveStudentSessionToken(data.studentSessionToken, pinToUse);
+        }
+        if (
+          locked &&
+          lockedRef.current &&
+          isValidRemoteUnlockForCurrentLock(
+            data,
+            lockAppliedAtRef.current,
+            currentLockIdRef.current,
+            remoteUnlockSeenRef.current
+          )
+        ) {
+          const rUnlockId = typeof data?.remoteUnlockId === "string" ? data.remoteUnlockId.trim() : "";
+          if (rUnlockId) remoteUnlockSeenRef.current = rUnlockId;
+          releaseExamLockRef.current("remote");
+          return;
         }
         lockRelaySyncedToFirestore = Boolean(data?.firestoreSynced);
       }
@@ -2232,6 +2273,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           lockState: locked ? "locked" : "unlocked",
           lockReason: cleanReason,
           lockedAt: locked ? nowIso : "",
+          ...(effectiveLockId ? { lockId: effectiveLockId } : {}),
           lastHeartbeat: new Date().toISOString(),
           lastHeartbeatServer: serverTimestamp(),
         },
@@ -2270,6 +2312,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setIsFullscreenBlocked(false);
     setIsSplitScreenBlocked(false);
     setInfractionModalMsg(null);
+    setUnlockCheckFeedback(null);
     setExamLocked(true);
     setLockReason(reason);
     persistExamLock(true, reason, undefined, nextLockId, tsIso);
@@ -2283,8 +2326,14 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     currentLockIdRef.current = "";
     lockTimestampIsoRef.current = "";
     lockAppliedAtRef.current = 0;
+    // Clear any in-flight departure timestamp and grant a brief post-unlock grace window so
+    // focusing the window or re-entering fullscreen right after teacher unlock never re-locks immediately.
+    leaveTimeRef.current = null;
+    unlockGraceUntilRef.current = Date.now() + 4_500;
     setExamLocked(false);
     setLockReason("");
+    setUnlockCheckFeedback(null);
+    setCheckingUnlockStatus(false);
     persistExamLock(false);
     if (!skipCloudUnlock && via !== "remote") {
       void syncLockState(false, "");
@@ -2304,6 +2353,97 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionPin, pin, user?.email]);
+
+  // Manual student-triggered unlock verification from the "Prova Bloccata" overlay:
+  // queries both the server relay (with forceUnlockProbe) and Firestore so a paused mobile timer
+  // or dropped real-time listener can never leave an unlocked student trapped on the lock screen.
+  const handleManualUnlockCheck = useCallback(async () => {
+    if (checkingUnlockStatus || !lockedRef.current) return;
+    const cleanPin = (sessionPin || pin || "").trim().toUpperCase();
+    if (!cleanPin || !user?.email) return;
+    setCheckingUnlockStatus(true);
+    setUnlockCheckFeedback(null);
+    let anyChannelReached = false;
+    try {
+      const liveDocId = getLiveStudentDocId(user.email, cleanPin);
+      const relayCheck = (async () => {
+        try {
+          const resp = await sendStudentRelayRequest(
+            "/api/live/heartbeat",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                pin: cleanPin,
+                studentId: liveDocId,
+                studentName: String(user.displayName || "Studente").trim().slice(0, 200) || "Studente",
+                studentEmail: String(user.email || "").trim().slice(0, 200),
+                locked: true,
+                lockReason: String(lockReasonRef.current || "").slice(0, 400),
+                lockId: currentLockIdRef.current || undefined,
+                lockedAt: lockTimestampIsoRef.current || undefined,
+                forceUnlockProbe: true,
+              }),
+            },
+            8_000,
+            cleanPin
+          );
+          if (!resp.ok) return null;
+          anyChannelReached = true;
+          const data = await resp.json().catch(() => null);
+          const srvMs = Number(data?.serverTimeMs);
+          if (Number.isFinite(srvMs) && srvMs > 1_700_000_000_000) {
+            serverClockOffsetMsRef.current = srvMs - Date.now();
+          }
+          if (data?.studentSessionToken) {
+            saveStudentSessionToken(data.studentSessionToken, cleanPin);
+          }
+          return data;
+        } catch {
+          return null;
+        }
+      })();
+
+      const fsCheck = (async () => {
+        if (!dbFirestore || isFirestoreLiveQuotaCoolingDown()) return null;
+        try {
+          const snap = await getDoc(doc(dbFirestore, "active_sessions", cleanPin, "live_students", liveDocId));
+          anyChannelReached = true;
+          return snap.exists() ? snap.data() : null;
+        } catch (err) {
+          if (isFirestoreQuotaExceededError(err)) markFirestoreLiveQuotaExceeded();
+          return null;
+        }
+      })();
+
+      const [relayData, fsData] = await Promise.all([relayCheck, fsCheck]);
+      const candidates = [relayData, fsData];
+      for (const candidate of candidates) {
+        if (
+          lockedRef.current &&
+          isValidRemoteUnlockForCurrentLock(
+            candidate,
+            lockAppliedAtRef.current,
+            currentLockIdRef.current,
+            remoteUnlockSeenRef.current
+          )
+        ) {
+          const rId = typeof candidate?.remoteUnlockId === "string" ? candidate.remoteUnlockId.trim() : "";
+          if (rId) remoteUnlockSeenRef.current = rId;
+          releaseExamLockRef.current("remote");
+          return;
+        }
+      }
+      if (lockedRef.current) {
+        setUnlockCheckFeedback(
+          anyChannelReached
+            ? "Stato verificato: la prova risulta ancora bloccata sul monitor. Chiedi al docente di premere «Sblocca» (o «Forza sblocco»)."
+            : "Connessione temporaneamente assente: controlla la rete e riprova tra qualche secondo."
+        );
+      }
+    } finally {
+      setCheckingUnlockStatus(false);
+    }
+  }, [checkingUnlockStatus, sessionPin, pin, user?.email, user?.displayName, sendStudentRelayRequest]);
 
   // Keep the latest callbacks reachable from effects without re-subscribing.
   const applyExamLockRef = useRef(applyExamLock);
@@ -2390,25 +2530,34 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             lockAppliedAtRef.current > 0 && Math.abs(serverNowMs - lockAppliedAtRef.current) < 4000;
 
           if (lockedRef.current) {
-            if (
-              !freshlyAppliedLocalLock &&
-              isValidRemoteUnlockForCurrentLock(
-                data,
-                lockAppliedAtRef.current,
-                currentLockIdRef.current,
-                prevSeenUnlockId
-              )
-            ) {
+            const validUnlockForThisLock = isValidRemoteUnlockForCurrentLock(
+              data,
+              lockAppliedAtRef.current,
+              currentLockIdRef.current,
+              prevSeenUnlockId
+            );
+            const exactLockIdMatch = Boolean(
+              currentLockIdRef.current &&
+              typeof data?.unlockedLockId === "string" &&
+              data.unlockedLockId.trim() === currentLockIdRef.current
+            );
+            const unlockedAtMs = data?.unlockedAt ? Date.parse(String(data.unlockedAt)) : NaN;
+            const strictlyAfterLock =
+              !isNaN(unlockedAtMs) && lockAppliedAtRef.current > 0 && unlockedAtMs >= lockAppliedAtRef.current;
+
+            if (validUnlockForThisLock && (!freshlyAppliedLocalLock || exactLockIdMatch || strictlyAfterLock)) {
               remoteUnlockSeenRef.current = currentId;
               releaseExamLockRef.current("remote");
               return;
             }
-            if (currentId) {
+            // Only record an OLDER/invalid unlock ID as already seen; never poison remoteUnlockSeenRef
+            // with a valid fresh teacher unlock that arrived during the initial snapshot window.
+            if (currentId && !validUnlockForThisLock) {
               remoteUnlockSeenRef.current = currentId;
-            } else if (remoteUnlockSeenRef.current === null) {
+            } else if (remoteUnlockSeenRef.current === null && !validUnlockForThisLock) {
               remoteUnlockSeenRef.current = "";
             }
-            if (!isDocLocked) {
+            if (!isDocLocked && !validUnlockForThisLock) {
               // Local lock was not yet written to Firestore (e.g. instant F5 or 2nd lock): re-broadcast it now
               void syncLockState(true, lockReasonRef.current, cleanPin, currentLockIdRef.current, lockTimestampIsoRef.current);
             }
@@ -2419,7 +2568,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             if (isDocLocked && activeScreenRef.current !== "results") {
               applyExamLockRef.current(
                 data?.lockReason || "Prova precedentemente bloccata dal sistema o dal docente",
-                undefined,
+                typeof data?.lockId === "string" && data.lockId ? data.lockId : undefined,
                 typeof data?.lockedAt === "string" && data.lockedAt ? data.lockedAt : undefined
               );
             }
@@ -2442,7 +2591,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         } else if (!lockedRef.current && isDocLocked && activeScreenRef.current !== "results") {
           applyExamLockRef.current(
             data?.lockReason || "Prova bloccata dal docente",
-            undefined,
+            typeof data?.lockId === "string" && data.lockId ? data.lockId : undefined,
             typeof data?.lockedAt === "string" && data.lockedAt ? data.lockedAt : undefined
           );
         }
@@ -3877,6 +4026,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             if (cloudStudentData?.locked === true || cloudStudentData?.lockState === "locked") {
               isLockedNow = true;
               currentLockReason = String(cloudStudentData?.lockReason || currentLockReason || "Prova bloccata dal docente o dal sistema di integrità");
+              if (!restoredLockId && typeof cloudStudentData?.lockId === "string" && cloudStudentData.lockId) {
+                restoredLockId = cloudStudentData.lockId;
+              }
               if (!restoredLockTsIso && typeof cloudStudentData?.lockedAt === "string") {
                 restoredLockTsIso = cloudStudentData.lockedAt;
               }
@@ -4134,7 +4286,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     lastUserInteractionAtRef.current = Date.now();
 
     const scheduleLeave = (reason: string, source: "visibility" | "blur") => {
-      if (lockedRef.current) return;
+      if (lockedRef.current || Date.now() < unlockGraceUntilRef.current) return;
       // Transient in-app modal focus transitions can briefly fire window.blur,
       // but NEVER hide the tab (document.hidden).
       if (source === "blur" && isInteractingWithInAppDialogRef.current) return;
@@ -10055,10 +10207,26 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               <Wifi className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
               <span>Sincronizzazione real-time attiva: la schermata ripartirà automaticamente.</span>
             </div>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => void handleManualUnlockCheck()}
+                disabled={checkingUnlockStatus}
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingUnlockStatus ? "animate-spin" : ""}`} />
+                <span>{checkingUnlockStatus ? "Verifica sblocco in corso..." : "Il docente mi ha sbloccato: verifica ora"}</span>
+              </button>
+              {unlockCheckFeedback && (
+                <p className="mt-2 text-[11px] text-amber-800 dark:text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2 leading-relaxed">
+                  {unlockCheckFeedback}
+                </p>
+              )}
+            </div>
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-[#6F7B91] max-w-sm leading-relaxed">
-            Non chiudere o ricaricare la pagina: appena il docente preme "Sblocca", riprenderai subito da dove eri rimasto.
+            Non chiudere la pagina: se il docente ha già premuto «Sblocca» e lo schermo non si aggiorna subito, premi il pulsante qui sopra.
           </p>
         </div>
       )}

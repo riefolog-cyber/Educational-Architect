@@ -109,6 +109,7 @@ import {
   downloadTextFile,
   buildLibraryBackup,
   parseLibraryBackup,
+  MAX_LIBRARY_BACKUP_BYTES,
   sanitizeWorkbookExamJson,
   libraryFilename,
   ExamLibraryItem
@@ -2494,6 +2495,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
     const nowMs = Date.now();
     const pendingToReconcile: Array<{ sub: SavedSubmission; sess: LiveSessionSummary }> = [];
+    const sessionByPin = new Map<string, LiveSessionSummary[]>();
+    for (const s of activeSessions) {
+      const list = sessionByPin.get(s.pin);
+      if (list) list.push(s);
+      else sessionByPin.set(s.pin, [s]);
+    }
 
     for (const sub of submissions) {
       if (!sub.Soluzioni_Differite || !sub.Pin) continue;
@@ -2501,8 +2508,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         continue;
       }
       const cleanPin = sub.Pin.trim().toUpperCase();
-      const matchedSess = activeSessions.find(
-        (s) => s.pin === cleanPin && (!s.sessionId || !sub.Session_Id || s.sessionId === sub.Session_Id)
+      const candidates = sessionByPin.get(cleanPin);
+      const matchedSess = candidates?.find(
+        (s) => !s.sessionId || !sub.Session_Id || s.sessionId === sub.Session_Id
       );
       if (!matchedSess) continue;
 
@@ -3109,8 +3117,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      setLibraryMsg("❌ File troppo grande (limite massimo 10 MB per il backup libreria).");
+    if (file.size > MAX_LIBRARY_BACKUP_BYTES) {
+      const maxMb = Math.round(MAX_LIBRARY_BACKUP_BYTES / (1024 * 1024));
+      setLibraryMsg(`❌ File troppo grande (limite massimo ${maxMb} MB per il backup libreria).`);
       return;
     }
     const effectiveEmail = user?.email || "docente_sandbox@scuola.it";
@@ -4355,8 +4364,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         setBulkRecalculatingProgress({ current: i + 1, total: pendingList.length, mode: "manual" });
         setRecalculatingId(sub.id);
         try {
-          await recalculateSingleSubmission(sub, { silent: true });
-          completedCount++;
+          const res = await recalculateSingleSubmission(sub, { silent: true });
+          const resultGrade = String(res?.grade || "").trim().toUpperCase();
+          if (!resultGrade || resultGrade.includes("N.V.")) {
+            failedCount++;
+            if (!firstError) {
+              const label = blindGradingMode
+                ? `Studente ${getSubmissionBlindCode(sub)}`
+                : sub.Nome || sub.Email || sub.id;
+              firstError = `La consegna di ${label}${sub.Pin ? ` (PIN ${sub.Pin})` : ""} resta N.V. e richiede una verifica manuale.`;
+            }
+          } else {
+            completedCount++;
+          }
         } catch (err: any) {
           console.warn("Ricalcolo batch N.V. fallito per", sub.id, err);
           if (!firstError && err?.message) firstError = String(err.message);
@@ -5063,6 +5083,26 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       };
       if (!sub.Voto_Originale_IA && sub.Voto_Suggerito) {
         payload.Voto_Originale_IA = sub.Voto_Suggerito;
+      }
+      const parsedEval = safeParseJson(sub.Full_Evaluation);
+      if (
+        parsedEval &&
+        typeof parsedEval === "object" &&
+        (parsedEval.evaluationMode === "pending" ||
+          parsedEval.requiresManualReview === true ||
+          String(parsedEval.suggestedGrade || "").trim().toUpperCase().includes("N.V."))
+      ) {
+        const cleanedEval: any = {
+          ...parsedEval,
+          suggestedGrade: formatted,
+          evaluationMode: parsedEval.evaluationMode === "deterministic" ? "deterministic" : "ai",
+        };
+        delete cleanedEval.requiresManualReview;
+        delete cleanedEval.manualReviewReason;
+        payload.Full_Evaluation = serializeBoundedJson(cleanedEval, 295_000, {
+          suggestedGrade: formatted,
+          evaluationMode: "ai",
+        });
       }
       await persistSubmissionPatch(
         sub.id,
@@ -5985,6 +6025,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     return result;
   }, [decodedSubmissions, submissionMetaMap, searchQuery, filterType, filterClass, chronologicalSortBy, blindGradingMode, matchesStatusFilter]);
 
+  const pendingNvPartition = React.useMemo(
+    () => partitionPendingNvSubmissions(filteredSubmissions, activeSessions),
+    [filteredSubmissions, activeSessions]
+  );
+
+  const deferredFilteredCount = React.useMemo(
+    () => filteredSubmissions.reduce((acc, s) => acc + (s.Soluzioni_Differite ? 1 : 0), 0),
+    [filteredSubmissions]
+  );
+
   // Aggregated submissions grouped by student (strictly scoped to selected class)
   const studentSummaries: StudentSummary[] = React.useMemo(() => {
     const map = new Map<string, SavedSubmission[]>();
@@ -6001,7 +6051,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const list: StudentSummary[] = [];
 
     map.forEach((studentSubs, key) => {
-      studentSubs.sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+      studentSubs.sort(
+        (a, b) =>
+          (submissionMetaMap.get(b.id)?.timestampMs ?? safeTimeMs(b.Timestamp)) -
+          (submissionMetaMap.get(a.id)?.timestampMs ?? safeTimeMs(a.Timestamp))
+      );
 
       const latestSub = studentSubs[0];
       const zeroPiiCode =
@@ -6426,6 +6480,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const collapseAllClasses = () => {
     setExpandedClassKeys(new Set());
   };
+
+  // Auto-expand matching exam/class cards when the teacher filters to pending N.V. so no proof stays hidden
+  useEffect(() => {
+    if (filterStatus !== "pending_nv") return;
+    if (filteredExamSummaries.length > 0 && filteredExamSummaries.length <= 12) {
+      setExpandedExamKeys(new Set(filteredExamSummaries.map((e) => e.key)));
+    }
+    if (filteredClassSummaries.length > 0 && filteredClassSummaries.length <= 12) {
+      setExpandedClassKeys(new Set(filteredClassSummaries.map((c) => c.className)));
+    }
+  }, [filterStatus, filteredExamSummaries, filteredClassSummaries]);
 
   return (
     <div className="space-y-6 text-left animate-fadeIn">
@@ -8130,22 +8195,32 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       <span>Info accesso</span>
                     </button>
                     {(() => {
-                      const { aiRecoverable, manualNoAi } = partitionPendingNvSubmissions(
-                        filteredSubmissions,
-                        activeSessions
-                      );
+                      const { aiRecoverable, manualNoAi } = pendingNvPartition;
                       const showAiBtn = aiRecoverable.length > 0 || !!bulkRecalculatingProgress;
                       const showManualBtn = manualNoAi.length > 0;
                       if (!showAiBtn && !showManualBtn) return null;
+                      const aiPreviewNames = aiRecoverable
+                        .slice(0, 3)
+                        .map((s) => {
+                          const who = blindGradingMode
+                            ? `Studente ${getSubmissionBlindCode(s)}`
+                            : s.Nome || s.Email || "Studente";
+                          return s.Pin ? `${who} (PIN ${s.Pin})` : who;
+                        })
+                        .join(", ");
+                      const aiExtraCount = aiRecoverable.length > 3 ? ` +${aiRecoverable.length - 3}` : "";
+                      const aiTooltip = aiRecoverable.length > 0
+                        ? `Ricalcola con IA le consegne N.V.: ${aiPreviewNames}${aiExtraCount}`
+                        : "Riprova la correzione IA per tutte le verifiche N.V. con valutazione automatica attiva";
                       return (
                         <>
                           {showAiBtn && (
                             <button
                               type="button"
                               disabled={!!bulkRecalculatingProgress || !!recalculatingId}
-                              onClick={() => handleBulkRecalculatePending(filteredSubmissions)}
+                              onClick={() => handleBulkRecalculatePending(aiRecoverable)}
                               className="flex items-center gap-1.5 py-1.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-800 dark:text-rose-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-rose-500/35 disabled:opacity-45 whitespace-nowrap"
-                              title="Riprova la correzione IA per tutte le verifiche N.V. con valutazione automatica attiva"
+                              title={aiTooltip}
                             >
                               <Wand2 className={`w-3.5 h-3.5 text-rose-700 dark:text-rose-300 ${bulkRecalculatingProgress ? "animate-spin" : ""}`} />
                               <span>
@@ -8155,21 +8230,33 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               </span>
                             </button>
                           )}
-                          {showManualBtn && (
-                            <button
-                              type="button"
-                              onClick={() => setFilterStatus("pending_nv")}
-                              className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 whitespace-nowrap"
-                              title="Verifiche svolte in modalità 'Valutazione senza IA' in attesa di correzione manuale del docente"
-                            >
-                              <AlertCircle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
-                              <span>Da valutare (Senza IA: {manualNoAi.length})</span>
-                            </button>
-                          )}
+                          {showManualBtn && (() => {
+                            const manualPreviewNames = manualNoAi
+                              .slice(0, 3)
+                              .map((s) => {
+                                const who = blindGradingMode
+                                  ? `Studente ${getSubmissionBlindCode(s)}`
+                                  : s.Nome || s.Email || "Studente";
+                                return s.Pin ? `${who} (PIN ${s.Pin})` : who;
+                              })
+                              .join(", ");
+                            const manualExtra = manualNoAi.length > 3 ? ` +${manualNoAi.length - 3}` : "";
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setFilterStatus("pending_nv")}
+                                className="flex items-center gap-1.5 py-1.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-amber-500/35 whitespace-nowrap"
+                                title={`Filtra consegne in attesa di valutazione manuale: ${manualPreviewNames}${manualExtra}`}
+                              >
+                                <AlertCircle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
+                                <span>Da valutare ({manualNoAi.length})</span>
+                              </button>
+                            );
+                          })()}
                         </>
                       );
                     })()}
-                    {filteredSubmissions.some((s) => !!s.Soluzioni_Differite) && (
+                    {deferredFilteredCount > 0 && (
                       <button
                         type="button"
                         disabled={bulkUnlockingDeferred}
@@ -8183,7 +8270,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                           <Unlock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
                         )}
                         <span>
-                          Sblocca differite ({filteredSubmissions.filter((s) => !!s.Soluzioni_Differite).length})
+                          Sblocca differite ({deferredFilteredCount})
                         </span>
                       </button>
                     )}
@@ -8547,7 +8634,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                   </p>
 
                                   <div className="grid grid-cols-1 gap-2">
-                                    {[...stu.submissions]
+                                    {(filterStatus === "all"
+                                      ? [...stu.submissions]
+                                      : stu.submissions.filter((s) => matchesStatusFilter(s))
+                                    )
                                       .sort((a, b) => {
                                         const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
                                         const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
@@ -8829,6 +8919,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                         Workbook: {cls.workbookCount}
                                       </span>
                                     )}
+                                    {(() => {
+                                      const classNvCount = cls.submissions.filter(
+                                        (s) => submissionMetaMap.get(s.id)?.isPending
+                                      ).length;
+                                      return classNvCount > 0 ? (
+                                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35">
+                                          ⚠️ {classNvCount} N.V.
+                                        </span>
+                                      ) : null;
+                                    })()}
 
                                     {cls.uniquePins.slice(0, 4).map((p) => (
                                       <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-slate-100 dark:bg-[#161E2E] text-emerald-700 dark:text-emerald-300 font-mono border border-slate-200/80 dark:border-white/5">
@@ -9039,7 +9139,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       </thead>
                                       <tbody className="divide-y divide-slate-200/80 dark:divide-white/5 bg-slate-50/80 dark:bg-[#090D14]/40">
                                         {(() => {
-                                          const sortedClassSubs = [...cls.submissions].sort((a, b) => {
+                                          const visibleClassSubs = filterStatus === "all"
+                                            ? cls.submissions
+                                            : cls.submissions.filter((s) => matchesStatusFilter(s));
+                                          const sortedClassSubs = [...visibleClassSubs].sort((a, b) => {
                                             if (classRosterSort === "grade_desc") {
                                               const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
                                               const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
@@ -9326,11 +9429,26 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                     {(() => {
                                       const deferredCount = exam.submissions.filter((s) => !!s.Soluzioni_Differite).length;
-                                      return deferredCount > 0 ? (
-                                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                                          🔒 {deferredCount} differite
-                                        </span>
-                                      ) : null;
+                                      const pendingNvCount = exam.submissions.filter(
+                                        (s) => submissionMetaMap.get(s.id)?.isPending
+                                      ).length;
+                                      return (
+                                        <>
+                                          {pendingNvCount > 0 && (
+                                            <span
+                                              className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35"
+                                              title={`${pendingNvCount} consegna/e in stato N.V. in questa prova`}
+                                            >
+                                              ⚠️ {pendingNvCount} N.V.
+                                            </span>
+                                          )}
+                                          {deferredCount > 0 && (
+                                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                              🔒 {deferredCount} differite
+                                            </span>
+                                          )}
+                                        </>
+                                      );
                                     })()}
 
                                     <span className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -9650,7 +9768,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       </thead>
                                       <tbody className="divide-y divide-slate-200/80 dark:divide-white/5 bg-slate-50/80 dark:bg-[#090D14]/40">
                                         {(() => {
-                                          const sortedExamSubs = [...exam.submissions].sort((a, b) => {
+                                          const visibleExamSubs = filterStatus === "all"
+                                            ? exam.submissions
+                                            : exam.submissions.filter((s) => matchesStatusFilter(s));
+                                          const sortedExamSubs = [...visibleExamSubs].sort((a, b) => {
                                             if (examRosterSort === "grade_desc") {
                                               const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
                                               const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;

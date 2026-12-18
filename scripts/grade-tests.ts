@@ -219,7 +219,7 @@ import {
 import { buildLinkedFormFromApi } from "../src/utils/googleFormsApi";
 import { sanitizePdfText, createSubmissionPdfDoc, createReviewSheetPdfDoc, createBlankExamPaperPdfDoc } from "../src/utils/pdfExport";
 import { parseTranscriptFile, MAX_TRANSCRIPT_CHARS } from "../src/utils/transcriptParser";
-import { parseGoogleFormsImport } from "../src/utils/googleFormsImport";
+import { parseGoogleFormsImport, MAX_GOOGLE_FORMS_EXAM_JSON_CHARS } from "../src/utils/googleFormsImport";
 import {
   buildLibraryBackup,
   parseLibraryBackup,
@@ -7371,6 +7371,28 @@ test("Anti-Cheat Audit: isValidRemoteUnlockForCurrentLock blocca replay di vecch
     ),
     false
   );
+
+  // Drifted localLockId (e.g. lk_restored_* or server-generated lk_srv_*) MUST still accept a genuinely newer teacher unlock
+  assert.equal(
+    isValidRemoteUnlockForCurrentLock(
+      { locked: false, lockState: "unlocked", remoteUnlockId: "u_drift_ok", unlockedLockId: "lk_srv_old", unlockedAt: tUnlock2 },
+      tLock2,
+      "lk_restored_local",
+      "u_1"
+    ),
+    true
+  );
+
+  // Drifted lockId with an OLDER unlock timestamp MUST still be rejected (no replay of prior unlock)
+  assert.equal(
+    isValidRemoteUnlockForCurrentLock(
+      { locked: false, lockState: "unlocked", remoteUnlockId: "u_stale_drift", unlockedLockId: "lk_1", unlockedAt: tUnlock1 },
+      tLock2,
+      "lk_2",
+      ""
+    ),
+    false
+  );
 });
 
 test("Anti-Cheat Audit: native form picker guard, beforeinput paste/drop blocking, e copy/cut editable-only", () => {
@@ -7455,6 +7477,97 @@ test("Editorial Atelier 2.0 Theme: THEME_COLORS e readStoredTheme gestiscono fal
   assert.equal(THEME_COLORS.light, "#F5F4EF");
   assert.equal(THEME_COLORS.dark, "#090D14");
   assert.equal(readStoredTheme(), "dark");
+});
+
+test("Ricalcola N.V.: esclude voti manuali legacy (Voto_Originale_IA), prove Senza IA testuali e tracce vuote", () => {
+  const legacyManualOverride: any = {
+    id: "sub_legacy_manual",
+    Timestamp: "2026-04-01T10:00:00.000Z",
+    Tipo: "Quiz",
+    Pin: "OLD1",
+    Nome: "Giulia Verdi",
+    Email: "giulia@scuola.it",
+    Classe: "3A",
+    Voto_Suggerito: "7.5",
+    Voto_Originale_IA: "N.V.",
+    // No Convalida_Docente_At (pre-stamp manual edit) and stale pending evaluation
+    Full_Evaluation: JSON.stringify({
+      suggestedGrade: "N.V.",
+      evaluationMode: "pending",
+      requiresManualReview: true,
+      openEndedDetails: [],
+    }),
+    Domande_Esame: JSON.stringify({
+      title: "Verifica",
+      openEnded: [{ id: "oe1", question: "Spiega." }],
+    }),
+    Risposte_Studente: JSON.stringify({ oe: { oe1: "Una risposta scritta dallo studente." } }),
+  };
+  assert.equal(hasTeacherValidatedGrade(legacyManualOverride), true);
+  assert.equal(isSubmissionPendingGrade(legacyManualOverride), false);
+
+  const legacyManualStillNv: any = {
+    ...legacyManualOverride,
+    id: "sub_legacy_still_nv",
+    Voto_Suggerito: "N.V.",
+  };
+  assert.equal(hasTeacherValidatedGrade(legacyManualStillNv), false);
+  assert.equal(isSubmissionPendingGrade(legacyManualStillNv), true);
+
+  const textMarkedNoAiClosedSession: any = {
+    id: "sub_text_no_ai",
+    Timestamp: "2026-12-10T09:00:00.000Z",
+    Tipo: "Quiz",
+    Pin: "CLOSED1",
+    Nome: "Luca Bianchi",
+    Email: "luca@scuola.it",
+    Classe: "3A",
+    Voto_Suggerito: "N.V.",
+    Full_Evaluation: JSON.stringify({
+      suggestedGrade: "N.V.",
+      evaluationMode: "pending",
+      requiresManualReview: true,
+      manualReviewReason:
+        "Modalità Valutazione Senza IA attiva (D.M. 215/2026): le risposte aperte sono riservate interamente alla correzione manuale del docente.",
+    }),
+  };
+  assert.equal(isSubmissionEligibleForAutoAiRetry(textMarkedNoAiClosedSession, false), false);
+
+  const emptyQuestionsNv: any = {
+    id: "sub_empty_exam",
+    Timestamp: "2026-12-10T09:05:00.000Z",
+    Tipo: "Quiz",
+    Pin: "EMPTY1",
+    Nome: "Marco Neri",
+    Email: "marco@scuola.it",
+    Classe: "3A",
+    Voto_Suggerito: "N.V.",
+    Full_Evaluation: JSON.stringify({
+      suggestedGrade: "N.V.",
+      evaluationMode: "pending",
+      requiresManualReview: true,
+    }),
+    Domande_Esame: JSON.stringify({ title: "Vuota", multipleChoice: [], openEnded: [] }),
+  };
+  assert.equal(isSubmissionEligibleForAutoAiRetry(emptyQuestionsNv, false), false);
+
+  const partitioned = partitionPendingNvSubmissions(
+    [legacyManualOverride, textMarkedNoAiClosedSession, emptyQuestionsNv],
+    []
+  );
+  assert.equal(
+    partitioned.aiRecoverable.length,
+    0,
+    "Nessuna consegna già corretta manualmente, Senza IA o vuota deve restare nel tasto Ricalcola N.V."
+  );
+  assert.deepEqual(
+    partitioned.manualNoAi.map((s) => s.id),
+    ["sub_text_no_ai", "sub_empty_exam"]
+  );
+  assert.ok(
+    MAX_GOOGLE_FORMS_EXAM_JSON_CHARS > 0 && MAX_GOOGLE_FORMS_EXAM_JSON_CHARS <= 900_000,
+    "MAX_GOOGLE_FORMS_EXAM_JSON_CHARS deve restare entro il limite Firestore exam_library (900 KB)"
+  );
 });
 
 console.log(`\n${passed} test superati, ${failed} falliti.`);

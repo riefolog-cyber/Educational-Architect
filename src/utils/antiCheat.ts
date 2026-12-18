@@ -104,12 +104,15 @@ export function isValidRemoteUnlockForCurrentLock(
     return false;
   }
   const unlockedLockId = typeof data.unlockedLockId === "string" ? data.unlockedLockId.trim() : "";
-  if (unlockedLockId && localLockId) {
-    return unlockedLockId === localLockId;
+  if (unlockedLockId && localLockId && unlockedLockId === localLockId) {
+    return true;
   }
   const unlockedAtMs = data.unlockedAt ? Date.parse(String(data.unlockedAt)) : NaN;
   if (!isNaN(unlockedAtMs) && localLockedAtMs > 0) {
     return unlockedAtMs >= localLockedAtMs - 3000;
+  }
+  if (unlockedLockId && localLockId && unlockedLockId !== localLockId) {
+    return false;
   }
   return lastSeenUnlockId !== null && rId !== lastSeenUnlockId;
 }

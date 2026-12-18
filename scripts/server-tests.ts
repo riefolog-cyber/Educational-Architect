@@ -7020,6 +7020,241 @@ async function main() {
       const monitorSrc2 = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
       assert.ok(monitorSrc2.includes("zeroPiiLiveCount"), "ClassroomLiveMonitor deve mostrare il conteggio degli alunni anonimi nelle sessioni miste");
     });
+
+    await runTest("Remote Unlock Sync Fix: riconciliazione sblocco Firestore su heartbeat bloccato, Forza sblocco pulisce unlockedLockId e guardie StudentView", async () => {
+      const pinUnl = "UNLK98";
+      const stuDocId = "ainashpreet_kaur_test";
+      const lockTs = new Date(Date.now() - 25_000).toISOString();
+      const unlockTs = new Date(Date.now() - 5_000).toISOString();
+      let patchSentLockedTrue = false;
+      let lastTeacherPatchUnlockedLockId: string | undefined;
+
+      const origFetch = globalThis.fetch;
+      try {
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const url = String(input || "");
+          const method = String(init?.method || "GET").toUpperCase();
+          if (url.includes(`/documents/active_sessions/${pinUnl}`) && !url.includes("/live_students/") && method === "GET") {
+            return new Response(
+              JSON.stringify({
+                name: `projects/p/databases/d/documents/active_sessions/${pinUnl}`,
+                fields: {
+                  active: { booleanValue: true },
+                  teacherEmail: { stringValue: "riefolog@gmail.com" },
+                },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          if (url.includes(`/documents/active_sessions/${pinUnl}/live_students/${stuDocId}`) && method === "GET") {
+            return new Response(
+              JSON.stringify({
+                name: `projects/p/databases/d/documents/active_sessions/${pinUnl}/live_students/${stuDocId}`,
+                fields: {
+                  studentName: { stringValue: "Ainashpreet Kaur" },
+                  studentEmail: { stringValue: "ainashpreet.kaur@school.it" },
+                  locked: { booleanValue: false },
+                  lockState: { stringValue: "unlocked" },
+                  remoteUnlockId: { stringValue: "u_fs_direct_98" },
+                  unlockedAt: { stringValue: unlockTs },
+                  unlockedLockId: { stringValue: "lk_srv_drifted_old" },
+                  lastHeartbeat: { stringValue: unlockTs },
+                  status: { stringValue: "in_progress" },
+                },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          if (url.includes(`/documents/active_sessions/${pinUnl}/live_students/${stuDocId}`) && method === "PATCH") {
+            const parsed = JSON.parse(String(init?.body || "{}"));
+            if (parsed?.fields?.locked?.booleanValue === true) {
+              patchSentLockedTrue = true;
+            }
+            if (parsed?.fields?.unlockedLockId?.stringValue !== undefined) {
+              lastTeacherPatchUnlockedLockId = parsed.fields.unlockedLockId.stringValue;
+            }
+            return new Response(
+              JSON.stringify({
+                name: `projects/p/databases/d/documents/active_sessions/${pinUnl}/live_students/${stuDocId}`,
+                fields: parsed.fields || {},
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          return origFetch(input, init);
+        }) as typeof fetch;
+
+        // 1. Cold-server / cross-instance heartbeat while student is still locked locally MUST discover
+        //    the teacher's Firestore unlock, return locked=false + remoteUnlockId, and NEVER overwrite Firestore back to locked=true.
+        const hbRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/heartbeat",
+          {
+            pin: pinUnl,
+            studentId: stuDocId,
+            studentName: "Ainashpreet Kaur",
+            studentEmail: "ainashpreet.kaur@school.it",
+            locked: true,
+            lockReason: "Cambio scheda",
+            lockId: "lk_client_local_98",
+            lockedAt: lockTs,
+            forceUnlockProbe: true,
+          },
+          { "X-Forwarded-For": "203.0.113.98" }
+        );
+        assert.equal(hbRes.status, 200);
+        assert.equal(hbRes.data?.locked, false, "Il server deve onorare lo sblocco presente su Firestore anche su container freddo");
+        assert.equal(hbRes.data?.lockState, "unlocked");
+        assert.equal(hbRes.data?.remoteUnlockId, "u_fs_direct_98");
+        assert.equal(patchSentLockedTrue, false, "Lo heartbeat bloccato non deve mai sovrascrivere Firestore tornando a locked=true");
+
+        // 2. Teacher rescue "Forza sblocco" on an already-unlocked student issues a fresh remoteUnlockId
+        //    and explicitly clears stale unlockedLockId ("") in Firestore.
+        const forceUnlockRes = await httpJsonRequest(
+          port,
+          "POST",
+          `/api/live/action/${pinUnl}`,
+          {
+            action: "unlock",
+            studentId: stuDocId,
+            remoteUnlockId: "u_force_rescue_98",
+          },
+          { Authorization: "Bearer test-primary-teacher-token", "X-Forwarded-For": "203.0.113.98" }
+        );
+        assert.equal(forceUnlockRes.status, 200);
+        assert.equal(forceUnlockRes.data?.ok, true);
+        assert.equal(lastTeacherPatchUnlockedLockId, "", "Forza sblocco su studente già sbloccato deve azzerare unlockedLockId stantio su Firestore");
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 3. Client source invariants: no remoteUnlockSeenRef poisoning, manual check button, leaveTimeRef clear + grace window, Forza sblocco button
+      const studentSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      assert.ok(studentSrc.includes("handleManualUnlockCheck"), "StudentView deve esporre il pulsante manuale di verifica sblocco");
+      assert.ok(studentSrc.includes("if (currentId && !validUnlockForThisLock)"), "onSnapshot non deve mai marcare come già visto un remoteUnlockId valido per il blocco corrente");
+      assert.ok(studentSrc.includes("leaveTimeRef.current = null;") && studentSrc.includes("unlockGraceUntilRef.current"), "releaseExamLock deve azzerare leaveTimeRef e concedere una breve finestra di grazia post-sblocco");
+      const monitorSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
+      assert.ok(monitorSrc.includes("Forza sblocco"), "ClassroomLiveMonitor deve offrire il pulsante Forza sblocco anche se il monitor mostra lo studente già sbloccato");
+    });
+
+    await runTest("Round 16 Security & Hygiene: reject array bodies su live/tts/verify-integrity/generate-variant, sanitizzazione Bearer relay e cancelResponseBody", async () => {
+      const hdrIp = { "X-Forwarded-For": "203.0.113.99" };
+      const teacherHdr = { Authorization: "Bearer test-primary-teacher-token", ...hdrIp };
+
+      // 1. Array JSON payloads MUST return HTTP 400 cleanly
+      const hbArr = await httpJsonRequest(port, "POST", "/api/live/heartbeat", [], hdrIp);
+      assert.equal(hbArr.status, 400, "/api/live/heartbeat deve rifiutare body JSON array con 400");
+
+      const actArr = await httpJsonRequest(port, "POST", "/api/live/action/PIN16", [], teacherHdr);
+      assert.equal(actArr.status, 400, "/api/live/action/:pin deve rifiutare body JSON array con 400");
+
+      const verArr = await httpJsonRequest(port, "POST", "/api/submissions/verify-integrity", [], teacherHdr);
+      assert.equal(verArr.status, 400, "/api/submissions/verify-integrity deve rifiutare body JSON array con 400");
+
+      const verSubArr = await httpJsonRequest(port, "POST", "/api/submissions/verify-integrity", { submission: [] }, teacherHdr);
+      assert.equal(verSubArr.status, 400, "/api/submissions/verify-integrity deve rifiutare submission array con 400");
+
+      const ttsArr = await httpJsonRequest(port, "POST", "/api/tts", [], hdrIp);
+      assert.equal(ttsArr.status, 400, "/api/tts deve rifiutare body JSON array con 400");
+
+      const varArr = await httpJsonRequest(port, "POST", "/api/generate-variant", [], teacherHdr);
+      assert.equal(varArr.status, 400, "/api/generate-variant deve rifiutare body JSON array con 400");
+
+      const varJsonArr = await httpJsonRequest(port, "POST", "/api/generate-variant", { examJson: "[1,2,3]" }, teacherHdr);
+      assert.equal(varJsonArr.status, 400, "/api/generate-variant deve rifiutare examJson array con 400");
+
+      // 2. Oversized or whitespace-containing Bearer headers on student relay endpoints MUST be stripped before Firestore REST fetch
+      let capturedSaveAuth: string | null | undefined;
+      let capturedPlanAuth: string | null | undefined;
+      let ytBodyCanceled = false;
+      let listBodyCanceled = false;
+      const origFetch = globalThis.fetch;
+      try {
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const url = String(input || "");
+          const method = String(init?.method || "GET").toUpperCase();
+          if (url.includes("/valutazioni?documentId=sub_r16_safe") && method === "POST") {
+            capturedSaveAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+            return new Response(JSON.stringify({ name: "ok" }), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
+          if (url.includes("/valutazioni/sub_r16_plan") && method === "PATCH") {
+            capturedPlanAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+            return new Response(JSON.stringify({ name: "ok" }), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
+          if (url.includes("youtube.com/oembed")) {
+            return {
+              ok: false,
+              status: 404,
+              body: { cancel: async () => { ytBodyCanceled = true; } },
+            } as unknown as Response;
+          }
+          if (url.includes(":runQuery") && method === "POST") {
+            return {
+              ok: false,
+              status: 500,
+              body: { cancel: async () => { listBodyCanceled = true; } },
+            } as unknown as Response;
+          }
+          return origFetch(input, init);
+        }) as typeof fetch;
+
+        const badBearer = `Bearer ${"A".repeat(9000)}`;
+        const saveRes = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/submissions/save",
+          {
+            docId: "sub_r16_safe",
+            submissionData: {
+              Timestamp: "2026-12-18T10:00:00.000Z",
+              Tipo: "Quiz",
+              Email: "studente.r16@scuola.it",
+              Classe: "4A",
+              Voto_Suggerito: "7.5",
+            },
+          },
+          { Authorization: badBearer, ...hdrIp }
+        );
+        assert.equal(saveRes.status, 200);
+        assert.equal(capturedSaveAuth, undefined, "Bearer sovradimensionato non deve essere inoltrato a Firestore REST su /api/submissions/save");
+
+        const planRes = await httpJsonRequest(
+          port,
+          "PATCH",
+          "/api/submissions/recovery-plan/sub_r16_plan",
+          { pianoRecupero: "### Piano\n- Ripassa il capitolo 2." },
+          { Authorization: "Bearer bad token with spaces", ...hdrIp }
+        );
+        assert.equal(planRes.status, 200);
+        assert.equal(capturedPlanAuth, undefined, "Bearer con spazi non deve essere inoltrato a Firestore REST su /api/submissions/recovery-plan");
+
+        const ytRes = await httpJsonRequest(
+          port,
+          "GET",
+          `/api/youtube-metadata?url=${encodeURIComponent("https://www.youtube.com/watch?v=dQw4w9WgXcQ")}`,
+          undefined,
+          teacherHdr
+        );
+        assert.equal(ytRes.status, 200);
+        assert.equal(ytRes.data?.metadataUnavailable, true);
+        assert.equal(ytBodyCanceled, true, "Il body non-OK di YouTube oEmbed deve essere cancellato per evitare socket leak");
+
+        const listRes = await httpJsonRequest(port, "GET", "/api/submissions/list?pin=R16ERR", undefined, teacherHdr);
+        assert.equal(listRes.status, 502);
+        assert.equal(listBodyCanceled, true, "Il body non-OK di /api/submissions/list deve essere cancellato per evitare socket leak");
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 3. Static safeguard assertions on firebase-blueprint.json & TeacherDashboard backup cap
+      const bp = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "firebase-blueprint.json"), "utf8"));
+      assert.ok(bp?.entities?.valutazione?.properties?.Punteggio_MC, "firebase-blueprint.json deve includere Punteggio_MC");
+      assert.ok(bp?.entities?.active_session?.properties?.severityPreset, "firebase-blueprint.json deve includere severityPreset");
+      const dashSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(dashSrc.includes("MAX_LIBRARY_BACKUP_BYTES"), "TeacherDashboard deve usare MAX_LIBRARY_BACKUP_BYTES per il controllo dimensione backup");
+      assert.ok(dashSrc.includes("deferredFilteredCount"), "TeacherDashboard deve memoizzare deferredFilteredCount");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

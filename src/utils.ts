@@ -1392,7 +1392,11 @@ export function isEvaluationPending(evaluation: any): boolean {
  * validation of a previously pending submission).
  */
 export function hasTeacherValidatedGrade(sub: any): boolean {
-  if (!sub || !sub.Convalida_Docente_At) return false;
+  if (!sub) return false;
+  const hasTeacherStamp =
+    Boolean(sub.Convalida_Docente_At) ||
+    Boolean(String(sub.Voto_Originale_IA ?? "").trim());
+  if (!hasTeacherStamp) return false;
   const raw = String(sub.Voto_Suggerito ?? "").trim();
   if (!raw || raw.toUpperCase().includes("N.V.")) return false;
   const num = parseItalianGrade(raw);

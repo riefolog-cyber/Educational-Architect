@@ -1221,7 +1221,7 @@ export default function ClassroomLiveMonitor({
             lockState: "unlocked",
             locked: false,
             unlockedAt: new Date().toISOString(),
-            ...(targetStudent?.lockId ? { unlockedLockId: targetStudent.lockId.slice(0, 128) } : {}),
+            unlockedLockId: targetStudent?.locked && targetStudent?.lockId ? targetStudent.lockId.slice(0, 128) : "",
           });
           unlockedAny = true;
         } catch (fsErr) {
@@ -1281,7 +1281,7 @@ export default function ClassroomLiveMonitor({
               lockState: "unlocked",
               locked: false,
               unlockedAt: nowIso,
-              ...(s.lockId ? { unlockedLockId: s.lockId.slice(0, 128) } : {}),
+              unlockedLockId: s.lockId ? s.lockId.slice(0, 128) : "",
             })
           )
         );
@@ -3657,6 +3657,28 @@ export default function ClassroomLiveMonitor({
                             {noticeSentId === student.id ? <Check className="w-3 h-3" /> : <MessageSquare className="w-3 h-3" />}
                             <span>{noticeSentId === student.id ? "Inviato" : "Avviso"}</span>
                           </button>
+                          {!student.locked && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoteUnlock(student.id)}
+                              disabled={Boolean(unlockingId) || unlockingAll}
+                              title={`Re-invia segnale di sblocco a ${getMonitorName(student)} se il dispositivo risulta ancora bloccato`}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors shrink-0 disabled:opacity-50 ${
+                                unlockSuccessId === student.id
+                                  ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35"
+                                  : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-emerald-500/15 text-slate-600 dark:text-slate-300 hover:text-emerald-800 dark:hover:text-emerald-200 border border-[#E2DFD6] dark:border-white/10 hover:border-emerald-500/35"
+                              }`}
+                            >
+                              {unlockSuccessId === student.id ? (
+                                <Check className="w-3 h-3" />
+                              ) : unlockingId === student.id ? (
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Unlock className="w-3 h-3" />
+                              )}
+                              <span>{unlockSuccessId === student.id ? "Re-inviato" : "Forza sblocco"}</span>
+                            </button>
+                          )}
                         </div>
                       )}
 

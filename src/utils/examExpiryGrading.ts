@@ -2,7 +2,15 @@ import type { Answers, SavedSubmission } from "../types";
 import { normalizeClassLabel } from "./classGrouping";
 import { isDeferredUnlockedForStudent } from "./deferredSolutions";
 import { parseExamExpiryMs } from "./examTimeGate";
-import { isSubmissionPendingGrade, parseFlexibleTimestampMs, safeParseJson } from "../utils";
+import {
+  collectExamMultipleChoice,
+  collectQuizOpenEnded,
+  collectWorkbookFillInTheBlank,
+  collectWorkbookReflections,
+  isSubmissionPendingGrade,
+  parseFlexibleTimestampMs,
+  safeParseJson,
+} from "../utils";
 
 export interface LiveStudentExpirySnapshot {
   id: string;
@@ -283,14 +291,54 @@ function isActivelySelfEvaluating(
  * teacher disabled AI open-ended grading ("Valutazione senza IA", D.M. 215/2026).
  */
 export function isSubmissionEligibleForAutoAiRetry(
-  sub: Pick<SavedSubmission, "Voto_Suggerito" | "Full_Evaluation" | "Tipo" | "Domande_Esame" | "Risposte_Studente">,
+  sub: Pick<
+    SavedSubmission,
+    "Voto_Suggerito" | "Full_Evaluation" | "Tipo" | "Domande_Esame" | "Risposte_Studente"
+  > & {
+    Feedback_Generale?: string;
+    Convalida_Docente_At?: string;
+    Voto_Originale_IA?: string;
+  },
   sessionDisableAiOpenGrading?: boolean
 ): boolean {
   if (!isSubmissionPendingGrade(sub)) return false;
   if (sessionDisableAiOpenGrading === true) return false;
   const ev = safeParseJson(sub.Full_Evaluation);
-  if (ev && typeof ev === "object" && ev.aiOpenGradingDisabled === true) {
+  if (ev && typeof ev === "object") {
+    if (ev.aiOpenGradingDisabled === true) {
+      return false;
+    }
+    const reasonLower = String(ev.manualReviewReason || "").toLowerCase();
+    if (
+      reasonLower.includes("valutazione senza ia") ||
+      reasonLower.includes("riservate interamente alla correzione manuale")
+    ) {
+      return false;
+    }
+  }
+  const feedbackLower = String(sub.Feedback_Generale || "").toLowerCase();
+  if (
+    feedbackLower.includes("valutazione senza ia") ||
+    feedbackLower.includes("riservate interamente alla correzione manuale")
+  ) {
     return false;
+  }
+  if (
+    sub.Domande_Esame !== undefined &&
+    sub.Domande_Esame !== null &&
+    String(sub.Domande_Esame).trim() !== ""
+  ) {
+    const examObj = safeParseJson(sub.Domande_Esame);
+    if (examObj && typeof examObj === "object") {
+      const totalQuestions =
+        collectExamMultipleChoice(examObj).length +
+        collectQuizOpenEnded(examObj).length +
+        collectWorkbookFillInTheBlank(examObj).length +
+        collectWorkbookReflections(examObj).length;
+      if (totalQuestions === 0) {
+        return false;
+      }
+    }
   }
   return true;
 }
