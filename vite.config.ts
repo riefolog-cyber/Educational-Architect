@@ -41,8 +41,8 @@ export default defineConfig(() => {
           name: 'Educational Architect',
           short_name: 'EduArchitect',
           description: 'Piattaforma scolastica per verifiche, quiz e workbook con valutazione formativa e tenuta offline.',
-          theme_color: '#090D14',
-          background_color: '#090D14',
+          theme_color: '#0C0F14',
+          background_color: '#0C0F14',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -69,9 +69,28 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
-          // Teacher-only PDF/ZIP export chunks (~475 KB) are loaded lazily on demand;
-          // excluding them from SW precache cuts initial classroom Wi-Fi download size.
-          globIgnores: ['**/jspdf*.js', '**/jszip*.js', '**/*unused-jspdf*.js'],
+          // Exclude teacher-only lazy chunks & PDF/ZIP libraries (~1.2 MB total) from SW precache
+          // so student devices on school Wi-Fi only download the lean student/offline exam runtime.
+          globIgnores: [
+            '**/jspdf*.js',
+            '**/jszip*.js',
+            '**/*unused-jspdf*.js',
+            '**/TeacherDashboard-*.js',
+            '**/ClassroomLiveMonitor-*.js',
+            '**/GoogleFormsImportModal-*.js',
+            '**/ZeroPiiRosterModal-*.js',
+            '**/SubmissionDetailModal-*.js',
+            '**/ExamItemAnalysisPanel-*.js',
+            '**/AiExamGeneratorModal-*.js',
+            '**/ExamPreviewModal-*.js',
+            '**/ElectronicRegisterExportModal-*.js',
+            '**/ExamLibraryPanel-*.js',
+            '**/PrintableLedgerModal-*.js',
+            '**/TeacherArchiveModal-*.js',
+            '**/TeacherAccessHelpModal-*.js',
+            '**/pdfExport-*.js',
+            '**/examAnalytics-*.js',
+          ],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//, /^\/node_modules\//, /^\/@/, /^\/src\//, /^\/server(\/|\.)/i, /\.(cjs|map)$/i],
           runtimeCaching: [

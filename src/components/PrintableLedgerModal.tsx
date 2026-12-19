@@ -115,11 +115,11 @@ export default function PrintableLedgerModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm overflow-y-auto animate-fadeIn"
+      className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm overflow-y-auto animate-fadeIn"
     >
-      <div className="printable-report-shell bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] rounded-2xl w-full max-w-5xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
+      <div className="printable-report-shell bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl w-full max-w-5xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
         {/* Top Action Bar (hidden during print) */}
-        <div className="print:hidden p-4 bg-slate-100 dark:bg-[#090D14] border-b border-[#E2DFD6] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="print:hidden p-4 bg-slate-100 dark:bg-[#0C0F14] border-b border-[#DCE2EC] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <FileSpreadsheet className="w-5 h-5 text-sky-700 dark:text-sky-400 shrink-0" />
             <div className="min-w-0">
@@ -134,12 +134,12 @@ export default function PrintableLedgerModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
+            <label className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeSignature}
                 onChange={(e) => setIncludeSignature(e.target.checked)}
-                className="accent-emerald-500 cursor-pointer"
+                className="accent-blue-500 cursor-pointer"
               />
               <span>Spazio Firma</span>
             </label>
@@ -162,7 +162,7 @@ export default function PrintableLedgerModal({
             <button
               type="button"
               onClick={handlePrint}
-              className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
               title="Apri la finestra di stampa del browser (stampa su carta o Salva come PDF)"
             >
               <Printer className="w-4 h-4" />
@@ -173,7 +173,7 @@ export default function PrintableLedgerModal({
               type="button"
               onClick={onClose}
               aria-label="Chiudi anteprima tabellone"
-              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-xl bg-white dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] transition-colors cursor-pointer"
+              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-xl bg-white dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -187,12 +187,12 @@ export default function PrintableLedgerModal({
         )}
 
         {/* Printable A4 White Sheet Area */}
-        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-100 dark:bg-[#090D14] text-left print:p-0 print:bg-white print:text-black">
+        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-100 dark:bg-[#0C0F14] text-left print:p-0 print:bg-white print:text-black">
           <div className="max-w-4xl mx-auto bg-white text-slate-900 p-6 sm:p-10 rounded-2xl shadow-xl print:shadow-none print:p-0 print:rounded-none print:max-w-none text-xs font-sans space-y-5">
             {/* Official Header Box */}
             <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 sm:p-5 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[10px] tracking-widest uppercase font-bold text-emerald-700">
+                <p className="text-[10px] tracking-widest uppercase font-bold text-blue-700">
                   Educational Architect | Verbale e Tabellone Scrutinio Prova
                 </p>
                 {summary.blindMode && (
@@ -243,7 +243,7 @@ export default function PrintableLedgerModal({
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   Sufficienze (&ge; 6)
                 </p>
-                <p className="text-base font-extrabold text-emerald-700 mt-0.5 tabular-nums">
+                <p className="text-base font-extrabold text-blue-700 mt-0.5 tabular-nums">
                   {passText}
                 </p>
               </div>
@@ -324,7 +324,7 @@ export default function PrintableLedgerModal({
                         <td className="py-2 px-2 text-slate-700">{row.assignedFila}</td>
                         <td
                           className={`py-2 px-2.5 font-bold tabular-nums ${
-                            isBelowPass ? "text-rose-700" : "text-emerald-700"
+                            isBelowPass ? "text-rose-700" : "text-blue-700"
                           }`}
                         >
                           {gradeWithQuestions}

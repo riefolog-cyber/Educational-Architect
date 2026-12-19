@@ -7473,9 +7473,9 @@ test("Tabellone PDF: buildExamLedgerSummary gestisce Pin/Titolo/Nome non stringa
   assert.deepEqual(savedNames, ["tabellone_prova.pdf", "tabellone_prova.pdf"]);
 });
 
-test("Editorial Atelier 2.0 Theme: THEME_COLORS e readStoredTheme gestiscono fallback SSR/Node senza crash", () => {
-  assert.equal(THEME_COLORS.light, "#F5F4EF");
-  assert.equal(THEME_COLORS.dark, "#090D14");
+test("Swiss-Academic Graphite & Porcelain Theme: THEME_COLORS e readStoredTheme gestiscono fallback SSR/Node senza crash", () => {
+  assert.equal(THEME_COLORS.light, "#F7F8FA");
+  assert.equal(THEME_COLORS.dark, "#0C0F14");
   assert.equal(readStoredTheme(), "dark");
 });
 

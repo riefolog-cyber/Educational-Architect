@@ -7255,6 +7255,142 @@ async function main() {
       assert.ok(dashSrc.includes("MAX_LIBRARY_BACKUP_BYTES"), "TeacherDashboard deve usare MAX_LIBRARY_BACKUP_BYTES per il controllo dimensione backup");
       assert.ok(dashSrc.includes("deferredFilteredCount"), "TeacherDashboard deve memoizzare deferredFilteredCount");
     });
+
+    await runTest("Round 17–18 Visual & Security System: relay sanitizzati, log chiave redatto, asset WebP Swiss-Academic leggeri e CSS Graphite & Cobalt coerente", async () => {
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.equal(
+        serverSrc.includes("const authHeader = String(req.headers.authorization"),
+        false,
+        "Nessun relay server.ts deve inoltrare req.headers.authorization grezzo"
+      );
+      assert.equal(
+        serverSrc.includes("startupKey.slice(-4)"),
+        false,
+        "I log di avvio non devono esporre suffissi di GEMINI_API_KEY"
+      );
+      const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+      assert.ok(cssSrc.includes("@custom-variant dark"), "src/index.css deve mantenere @custom-variant dark");
+      assert.ok(cssSrc.includes(".ea-skip-link"), "src/index.css deve includere lo stile accessibile skip-link");
+      assert.ok(cssSrc.includes("Outfit") && cssSrc.includes("DM Sans"), "src/index.css deve dichiarare la tipografia Swiss-Academic Outfit + DM Sans");
+      for (const rel of [
+        "src/assets/images/hero_swiss_academy.webp",
+        "src/assets/images/emblem_cobalt_arch.webp",
+        "src/assets/images/student_desk_focus.webp",
+      ]) {
+        const stat = fs.statSync(path.resolve(process.cwd(), rel));
+        assert.ok(stat.size > 0 && stat.size < 120 * 1024, `${rel} deve esistere ed essere ottimizzato (<120 KB)`);
+      }
+      const appSrc = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+      assert.equal(/#F5F4EF|#090D14|#D4A55A|#7A5110|emerald-|teal-/.test(appSrc), false, "src/App.tsx non deve contenere token delle vecchie palette");
+    });
+
+    await runTest("Round 18 Hardening & UX: rifiuto body JSON array (400), rate limiter catch-all /api/*, fix input time chiaro e zero pillole statiche StudentView", async () => {
+      // 1. Live HTTP PoC checks: array JSON payloads must return HTTP 400 cleanly
+      const saveArrRes = await httpJsonRequest(port, "POST", "/api/submissions/save", [] as any);
+      assert.equal(saveArrRes.status, 400, "/api/submissions/save deve rifiutare body JSON array con 400");
+
+      const recArrRes = await httpJsonRequest(port, "PATCH", "/api/submissions/recovery-plan/doc_r18_test", [] as any);
+      assert.equal(recArrRes.status, 400, "/api/submissions/recovery-plan/:docId deve rifiutare body JSON array con 400");
+
+      const unlockArrRes = await httpJsonRequest(port, "POST", "/api/session/unlock-solutions", [] as any);
+      assert.equal(unlockArrRes.status, 400, "/api/session/unlock-solutions deve rifiutare body JSON array con 400");
+
+      // 2. Unknown /api/* catch-all still returns structured 404 JSON with no-store and has rate limiter wired
+      const unknownRes = await originalFetch(`http://127.0.0.1:${port}/api/r18-unknown-probe`);
+      assert.equal(unknownRes.status, 404);
+      assert.ok(String(unknownRes.headers.get("cache-control") || "").includes("no-store"));
+      const unknownJson = await unknownRes.json();
+      assert.equal(typeof unknownJson?.error, "string");
+
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(
+        serverSrc.includes('app.all("/api/*", liveRelayRateLimiter,'),
+        "Il catch-all /api/* deve includere il rate limiter liveRelayRateLimiter"
+      );
+
+      // 3. UI & Follow-Up UX regression checks
+      const dashSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(
+        dashSrc.includes("dark:[color-scheme:dark]"),
+        "L'input orario di TeacherDashboard deve applicare [color-scheme:dark] solo in tema scuro"
+      );
+      assert.ok(dashSrc.includes("Copia PIN"), "TeacherDashboard deve offrire il pulsante rapido Copia PIN");
+
+      const filterBarSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherSubmissionsFilterBar.tsx"), "utf8");
+      assert.ok(filterBarSrc.includes("Azzera tutti i filtri"), "TeacherSubmissionsFilterBar deve includere la barra di riepilogo e azzeramento filtri");
+
+      const studentSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      assert.ok(studentSrc.includes("student_desk_focus.webp"), "StudentView deve integrare il visual studio nel layout split");
+      assert.ok(studentSrc.includes("Media esiti"), "StudentView deve mostrare la barra di riepilogo formativo nella scheda esiti");
+      assert.equal(/#7A5110|#8A5D16|#E6C282/.test(studentSrc), false, "StudentView non deve contenere vecchi codici colore ambra-marrone");
+    });
+
+    await runTest("Round 19 Security, Perf & UX: blocco HTTP Parameter Pollution (400), precache PWA snello per alunni, icone PNG coerenti e link diretto PIN", async () => {
+      // 1. Live HTTP PoC checks against repeated array query params (?k=a&k=b) with authenticated teacher header
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const urlStr = typeof input === "string" ? input : String(input?.url || "");
+        if (urlStr.includes("identitytoolkit.googleapis.com")) {
+          return new Response(
+            JSON.stringify({
+              users: [{ localId: "teacher-r19", email: "riefolog@gmail.com", emailVerified: true }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return origFetch(input, init);
+      }) as any;
+
+      try {
+        const teacherHdr = {
+          Authorization: "Bearer valid_teacher_token_round19_hpp_check",
+          "X-Forwarded-For": "203.0.113.199",
+        };
+
+        const hppRoutes = [
+          "/api/submissions/list?pin=A1&pin=B2",
+          "/api/youtube-metadata?url=https://youtu.be/dQw4w9WgXcQ&url=https://evil.example",
+          "/api/forms-import?url=https://docs.google.com/forms/d/e/1/viewform&url=https://evil.example",
+          "/api/forms-script?app=https://script.google.com/macros/s/abc/exec&app=https://evil.example",
+          "/api/google/oauth/result?id=abc&id=def",
+          "/api/live/sessions?force=1&force=0",
+          "/api/live/students/R19PIN?ramOnly=1&ramOnly=0",
+          "/api/generate-exam?topic=Storia&topic=Geografia",
+        ];
+
+        for (const route of hppRoutes) {
+          const r = await httpJsonRequest(port, "GET", route, undefined, teacherHdr);
+          assert.equal(r.status, 400, `${route} deve rifiutare parametri query duplicati (array) con HTTP 400`);
+        }
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 2. Performance & PWA precache assertions
+      const viteSrc = fs.readFileSync(path.resolve(process.cwd(), "vite.config.ts"), "utf8");
+      assert.ok(viteSrc.includes("**/TeacherDashboard-*.js"), "vite.config.ts deve escludere TeacherDashboard dal precache SW degli alunni");
+      assert.ok(viteSrc.includes("**/ClassroomLiveMonitor-*.js"), "vite.config.ts deve escludere ClassroomLiveMonitor dal precache SW degli alunni");
+      for (const iconRel of [
+        "public/apple-touch-icon.png",
+        "public/pwa-192x192.png",
+        "public/pwa-512x512.png",
+        "public/pwa-maskable-512x512.png",
+      ]) {
+        const st = fs.statSync(path.resolve(process.cwd(), iconRel));
+        assert.ok(st.size > 0 && st.size < 30 * 1024, `${iconRel} deve esistere ed essere ottimizzata (<30 KB)`);
+      }
+
+      // 3. Follow-up UX & accessibility assertions
+      const appSrc = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+      assert.ok(appSrc.includes('sp.get("pin")') && appSrc.includes("window.history.replaceState"), "App.tsx deve leggere, sanitizzare e ripulire ?pin= dall'URL");
+      const monitorSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
+      assert.ok(monitorSrc.includes("Copia link classe"), "ClassroomLiveMonitor deve offrire il pulsante Copia link classe");
+      assert.ok(monitorSrc.includes("document.hidden"), "ClassroomLiveMonitor deve mettere in pausa il tick del timer quando il tab è nascosto");
+      const studentSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      assert.ok(studentSrc.includes('role="alert"') && studentSrc.includes('aria-live="polite"'), "StudentView deve annunciare gli errori PIN con role=alert");
+      assert.ok(studentSrc.includes('aria-label="Cancella PIN inserito"'), "StudentView deve includere il tasto rapido per cancellare il PIN");
+      assert.ok(studentSrc.includes('role="button"') && studentSrc.includes("tabIndex={0}"), "Le righe cronologia di StudentView devono essere navigabili da tastiera");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

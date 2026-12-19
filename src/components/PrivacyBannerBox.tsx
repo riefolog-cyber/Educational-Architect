@@ -6,12 +6,12 @@ export function PrivacyBannerBox({ onOpenModal }: { onOpenModal: () => void }) {
       type="button"
       id="privacy-gdpr-banner"
       onClick={onOpenModal}
-      className="w-full ea-surface hover:border-emerald-600/40 dark:hover:border-emerald-500/40 p-5 rounded-2xl text-left transition-all duration-150 cursor-pointer group"
+      className="w-full ea-surface hover:border-blue-600/40 dark:hover:border-blue-500/40 p-5 rounded-2xl text-left transition-all duration-150 cursor-pointer group"
     >
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5 text-[#9A6B20] dark:text-[#D4A55A] font-medium">
+            <span className="inline-flex items-center gap-1.5 text-[#4338CA] dark:text-[#818CF8] font-medium">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span>D.M. 215/2026</span>
             </span>
@@ -22,7 +22,7 @@ export function PrivacyBannerBox({ onOpenModal }: { onOpenModal: () => void }) {
             <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
             <span>Garante 787/2026</span>
           </div>
-          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors">
+          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-blue-700 dark:group-hover:text-blue-300 transition-colors">
             Privacy by Design e controllo esclusivo docente
           </h3>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -31,7 +31,7 @@ export function PrivacyBannerBox({ onOpenModal }: { onOpenModal: () => void }) {
           </p>
         </div>
 
-        <div className="hidden sm:flex items-center gap-1 text-emerald-700 dark:text-emerald-400 text-xs font-medium shrink-0 mt-0.5 group-hover:translate-x-0.5 transition-transform whitespace-nowrap">
+        <div className="hidden sm:flex items-center gap-1 text-blue-700 dark:text-blue-400 text-xs font-medium shrink-0 mt-0.5 group-hover:translate-x-0.5 transition-transform whitespace-nowrap">
           <span>Dettagli</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </div>

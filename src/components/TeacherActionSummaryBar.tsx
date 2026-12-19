@@ -45,13 +45,13 @@ export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = (
       aria-label="Riepilogo rapido attività docente"
       className="ea-surface rounded-2xl overflow-hidden"
     >
-      <div className="px-4 sm:px-5 py-3 border-b border-[#E2DFD6] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-4 sm:px-5 py-3 border-b border-[#DCE2EC] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
-          <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#EFF3F8] tracking-tight">
+          <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F1F5F9] tracking-tight">
             Priorità di oggi
           </h3>
           {allClear && totalSubmissionsCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-300">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
               Registro in ordine
             </span>
@@ -63,7 +63,7 @@ export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = (
       </div>
 
       {/* Single-elevation 4-column hairline-divided metric strip (no nested card sandwiches) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E2DFD6] dark:divide-white/[0.08]">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#DCE2EC] dark:divide-white/[0.08]">
         {/* 1. Open / Pending N.V. */}
         <button
           type="button"
@@ -175,7 +175,7 @@ export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = (
           onClick={onSelectTodayOrLive}
           className={`text-left px-4 sm:px-5 py-4 transition-colors cursor-pointer flex items-start justify-between gap-3 ${
             activeLiveSessionsCount > 0
-              ? "bg-emerald-500/[0.07] dark:bg-emerald-500/10 hover:bg-emerald-500/[0.12] dark:hover:bg-emerald-500/15"
+              ? "bg-blue-500/[0.07] dark:bg-blue-500/10 hover:bg-blue-500/[0.12] dark:hover:bg-blue-500/15"
               : "hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
           }`}
         >
@@ -187,14 +187,14 @@ export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = (
               <p
                 className={`text-2xl font-display font-bold leading-none tabular-nums ${
                   activeLiveSessionsCount > 0 || todaySubmissionsCount > 0
-                    ? "text-emerald-700 dark:text-emerald-300"
+                    ? "text-blue-700 dark:text-blue-300"
                     : "text-slate-400 dark:text-slate-600"
                 }`}
               >
                 {todaySubmissionsCount}
               </p>
               {activeLiveSessionsCount > 0 && (
-                <span className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                <span className="text-xs font-mono font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
                   · {activeLiveSessionsCount} live
                 </span>
               )}
@@ -208,11 +208,11 @@ export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = (
             </p>
           </div>
           {activeLiveSessionsCount > 0 ? (
-            <Radio className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+            <Radio className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
           ) : (
             <CalendarClock
               className={`w-4 h-4 shrink-0 mt-0.5 ${
-                todaySubmissionsCount > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400 dark:text-slate-600"
+                todaySubmissionsCount > 0 ? "text-blue-600 dark:text-blue-400" : "text-slate-400 dark:text-slate-600"
               }`}
             />
           )}

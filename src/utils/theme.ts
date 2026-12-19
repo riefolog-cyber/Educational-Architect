@@ -2,8 +2,8 @@ export type AppTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "ea_theme";
 export const THEME_COLORS: Record<AppTheme, string> = {
-  light: "#F5F4EF",
-  dark: "#090D14",
+  light: "#F7F8FA",
+  dark: "#0C0F14",
 };
 
 export function readStoredTheme(): AppTheme {

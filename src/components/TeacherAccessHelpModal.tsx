@@ -30,15 +30,15 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
       aria-modal="true"
       aria-label="Chiarimenti tecnici accesso studenti"
       onClick={onClose}
-      className="fixed inset-0 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm z-50 flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-fadeIn"
+        className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-fadeIn"
       >
-        <div className="flex justify-between items-center bg-slate-100 dark:bg-[#090D14] p-5 border-b border-[#E2DFD6] dark:border-white/[0.08]">
+        <div className="flex justify-between items-center bg-slate-100 dark:bg-[#0C0F14] p-5 border-b border-[#DCE2EC] dark:border-white/[0.08]">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-slate-100 dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[#9A6B20] dark:text-[#D4A55A] rounded-xl">
+            <div className="p-2 bg-slate-100 dark:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] text-[#4338CA] dark:text-[#818CF8] rounded-xl">
               <HelpCircle className="w-5 h-5" />
             </div>
             <div>
@@ -63,7 +63,7 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
         <div className="p-5 sm:p-6 overflow-y-auto divide-y divide-slate-200/80 dark:divide-white/[0.06] text-xs leading-relaxed text-slate-600 dark:text-[#A3AFBF]">
           <div className="pb-4 space-y-1.5">
             <p className="font-display font-bold text-slate-900 dark:text-[#F3F5F8] text-sm">
-              <span className="font-mono text-emerald-700 dark:text-emerald-400 mr-2">01.</span>
+              <span className="font-mono text-blue-700 dark:text-blue-400 mr-2">01.</span>
               Limite di accessi simultanei: non esiste
             </p>
             <p>
@@ -73,11 +73,11 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
 
           <div className="py-4 space-y-1.5">
             <p className="font-display font-bold text-slate-900 dark:text-[#F3F5F8] text-sm">
-              <span className="font-mono text-[#9A6B20] dark:text-[#D4A55A] mr-2">02.</span>
+              <span className="font-mono text-[#4338CA] dark:text-[#818CF8] mr-2">02.</span>
               Policy Google Workspace per minori (&lt;18 anni)
             </p>
             <p>
-              Negli istituti italiani con Google Workspace for Education, Google blocca l&apos;accesso OAuth di terze parti per gli studenti minori di 18 anni con il messaggio <em className="text-slate-700 dark:text-[#C6D0DF]">&quot;Accesso bloccato: l&apos;amministratore della tua organizzazione non ha verificato questa app&quot;</em> (errore <code className="font-mono text-[#9A6B20] dark:text-[#D4A55A]">admin_policy_enforced</code>).
+              Negli istituti italiani con Google Workspace for Education, Google blocca l&apos;accesso OAuth di terze parti per gli studenti minori di 18 anni con il messaggio <em className="text-slate-700 dark:text-[#C6D0DF]">&quot;Accesso bloccato: l&apos;amministratore della tua organizzazione non ha verificato questa app&quot;</em> (errore <code className="font-mono text-[#4338CA] dark:text-[#818CF8]">admin_policy_enforced</code>).
             </p>
             <p className="text-slate-600 dark:text-[#8E9AAE]">
               Gli studenti maggiorenni o i docenti riescono invece ad accedere con Google perché i loro account non rientrano in tale restrizione.
@@ -95,12 +95,12 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
           </div>
 
           <div className="py-4 space-y-2">
-            <p className="font-display font-bold text-emerald-700 dark:text-emerald-300 text-sm">
-              <span className="font-mono text-emerald-700 dark:text-emerald-400 mr-2">04.</span>
+            <p className="font-display font-bold text-blue-700 dark:text-blue-300 text-sm">
+              <span className="font-mono text-blue-700 dark:text-blue-400 mr-2">04.</span>
               Soluzione garantita: Accesso Studente o Pseudonimizzazione
             </p>
             <p>
-              Dalla Home gli studenti possono usare la scheda <strong className="text-slate-900 dark:text-[#F3F5F8]">Studente</strong> (Nome, Cognome, Classe ed email scolastica) oppure la scheda <strong className="text-emerald-700 dark:text-emerald-300">Pseudonimizzazione</strong> (solo codice anonimo generato dal docente).
+              Dalla Home gli studenti possono usare la scheda <strong className="text-slate-900 dark:text-[#F3F5F8]">Studente</strong> (Nome, Cognome, Classe ed email scolastica) oppure la scheda <strong className="text-blue-700 dark:text-blue-300">Pseudonimizzazione</strong> (solo codice anonimo generato dal docente).
             </p>
             <ul className="list-disc list-inside text-slate-700 dark:text-[#C6D0DF] space-y-1 pt-1">
               <li>Funziona su qualsiasi computer, tablet o smartphone senza pop-up Google.</li>
@@ -128,11 +128,11 @@ export const TeacherAccessHelpModal: React.FC<TeacherAccessHelpModalProps> = ({
           </div>
         </div>
 
-        <div className="p-4 bg-slate-100 dark:bg-[#090D14] border-t border-[#E2DFD6] dark:border-white/[0.08] flex justify-end">
+        <div className="p-4 bg-slate-100 dark:bg-[#0C0F14] border-t border-[#DCE2EC] dark:border-white/[0.08] flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs cursor-pointer transition-colors"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
           >
             Ho capito, chiudi
           </button>

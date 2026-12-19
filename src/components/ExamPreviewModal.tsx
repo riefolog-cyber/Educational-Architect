@@ -328,10 +328,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         onClick={() => speakPreviewItem(itemId, textToRead)}
         className={`px-2 py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
           isPlaying
-            ? "bg-teal-500/25 text-teal-800 dark:text-teal-200 border-teal-400/60"
+            ? "bg-blue-500/25 text-blue-800 dark:text-blue-200 border-blue-400/60"
             : isLoading
-            ? "bg-[#D4A55A]/20 text-[#8A5D16] dark:text-[#E6C282] border-[#D4A55A]/50"
-            : "bg-white/95 dark:bg-[#101622]/90 text-slate-700 dark:text-slate-300 border-[#E2DFD6] dark:border-white/10 hover:border-teal-400/40 hover:text-teal-800 dark:hover:text-teal-200"
+            ? "bg-[#818CF8]/20 text-[#4338CA] dark:text-[#A5B4FC] border-[#818CF8]/50"
+            : "bg-white/95 dark:bg-[#131820]/90 text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10 hover:border-blue-400/40 hover:text-blue-800 dark:hover:text-blue-200"
         }`}
         title={isPlaying ? "Ferma lettura audio" : "Ascolta la resa vocale HD di questo testo"}
       >
@@ -340,7 +340,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         ) : isPlaying ? (
           <Square className="w-2.5 h-2.5 fill-current" />
         ) : (
-          <Volume2 className="w-3 h-3 text-teal-700 dark:text-teal-400" />
+          <Volume2 className="w-3 h-3 text-blue-700 dark:text-blue-400" />
         )}
         <span>{isLoading ? "Carico..." : isPlaying ? "Stop" : "Ascolta"}</span>
       </button>
@@ -359,7 +359,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         <img
           src={src}
           alt="Figura quesito"
-          className="max-h-48 rounded-xl border border-[#E2DFD6] dark:border-white/10 object-contain bg-slate-50 dark:bg-[#090D14]/60 p-1"
+          className="max-h-48 rounded-xl border border-[#DCE2EC] dark:border-white/10 object-contain bg-slate-50 dark:bg-[#0C0F14]/60 p-1"
         />
       </div>
     );
@@ -396,11 +396,11 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
     return (
       <div key={q?.id ?? `${prefixLabel}_${idx}`}>
         {renderIntroBlocks(q)}
-        <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 space-y-2.5">
+        <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-1">
               <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-snug whitespace-pre-line">
-                <span className="text-teal-700 dark:text-teal-400 font-mono mr-1.5">{prefixLabel}{idx + 1}.</span>
+                <span className="text-blue-700 dark:text-blue-400 font-mono mr-1.5">{prefixLabel}{idx + 1}.</span>
                 {q?.question || "Domanda"}
                 {q?.required === true && (
                   <span className="text-rose-700 dark:text-rose-400 font-bold ml-1" title="Domanda obbligatoria">*</span>
@@ -415,7 +415,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             <div className="flex items-center gap-1.5 shrink-0">
               {renderSpeakButton(speakId, mcSpeechText)}
               {q?.weight && Number(q.weight) !== 1 && (
-                <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-[#818CF8]/15 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/30 text-[10px] font-mono shrink-0">
                   Peso ×{q.weight}
                 </span>
               )}
@@ -431,22 +431,22 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                   key={oIdx}
                   className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
                     isCorrect
-                      ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-800 dark:text-emerald-200 font-semibold"
-                      : "bg-white/95 dark:bg-[#101622]/80 border-slate-200/80 dark:border-white/5 text-slate-700 dark:text-slate-300"
+                      ? "bg-blue-500/15 border-blue-400/50 text-blue-800 dark:text-blue-200 font-semibold"
+                      : "bg-white/95 dark:bg-[#131820]/80 border-slate-200/80 dark:border-white/5 text-slate-700 dark:text-slate-300"
                   }`}
                 >
                   <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400 shrink-0">
                     {oIdx < 26 ? String.fromCharCode(65 + oIdx) : String(oIdx + 1)}.
                   </span>
                   <span className="flex-1 whitespace-pre-line">{opt}</span>
-                  {isCorrect && <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />}
+                  {isCorrect && <CheckCircle className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />}
                 </div>
               );
             })}
           </div>
           {showTeacherKey && typeof q?.explanation === "string" && q.explanation.trim() && (
-            <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-900 dark:text-emerald-100 whitespace-pre-line">
-              <span className="font-bold text-emerald-700 dark:text-emerald-300">Spiegazione: </span>
+            <div className="p-2 rounded-xl bg-blue-500/10 border border-blue-500/25 text-[11px] text-blue-900 dark:text-blue-100 whitespace-pre-line">
+              <span className="font-bold text-blue-700 dark:text-blue-300">Spiegazione: </span>
               {q.explanation}
             </div>
           )}
@@ -486,11 +486,11 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
     return (
       <div key={q?.id ?? `${badge}_${idx}`}>
         {renderIntroBlocks(q)}
-        <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 space-y-2.5">
+        <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-1">
               <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-snug whitespace-pre-line">
-                <span className="text-[#9A6B20] dark:text-[#D4A55A] font-mono mr-1.5">{badge} {idx + 1}.</span>
+                <span className="text-[#4338CA] dark:text-[#818CF8] font-mono mr-1.5">{badge} {idx + 1}.</span>
                 {q?.question || "Quesito aperto"}
                 {q?.required === true && (
                   <span className="text-rose-700 dark:text-rose-400 font-bold ml-1" title="Domanda obbligatoria">*</span>
@@ -505,7 +505,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             <div className="flex items-center gap-1.5 shrink-0">
               {renderSpeakButton(speakId, `${String(q?.question || "")}${q?.description ? `. ${q.description}` : ""}`)}
               {q?.weight && Number(q.weight) !== 1 && (
-                <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-[#818CF8]/15 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/30 text-[10px] font-mono shrink-0">
                   Peso ×{q.weight}
                 </span>
               )}
@@ -515,7 +515,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           {hasChoice ? (
             isChoiceDropdown ? (
               <div className="space-y-1.5">
-                <div className="max-w-xs px-3 py-2 rounded-xl bg-white/95 dark:bg-[#101622]/80 border border-slate-300 dark:border-white/15 text-xs text-slate-600 dark:text-slate-400 flex items-center justify-between">
+                <div className="max-w-xs px-3 py-2 rounded-xl bg-white/95 dark:bg-[#131820]/80 border border-slate-300 dark:border-white/15 text-xs text-slate-600 dark:text-slate-400 flex items-center justify-between">
                   <span>Seleziona un&apos;opzione…</span>
                   <span className="text-[10px]">▾</span>
                 </div>
@@ -523,7 +523,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                   {choiceOptions.map((opt, oIdx) => (
                     <span
                       key={oIdx}
-                      className="px-2 py-0.5 rounded-lg bg-white dark:bg-[#101622]/70 border border-[#E2DFD6] dark:border-white/10 text-[11px] text-slate-700 dark:text-slate-300"
+                      className="px-2 py-0.5 rounded-lg bg-white dark:bg-[#131820]/70 border border-[#DCE2EC] dark:border-white/10 text-[11px] text-slate-700 dark:text-slate-300"
                     >
                       {opt}
                     </span>
@@ -535,22 +535,22 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 {choiceOptions.map((opt, oIdx) => (
                   <div
                     key={oIdx}
-                    className="px-3 py-2 rounded-xl bg-white/95 dark:bg-[#101622]/80 border border-slate-200/80 dark:border-white/5 text-xs text-slate-800 dark:text-slate-200 flex items-center gap-2.5"
+                    className="px-3 py-2 rounded-xl bg-white/95 dark:bg-[#131820]/80 border border-slate-200/80 dark:border-white/5 text-xs text-slate-800 dark:text-slate-200 flex items-center gap-2.5"
                   >
                     <span
                       className={`inline-block w-4 h-4 shrink-0 ${
                         isChoiceCheckbox ? "rounded" : "rounded-full"
-                      } border-2 border-slate-500 bg-slate-50 dark:bg-[#090D14]/70`}
+                      } border-2 border-slate-500 bg-slate-50 dark:bg-[#0C0F14]/70`}
                     />
                     <span className="whitespace-pre-line">{opt}</span>
                   </div>
                 ))}
                 {choiceHasOther && (
-                  <div className="px-3 py-2 rounded-xl bg-white/90 dark:bg-[#101622]/60 border border-dashed border-[#E2DFD6] dark:border-white/10 text-xs text-slate-600 dark:text-slate-400 flex items-center gap-2.5">
+                  <div className="px-3 py-2 rounded-xl bg-white/90 dark:bg-[#131820]/60 border border-dashed border-[#DCE2EC] dark:border-white/10 text-xs text-slate-600 dark:text-slate-400 flex items-center gap-2.5">
                     <span
                       className={`inline-block w-4 h-4 shrink-0 ${
                         isChoiceCheckbox ? "rounded" : "rounded-full"
-                      } border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#090D14]/70`}
+                      } border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#0C0F14]/70`}
                     />
                     <span className="italic">Altro: …</span>
                   </div>
@@ -558,10 +558,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               </div>
             )
           ) : hasGrid ? (
-            <div className="overflow-x-auto rounded-xl border border-[#E2DFD6] dark:border-white/10 bg-white/90 dark:bg-[#101622]/60">
+            <div className="overflow-x-auto rounded-xl border border-[#DCE2EC] dark:border-white/10 bg-white/90 dark:bg-[#131820]/60">
               <table className="w-full border-collapse text-left">
                 <thead>
-                  <tr className="border-b border-[#E2DFD6] dark:border-white/10 bg-slate-50 dark:bg-[#090D14]/60">
+                  <tr className="border-b border-[#DCE2EC] dark:border-white/10 bg-slate-50 dark:bg-[#0C0F14]/60">
                     <th className="py-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 min-w-[160px]">
                       Voce
                     </th>
@@ -586,7 +586,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                           <span
                             className={`inline-block w-4 h-4 ${
                               isGridCheckbox ? "rounded" : "rounded-full"
-                            } border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#090D14]/70`}
+                            } border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#0C0F14]/70`}
                           />
                         </td>
                       ))}
@@ -596,13 +596,13 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               </table>
             </div>
           ) : hasScale ? (
-            <div className="p-3 rounded-xl bg-white dark:bg-[#101622]/70 border border-[#E2DFD6] dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3 rounded-xl bg-white dark:bg-[#131820]/70 border border-[#DCE2EC] dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
               {q.scale?.lowLabel && <span className="text-[11px] text-slate-600 dark:text-slate-400">{q.scale.lowLabel}</span>}
               <div className="flex items-center gap-2 mx-auto flex-wrap">
                 {Array.from({ length: scaleHigh - scaleLow + 1 }, (_, i) => scaleLow + i).map((val) => (
                   <span
                     key={val}
-                    className="w-8 h-8 rounded-full border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#090D14]/70 text-xs font-mono font-bold text-slate-700 dark:text-slate-300 inline-flex items-center justify-center"
+                    className="w-8 h-8 rounded-full border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#0C0F14]/70 text-xs font-mono font-bold text-slate-700 dark:text-slate-300 inline-flex items-center justify-center"
                   >
                     {val}
                   </span>
@@ -611,7 +611,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               {q.scale?.highLabel && <span className="text-[11px] text-slate-600 dark:text-slate-400">{q.scale.highLabel}</span>}
             </div>
           ) : nativeInputType ? (
-            <div className="max-w-xs h-9 rounded-xl bg-white dark:bg-[#101622]/70 border border-[#E2DFD6] dark:border-white/10 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 font-mono flex items-center">
+            <div className="max-w-xs h-9 rounded-xl bg-white dark:bg-[#131820]/70 border border-[#DCE2EC] dark:border-white/10 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 font-mono flex items-center">
               {nativeInputType === "date"
                 ? "gg / mm / aaaa"
                 : nativeInputType === "time"
@@ -619,7 +619,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 : "gg / mm / aaaa  hh : mm"}
             </div>
           ) : (
-            <div className={`${q?.shortAnswer ? "h-9" : "h-14"} rounded-xl bg-white dark:bg-[#101622]/70 border border-dashed border-[#E2DFD6] dark:border-white/10 px-3 py-2 text-[11px] text-slate-500 italic`}>
+            <div className={`${q?.shortAnswer ? "h-9" : "h-14"} rounded-xl bg-white dark:bg-[#131820]/70 border border-dashed border-[#DCE2EC] dark:border-white/10 px-3 py-2 text-[11px] text-slate-500 italic`}>
               {q?.shortAnswer ? "Risposta breve..." : "Area di risposta scritta..."}
             </div>
           )}
@@ -641,17 +641,17 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
     return (
       <div
         key={f?.id ?? `fib_${idx}`}
-        className="p-3 rounded-xl bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 space-y-1.5"
+        className="p-3 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 space-y-1.5"
       >
         <div className="flex items-start justify-between gap-2">
           <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
-            <span className="text-teal-700 dark:text-teal-400 font-mono font-bold mr-1.5">F{idx + 1}.</span>
+            <span className="text-blue-700 dark:text-blue-400 font-mono font-bold mr-1.5">F{idx + 1}.</span>
             {maskFibSentence(f?.sentence, showTeacherKey, expected)}
           </p>
           <div className="flex items-center gap-1.5 shrink-0">
             {renderSpeakButton(speakId, maskedForAudio)}
             {f?.weight && Number(f.weight) !== 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-mono shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[#818CF8]/15 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/30 text-[10px] font-mono shrink-0">
                 Peso ×{f.weight}
               </span>
             )}
@@ -659,8 +659,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         </div>
         {renderImageBlock(f?.id)}
         {showTeacherKey && expected && (
-          <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
-            Soluzione attesa: <span className="font-mono bg-emerald-500/15 px-1.5 py-0.5 rounded">{expected}</span>
+          <p className="text-[11px] text-blue-700 dark:text-blue-300 font-semibold">
+            Soluzione attesa: <span className="font-mono bg-blue-500/15 px-1.5 py-0.5 rounded">{expected}</span>
           </p>
         )}
       </div>
@@ -675,13 +675,13 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-5"
     >
-      <div className="bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] w-full max-w-4xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col max-h-[92vh] animate-fadeIn">
+      <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] w-full max-w-4xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col max-h-[92vh] animate-fadeIn">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-100 dark:bg-[#090D14] px-5 py-4 border-b border-[#E2DFD6] dark:border-white/[0.08]">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-100 dark:bg-[#0C0F14] px-5 py-4 border-b border-[#DCE2EC] dark:border-white/[0.08]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2 bg-emerald-500/12 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 rounded-xl shrink-0">
+            <div className="p-2 bg-blue-500/12 border border-blue-500/25 text-blue-700 dark:text-blue-400 rounded-xl shrink-0">
               <Eye className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -689,14 +689,14 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold ${
                     summary.examType === "Quiz"
-                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25"
-                      : "bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border border-[#D4A55A]/30"
+                      ? "bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25"
+                      : "bg-[#818CF8]/12 text-[#4338CA] dark:text-[#818CF8] border border-[#818CF8]/30"
                   }`}
                 >
                   {summary.examType}
                 </span>
                 <span className="text-[11px] text-slate-600 dark:text-[#8E9AAE] flex items-center gap-1 tabular-nums">
-                  <Clock className="w-3 h-3 text-[#9A6B20] dark:text-[#D4A55A]" />
+                  <Clock className="w-3 h-3 text-[#4338CA] dark:text-[#818CF8]" />
                   Durata stimata ~{summary.estimatedMinutes} min
                 </span>
                 {simulateBes && (
@@ -714,7 +714,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
             title="Chiudi anteprima"
           >
             <X className="w-4 h-4" />
@@ -722,37 +722,37 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         </div>
 
         {/* Metrics & Controls Toolbar */}
-        <div className="px-5 py-3 bg-white/95 dark:bg-[#101622]/90 border-b border-slate-200/80 dark:border-white/5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-5 py-3 bg-white/95 dark:bg-[#131820]/90 border-b border-slate-200/80 dark:border-white/5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {summary.sectionsCount > 0 && (
-              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5 flex items-center gap-1">
-                <Layers className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
+              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5 flex items-center gap-1">
+                <Layers className="w-3 h-3 text-blue-700 dark:text-blue-400" />
                 {summary.sectionsCount} sezioni
               </span>
             )}
             {summary.mcCount > 0 && (
-              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
+              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
                 {summary.mcCount} crocette
               </span>
             )}
             {summary.fibCount > 0 && (
-              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
+              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
                 {summary.fibCount} completamenti
               </span>
             )}
             {summary.openEndedCount > 0 && (
-              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
+              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
                 {summary.openEndedCount} aperte
               </span>
             )}
             {summary.reflectionCount > 0 && (
-              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
+              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/5">
                 {summary.reflectionCount} riflessioni
               </span>
             )}
             {keyAudit.valid ? (
               <span
-                className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center gap-1 font-semibold"
+                className="px-2 py-1 rounded-lg bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 flex items-center gap-1 font-semibold"
                 title="Tutte le chiavi di correzione risultano valide prima del lancio"
               >
                 <CheckCircle className="w-3 h-3" />
@@ -775,8 +775,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               onClick={() => setTestReadAloud((v) => !v)}
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
                 testReadAloud
-                  ? "bg-teal-500/20 text-teal-800 dark:text-teal-200 border-teal-400/50"
-                  : "bg-slate-50 dark:bg-[#090D14]/70 text-slate-700 dark:text-slate-300 border-[#E2DFD6] dark:border-white/10 hover:border-teal-400/40"
+                  ? "bg-blue-500/20 text-blue-800 dark:text-blue-200 border-blue-400/50"
+                  : "bg-slate-50 dark:bg-[#0C0F14]/70 text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10 hover:border-blue-400/40"
               }`}
               title="Mostra i pulsanti Ascolta su ogni domanda per verificare la pronuncia e le pause prima del lancio"
             >
@@ -785,7 +785,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             </button>
 
             {testReadAloud && (
-              <div className="flex items-center rounded-xl bg-slate-50/95 dark:bg-[#090D14]/80 border border-[#E2DFD6] dark:border-white/10 p-0.5">
+              <div className="flex items-center rounded-xl bg-slate-50/95 dark:bg-[#0C0F14]/80 border border-[#DCE2EC] dark:border-white/10 p-0.5">
                 {TTS_VOICE_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
@@ -796,7 +796,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                     }}
                     className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
                       previewVoice === opt.id
-                        ? "bg-teal-500/25 text-teal-800 dark:text-teal-200"
+                        ? "bg-blue-500/25 text-blue-800 dark:text-blue-200"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                     }`}
                   >
@@ -812,7 +812,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
                 simulateBes
                   ? "bg-sky-500/20 text-sky-800 dark:text-sky-200 border-sky-400/50"
-                  : "bg-slate-50 dark:bg-[#090D14]/70 text-slate-700 dark:text-slate-300 border-[#E2DFD6] dark:border-white/10 hover:border-sky-400/40"
+                  : "bg-slate-50 dark:bg-[#0C0F14]/70 text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10 hover:border-sky-400/40"
               }`}
               title={`Simula la riduzione dei distrattori BES/DSA (${summary.besReducedMcCount} quesiti interessati)`}
             >
@@ -828,8 +828,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
               onClick={() => setShowTeacherKey((v) => !v)}
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
                 showTeacherKey
-                  ? "bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-400/50"
-                  : "bg-slate-50 dark:bg-[#090D14]/70 text-slate-700 dark:text-slate-300 border-[#E2DFD6] dark:border-white/10 hover:border-emerald-400/40"
+                  ? "bg-blue-500/20 text-blue-800 dark:text-blue-200 border-blue-400/50"
+                  : "bg-slate-50 dark:bg-[#0C0F14]/70 text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10 hover:border-blue-400/40"
               }`}
             >
               <KeyRound className="w-3.5 h-3.5" />
@@ -859,7 +859,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             </div>
           )}
           {typeof displayData?.description === "string" && displayData.description.trim() && (
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
               {displayData.description}
             </div>
           )}
@@ -891,7 +891,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             <>
               {rootMc.length > 0 && (
                 <div className="space-y-2.5">
-                  <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                  <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
                     <CheckSquare className="w-3.5 h-3.5" />
                     <span>Scelta multipla ({rootMc.length})</span>
                   </p>
@@ -903,7 +903,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
 
               {rootFib.length > 0 && (
                 <div className="space-y-2.5">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
                     Completamento Testo ({rootFib.length})
                   </p>
                   <div className="space-y-2">{rootFib.map((f, idx) => renderFibCard(f, idx))}</div>
@@ -912,7 +912,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
 
               {rootOe.length > 0 && (
                 <div className="space-y-2.5">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#8A5D16] dark:text-[#E6C282] flex items-center gap-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#4338CA] dark:text-[#A5B4FC] flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5" />
                     <span>Domande Aperte ({rootOe.length})</span>
                   </p>
@@ -963,10 +963,10 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
             return (
               <div
                 key={sIdx}
-                className="p-4 rounded-2xl bg-slate-50/80 dark:bg-[#090D14]/40 border border-[#E2DFD6] dark:border-white/10 space-y-3.5"
+                className="p-4 rounded-2xl bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-[#DCE2EC] dark:border-white/10 space-y-3.5"
               >
-                <div className="border-b border-[#E2DFD6] dark:border-white/10 pb-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                <div className="border-b border-[#DCE2EC] dark:border-white/10 pb-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-blue-700 dark:text-blue-400">
                     Sezione {sIdx + 1} di {sections.length}
                   </span>
                   <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white whitespace-pre-line">
@@ -980,9 +980,9 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 </div>
 
                 {typeof sec?.sintesi === "string" && sec.sintesi.trim() && (
-                  <div className="p-3 rounded-xl bg-white dark:bg-[#101622]/70 border border-slate-200/80 dark:border-white/5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed flex items-start justify-between gap-2.5">
+                  <div className="p-3 rounded-xl bg-white dark:bg-[#131820]/70 border border-slate-200/80 dark:border-white/5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed flex items-start justify-between gap-2.5">
                     <div className="flex gap-2 min-w-0">
-                      <BookOpen className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
+                      <BookOpen className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
                       <p className="whitespace-pre-line">{sec.sintesi}</p>
                     </div>
                     {renderSpeakButton(`preview_sintesi_${sIdx}`, `${sec?.title ? `${sec.title}. ` : ""}${sec.sintesi}`)}
@@ -1038,8 +1038,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 )}
 
                 {secGlossary.length > 0 && (
-                  <div className="p-3 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#D4A55A]/25 space-y-1.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#8A5D16] dark:text-[#E6C282]">
+                  <div className="p-3 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-[#818CF8]/25 space-y-1.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#4338CA] dark:text-[#A5B4FC]">
                       Glossario ({secGlossary.length} termini)
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
@@ -1053,8 +1053,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
                 )}
 
                 {secChecklist.length > 0 && (
-                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-500/20 space-y-1">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                  <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-500/20 space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1">
                       <CheckSquare className="w-3 h-3" />
                       Checklist di autovalutazione
                     </p>
@@ -1081,14 +1081,14 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 bg-slate-100 dark:bg-[#090D14] border-t border-[#E2DFD6] dark:border-white/[0.08] flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 bg-slate-100 dark:bg-[#0C0F14] border-t border-[#DCE2EC] dark:border-white/[0.08] flex items-center justify-between gap-3">
           <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE]">
             Simulazione in sola lettura: le risposte inserite non vengono salvate.
           </p>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs cursor-pointer transition-colors"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
           >
             Chiudi Anteprima
           </button>

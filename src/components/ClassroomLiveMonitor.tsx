@@ -26,6 +26,7 @@ import {
   Bell,
   BellOff,
   Copy,
+  Link2,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -259,6 +260,7 @@ export default function ClassroomLiveMonitor({
   };
 
   const [copiedPin, setCopiedPin] = useState(false);
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
   const [showMissingRollCall, setShowMissingRollCall] = useState(false);
   const [copiedRollCallCode, setCopiedRollCallCode] = useState<string | null>(null);
   const [copiedMissingList, setCopiedMissingList] = useState<boolean>(false);
@@ -298,10 +300,27 @@ export default function ClassroomLiveMonitor({
     if (terminatingAll) setConfirmingAll(false);
   }, [terminatingPin, terminatingAll]);
 
-  // Update clock every 5s to refresh relative time ("10s fa")
+  // Update clock every 5s to refresh relative time ("10s fa"), pausing while the tab is hidden
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(Date.now()), 5000);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setCurrentTime(Date.now());
+    };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        setCurrentTime(Date.now());
+      }
+    };
+    const timer = setInterval(tick, 5000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
   }, []);
 
   // Calibrate local clock offset against server UTC so a skewed teacher PC clock
@@ -1759,12 +1778,12 @@ export default function ClassroomLiveMonitor({
   return (
     <div className="space-y-5 animate-fadeIn text-left">
       {/* Session selector: each PIN is a separate classroom */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] space-y-3">
+      <div className="p-4 sm:p-5 rounded-2xl bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] space-y-3">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <h3 className="text-base font-display font-bold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-2.5 flex-wrap">
               <span>Sessioni d&apos;aula attive</span>
-              <span className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              <span className="text-xs font-mono font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
                 · {liveSessions.length} in corso
               </span>
             </h3>
@@ -1790,7 +1809,7 @@ export default function ClassroomLiveMonitor({
                     type="button"
                     onClick={() => setConfirmingAll(false)}
                     disabled={terminatingAll}
-                    className="px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-[#090D14]/70 border border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                    className="px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
                     title="Annulla"
                   >
                     ✕
@@ -1819,7 +1838,7 @@ export default function ClassroomLiveMonitor({
                 onRefreshSessions?.();
                 void refreshLiveStudentsNow(false);
               }}
-              className="px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-[#090D14]/70 border border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
               title="Ricarica l'elenco delle sessioni e delle presenze in aula"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingSessions || refreshingLive ? "animate-spin" : ""}`} />
@@ -1849,20 +1868,20 @@ export default function ClassroomLiveMonitor({
                     onClick={() => onSelectPin?.(s.pin)}
                     className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
                       selected
-                        ? "bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-500/45 ring-1 ring-emerald-500/25"
-                        : "bg-slate-100 dark:bg-[#090D14] border-[#E2DFD6] dark:border-white/[0.08] hover:border-white/[0.2]"
+                        ? "bg-blue-50/90 dark:bg-blue-950/35 border-blue-500/45 ring-1 ring-blue-500/25"
+                        : "bg-slate-100 dark:bg-[#0C0F14] border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.2]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 pr-7">
                       <span className="font-mono font-bold text-sm text-slate-900 dark:text-white">PIN {s.pin}</span>
                       <div className="flex items-center gap-1">
                         {s.targetClass && (
-                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-800 dark:text-teal-200 border border-teal-500/30 font-bold uppercase">
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-800 dark:text-blue-200 border border-blue-500/30 font-bold uppercase">
                             {s.targetClass}
                           </span>
                         )}
                         {selected && (
-                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-bold uppercase">
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30 font-bold uppercase">
                             In monitoraggio
                           </span>
                         )}
@@ -1898,9 +1917,9 @@ export default function ClassroomLiveMonitor({
                         <span
                           className={`text-[9px] px-1.5 py-0.5 rounded font-bold border ${
                             s.solutionsReleased
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                              ? "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30"
                               : Array.isArray(s.releasedClasses) && s.releasedClasses.length > 0
-                              ? "bg-teal-500/15 text-teal-800 dark:text-teal-200 border-teal-500/30"
+                              ? "bg-blue-500/15 text-blue-800 dark:text-blue-200 border-blue-500/30"
                               : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
                           }`}
                         >
@@ -1929,32 +1948,32 @@ export default function ClassroomLiveMonitor({
                         );
                       })()}
                       {!resolveEnforceMinSubmitTime(s) && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 font-bold">
                           ⚡ Consegna libera
                         </span>
                       )}
                       {!!s.besOptions?.extraTimePercent && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 font-bold">
                           ♿ BES +{s.besOptions.extraTimePercent}% tempo
                         </span>
                       )}
                       {s.besOptions?.reduceDistractors && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 font-bold">
                           3 opzioni
                         </span>
                       )}
                       {s.mixFilaAB && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#D4A55A]/15 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/30 font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#818CF8]/15 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/30 font-bold">
                           Fila A/B
                         </span>
                       )}
                       {s.allowQuestionReadAloud && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-mono font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25 font-mono font-bold">
                           Lettura vocale
                         </span>
                       )}
                       {s.allowRecoveryPlan && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#D4A55A]/12 text-[#9A6B20] dark:text-[#D4A55A] border border-[#D4A55A]/30 font-mono font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#818CF8]/12 text-[#4338CA] dark:text-[#818CF8] border border-[#818CF8]/30 font-mono font-bold">
                           Piano Recupero IA
                         </span>
                       )}
@@ -1964,7 +1983,7 @@ export default function ClassroomLiveMonitor({
                         </span>
                       )}
                       {s.zeroPiiMode && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-mono font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/30 font-mono font-bold">
                           Pseudonimizzazione
                         </span>
                       )}
@@ -1993,7 +2012,7 @@ export default function ClassroomLiveMonitor({
                             setConfirmingPin(null);
                           }}
                           disabled={isTerminating || terminatingAll}
-                          className="px-1.5 py-1 rounded-lg bg-slate-50/95 dark:bg-[#090D14]/80 border border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-50"
+                          className="px-1.5 py-1 rounded-lg bg-slate-50/95 dark:bg-[#0C0F14]/80 border border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-50"
                           title="Annulla"
                         >
                           ✕
@@ -2007,7 +2026,7 @@ export default function ClassroomLiveMonitor({
                           setConfirmingPin(s.pin);
                         }}
                         disabled={isTerminating || terminatingAll}
-                        className="absolute top-2 right-2 p-1 rounded-lg bg-slate-50/95 dark:bg-[#090D14]/80 border border-[#E2DFD6] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 hover:border-red-500/40 hover:bg-red-100/80 dark:hover:bg-red-950/60 transition-colors cursor-pointer disabled:opacity-50"
+                        className="absolute top-2 right-2 p-1 rounded-lg bg-slate-50/95 dark:bg-[#0C0F14]/80 border border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 hover:border-red-500/40 hover:bg-red-100/80 dark:hover:bg-red-950/60 transition-colors cursor-pointer disabled:opacity-50"
                         title="Termina e annulla questa sessione d'aula"
                       >
                         {isTerminating ? (
@@ -2042,7 +2061,7 @@ export default function ClassroomLiveMonitor({
       {expiryBannerMsg && (
         <div className="p-3.5 rounded-2xl bg-amber-500/20 border border-amber-400/50 text-amber-900 dark:text-amber-100 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-between gap-3 shadow-lg animate-fadeIn">
           <div className="flex items-center gap-2.5">
-            <Bell className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-300 animate-bounce" />
+            <Bell className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-300" />
             <span>{expiryBannerMsg}</span>
           </div>
           <div className="flex items-center gap-2">
@@ -2051,7 +2070,7 @@ export default function ClassroomLiveMonitor({
                 type="button"
                 disabled={finalizingExpiredPin === cleanPin}
                 onClick={() => void onFinalizeExpiredSession(cleanPin, { autoTriggered: false })}
-                className="px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-900 dark:text-emerald-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                className="px-3 py-1.5 rounded-xl bg-blue-500/25 hover:bg-blue-500/35 border border-blue-400/50 text-blue-900 dark:text-blue-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
               >
                 {finalizingExpiredPin === cleanPin ? (
                   <>
@@ -2064,7 +2083,7 @@ export default function ClassroomLiveMonitor({
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-300" />
                     <span>Calcola voti mancanti / N.V.</span>
                   </>
                 )}
@@ -2099,34 +2118,61 @@ export default function ClassroomLiveMonitor({
       )}
 
       {/* Top Banner with PIN & Status */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shrink-0" />
+            <span className="inline-flex rounded-full h-2.5 w-2.5 bg-blue-400 shrink-0" />
             <h3 className="text-base font-display font-bold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-2 flex-wrap tracking-tight">
               <span>Monitoraggio Live dell'Aula</span>
               {cleanPin ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const ok = await copyTextToClipboard(cleanPin);
-                    if (ok) {
-                      setCopiedPin(true);
-                      scheduleTimer(() => setCopiedPin(false), 1800);
-                    }
-                  }}
-                  title="Copia PIN negli appunti per condividerlo con la classe"
-                  className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-[#090D14] hover:bg-slate-100 dark:hover:bg-[#161E2E] text-[#9A6B20] dark:text-[#D4A55A] font-mono font-bold border border-[#E2DFD6] dark:border-white/[0.08] hover:border-[#D4A55A]/45 tabular-nums cursor-pointer transition-colors"
-                >
-                  <span>PIN: {cleanPin}</span>
-                  {copiedPin ? (
-                    <Check className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3 h-3 text-slate-600 dark:text-[#8E9AAE]" />
-                  )}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyTextToClipboard(cleanPin);
+                      if (ok) {
+                        setCopiedPin(true);
+                        scheduleTimer(() => setCopiedPin(false), 1800);
+                      }
+                    }}
+                    title="Copia PIN negli appunti per condividerlo con la classe"
+                    className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-200/80 dark:hover:bg-[#1B222D] text-[#4338CA] dark:text-[#818CF8] font-mono font-bold border border-[#DCE2EC] dark:border-white/[0.08] hover:border-[#818CF8]/45 tabular-nums cursor-pointer transition-colors"
+                  >
+                    <span>PIN: {cleanPin}</span>
+                    {copiedPin ? (
+                      <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-slate-600 dark:text-[#8E9AAE]" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const shareUrl = `${window.location.origin}/?pin=${encodeURIComponent(cleanPin)}`;
+                      const ok = await copyTextToClipboard(shareUrl);
+                      if (ok) {
+                        setCopiedShareLink(true);
+                        scheduleTimer(() => setCopiedShareLink(false), 2000);
+                      }
+                    }}
+                    title="Copia il link diretto con PIN precompilato da incollare su Google Classroom"
+                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 font-semibold border border-blue-500/25 cursor-pointer transition-colors"
+                  >
+                    {copiedShareLink ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                        <span>Link copiato</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-3 h-3" />
+                        <span>Copia link classe</span>
+                      </>
+                    )}
+                  </button>
+                </>
               ) : (
-                <span className="text-xs px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-[#090D14] text-[#9A6B20] dark:text-[#D4A55A] font-mono font-bold border border-[#E2DFD6] dark:border-white/[0.08] tabular-nums">
+                <span className="text-xs px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-[#0C0F14] text-[#4338CA] dark:text-[#818CF8] font-mono font-bold border border-[#DCE2EC] dark:border-white/[0.08] tabular-nums">
                   PIN: —
                 </span>
               )}
@@ -2186,7 +2232,7 @@ export default function ClassroomLiveMonitor({
                   onClick={() => onToggleSolutionsReleased(activeMonitoredSession.pin, !released)}
                   className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
                     released
-                      ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/30"
+                      ? "bg-blue-500/20 border-blue-500/40 text-blue-800 dark:text-blue-200 hover:bg-blue-500/30"
                       : "bg-amber-500/20 border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/30"
                   }`}
                   title={
@@ -2198,7 +2244,7 @@ export default function ClassroomLiveMonitor({
                   {isBusy ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : released ? (
-                    <Eye className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                    <Eye className="w-3.5 h-3.5 text-blue-700 dark:text-blue-300" />
                   ) : (
                     <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
                   )}
@@ -2225,7 +2271,7 @@ export default function ClassroomLiveMonitor({
                       className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
                         autoOn
                           ? "bg-sky-500/20 border-sky-400/50 text-sky-800 dark:text-sky-200 hover:bg-sky-500/30"
-                          : "bg-slate-100 dark:bg-[#090D14] border-[#E2DFD6] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-sky-800 dark:hover:text-sky-200 hover:border-sky-400/40"
+                          : "bg-slate-100 dark:bg-[#0C0F14] border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-sky-800 dark:hover:text-sky-200 hover:border-sky-400/40"
                       }`}
                       title={
                         autoOn
@@ -2256,8 +2302,8 @@ export default function ClassroomLiveMonitor({
                       onClick={() => onToggleSolutionsReleased(activeMonitoredSession.pin, !clsReleased, cls)}
                       className={`px-2 py-1.5 rounded-xl border text-[11px] font-mono font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50 ${
                         clsReleased
-                          ? "bg-teal-500/20 border-teal-400/50 text-teal-800 dark:text-teal-200 hover:bg-teal-500/30"
-                          : "bg-slate-50 dark:bg-[#090D14]/70 border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200 hover:border-amber-500/40"
+                          ? "bg-blue-500/20 border-blue-400/50 text-blue-800 dark:text-blue-200 hover:bg-blue-500/30"
+                          : "bg-slate-50 dark:bg-[#0C0F14]/70 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200 hover:border-amber-500/40"
                       }`}
                       title={
                         clsReleased
@@ -2273,7 +2319,7 @@ export default function ClassroomLiveMonitor({
             );
           })()}
           {activeMonitoredSession && onExtendSessionTime && (isSessionLive ? isSessionLive(activeMonitoredSession) : activeMonitoredSession.active) && (
-            <div className="flex items-center gap-1 bg-slate-50 dark:bg-[#090D14]/70 border border-sky-500/30 rounded-xl px-1.5 py-1">
+            <div className="flex items-center gap-1 bg-slate-50 dark:bg-[#0C0F14]/70 border border-sky-500/30 rounded-xl px-1.5 py-1">
               <span className="text-[10px] font-bold text-sky-700 dark:text-sky-300 px-1 uppercase tracking-wider hidden md:inline">
                 Proroga Classe:
               </span>
@@ -2310,7 +2356,7 @@ export default function ClassroomLiveMonitor({
                   className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
                     minGateOn
                       ? "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25"
-                      : "bg-emerald-500/15 border-emerald-500/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/25"
+                      : "bg-blue-500/15 border-blue-500/40 text-blue-800 dark:text-blue-200 hover:bg-blue-500/25"
                   }`}
                   title={
                     minGateOn
@@ -2323,7 +2369,7 @@ export default function ClassroomLiveMonitor({
                   ) : minGateOn ? (
                     <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
                   ) : (
-                    <Unlock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                    <Unlock className="w-3.5 h-3.5 text-blue-700 dark:text-blue-300" />
                   )}
                   <span>{minGateOn ? "Blocco 70%: ON" : "Consegna libera"}</span>
                 </button>
@@ -2341,8 +2387,8 @@ export default function ClassroomLiveMonitor({
                   onClick={() => onToggleQuestionReadAloud(activeMonitoredSession.pin, !readAloudOn)}
                   className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
                     readAloudOn
-                      ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/30"
-                      : "bg-slate-50 dark:bg-[#090D14]/70 border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-emerald-400/40"
+                      ? "bg-blue-500/20 border-blue-500/40 text-blue-800 dark:text-blue-200 hover:bg-blue-500/30"
+                      : "bg-slate-50 dark:bg-[#0C0F14]/70 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-blue-400/40"
                   }`}
                   title={
                     readAloudOn
@@ -2353,7 +2399,7 @@ export default function ClassroomLiveMonitor({
                   {isBusyReadAloud ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : readAloudOn ? (
-                    <Volume2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                    <Volume2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-300" />
                   ) : (
                     <VolumeX className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                   )}
@@ -2373,8 +2419,8 @@ export default function ClassroomLiveMonitor({
                   onClick={() => onToggleRecoveryPlan(activeMonitoredSession.pin, !recoveryOn)}
                   className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
                     recoveryOn
-                      ? "bg-[#D4A55A]/15 border-[#D4A55A]/45 text-[#8A5D16] dark:text-[#E6C282] hover:bg-[#D4A55A]/25"
-                      : "bg-slate-100 dark:bg-[#090D14] border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-[#D4A55A]/40"
+                      ? "bg-[#818CF8]/15 border-[#818CF8]/45 text-[#4338CA] dark:text-[#A5B4FC] hover:bg-[#818CF8]/25"
+                      : "bg-slate-100 dark:bg-[#0C0F14] border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-[#818CF8]/40"
                   }`}
                   title={
                     recoveryOn
@@ -2385,7 +2431,7 @@ export default function ClassroomLiveMonitor({
                   {isBusyRecovery ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <CheckCircle2 className={`w-3.5 h-3.5 ${recoveryOn ? "text-emerald-700 dark:text-emerald-300" : "text-slate-600 dark:text-[#8E9AAE]"}`} />
+                    <CheckCircle2 className={`w-3.5 h-3.5 ${recoveryOn ? "text-blue-700 dark:text-blue-300" : "text-slate-600 dark:text-[#8E9AAE]"}`} />
                   )}
                   <span>{recoveryOn ? "Piano recupero IA: ON" : "Piano recupero IA: OFF"}</span>
                 </button>
@@ -2404,7 +2450,7 @@ export default function ClassroomLiveMonitor({
                   className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
                     noAiOn
                       ? "bg-amber-500/20 border-amber-500/45 text-amber-800 dark:text-amber-200 hover:bg-amber-500/30"
-                      : "bg-slate-50 dark:bg-[#090D14]/70 border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-amber-400/40"
+                      : "bg-slate-50 dark:bg-[#0C0F14]/70 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-amber-400/40"
                   }`}
                   title={
                     noAiOn
@@ -2433,8 +2479,8 @@ export default function ClassroomLiveMonitor({
                   onClick={() => onToggleZeroPiiMode(activeMonitoredSession.pin, !zeroPiiOn)}
                   className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
                     zeroPiiOn
-                      ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/30"
-                      : "bg-slate-50 dark:bg-[#090D14]/70 border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-emerald-400/40"
+                      ? "bg-blue-500/20 border-blue-500/45 text-blue-800 dark:text-blue-200 hover:bg-blue-500/30"
+                      : "bg-slate-50 dark:bg-[#0C0F14]/70 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-blue-400/40"
                   }`}
                   title={
                     zeroPiiOn
@@ -2445,7 +2491,7 @@ export default function ClassroomLiveMonitor({
                   {isBusyZeroPii ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : zeroPiiOn ? (
-                    <Lock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                    <Lock className="w-3.5 h-3.5 text-blue-700 dark:text-blue-300" />
                   ) : (
                     <Unlock className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                   )}
@@ -2459,13 +2505,13 @@ export default function ClassroomLiveMonitor({
               onClick={onOpenZeroPiiModal}
               className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 zeroPiiLookupMap && zeroPiiLookupMap.size > 0
-                  ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/30"
+                  ? "bg-blue-500/20 border-blue-500/45 text-blue-800 dark:text-blue-200 hover:bg-blue-500/30"
                   : "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25"
               }`}
               title="Gestisci o carica il file chiave locale .zeropii.json per decodificare i nomi solo sul tuo browser"
             >
               {zeroPiiLookupMap && zeroPiiLookupMap.size > 0 ? (
-                <Unlock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                <Unlock className="w-3.5 h-3.5 text-blue-700 dark:text-blue-300" />
               ) : (
                 <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
               )}
@@ -2484,7 +2530,7 @@ export default function ClassroomLiveMonitor({
             className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
               blindLimMode
                 ? "bg-amber-500/20 border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/30"
-                : "bg-slate-100 dark:bg-[#090D14] border-[#E2DFD6] dark:border-white/[0.08] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] hover:border-slate-300 dark:hover:border-white/20"
+                : "bg-slate-100 dark:bg-[#0C0F14] border-[#DCE2EC] dark:border-white/[0.08] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] hover:border-slate-300 dark:hover:border-white/20"
             }`}
             title="Oscura nomi, email e dettagli infrazioni quando proietti il monitor sulla LIM in classe"
           >
@@ -2507,7 +2553,7 @@ export default function ClassroomLiveMonitor({
             className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
               expirySoundEnabled
                 ? "bg-amber-500/15 border-amber-500/35 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25"
-                : "bg-slate-100 dark:bg-[#090D14] border-[#E2DFD6] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] hover:border-slate-300 dark:hover:border-white/20"
+                : "bg-slate-100 dark:bg-[#0C0F14] border-[#DCE2EC] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] hover:border-slate-300 dark:hover:border-white/20"
             }`}
             title={
               expirySoundEnabled
@@ -2528,12 +2574,12 @@ export default function ClassroomLiveMonitor({
                 type="button"
                 disabled={Boolean(finalizingExpiredPin)}
                 onClick={() => void onFinalizeExpiredSession(cleanPin, { autoTriggered: false })}
-                className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                className="px-3 py-1.5 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/45 text-blue-800 dark:text-blue-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
                 title="Calcola automaticamente il voto per eventuali studenti disconnessi/non consegnati a tempo scaduto e ricalcola eventuali N.V."
               >
                 {isFinalizingThis ? (
                   <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-700 dark:text-emerald-300" />
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-700 dark:text-blue-300" />
                     <span>
                       {finalizingExpiredProgress
                         ? `${finalizingExpiredProgress.label || "Calcolo"} ${finalizingExpiredProgress.current}/${finalizingExpiredProgress.total}`
@@ -2542,7 +2588,7 @@ export default function ClassroomLiveMonitor({
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-300" />
                     <span>Calcola voti mancanti / N.V.</span>
                   </>
                 )}
@@ -2550,24 +2596,24 @@ export default function ClassroomLiveMonitor({
             );
           })()}
           <div
-            className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs font-semibold text-blue-800 dark:text-blue-200 flex items-center gap-1.5"
             title="Sblocco diretto: puoi sbloccare qualsiasi alunno bloccato cliccando direttamente 'Sblocca' accanto al suo nome nell'elenco sottostante"
           >
-            <Unlock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+            <Unlock className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
             <span>Sblocco Docente Diretto 1-Click</span>
           </div>
           <button
             type="button"
             onClick={handleExportLiveCsv}
             disabled={!cleanPin || (filteredStudents.length === 0 && (activeRollCall?.missingEntries.length ?? 0) === 0)}
-            className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#090D14]/70 border border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-teal-400/40 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
+            className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-blue-400/40 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
             title="Esporta in CSV presenze, assenti pseudonimizzati, avanzamento e segnalazioni (rispetta Modalità LIM Cieca)"
           >
-            <Download className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+            <Download className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
             <span>Esporta CSV</span>
           </button>
-          <div className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#090D14]/70 border border-[#E2DFD6] dark:border-white/10 text-xs font-mono text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-            <Wifi className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+          <div className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 text-xs font-mono text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+            <Wifi className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
             <span>Feed Real-time Attivo</span>
           </div>
 
@@ -2591,7 +2637,7 @@ export default function ClassroomLiveMonitor({
                   type="button"
                   onClick={() => setConfirmingPin(null)}
                   disabled={isTerminatingThis || terminatingAll}
-                  className="px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-[#090D14]/70 border border-[#E2DFD6] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                  className="px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
                   title="Annulla"
                 >
                   ✕
@@ -2645,8 +2691,8 @@ export default function ClassroomLiveMonitor({
               </button>
             </div>
           ) : clearSuccess ? (
-            <div className="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 animate-fadeIn">
-              <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+            <div className="px-3 py-1.5 rounded-xl bg-blue-500/20 border border-blue-500/40 text-xs font-semibold text-blue-800 dark:text-blue-200 flex items-center gap-1.5 animate-fadeIn">
+              <Check className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
               <span>Aula svuotata ✓</span>
             </div>
           ) : (
@@ -2661,7 +2707,7 @@ export default function ClassroomLiveMonitor({
                 setConfirmClear(true);
               }}
               disabled={clearing}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] text-slate-700 dark:text-[#C6D0DF] hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-500/40 text-xs font-mono flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
+              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] text-slate-700 dark:text-[#C6D0DF] hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-500/40 text-xs font-mono flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
               title="Svuota la lista live di tutti gli alunni del PIN selezionato"
             >
               <Trash2 className="w-3.5 h-3.5 text-slate-600 dark:text-[#8E9AAE]" />
@@ -2673,10 +2719,10 @@ export default function ClassroomLiveMonitor({
 
       {/* Broadcast Live Message to Whole Class */}
       {cleanPin && (
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#101622] border border-[#D4A55A]/25 space-y-2.5">
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#131820] border border-[#818CF8]/25 space-y-2.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-[#9A6B20] dark:text-[#D4A55A] shrink-0" />
+              <MessageSquare className="w-4 h-4 text-[#4338CA] dark:text-[#818CF8] shrink-0" />
               <div>
                 <p className="text-xs font-bold text-slate-900 dark:text-white">Avviso in Tempo Reale a Tutta la Classe</p>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -2689,7 +2735,7 @@ export default function ClassroomLiveMonitor({
                 type="button"
                 onClick={handleClearClassNotice}
                 disabled={sendingClassNotice}
-                className="px-2.5 py-1 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 hover:bg-red-500/20 border border-[#E2DFD6] dark:border-white/10 hover:border-red-500/40 text-[11px] font-semibold text-slate-700 dark:text-slate-300 hover:text-red-800 dark:hover:text-red-200 cursor-pointer transition-colors shrink-0 self-start sm:self-auto"
+                className="px-2.5 py-1 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 hover:bg-red-500/20 border border-[#DCE2EC] dark:border-white/10 hover:border-red-500/40 text-[11px] font-semibold text-slate-700 dark:text-slate-300 hover:text-red-800 dark:hover:text-red-200 cursor-pointer transition-colors shrink-0 self-start sm:self-auto"
               >
                 Rimuovi avviso classe
               </button>
@@ -2697,9 +2743,9 @@ export default function ClassroomLiveMonitor({
           </div>
 
           {activeClassNotice && (
-            <div className="p-2.5 rounded-xl bg-[#D4A55A]/12 border border-[#D4A55A]/35 text-xs text-slate-900 dark:text-[#F3F5F8] flex items-center justify-between gap-2 flex-wrap">
+            <div className="p-2.5 rounded-xl bg-[#818CF8]/12 border border-[#818CF8]/35 text-xs text-slate-900 dark:text-[#F3F5F8] flex items-center justify-between gap-2 flex-wrap">
               <span className="truncate flex-1 min-w-[200px]">
-                <b className="text-[#8A5D16] dark:text-[#E6C282]">
+                <b className="text-[#4338CA] dark:text-[#A5B4FC]">
                   {activeClassNotice.targetClass ? `Attivo (${activeClassNotice.targetClass}):` : "Attivo ora:"}
                 </b>{" "}
                 {blindLimMode ? "Avviso alla classe attivo (nascosto in LIM Cieca)" : activeClassNotice.text}
@@ -2707,13 +2753,13 @@ export default function ClassroomLiveMonitor({
               <div className="flex items-center gap-2 shrink-0">
                 {classNoticeAckStats && classNoticeAckStats.total > 0 && (
                   <span
-                    className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/35 text-emerald-800 dark:text-emerald-200 font-mono text-[10px] font-bold"
+                    className="px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-500/35 text-blue-800 dark:text-blue-200 font-mono text-[10px] font-bold"
                     title="Studenti che hanno confermato la lettura dell'avviso collettivo"
                   >
                     ✓ Letto da {classNoticeAckStats.acked}/{classNoticeAckStats.total}
                   </span>
                 )}
-                <span className="text-[10px] text-[#8A5D16] dark:text-[#E6C282] font-mono">
+                <span className="text-[10px] text-[#4338CA] dark:text-[#A5B4FC] font-mono">
                   {getRelativeTime(activeClassNotice.at)}
                 </span>
               </div>
@@ -2728,7 +2774,7 @@ export default function ClassroomLiveMonitor({
                 key={presetText}
                 type="button"
                 onClick={() => setClassNoticeInput(presetText)}
-                className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#090D14] hover:bg-slate-100 dark:hover:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] hover:border-emerald-500/35 text-[10px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-100 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-[10px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
               >
                 {presetText}
               </button>
@@ -2740,7 +2786,7 @@ export default function ClassroomLiveMonitor({
               <select
                 value={classNoticeTargetClass}
                 onChange={(e) => setClassNoticeTargetClass(e.target.value)}
-                className="px-2.5 py-2 text-xs bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl text-emerald-700 dark:text-emerald-300 font-mono font-bold outline-none shrink-0 cursor-pointer"
+                className="px-2.5 py-2 text-xs bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl text-blue-700 dark:text-blue-300 font-mono font-bold outline-none shrink-0 cursor-pointer"
                 title="Invia a tutti o solo a una classe specifica"
               >
                 <option value="ALL">Tutte le classi</option>
@@ -2757,12 +2803,12 @@ export default function ClassroomLiveMonitor({
               onChange={(e) => setClassNoticeInput(e.target.value)}
               placeholder="Es. 'Ultimi 10 minuti prima della consegna automatica!' oppure 'Attenzione al quesito 4...'"
               maxLength={280}
-              className="flex-1 px-3 py-2 text-xs bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] focus:border-emerald-500/50 rounded-xl text-slate-900 dark:text-[#F3F5F8] outline-none"
+              className="flex-1 px-3 py-2 text-xs bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] focus:border-blue-500/50 rounded-xl text-slate-900 dark:text-[#F3F5F8] outline-none"
             />
             <button
               type="submit"
               disabled={sendingClassNotice || !classNoticeInput.trim()}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 transition-colors"
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 transition-colors"
             >
               {sendingClassNotice ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               <span>{sendingClassNotice ? "Invio..." : classNoticeTargetClass !== "ALL" && noticeTargetClasses.length > 1 ? `Invia a ${classNoticeTargetClass}` : "Invia a tutta la classe"}</span>
@@ -2772,7 +2818,7 @@ export default function ClassroomLiveMonitor({
           {classNoticeFeedback && (
             <p
               className={`text-[11px] font-semibold ${
-                classNoticeFeedback.type === "success" ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"
+                classNoticeFeedback.type === "success" ? "text-blue-700 dark:text-blue-300" : "text-red-700 dark:text-red-300"
               }`}
             >
               {classNoticeFeedback.msg}
@@ -2818,7 +2864,7 @@ export default function ClassroomLiveMonitor({
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-xl bg-red-500/20 border border-red-500/40 text-red-700 dark:text-red-400">
-                  <Lock className="w-5 h-5 animate-bounce" />
+                  <Lock className="w-5 h-5" />
                 </div>
                 <div>
                   <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
@@ -2851,7 +2897,7 @@ export default function ClassroomLiveMonitor({
                     type="button"
                     onClick={() => handleRemoteUnlock(lockedList[0].id)}
                     disabled={Boolean(unlockingId) || unlockingAll}
-                    className="flex-1 sm:flex-initial px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-50"
+                    className="flex-1 sm:flex-initial px-4 py-2 bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-blue-500/20 cursor-pointer disabled:opacity-50"
                     title={`Sblocca immediatamente la prova di ${getMonitorName(lockedList[0])}`}
                   >
                     {unlockSuccessId === lockedList[0].id ? (
@@ -2876,7 +2922,7 @@ export default function ClassroomLiveMonitor({
                     type="button"
                     onClick={handleUnlockAll}
                     disabled={unlockingAll || Boolean(unlockingId)}
-                    className="flex-1 sm:flex-initial px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-50"
+                    className="flex-1 sm:flex-initial px-4 py-2 bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-blue-500/20 cursor-pointer disabled:opacity-50"
                     title={
                       classFilter !== "ALL"
                         ? `Sblocca simultaneamente gli studenti bloccati della classe ${classFilter}`
@@ -2929,12 +2975,12 @@ export default function ClassroomLiveMonitor({
                     type="button"
                     onClick={() => handleRemoteUnlock(ls.id)}
                     disabled={Boolean(unlockingId) || unlockingAll}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-800 dark:text-emerald-200 hover:text-slate-900 dark:hover:text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+                    className="px-2.5 py-1 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/50 text-blue-800 dark:text-blue-200 hover:text-slate-900 dark:hover:text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
                     title={`Sblocca solo ${getMonitorName(ls)}`}
                   >
                     {unlockSuccessId === ls.id ? (
                       <>
-                        <Check className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
+                        <Check className="w-3 h-3 text-blue-700 dark:text-blue-400" />
                         <span>{getMonitorName(ls)} ✓</span>
                       </>
                     ) : unlockingId === ls.id ? (
@@ -2944,7 +2990,7 @@ export default function ClassroomLiveMonitor({
                       </>
                     ) : (
                       <>
-                        <Unlock className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
+                        <Unlock className="w-3 h-3 text-blue-700 dark:text-blue-400" />
                         <span>Sblocca {getMonitorName(ls)}</span>
                       </>
                     )}
@@ -2963,13 +3009,13 @@ export default function ClassroomLiveMonitor({
           onClick={() => setFilter("all")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
             filter === "all"
-              ? "bg-slate-100 dark:bg-[#161E2E] border-[#D4A55A]/45 ring-1 ring-[#D4A55A]/25"
-              : "bg-white dark:bg-[#101622] border-[#E2DFD6] dark:border-white/[0.08] hover:border-[#D4A55A]/30 hover:bg-slate-100/90 dark:hover:bg-[#161E2E]/80"
+              ? "bg-slate-100 dark:bg-[#1B222D] border-[#818CF8]/45 ring-1 ring-[#818CF8]/25"
+              : "bg-white dark:bg-[#131820] border-[#DCE2EC] dark:border-white/[0.08] hover:border-[#818CF8]/30 hover:bg-slate-100/90 dark:hover:bg-[#1B222D]/80"
           }`}
         >
           <div className="flex items-center justify-between text-slate-600 dark:text-[#8E9AAE] mb-1.5">
-            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-[#8A5D16] dark:group-hover:text-[#D4A55A] transition-colors">Connessi</span>
-            <Users className="w-4 h-4 text-[#9A6B20] dark:text-[#D4A55A]" />
+            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-[#4338CA] dark:group-hover:text-[#818CF8] transition-colors">Connessi</span>
+            <Users className="w-4 h-4 text-[#4338CA] dark:text-[#818CF8]" />
           </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-[#F3F5F8]">{connectedCount}</p>
           <p className="text-[10px] text-slate-600 dark:text-[#8E9AAE] mt-1">Dispositivi in aula</p>
@@ -2980,8 +3026,8 @@ export default function ClassroomLiveMonitor({
           onClick={() => setFilter(filter === "in_progress" ? "all" : "in_progress")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
             filter === "in_progress"
-              ? "bg-slate-100 dark:bg-[#161E2E] border-amber-500/45 ring-1 ring-amber-500/25"
-              : "bg-white dark:bg-[#101622] border-[#E2DFD6] dark:border-white/[0.08] hover:border-amber-500/30 hover:bg-slate-100/90 dark:hover:bg-[#161E2E]/80"
+              ? "bg-slate-100 dark:bg-[#1B222D] border-amber-500/45 ring-1 ring-amber-500/25"
+              : "bg-white dark:bg-[#131820] border-[#DCE2EC] dark:border-white/[0.08] hover:border-amber-500/30 hover:bg-slate-100/90 dark:hover:bg-[#1B222D]/80"
           }`}
         >
           <div className="flex items-center justify-between text-slate-600 dark:text-[#8E9AAE] mb-1.5">
@@ -2997,18 +3043,18 @@ export default function ClassroomLiveMonitor({
           onClick={() => setFilter(filter === "submitted" ? "all" : "submitted")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
             filter === "submitted"
-              ? "bg-slate-100 dark:bg-[#161E2E] border-emerald-500/45 ring-1 ring-emerald-500/25"
-              : "bg-white dark:bg-[#101622] border-[#E2DFD6] dark:border-white/[0.08] hover:border-emerald-500/30 hover:bg-slate-100/90 dark:hover:bg-[#161E2E]/80"
+              ? "bg-slate-100 dark:bg-[#1B222D] border-blue-500/45 ring-1 ring-blue-500/25"
+              : "bg-white dark:bg-[#131820] border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/30 hover:bg-slate-100/90 dark:hover:bg-[#1B222D]/80"
           }`}
         >
           <div className="flex items-center justify-between text-slate-600 dark:text-[#8E9AAE] mb-1.5">
-            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors">Consegnati</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+            <span className="text-[10px] uppercase font-mono font-bold tracking-[0.12em] group-hover:text-blue-700 dark:group-hover:text-blue-300 transition-colors">Consegnati</span>
+            <CheckCircle2 className="w-4 h-4 text-blue-700 dark:text-blue-400" />
           </div>
           <div className="flex items-baseline gap-2">
-            <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-300">{submittedCount}</p>
+            <p className="text-2xl font-bold font-mono tabular-nums text-blue-700 dark:text-blue-300">{submittedCount}</p>
             {submittedCount > 0 && (
-              <span className="text-[11px] text-emerald-700 dark:text-emerald-400/90 font-medium truncate max-w-[130px]" title={submittedNamesSummary}>
+              <span className="text-[11px] text-blue-700 dark:text-blue-400/90 font-medium truncate max-w-[130px]" title={submittedNamesSummary}>
                 {submittedNamesSummary}
               </span>
             )}
@@ -3023,8 +3069,8 @@ export default function ClassroomLiveMonitor({
           onClick={() => setFilter(filter === "locked" || filter === "alerts" ? "all" : lockedCount > 0 ? "locked" : "alerts")}
           className={`text-left p-4 rounded-2xl border transition-all cursor-pointer group ${
             filter === "locked" || filter === "alerts"
-              ? "bg-slate-100 dark:bg-[#161E2E] border-rose-500/45 ring-1 ring-rose-500/25"
-              : "bg-white dark:bg-[#101622] border-[#E2DFD6] dark:border-white/[0.08] hover:border-rose-500/30 hover:bg-slate-100/90 dark:hover:bg-[#161E2E]/80"
+              ? "bg-slate-100 dark:bg-[#1B222D] border-rose-500/45 ring-1 ring-rose-500/25"
+              : "bg-white dark:bg-[#131820] border-[#DCE2EC] dark:border-white/[0.08] hover:border-rose-500/30 hover:bg-slate-100/90 dark:hover:bg-[#1B222D]/80"
           }`}
         >
           <div className="flex items-center justify-between text-slate-600 dark:text-[#8E9AAE] mb-1.5">
@@ -3054,17 +3100,17 @@ export default function ClassroomLiveMonitor({
         const rollCall = activeRollCall;
         const missingCount = rollCall.missingEntries.length;
         return (
-          <div className="p-3.5 rounded-2xl bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.08] space-y-2.5 animate-fadeIn">
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] space-y-2.5 animate-fadeIn">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs flex-wrap">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] px-2 py-0.5 rounded-md bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25">
                   Appello Pseudonimizzazione · {rollCall.targetClasses.join(", ")}
                 </span>
                 <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-[#F3F5F8]">
                   {rollCall.presentCount}/{rollCall.expectedTotal} presenti
                 </span>
                 {missingCount === 0 ? (
-                  <span className="text-emerald-700 dark:text-emerald-300 font-medium">Tutti gli alunni della classe risultano connessi.</span>
+                  <span className="text-blue-700 dark:text-blue-300 font-medium">Tutti gli alunni della classe risultano connessi.</span>
                 ) : (
                   <span className="text-amber-700 dark:text-amber-300 font-medium">
                     · {missingCount} {missingCount === 1 ? "non ancora connesso" : "non ancora connessi"}
@@ -3087,19 +3133,19 @@ export default function ClassroomLiveMonitor({
                       }
                     }}
                     title="Copia l'elenco degli assenti pronto da incollare sul registro di classe"
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#090D14] hover:bg-slate-100 dark:hover:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] hover:border-emerald-500/35 text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-100 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     {copiedMissingList ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                      <Check className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
+                      <Copy className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
                     )}
                     <span>{copiedMissingList ? "Elenco copiato!" : `Copia assenti (${missingCount})`}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowMissingRollCall((prev) => !prev)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <span>{showMissingRollCall ? "Nascondi mancanti" : "Mostra mancanti"}</span>
                     {showMissingRollCall ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -3123,14 +3169,14 @@ export default function ClassroomLiveMonitor({
                         }
                       }}
                       title="Clicca per copiare il codice anonimo dell'alunno (utile se ha smarrito il talloncino)"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#090D14] hover:bg-slate-100 dark:hover:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] hover:border-emerald-500/35 text-xs transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-100 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs transition-colors cursor-pointer"
                     >
-                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">{entry.code}</span>
+                      <span className="font-mono font-bold text-blue-700 dark:text-blue-300 tabular-nums">{entry.code}</span>
                       {!blindLimMode && (
                         <span className="text-slate-700 dark:text-[#C6D0DF] font-medium max-w-[160px] truncate">{entry.fullName}</span>
                       )}
                       {isCopied ? (
-                        <Check className="w-3 h-3 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <Check className="w-3 h-3 text-blue-700 dark:text-blue-400 shrink-0" />
                       ) : (
                         <Copy className="w-2.5 h-2.5 text-slate-500 dark:text-[#6F7B91] shrink-0" />
                       )}
@@ -3156,7 +3202,7 @@ export default function ClassroomLiveMonitor({
             }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-slate-100 dark:bg-[#090D14] border border-[#E2DFD6] dark:border-white/[0.08] rounded-xl text-slate-900 dark:text-[#F3F5F8] placeholder:text-slate-400 dark:placeholder:text-[#6F7B91] text-xs outline-none focus:border-emerald-500/50"
+            className="w-full pl-9 pr-3 py-2 bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl text-slate-900 dark:text-[#F3F5F8] placeholder:text-slate-400 dark:placeholder:text-[#6F7B91] text-xs outline-none focus:border-blue-500/50"
           />
         </div>
 
@@ -3204,13 +3250,13 @@ export default function ClassroomLiveMonitor({
               onClick={() => setFilter(id as any)}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 border ${
                 filter === id
-                  ? "bg-slate-100 dark:bg-[#161E2E] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/40 font-bold"
-                  : "bg-slate-100 dark:bg-[#090D14] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border-[#E2DFD6] dark:border-white/[0.08]"
+                  ? "bg-slate-100 dark:bg-[#1B222D] text-slate-900 dark:text-[#F3F5F8] border-blue-500/40 font-bold"
+                  : "bg-slate-100 dark:bg-[#0C0F14] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border-[#DCE2EC] dark:border-white/[0.08]"
               }`}
             >
               <span>{label}</span>
               <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md tabular-nums ${
-                filter === id ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold" : "bg-slate-900/[0.03] dark:bg-white/[0.04] text-slate-600 dark:text-[#8E9AAE]"
+                filter === id ? "bg-blue-500/15 text-blue-700 dark:text-blue-300 font-bold" : "bg-slate-900/[0.03] dark:bg-white/[0.04] text-slate-600 dark:text-[#8E9AAE]"
               }`}>
                 {count}
               </span>
@@ -3243,8 +3289,8 @@ export default function ClassroomLiveMonitor({
 
       {/* Multi-class quick filter & per-class delivery progress bar */}
       {distinctClasses.length > 1 && (
-        <div className="p-3 rounded-2xl bg-slate-50 dark:bg-[#090D14]/60 border border-teal-500/20 flex items-center gap-2 flex-wrap">
-          <span className="text-[10px] uppercase font-bold text-teal-700 dark:text-teal-300 tracking-wider mr-1">
+        <div className="p-3 rounded-2xl bg-slate-50 dark:bg-[#0C0F14]/60 border border-blue-500/20 flex items-center gap-2 flex-wrap">
+          <span className="text-[10px] uppercase font-bold text-blue-700 dark:text-blue-300 tracking-wider mr-1">
             Classi in aula ({distinctClasses.length}):
           </span>
           <button
@@ -3252,8 +3298,8 @@ export default function ClassroomLiveMonitor({
             onClick={() => setClassFilter("ALL")}
             className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer transition-all ${
               classFilter === "ALL"
-                ? "bg-teal-500 text-slate-950 shadow-sm"
-                : "bg-white dark:bg-[#101622] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-[#E2DFD6] dark:border-white/10"
+                ? "bg-blue-500 text-slate-950 shadow-sm"
+                : "bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-[#DCE2EC] dark:border-white/10"
             }`}
           >
             Tutte ({connectedCount})
@@ -3265,8 +3311,8 @@ export default function ClassroomLiveMonitor({
               onClick={() => setClassFilter(classFilter === cb.className ? "ALL" : cb.className)}
               className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-bold cursor-pointer transition-all flex items-center gap-1.5 ${
                 classFilter === cb.className
-                  ? "bg-teal-500 text-slate-950 shadow-sm"
-                  : "bg-white dark:bg-[#101622] text-teal-800 dark:text-teal-200 hover:text-slate-900 dark:hover:text-white border border-teal-500/25"
+                  ? "bg-blue-500 text-slate-950 shadow-sm"
+                  : "bg-white dark:bg-[#131820] text-blue-800 dark:text-blue-200 hover:text-slate-900 dark:hover:text-white border border-blue-500/25"
               }`}
               title={`Filtra monitor su ${cb.className} • Consegnati: ${cb.submitted}/${cb.connected}`}
             >
@@ -3287,10 +3333,10 @@ export default function ClassroomLiveMonitor({
       )}
 
       {/* Students Live List */}
-      <div className="bg-slate-50/90 dark:bg-[#101622]/50 border border-[#E2DFD6] dark:border-white/10 rounded-2xl overflow-hidden">
+      <div className="bg-slate-50/90 dark:bg-[#131820]/50 border border-[#DCE2EC] dark:border-white/10 rounded-2xl overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-slate-600 dark:text-slate-400 space-y-2">
-            <RefreshCw className="w-6 h-6 animate-spin mx-auto text-emerald-700 dark:text-emerald-400" />
+            <RefreshCw className="w-6 h-6 animate-spin mx-auto text-blue-700 dark:text-blue-400" />
             <p className="text-xs">Connessione al canale d'aula in corso...</p>
           </div>
         ) : !cleanPin ? (
@@ -3321,7 +3367,7 @@ export default function ClassroomLiveMonitor({
                 type="button"
                 onClick={() => void refreshLiveStudentsNow(false)}
                 disabled={refreshingLive}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/35 text-emerald-800 dark:text-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                className="px-3.5 py-1.5 rounded-xl bg-blue-500/12 hover:bg-blue-500/20 border border-blue-500/35 text-blue-800 dark:text-blue-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshingLive ? "animate-spin" : ""}`} />
                 <span>{refreshingLive ? "Verifica presenze..." : "Ricarica presenze"}</span>
@@ -3353,12 +3399,12 @@ export default function ClassroomLiveMonitor({
                     student.locked
                       ? "bg-red-50 dark:bg-red-950/50 border-red-500/70 ring-2 ring-red-500/40 shadow-lg shadow-red-950/50 hover:bg-red-100/80 dark:hover:bg-red-950/60"
                       : student.status === "submitted"
-                      ? "bg-emerald-50/80 dark:bg-emerald-950/25 border-emerald-500/40 shadow-sm shadow-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/35 hover:border-emerald-500/60"
+                      ? "bg-blue-50/80 dark:bg-blue-950/25 border-blue-500/40 shadow-sm shadow-blue-950/30 hover:bg-blue-100/80 dark:hover:bg-blue-950/35 hover:border-blue-500/60"
                       : hasAlerts
                       ? "bg-red-500/5 border-red-500/20 hover:bg-red-500/10"
                       : isStuck
                       ? "bg-amber-50/80 dark:bg-amber-950/25 border-amber-500/35 hover:bg-amber-100/80 dark:hover:bg-amber-950/35"
-                      : "bg-white/80 dark:bg-[#101622]/40 border-slate-200/80 dark:border-white/5 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.04] hover:border-slate-300 dark:hover:border-white/15"
+                      : "bg-white/80 dark:bg-[#131820]/40 border-slate-200/80 dark:border-white/5 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.04] hover:border-slate-300 dark:hover:border-white/15"
                   } ${isOffline && !student.locked ? "opacity-55" : ""}`}
                 >
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 w-full">
@@ -3368,14 +3414,14 @@ export default function ClassroomLiveMonitor({
                         <div
                           className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                             student.status === "submitted"
-                              ? "bg-emerald-400"
+                              ? "bg-blue-400"
                               : student.locked
                               ? "bg-rose-500"
                               : isOffline
                               ? "bg-slate-600"
                               : isStuck
                               ? "bg-amber-400"
-                              : "bg-emerald-400/80"
+                              : "bg-blue-400/80"
                           }`}
                           title={student.locked ? "Prova bloccata" : student.status === "submitted" ? "Prova consegnata con successo" : isOffline ? "Segnale perso: alunno non connesso" : isStuck ? "Nessun avanzamento negli ultimi 3 minuti" : "Connesso e attivo"}
                         />
@@ -3385,14 +3431,14 @@ export default function ClassroomLiveMonitor({
                               {getMonitorName(student)}
                             </span>
                             {student.studentClass && (
-                              <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-800 dark:text-teal-200 border border-teal-500/30">
+                              <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-800 dark:text-blue-200 border border-blue-500/30">
                                 {student.studentClass}
                               </span>
                             )}
                             {student.assignedFila && (
                               <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
                                 student.assignedFila === "B"
-                                  ? "bg-[#D4A55A]/15 text-[#8A5D16] dark:text-[#E6C282] border-[#D4A55A]/35"
+                                  ? "bg-[#818CF8]/15 text-[#4338CA] dark:text-[#A5B4FC] border-[#818CF8]/35"
                                   : "bg-sky-500/20 text-sky-800 dark:text-sky-200 border-sky-500/35"
                               }`}>
                                 Fila {student.assignedFila}
@@ -3416,8 +3462,8 @@ export default function ClassroomLiveMonitor({
                               );
                             })()}
                             {student.status === "submitted" && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 border border-emerald-500/40 flex items-center gap-1 shadow-xs">
-                                <CheckCircle2 className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-blue-500/25 text-blue-800 dark:text-blue-200 border border-blue-500/40 flex items-center gap-1 shadow-xs">
+                                <CheckCircle2 className="w-3 h-3 text-blue-700 dark:text-blue-400" />
                                 Consegnato ✓
                               </span>
                             )}
@@ -3461,7 +3507,7 @@ export default function ClassroomLiveMonitor({
                           </p>
                           {student.teacherNotice && (
                             <p
-                              className="text-[10px] text-[#8A5D16] dark:text-[#E6C282] mt-1 flex items-center gap-1.5 truncate max-w-xs"
+                              className="text-[10px] text-[#4338CA] dark:text-[#A5B4FC] mt-1 flex items-center gap-1.5 truncate max-w-xs"
                               title={blindLimMode ? "Avviso personale inviato" : student.teacherNotice}
                             >
                               <MessageSquare className="w-3 h-3 shrink-0" />
@@ -3471,7 +3517,7 @@ export default function ClassroomLiveMonitor({
                                   : `Avviso inviato: “${student.teacherNotice}”`}
                               </span>
                               {isIsoAtOrAfter(student.teacherNoticeAckAt, student.teacherNoticeAt) && (
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-mono text-[9px] font-bold shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-blue-500/20 border border-blue-500/35 text-blue-700 dark:text-blue-300 font-mono text-[9px] font-bold shrink-0">
                                     ✓ Letto
                                   </span>
                                 )}
@@ -3481,8 +3527,8 @@ export default function ClassroomLiveMonitor({
                             isIsoAtOrAfter(student.classNoticeAckAt, activeClassNotice.at) &&
                             (!activeClassNotice.targetClass ||
                               normalizeClassLabel(student.studentClass) === activeClassNotice.targetClass) && (
-                              <p className="text-[10px] text-teal-700 dark:text-teal-300 mt-0.5 flex items-center gap-1">
-                                <span className="px-1.5 py-0.5 rounded bg-teal-500/20 border border-teal-500/35 text-teal-800 dark:text-teal-200 font-mono text-[9px] font-bold">
+                              <p className="text-[10px] text-blue-700 dark:text-blue-300 mt-0.5 flex items-center gap-1">
+                                <span className="px-1.5 py-0.5 rounded bg-blue-500/20 border border-blue-500/35 text-blue-800 dark:text-blue-200 font-mono text-[9px] font-bold">
                                   ✓ Letto avviso classe
                                 </span>
                               </p>
@@ -3519,16 +3565,16 @@ export default function ClassroomLiveMonitor({
                           {Math.min(student.answeredCount, student.totalQuestions)}/{student.totalQuestions} ({percent}%)
                         </span>
                       </div>
-                      <div className="h-2 w-full bg-slate-100 dark:bg-[#090D14] rounded-full overflow-hidden border border-[#E2DFD6] dark:border-white/[0.08]">
+                      <div className="h-2 w-full bg-slate-100 dark:bg-[#0C0F14] rounded-full overflow-hidden border border-[#DCE2EC] dark:border-white/[0.08]">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${
                             student.status === "submitted"
-                              ? "bg-emerald-400"
+                              ? "bg-blue-400"
                               : percent > 75
-                              ? "bg-emerald-400/90"
+                              ? "bg-blue-400/90"
                               : percent > 40
-                              ? "bg-emerald-500/80"
-                              : "bg-[#D4A55A]"
+                              ? "bg-blue-500/80"
+                              : "bg-[#818CF8]"
                           }`}
                           style={{ width: `${percent}%` }}
                         />
@@ -3548,12 +3594,12 @@ export default function ClassroomLiveMonitor({
                           type="button"
                           onClick={() => handleRemoteUnlock(student.id)}
                           disabled={Boolean(unlockingId) || unlockingAll}
-                          className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md shadow-emerald-500/25 transition-all hover:scale-105 active:scale-95 disabled:opacity-50 shrink-0"
+                          className="px-3.5 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md shadow-blue-500/25 transition-all hover:scale-105 active:scale-95 disabled:opacity-50 shrink-0"
                           title={`Sblocca la prova di ${getMonitorName(student)} con 1 click`}
                         >
                           {unlockSuccessId === student.id ? (
                             <>
-                              <Check className="w-4 h-4 text-emerald-950" />
+                              <Check className="w-4 h-4 text-blue-950" />
                               <span>Sbloccato ✓</span>
                             </>
                           ) : unlockingId === student.id ? (
@@ -3570,8 +3616,8 @@ export default function ClassroomLiveMonitor({
                         </button>
                       )}
                       {student.status === "submitted" ? (
-                        <div className="px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold flex items-center gap-1.5 shadow-xs">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <div className="px-2.5 py-1 rounded-xl bg-blue-500/20 border border-blue-500/40 text-blue-700 dark:text-blue-300 text-[11px] font-semibold flex items-center gap-1.5 shadow-xs">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
                           <span>Consegna Registrata</span>
                         </div>
                       ) : hasAlerts ? (
@@ -3600,8 +3646,8 @@ export default function ClassroomLiveMonitor({
                           <span>Segnale perso</span>
                         </div>
                       ) : (
-                        <div className="px-2.5 py-1 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-700 dark:text-teal-300 text-[10px] font-medium flex items-center gap-1.5">
-                          <Activity className="w-3 h-3 text-teal-700 dark:text-teal-400" />
+                        <div className="px-2.5 py-1 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-700 dark:text-blue-300 text-[10px] font-medium flex items-center gap-1.5">
+                          <Activity className="w-3 h-3 text-blue-700 dark:text-blue-400" />
                           <span>In prova regolare</span>
                         </div>
                       )}
@@ -3615,8 +3661,8 @@ export default function ClassroomLiveMonitor({
                             title={`Concedi +5 minuti extra individuali a ${getMonitorName(student)}`}
                             className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer transition-colors border disabled:opacity-50 ${
                               extendedOk?.id === student.id && extendedOk.minutes === 5
-                                ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-teal-500/20 text-slate-700 dark:text-slate-300 hover:text-teal-800 dark:hover:text-teal-200 border-[#E2DFD6] dark:border-white/10 hover:border-teal-500/40"
+                                ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/30"
+                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-blue-500/20 text-slate-700 dark:text-slate-300 hover:text-blue-800 dark:hover:text-blue-200 border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/40"
                             }`}
                           >
                             {extendedOk?.id === student.id && extendedOk.minutes === 5 ? "+5m ✓" : "+5m"}
@@ -3628,8 +3674,8 @@ export default function ClassroomLiveMonitor({
                             title={`Concedi +10 minuti extra individuali a ${getMonitorName(student)}`}
                             className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer transition-colors border disabled:opacity-50 ${
                               extendedOk?.id === student.id && extendedOk.minutes === 10
-                                ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-teal-500/20 text-slate-700 dark:text-slate-300 hover:text-teal-800 dark:hover:text-teal-200 border-[#E2DFD6] dark:border-white/10 hover:border-teal-500/40"
+                                ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/30"
+                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-blue-500/20 text-slate-700 dark:text-slate-300 hover:text-blue-800 dark:hover:text-blue-200 border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/40"
                             }`}
                           >
                             {extendedOk?.id === student.id && extendedOk.minutes === 10 ? "+10m ✓" : "+10m"}
@@ -3648,10 +3694,10 @@ export default function ClassroomLiveMonitor({
                             title={`Invia un messaggio mirato a ${getMonitorName(student)}`}
                             className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
                               noticeSentId === student.id
-                                ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                                ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30"
                                 : noticeTargetId === student.id
-                                ? "bg-[#D4A55A]/20 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/45"
-                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-[#D4A55A]/15 text-slate-700 dark:text-slate-300 hover:text-[#7A5110] dark:hover:text-[#E6C282] border border-[#E2DFD6] dark:border-white/10"
+                                ? "bg-[#818CF8]/20 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/45"
+                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-[#818CF8]/15 text-slate-700 dark:text-slate-300 hover:text-[#4338CA] dark:hover:text-[#A5B4FC] border border-[#DCE2EC] dark:border-white/10"
                             }`}
                           >
                             {noticeSentId === student.id ? <Check className="w-3 h-3" /> : <MessageSquare className="w-3 h-3" />}
@@ -3665,8 +3711,8 @@ export default function ClassroomLiveMonitor({
                               title={`Re-invia segnale di sblocco a ${getMonitorName(student)} se il dispositivo risulta ancora bloccato`}
                               className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors shrink-0 disabled:opacity-50 ${
                                 unlockSuccessId === student.id
-                                  ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35"
-                                  : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-emerald-500/15 text-slate-600 dark:text-slate-300 hover:text-emerald-800 dark:hover:text-emerald-200 border border-[#E2DFD6] dark:border-white/10 hover:border-emerald-500/35"
+                                  ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/35"
+                                  : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-blue-500/15 text-slate-600 dark:text-slate-300 hover:text-blue-800 dark:hover:text-blue-200 border border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/35"
                               }`}
                             >
                               {unlockSuccessId === student.id ? (
@@ -3703,7 +3749,7 @@ export default function ClassroomLiveMonitor({
                   </div>
 
                   {noticeTargetId === student.id && (
-                    <div className="space-y-2 pt-2 border-t border-[#E2DFD6] dark:border-white/10">
+                    <div className="space-y-2 pt-2 border-t border-[#DCE2EC] dark:border-white/10">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[9px] font-mono uppercase font-bold text-slate-600 dark:text-[#8E9AAE]">Rapidi:</span>
                         {INDIVIDUAL_NOTICE_PRESETS.map((p) => (
@@ -3711,7 +3757,7 @@ export default function ClassroomLiveMonitor({
                             key={p}
                             type="button"
                             onClick={() => setNoticeText(p)}
-                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#090D14] hover:bg-slate-100 dark:hover:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[10px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] cursor-pointer"
+                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-100 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] text-[10px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] cursor-pointer"
                           >
                             {p}
                           </button>
@@ -3731,13 +3777,13 @@ export default function ClassroomLiveMonitor({
                           placeholder={`Scrivi un avviso rapido a ${getMonitorName(student)} (es. 'Mancano 5 minuti, procedi alla consegna')...`}
                           maxLength={280}
                           autoFocus
-                          className="flex-1 px-3 py-1.5 text-xs bg-slate-100 dark:bg-[#090D14] border border-[#D4A55A]/40 focus:border-[#D4A55A] rounded-lg text-slate-900 dark:text-white outline-none"
+                          className="flex-1 px-3 py-1.5 text-xs bg-slate-100 dark:bg-[#0C0F14] border border-[#818CF8]/40 focus:border-[#818CF8] rounded-lg text-slate-900 dark:text-white outline-none"
                         />
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="submit"
                             disabled={sendingNotice || !noticeText.trim()}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140E] text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                           >
                             <Send className="w-3 h-3" />
                             <span>{sendingNotice ? "Invio..." : "Invia"}</span>

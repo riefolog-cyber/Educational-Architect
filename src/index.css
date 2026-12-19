@@ -2,50 +2,52 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-atelier-canvas: #090D14;
-  --color-atelier-surface: #101622;
-  --color-atelier-elevated: #161E2E;
-  --color-atelier-brass: #D4A55A;
-  --color-atelier-emerald: #10B981;
+  --color-swiss-canvas: #0C0F14;
+  --color-swiss-surface: #131820;
+  --color-swiss-elevated: #1B222D;
+  --color-swiss-cobalt: #2563EB;
+  --color-swiss-indigo: #4F46E5;
 }
 
 :root {
-  --ea-canvas: #F5F4EF;
+  --ea-canvas: #F7F8FA;
   --ea-surface: #FFFFFF;
-  --ea-surface-elevated: #F0EEE7;
-  --ea-border: #E2DFD6;
-  --ea-ink: #111827;
-  --ea-ink-muted: #475569;
-  --ea-grid-line: rgba(17, 24, 39, 0.036);
-  --ea-zenith-glow: rgba(5, 150, 105, 0.055);
-  --ea-brass-glow: rgba(154, 107, 32, 0.045);
+  --ea-surface-elevated: #EEF1F6;
+  --ea-border: #DCE2EC;
+  --ea-ink: #0E1117;
+  --ea-ink-muted: #4B5565;
+  --ea-grid-line: rgba(14, 17, 23, 0.032);
+  --ea-zenith-glow: rgba(29, 78, 216, 0.055);
+  --ea-secondary-glow: rgba(79, 70, 229, 0.038);
+  --ea-accent-ring: rgba(29, 78, 216, 0.85);
   --ea-select-bg: #FFFFFF;
-  --ea-select-ink: #111827;
-  --ea-scroll-thumb: rgba(17, 24, 39, 0.18);
-  --ea-scroll-thumb-hover: rgba(17, 24, 39, 0.34);
-  --ea-card-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 28px -20px rgba(17, 24, 39, 0.14);
+  --ea-select-ink: #0E1117;
+  --ea-scroll-thumb: rgba(14, 17, 23, 0.16);
+  --ea-scroll-thumb-hover: rgba(14, 17, 23, 0.32);
+  --ea-card-shadow: 0 1px 2px rgba(14, 17, 23, 0.04), 0 10px 28px -20px rgba(14, 17, 23, 0.12);
   color-scheme: light;
 }
 
 html.dark {
-  --ea-canvas: #090D14;
-  --ea-surface: #101622;
-  --ea-surface-elevated: #161E2E;
-  --ea-border: rgba(255, 255, 255, 0.08);
-  --ea-ink: #EFF3F8;
+  --ea-canvas: #0C0F14;
+  --ea-surface: #131820;
+  --ea-surface-elevated: #1B222D;
+  --ea-border: rgba(148, 163, 184, 0.15);
+  --ea-ink: #F3F5F8;
   --ea-ink-muted: #94A3B8;
-  --ea-grid-line: rgba(255, 255, 255, 0.022);
-  --ea-zenith-glow: rgba(16, 185, 129, 0.075);
-  --ea-brass-glow: rgba(212, 165, 90, 0.04);
-  --ea-select-bg: #101622;
-  --ea-select-ink: #EFF3F8;
-  --ea-scroll-thumb: rgba(255, 255, 255, 0.14);
-  --ea-scroll-thumb-hover: rgba(255, 255, 255, 0.28);
-  --ea-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 14px 36px -24px rgba(0, 0, 0, 0.65);
+  --ea-grid-line: rgba(148, 163, 184, 0.045);
+  --ea-zenith-glow: rgba(59, 130, 246, 0.085);
+  --ea-secondary-glow: rgba(99, 102, 241, 0.055);
+  --ea-accent-ring: rgba(96, 165, 250, 0.9);
+  --ea-select-bg: #131820;
+  --ea-select-ink: #F3F5F8;
+  --ea-scroll-thumb: rgba(148, 163, 184, 0.18);
+  --ea-scroll-thumb-hover: rgba(148, 163, 184, 0.34);
+  --ea-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 18px 42px -26px rgba(0, 0, 0, 0.72);
   color-scheme: dark;
 }
 
@@ -60,22 +62,22 @@ html {
 body {
   font-family: var(--font-sans);
   background-color: var(--ea-canvas);
-  /* Architectural drafting blueprint grid + subtle editorial light field */
+  /* Crisp Swiss architectural drafting grid + measured zenith cobalt wash */
   background-image:
     linear-gradient(to right, var(--ea-grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--ea-grid-line) 1px, transparent 1px),
-    radial-gradient(ellipse 75% 46% at 50% -12%, var(--ea-zenith-glow) 0%, transparent 68%),
-    radial-gradient(ellipse 45% 32% at 88% 0%, var(--ea-brass-glow) 0%, transparent 65%);
-  background-size: 48px 48px, 48px 48px, 100% 100%, 100% 100%;
+    radial-gradient(ellipse 68% 42% at 50% -14%, var(--ea-zenith-glow) 0%, transparent 66%),
+    radial-gradient(ellipse 42% 30% at 92% 0%, var(--ea-secondary-glow) 0%, transparent 60%);
+  background-size: 40px 40px, 40px 40px, 100% 100%, 100% 100%;
   background-attachment: fixed;
   color: var(--ea-ink);
-  letter-spacing: 0.004em;
+  letter-spacing: 0.002em;
   min-height: 100vh;
 }
 
-/* Subtle optical compensation for light typography on dark surfaces */
+/* Subtle optical loosening for crisp legibility on dark graphite surfaces */
 html.dark body {
-  letter-spacing: 0.01em;
+  letter-spacing: 0.009em;
 }
 
 /* Balanced display headlines (prevent orphan trailing words) */
@@ -90,14 +92,14 @@ table th {
   font-variant-numeric: tabular-nums;
 }
 
-/* Refined single-elevation editorial surface */
+/* Refined single-elevation Swiss architectural surface */
 .ea-surface {
   background-color: var(--ea-surface);
   border: 1px solid var(--ea-border);
   box-shadow: var(--ea-card-shadow);
 }
 
-/* Paint performance helper for long scrolling submission/exam cards */
+/* Paint performance helper for long scrolling submission/exam rows */
 .ea-cv-auto {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
@@ -109,12 +111,30 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid rgba(5, 150, 105, 0.85);
+  outline: 2px solid var(--ea-accent-ring);
   outline-offset: 2px;
 }
 
-/* Subtle settling fade animation for modals and tabs (compositor-only, <= 180ms) */
-@keyframes atelierFadeIn {
+/* Accessible skip-to-content link */
+.ea-skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 100;
+  padding: 0.625rem 1rem;
+  border-radius: 0.625rem;
+  background-color: #1D4ED8;
+  color: #FFFFFF;
+  font-size: 0.75rem;
+  font-weight: 600;
+  transition: top 140ms ease;
+}
+.ea-skip-link:focus {
+  top: 0.75rem;
+}
+
+/* Subtle settling fade animation for modals and tabs (compositor-only, <= 170ms) */
+@keyframes swissFadeIn {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -126,7 +146,7 @@ textarea:focus-visible {
 }
 
 .animate-fadeIn {
-  animation: atelierFadeIn 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: swissFadeIn 165ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Theme-aware native select dropdown options */
@@ -178,7 +198,7 @@ select option {
   body {
     background: #ffffff !important;
     background-image: none !important;
-    color: #0f172a !important;
+    color: #0e1117 !important;
     height: auto !important;
     min-height: 0 !important;
     overflow: visible !important;

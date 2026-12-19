@@ -197,41 +197,41 @@ export default function PrintableReportModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 dark:bg-[#06090F]/85 backdrop-blur-sm overflow-y-auto animate-fadeIn"
+      className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm overflow-y-auto animate-fadeIn"
     >
       {/* Container */}
-      <div className="printable-report-shell bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/[0.1] rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
+      <div className="printable-report-shell bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
         {/* Modal Top Bar (Hidden during actual print) */}
-        <div className="print:hidden p-4 bg-slate-100 dark:bg-[#090D14] border-b border-[#E2DFD6] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="print:hidden p-4 bg-slate-100 dark:bg-[#0C0F14] border-b border-[#DCE2EC] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
-            <GraduationCap className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+            <GraduationCap className="w-5 h-5 text-blue-700 dark:text-blue-400" />
             <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F3F5F8] tracking-tight">Scheda di Valutazione Ufficiale (Formato Stampa / PDF)</h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {canShowRecoveryPlan && (
-              <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
+              <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={includeRecoveryPlan}
                   onChange={(e) => setIncludeRecoveryPlan(e.target.checked)}
-                  className="accent-emerald-500 cursor-pointer"
+                  className="accent-blue-500 cursor-pointer"
                 />
                 <span>Piano di Recupero</span>
               </label>
             )}
-            <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161E2E] border border-[#E2DFD6] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
+            <label className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] text-[11px] text-slate-700 dark:text-[#C6D0DF] flex items-center gap-1.5 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeSignatures}
                 onChange={(e) => setIncludeSignatures(e.target.checked)}
-                className="accent-emerald-500 cursor-pointer"
+                className="accent-blue-500 cursor-pointer"
               />
               <span>Firme</span>
             </label>
             <button
               type="button"
               onClick={handlePrint}
-              className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <Printer className="w-4 h-4" />
               <span>Stampa o Salva PDF</span>
@@ -239,7 +239,7 @@ export default function PrintableReportModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-xl bg-slate-100 dark:bg-[#161E2E] hover:bg-slate-200/80 dark:hover:bg-[#1C2538] border border-[#E2DFD6] dark:border-white/[0.08] transition-colors cursor-pointer"
+              className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-xl bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -247,7 +247,7 @@ export default function PrintableReportModal({
         </div>
 
         {/* Printable Area - Designed for crisp A4 paper printing */}
-        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-100 dark:bg-[#090D14] text-left print:p-0 print:bg-white print:text-black">
+        <div className="printable-report-scroll overflow-y-auto p-4 sm:p-8 bg-slate-100 dark:bg-[#0C0F14] text-left print:p-0 print:bg-white print:text-black">
           <div className="max-w-3xl mx-auto bg-white text-slate-900 p-6 sm:p-10 rounded-2xl shadow-xl print:shadow-none print:p-0 print:rounded-none print:max-w-none text-xs font-sans space-y-6">
             {/* School Header */}
             <div className="border-b-2 border-slate-900 pb-4 text-center space-y-1">
@@ -300,15 +300,15 @@ export default function PrintableReportModal({
 
             {/* Grade & Metacognitive Banner */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 print-break-avoid">
-              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between sm:col-span-2">
+              <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between sm:col-span-2">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-emerald-900 tracking-wider block">
+                  <span className="text-[10px] uppercase font-bold text-blue-900 tracking-wider block">
                     {isTeacherValidated
                       ? "Voto Convalidato dal Docente (Scala Docimologica Decimale)"
                       : "Voto della Prova (Scala Docimologica Decimale)"}
                   </span>
                   <div className="flex flex-wrap items-baseline gap-2 mt-1">
-                    <span className="text-3xl font-black text-emerald-800 font-serif">
+                    <span className="text-3xl font-black text-blue-800 font-serif">
                       {pendingEvaluation ? "N.V." : submission.Voto_Suggerito || "N.D."}
                     </span>
                     {!pendingEvaluation &&
@@ -316,15 +316,15 @@ export default function PrintableReportModal({
                       !String(submission.Voto_Suggerito).includes("(") &&
                       !String(submission.Voto_Suggerito).includes("/10") &&
                       !String(submission.Voto_Suggerito).includes("/ 10") && (
-                        <span className="text-xs text-emerald-900 font-semibold">/ 10</span>
+                        <span className="text-xs text-blue-900 font-semibold">/ 10</span>
                       )}
                     {!deferredSolutionsLocked && objectiveScoreLabel && (
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-white text-emerald-900 border border-emerald-200">
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-white text-blue-900 border border-blue-200">
                         Quesiti giusti: {objectiveScoreLabel}
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] text-emerald-900/90 mt-1">
+                  <p className="text-[10px] text-blue-900/90 mt-1">
                     {pendingEvaluation
                       ? evaluationObj?.aiOpenGradingDisabled
                         ? "Modalità Senza IA (D.M. 215/2026): risposte aperte riservate alla valutazione manuale del docente."
@@ -338,7 +338,7 @@ export default function PrintableReportModal({
                       : "Proposta di bozza non vincolante: richiede verifica e convalida esplicita del docente."}
                   </p>
                 </div>
-                <Award className="w-12 h-12 text-emerald-300 shrink-0" />
+                <Award className="w-12 h-12 text-blue-600/35 shrink-0" />
               </div>
 
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl">
@@ -443,7 +443,7 @@ export default function PrintableReportModal({
                       <div key={entry.id || idx} className="p-3 bg-white border border-slate-200 rounded-xl space-y-1 print-break-avoid">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-900">
                           <span>{isQuiz ? `Quesito Aperto ${idx + 1}` : `Riflessione Critica ${idx + 1}`}</span>
-                          <span className={`px-2 py-0.5 rounded font-mono ${hasValidScore ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-amber-100 text-amber-800"}`}>
+                          <span className={`px-2 py-0.5 rounded font-mono ${hasValidScore ? "bg-blue-50 text-blue-800 border border-blue-200" : "bg-amber-100 text-amber-800"}`}>
                             Punteggio: {hasValidScore ? `${formattedScore}/10` : "N.V. (in attesa)"}
                           </span>
                         </div>
@@ -483,12 +483,12 @@ export default function PrintableReportModal({
 
             {/* Personalized Recovery Plan (when available, unlocked, and toggled on) */}
             {canShowRecoveryPlan && includeRecoveryPlan && (
-              <div className="p-4 bg-emerald-50/60 border border-emerald-200 rounded-xl space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+              <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
                   <span>🧭 Piano di Studio e Recupero Personalizzato</span>
                 </h3>
                 <div
-                  className="text-xs text-slate-800 leading-relaxed space-y-1.5 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-emerald-950 [&_h3]:mt-2 [&_strong]:text-slate-900 [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5"
+                  className="text-xs text-slate-800 leading-relaxed space-y-1.5 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-blue-950 [&_h3]:mt-2 [&_strong]:text-slate-900 [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5"
                   dangerouslySetInnerHTML={{
                     __html: formatMarkdown(recoveryPlanText, "print"),
                   }}
@@ -521,7 +521,7 @@ export default function PrintableReportModal({
             {/* Anti-Cheat & Regularity Section */}
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between print-break-avoid">
               <div className="flex items-center gap-2">
-                <ShieldCheck className={`w-4 h-4 ${isSecurityClean ? "text-emerald-600" : "text-amber-600"}`} />
+                <ShieldCheck className={`w-4 h-4 ${isSecurityClean ? "text-blue-600" : "text-amber-600"}`} />
                 <span className="text-[11px] font-semibold text-slate-800">
                   Verifica di Conformità e Integrità Sessione:
                 </span>

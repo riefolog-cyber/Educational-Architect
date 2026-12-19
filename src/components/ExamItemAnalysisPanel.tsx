@@ -698,14 +698,14 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
   });
 
   return (
-    <div className="bg-slate-50 dark:bg-[#090D14]/60 border border-[#E2DFD6] dark:border-white/10 rounded-xl overflow-hidden">
+    <div className="bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 rounded-xl overflow-hidden">
       <button
         type="button"
         onClick={() => setIsOpen((v) => !v)}
         className="w-full px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-900/[0.03] dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <BarChart2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+          <BarChart2 className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
           <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
             Statistiche per Domanda (Item Analysis)
           </span>
@@ -724,7 +724,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               </span>
             </span>
           ) : (
-            <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+            <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-400">
               Padronanza uniforme (&ge; 50%)
             </span>
           )}
@@ -737,11 +737,11 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
       </button>
 
       {isOpen && equitySummary && metacognitionSummary && gradeDistribution && outcomeMatrix && (
-        <div className="p-3.5 border-t border-[#E2DFD6] dark:border-white/10 space-y-4">
+        <div className="p-3.5 border-t border-[#DCE2EC] dark:border-white/10 space-y-4">
           {filaBundle?.hasMixedFila && (
             <div className="space-y-2.5 pb-2 border-b border-slate-200/80 dark:border-white/5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-[#8A5D16] dark:text-[#E6C282]">
+                <span className="text-[11px] font-semibold text-[#4338CA] dark:text-[#A5B4FC]">
                   🔀 Prova mista nello stesso PIN: seleziona la traccia da analizzare
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -768,8 +768,8 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                         effectiveFila === tab.key
-                          ? "bg-[#D4A55A] text-[#1A1205] shadow-sm"
-                          : "bg-white dark:bg-[#101622] text-slate-700 dark:text-slate-300 border border-[#E2DFD6] dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
+                          ? "bg-[#818CF8] text-[#1A1205] shadow-sm"
+                          : "bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-300 border border-[#DCE2EC] dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
                       }`}
                     >
                       {tab.label}
@@ -779,9 +779,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               </div>
 
               {equitySummary.hasMixedFila && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#D4A55A]/25 text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-[#818CF8]/25 text-[11px]">
                   <div>
-                    <span className="text-[10px] uppercase tracking-wider text-[#8A5D16] dark:text-[#E6C282] font-bold">Fila A ({equitySummary.filaA.count})</span>
+                    <span className="text-[10px] uppercase tracking-wider text-[#4338CA] dark:text-[#A5B4FC] font-bold">Fila A ({equitySummary.filaA.count})</span>
                     <p className="text-slate-900 dark:text-slate-100 font-bold mt-0.5">
                       Media {equitySummary.filaA.averageFormatted}
                       {equitySummary.filaA.passRate !== null && (
@@ -790,7 +790,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     </p>
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase tracking-wider text-[#8A5D16] dark:text-[#E6C282] font-bold">Fila B ({equitySummary.filaB.count})</span>
+                    <span className="text-[10px] uppercase tracking-wider text-[#4338CA] dark:text-[#A5B4FC] font-bold">Fila B ({equitySummary.filaB.count})</span>
                     <p className="text-slate-900 dark:text-slate-100 font-bold mt-0.5">
                       Media {equitySummary.filaB.averageFormatted}
                       {equitySummary.filaB.passRate !== null && (
@@ -804,7 +804,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       <span
                         className={`px-2 py-0.5 rounded-md font-bold text-[10px] border ${
                           equitySummary.isBalanced
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                            ? "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30"
                             : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
                         }`}
                       >
@@ -820,9 +820,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
           )}
 
           {metacognitionSummary.count >= 2 && (
-            <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-emerald-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-blue-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-emerald-700 dark:text-emerald-300">🧭 Calibrazione Metacognitiva ({metacognitionSummary.count} alunni):</span>
+                <span className="font-bold text-blue-700 dark:text-blue-300">🧭 Calibrazione Metacognitiva ({metacognitionSummary.count} alunni):</span>
                 <span className="text-slate-700 dark:text-slate-300">
                   Autovoto medio <b className="text-slate-900 dark:text-white">{metacognitionSummary.avgSelfGrade?.toFixed(2)}</b> vs esito <b className="text-slate-900 dark:text-white">{metacognitionSummary.avgFinalGrade?.toFixed(2)}</b>
                 </span>
@@ -830,7 +830,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                   <span
                     className={`font-mono font-bold px-1.5 py-0.5 rounded text-[10px] ${
                       Math.abs(metacognitionSummary.meanBias) < 0.75
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        ? "bg-blue-500/15 text-blue-700 dark:text-blue-300"
                         : metacognitionSummary.meanBias > 0
                         ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                         : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
@@ -843,7 +843,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               <div className="flex flex-wrap items-center gap-2 text-[10px]">
                 <span className="text-sky-700 dark:text-sky-300">Sottostima: <b>{metacognitionSummary.underestimatedCount}</b></span>
                 <span className="text-slate-600">·</span>
-                <span className="text-emerald-700 dark:text-emerald-300">Calibrati: <b>{metacognitionSummary.calibratedCount}</b></span>
+                <span className="text-blue-700 dark:text-blue-300">Calibrati: <b>{metacognitionSummary.calibratedCount}</b></span>
                 <span className="text-slate-600">·</span>
                 <span className="text-amber-700 dark:text-amber-300">Sovrastima: <b>{metacognitionSummary.overestimatedCount}</b></span>
               </div>
@@ -851,30 +851,30 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
           )}
 
           {(gradeDistribution.gradedCount > 0 || gradeDistribution.nvCount > 0) && (
-            <div className="p-3 rounded-xl bg-white dark:bg-[#101622]/70 border border-[#E2DFD6] dark:border-white/10 space-y-2.5">
+            <div className="p-3 rounded-xl bg-white dark:bg-[#131820]/70 border border-[#DCE2EC] dark:border-white/10 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <BarChart2 className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                  <BarChart2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                   <span>Distribuzione Voti per Fascia ({gradeDistribution.gradedCount} valutati{gradeDistribution.nvCount > 0 ? ` · ${gradeDistribution.nvCount} N.V.` : ""})</span>
                 </span>
                 {gradeBandFilter && (
                   <button
                     type="button"
                     onClick={() => setGradeBandFilter(null)}
-                    className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 hover:text-slate-900 dark:hover:text-white underline cursor-pointer"
+                    className="text-[10px] font-semibold text-blue-700 dark:text-blue-300 hover:text-slate-900 dark:hover:text-white underline cursor-pointer"
                   >
                     Mostra tutte le fasce
                   </button>
                 )}
               </div>
               {gradeDistribution.gradedCount > 0 && (
-                <div className="w-full h-2.5 rounded-full bg-slate-50 dark:bg-[#090D14] border border-slate-200/80 dark:border-white/5 overflow-hidden flex">
+                <div className="w-full h-2.5 rounded-full bg-slate-50 dark:bg-[#0C0F14] border border-slate-200/80 dark:border-white/5 overflow-hidden flex">
                   {gradeDistribution.buckets
                     .filter((b) => b.key !== "nv" && b.count > 0)
                     .map((b) => {
                       const barColors: Record<GradeDistributionBandKey, string> = {
-                        b80_105: "bg-emerald-500",
-                        b70_79: "bg-teal-400",
+                        b80_105: "bg-blue-500",
+                        b70_79: "bg-blue-400",
                         b60_69: "bg-sky-400",
                         b45_59: "bg-amber-400",
                         lt45: "bg-rose-500",
@@ -904,11 +904,11 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     const isActive = gradeBandFilter === b.key;
                     const pillColors: Record<GradeDistributionBandKey, string> = {
                       b80_105: isActive
-                        ? "bg-emerald-500 text-slate-950 border-emerald-400"
-                        : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/20",
+                        ? "bg-blue-500 text-slate-950 border-blue-400"
+                        : "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25 hover:bg-blue-500/20",
                       b70_79: isActive
-                        ? "bg-teal-400 text-slate-950 border-teal-300"
-                        : "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/25 hover:bg-teal-500/20",
+                        ? "bg-blue-400 text-slate-950 border-blue-300"
+                        : "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25 hover:bg-blue-500/20",
                       b60_69: isActive
                         ? "bg-sky-400 text-slate-950 border-sky-300"
                         : "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25 hover:bg-sky-500/20",
@@ -920,7 +920,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                         : "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25 hover:bg-rose-500/20",
                       nv: isActive
                         ? "bg-amber-500 text-slate-950 border-amber-400"
-                        : "bg-slate-100 dark:bg-[#161E2E] text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-slate-200 dark:hover:bg-slate-700",
+                        : "bg-slate-100 dark:bg-[#1B222D] text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-slate-200 dark:hover:bg-slate-700",
                     };
                     return (
                       <button
@@ -933,7 +933,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                           if (next) setViewMode("matrix");
                         }}
                         className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default ${
-                          pillColors[b.key] || "bg-slate-100 dark:bg-[#161E2E] text-slate-700 dark:text-slate-300 border-[#E2DFD6] dark:border-white/10"
+                          pillColors[b.key] || "bg-slate-100 dark:bg-[#1B222D] text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10"
                         }`}
                       >
                         {b.label}: <span className="font-mono">{b.count}</span>
@@ -958,7 +958,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     type="button"
                     onClick={handleSynthesizeClassErrors}
                     disabled={synthesizingErrors}
-                    className="px-3 py-1.5 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/35 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg bg-[#818CF8]/15 hover:bg-[#818CF8]/25 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/35 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
                     title="Genera in modo anonimizzato i pattern di errore della classe e una traccia di ripasso da 15 minuti"
                   >
                     {synthesizingErrors ? (
@@ -972,7 +972,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     type="button"
                     onClick={handleGenerateReviewSheet}
                     disabled={generatingSheet}
-                    className="px-3 py-1.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-teal-800 dark:text-teal-200 border border-teal-400/30 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 dark:text-blue-200 border border-blue-400/30 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
                     title="Genera una mini-scheda di ripasso con esercizi rapidi per gli alunni sui concetti critici"
                   >
                     {generatingSheet ? (
@@ -986,7 +986,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     <button
                       type="button"
                       onClick={handleGenerateRecoveryClick}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140E] font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                     >
                       <BookOpenCheck className="w-3.5 h-3.5" />
                       <span>Genera prova di recupero</span>
@@ -1002,9 +1002,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               )}
 
               {reviewSheet && (
-                <div className="p-3.5 rounded-xl bg-teal-50/80 dark:bg-teal-950/35 border border-teal-500/30 space-y-2.5 text-xs">
+                <div className="p-3.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/35 border border-blue-500/30 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 flex items-center gap-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
                       <FileText className="w-3.5 h-3.5" />
                       <span>{reviewSheet.title}</span>
                     </p>
@@ -1014,7 +1014,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                         onClick={() => void handleExportReviewSheetPdf(false)}
                         disabled={Boolean(exportingSheetPdf)}
                         title="Scarica scheda A4 stampabile per gli alunni (senza soluzioni, con righe per rispondere)"
-                        className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        className="px-2 py-1 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 dark:text-blue-200 border border-blue-500/30 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <Download className="w-3 h-3" />
                         <span>{exportingSheetPdf === "student" ? "PDF..." : "PDF Alunni"}</span>
@@ -1032,7 +1032,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       <button
                         type="button"
                         onClick={handleCopyReviewSheet}
-                        className="px-2 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-teal-800 dark:text-teal-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 dark:text-blue-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                       >
                         {copiedSheet ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         <span>{copiedSheet ? "Copiata!" : "Copia testo"}</span>
@@ -1050,10 +1050,10 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                   {reviewSheet.intro && <p className="text-[11px] text-slate-800 dark:text-slate-200 leading-relaxed">{reviewSheet.intro}</p>}
                   {reviewSheet.recapPoints.length > 0 && (
                     <div className="space-y-1.5">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">Punti Chiave da Consolidare</p>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">Punti Chiave da Consolidare</p>
                       <ul className="space-y-1 text-[11px] text-slate-800 dark:text-slate-200">
                         {reviewSheet.recapPoints.map((p, idx) => (
-                          <li key={idx} className="p-2 rounded-lg bg-white/90 dark:bg-[#101622]/60 border border-slate-200/80 dark:border-white/5">
+                          <li key={idx} className="p-2 rounded-lg bg-white/90 dark:bg-[#131820]/60 border border-slate-200/80 dark:border-white/5">
                             <b className="text-slate-900 dark:text-white">{p.concept}:</b> {p.explanation}
                           </li>
                         ))}
@@ -1061,13 +1061,13 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     </div>
                   )}
                   {reviewSheet.quickExercises.length > 0 && (
-                    <div className="space-y-1.5 pt-1 border-t border-[#E2DFD6] dark:border-white/10">
+                    <div className="space-y-1.5 pt-1 border-t border-[#DCE2EC] dark:border-white/10">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">Esercizi Rapidi di Ripasso</p>
                       <ol className="list-decimal pl-4 space-y-1.5 text-[11px] text-slate-800 dark:text-slate-200">
                         {reviewSheet.quickExercises.map((ex, idx) => (
                           <li key={idx}>
                             <span className="font-medium text-slate-900 dark:text-white">{ex.prompt}</span>
-                            <p className="text-[10px] text-emerald-700 dark:text-emerald-300 mt-0.5">Soluzione: {ex.solution}</p>
+                            <p className="text-[10px] text-blue-700 dark:text-blue-300 mt-0.5">Soluzione: {ex.solution}</p>
                           </li>
                         ))}
                       </ol>
@@ -1077,9 +1077,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               )}
 
               {errorSynthesis && (
-                <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-[#090D14] border border-[#D4A55A]/30 space-y-2.5 text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-[#818CF8]/30 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#8A5D16] dark:text-[#E6C282] flex items-center gap-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#4338CA] dark:text-[#A5B4FC] flex items-center gap-1.5">
                       <BookOpenCheck className="w-3.5 h-3.5" />
                       <span>Debriefing Errori Classe (Elaborazione Anonimizzata)</span>
                     </p>
@@ -1087,7 +1087,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       <button
                         type="button"
                         onClick={handleCopyErrorSynthesis}
-                        className="px-2 py-1 rounded-lg bg-[#D4A55A]/15 hover:bg-[#D4A55A]/25 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/30 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-[#818CF8]/15 hover:bg-[#818CF8]/25 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/30 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                       >
                         {copiedSynthesis ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         <span>{copiedSynthesis ? "Copiata!" : "Copia scaletta"}</span>
@@ -1121,8 +1121,8 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     </div>
                   )}
                   {errorSynthesis.lessonPlan15Min.length > 0 && (
-                    <div className="space-y-1 pt-1 border-t border-[#E2DFD6] dark:border-white/10">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                    <div className="space-y-1 pt-1 border-t border-[#DCE2EC] dark:border-white/10">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
                         Scaletta Ripasso Guidato (15 Minuti in Aula)
                       </p>
                       <ul className="list-decimal pl-4 space-y-0.5 text-[11px] text-slate-800 dark:text-slate-200">
@@ -1139,17 +1139,17 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
 
           {/* Sub-view mode switch & Export CSV Analisi */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200/80 dark:border-white/5">
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#090D14] p-1 rounded-xl border border-[#E2DFD6] dark:border-white/[0.08]">
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0C0F14] p-1 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => setViewMode("stats")}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer border ${
                   viewMode === "stats"
-                    ? "bg-slate-100 dark:bg-[#161E2E] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/35"
+                    ? "bg-slate-100 dark:bg-[#1B222D] text-slate-900 dark:text-[#F3F5F8] border-blue-500/35"
                     : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border-transparent"
                 }`}
               >
-                <BarChart2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <BarChart2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                 <span>Statistiche Quesiti</span>
               </button>
               <button
@@ -1157,18 +1157,18 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                 onClick={() => setViewMode("matrix")}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer border ${
                   viewMode === "matrix"
-                    ? "bg-slate-100 dark:bg-[#161E2E] text-slate-900 dark:text-[#F3F5F8] border-emerald-500/35"
+                    ? "bg-slate-100 dark:bg-[#1B222D] text-slate-900 dark:text-[#F3F5F8] border-blue-500/35"
                     : "text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] border-transparent"
                 }`}
               >
-                <Table className="w-3.5 h-3.5 text-[#9A6B20] dark:text-[#D4A55A]" />
+                <Table className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
                 <span>Matrice Classe ({outcomeMatrix.rows.length})</span>
               </button>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
               {viewMode === "matrix" && (
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer select-none px-2 py-1 rounded-lg bg-white dark:bg-[#101622] border border-[#E2DFD6] dark:border-white/10">
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer select-none px-2 py-1 rounded-lg bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/10">
                   <input
                     type="checkbox"
                     checked={onlyIssuesInMatrix}
@@ -1181,7 +1181,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
               <button
                 type="button"
                 onClick={handleExportAnalysisCsv}
-                className="px-2.5 py-1.5 rounded-lg bg-teal-600/20 hover:bg-teal-600 text-teal-800 dark:text-teal-200 hover:text-white border border-teal-500/30 font-bold text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 text-blue-800 dark:text-blue-200 hover:text-white border border-blue-500/30 font-bold text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer"
                 title="Esporta statistiche quesiti e matrice completa in CSV compatibile con Excel"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1197,11 +1197,11 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                   Nessuno studente corrisponde al filtro selezionato.
                 </p>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-[#E2DFD6] dark:border-white/10 bg-slate-50/90 dark:bg-[#101622]/50">
+                <div className="overflow-x-auto rounded-xl border border-[#DCE2EC] dark:border-white/10 bg-slate-50/90 dark:bg-[#131820]/50">
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead>
-                      <tr className="border-b border-[#E2DFD6] dark:border-white/10 bg-slate-50 dark:bg-[#090D14]/70 text-[10px] uppercase text-slate-600 dark:text-slate-400">
-                        <th className="py-2 px-2.5 sticky left-0 z-10 bg-white/95 dark:bg-[#090D14]/95 min-w-[150px]">Studente</th>
+                      <tr className="border-b border-[#DCE2EC] dark:border-white/10 bg-slate-50 dark:bg-[#0C0F14]/70 text-[10px] uppercase text-slate-600 dark:text-slate-400">
+                        <th className="py-2 px-2.5 sticky left-0 z-10 bg-white/95 dark:bg-[#0C0F14]/95 min-w-[150px]">Studente</th>
                         <th className="py-2 px-2 text-center">Voto</th>
                         {outcomeMatrix.columns.map((col) => (
                           <th
@@ -1217,13 +1217,13 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     <tbody className="divide-y divide-slate-200/80 dark:divide-white/5">
                       {displayedMatrixRows.map((row) => (
                         <tr key={row.submissionId} className="hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]">
-                          <td className="py-1.5 px-2.5 sticky left-0 z-10 bg-white/95 dark:bg-[#101622]/95 border-r border-slate-200/80 dark:border-white/5">
+                          <td className="py-1.5 px-2.5 sticky left-0 z-10 bg-white/95 dark:bg-[#131820]/95 border-r border-slate-200/80 dark:border-white/5">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[140px]">
                                 {blindGradingMode ? `Studente ${row.pseudoId}` : row.studentName}
                               </span>
                               {row.assignedFila && (
-                                <span className="px-1 py-0.5 rounded bg-[#D4A55A]/15 text-[#8A5D16] dark:text-[#E6C282] border border-[#D4A55A]/30 font-mono text-[9px] shrink-0">
+                                <span className="px-1 py-0.5 rounded bg-[#818CF8]/15 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/30 font-mono text-[9px] shrink-0">
                                   {row.assignedFila}
                                 </span>
                               )}
@@ -1235,7 +1235,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                                 row.finalGrade === "N.V."
                                   ? "text-amber-700 dark:text-amber-300"
                                   : row.numericGrade >= 6
-                                  ? "text-emerald-700 dark:text-emerald-400"
+                                  ? "text-blue-700 dark:text-blue-400"
                                   : "text-rose-700 dark:text-rose-300"
                               }
                             >
@@ -1248,7 +1248,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                             if (cell.status === "correct") {
                               return (
                                 <td key={cell.columnKey} title={tooltip} className="py-1.5 px-1.5 text-center">
-                                  <span className="inline-flex items-center justify-center w-6 h-5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold">
+                                  <span className="inline-flex items-center justify-center w-6 h-5 rounded bg-blue-500/20 text-blue-700 dark:text-blue-300 font-bold">
                                     ✓
                                   </span>
                                 </td>
@@ -1270,7 +1270,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                                   <span
                                     className={`inline-flex items-center justify-center min-w-[24px] h-5 px-1 rounded font-mono font-bold text-[10px] ${
                                       sc >= 6
-                                        ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                        ? "bg-blue-500/20 text-blue-700 dark:text-blue-300"
                                         : sc >= 5
                                         ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
                                         : "bg-rose-500/20 text-rose-700 dark:text-rose-300"
@@ -1310,7 +1310,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                                   title={`${col?.code || ""}: ${col?.label || ""} — Quesito non presente nella fila di questo studente`}
                                   className="py-1.5 px-1.5 text-center"
                                 >
-                                  <span className="inline-flex items-center justify-center w-6 h-5 rounded bg-slate-50/90 dark:bg-[#101622]/50 text-slate-600 font-mono text-[10px]">
+                                  <span className="inline-flex items-center justify-center w-6 h-5 rounded bg-slate-50/90 dark:bg-[#131820]/50 text-slate-600 font-mono text-[10px]">
                                     ·
                                   </span>
                                 </td>
@@ -1318,7 +1318,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                             }
                             return (
                               <td key={cell.columnKey} title={tooltip} className="py-1.5 px-1.5 text-center">
-                                <span className="inline-flex items-center justify-center w-6 h-5 rounded bg-slate-100 dark:bg-[#161E2E]/80 text-slate-500 font-mono">
+                                <span className="inline-flex items-center justify-center w-6 h-5 rounded bg-slate-100 dark:bg-[#1B222D]/80 text-slate-500 font-mono">
                                   —
                                 </span>
                               </td>
@@ -1350,8 +1350,8 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       m.needsReview
                         ? "bg-amber-50/70 dark:bg-amber-950/20 border-amber-500/30"
                         : onlyProtected
-                        ? "bg-white/90 dark:bg-[#101622]/60 border-amber-500/20"
-                        : "bg-white/90 dark:bg-[#101622]/60 border-slate-200/80 dark:border-white/5"
+                        ? "bg-white/90 dark:bg-[#131820]/60 border-amber-500/20"
+                        : "bg-white/90 dark:bg-[#131820]/60 border-slate-200/80 dark:border-white/5"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1364,24 +1364,24 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                           onlyProtected
                             ? "text-amber-700 dark:text-amber-300"
                             : m.accuracyPercent >= 70
-                            ? "text-emerald-700 dark:text-emerald-400"
+                            ? "text-blue-700 dark:text-blue-400"
                             : m.accuracyPercent >= 50
-                            ? "text-teal-700 dark:text-teal-300"
+                            ? "text-blue-700 dark:text-blue-300"
                             : "text-amber-700 dark:text-amber-300"
                         }`}
                       >
                         {onlyProtected ? "🔒" : `${m.accuracyPercent}%`}
                       </span>
                     </div>
-                    <div className="w-full h-1.5 bg-slate-100 dark:bg-[#161E2E] rounded-full overflow-hidden">
+                    <div className="w-full h-1.5 bg-slate-100 dark:bg-[#1B222D] rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full ${
                           onlyProtected
                             ? "bg-amber-400/50"
                             : m.accuracyPercent >= 70
-                            ? "bg-emerald-500"
+                            ? "bg-blue-500"
                             : m.accuracyPercent >= 50
-                            ? "bg-teal-400"
+                            ? "bg-blue-400"
                             : "bg-amber-400"
                         }`}
                         style={{ width: onlyProtected ? "100%" : `${m.accuracyPercent}%` }}
@@ -1431,8 +1431,8 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                       f.needsReview
                         ? "bg-amber-50/70 dark:bg-amber-950/20 border-amber-500/30"
                         : onlyProtected
-                        ? "bg-white/90 dark:bg-[#101622]/60 border-amber-500/20"
-                        : "bg-white/90 dark:bg-[#101622]/60 border-slate-200/80 dark:border-white/5"
+                        ? "bg-white/90 dark:bg-[#131820]/60 border-amber-500/20"
+                        : "bg-white/90 dark:bg-[#131820]/60 border-slate-200/80 dark:border-white/5"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1445,24 +1445,24 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                           onlyProtected
                             ? "text-amber-700 dark:text-amber-300"
                             : f.accuracyPercent >= 70
-                            ? "text-emerald-700 dark:text-emerald-400"
+                            ? "text-blue-700 dark:text-blue-400"
                             : f.accuracyPercent >= 50
-                            ? "text-teal-700 dark:text-teal-300"
+                            ? "text-blue-700 dark:text-blue-300"
                             : "text-amber-700 dark:text-amber-300"
                         }`}
                       >
                         {onlyProtected ? "🔒" : `${f.accuracyPercent}%`}
                       </span>
                     </div>
-                    <div className="w-full h-1.5 bg-slate-100 dark:bg-[#161E2E] rounded-full overflow-hidden">
+                    <div className="w-full h-1.5 bg-slate-100 dark:bg-[#1B222D] rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full ${
                           onlyProtected
                             ? "bg-amber-400/50"
                             : f.accuracyPercent >= 70
-                            ? "bg-emerald-500"
+                            ? "bg-blue-500"
                             : f.accuracyPercent >= 50
-                            ? "bg-teal-400"
+                            ? "bg-blue-400"
                             : "bg-amber-400"
                         }`}
                         style={{ width: onlyProtected ? "100%" : `${f.accuracyPercent}%` }}
@@ -1507,7 +1507,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                     className={`p-2.5 rounded-xl border text-xs space-y-1 ${
                       s.needsReview
                         ? "bg-amber-50/70 dark:bg-amber-950/20 border-amber-500/30"
-                        : "bg-white/90 dark:bg-[#101622]/60 border-slate-200/80 dark:border-white/5"
+                        : "bg-white/90 dark:bg-[#131820]/60 border-slate-200/80 dark:border-white/5"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1522,9 +1522,9 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                           s.averageScore === null
                             ? "text-slate-600 dark:text-slate-400"
                             : s.averageScore >= 6.5
-                            ? "text-emerald-700 dark:text-emerald-400"
+                            ? "text-blue-700 dark:text-blue-400"
                             : s.averageScore >= 5.5
-                            ? "text-teal-700 dark:text-teal-300"
+                            ? "text-blue-700 dark:text-blue-300"
                             : "text-amber-700 dark:text-amber-300"
                         }`}
                       >

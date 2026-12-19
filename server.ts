@@ -32,6 +32,14 @@ app.set("trust proxy", 1);
 // Use Node's flat querystring parser instead of qs extended nested-object parsing
 // (all API query params are flat scalars; eliminates bracket-object DoS/prototype edge cases).
 app.set("query parser", "simple");
+
+// Reject repeated HTTP query parameters (?x=a&x=b -> string[]) to eliminate
+// HTTP Parameter Pollution and unintended array-to-comma string coercion.
+function readSingleQueryString(raw: unknown): { ok: true; value: string } | { ok: false } {
+  if (raw === undefined || raw === null) return { ok: true, value: "" };
+  if (typeof raw === "string") return { ok: true, value: raw };
+  return { ok: false };
+}
 // Baseline iframe-safe security headers (no X-Frame-Options so AI Studio preview iframe works;
 // microphone is explicitly blocked at browser policy level — zero student voice capture).
 app.use((req, res, next) => {
@@ -368,7 +376,10 @@ function createRateLimiter(options: { maxRequests: number; windowMs: number; mes
     if (req.method === "GET") {
       // Allow lightweight GET warmup/health probes on POST-primary endpoints,
       // while still enforcing rate limits on real GET API routes (/api/forms-import, /api/forms-script, /api/google/oauth/*, /api/generate-exam?topic=...)
-      if (HEALTH_PROBE_PATHS.has(req.path) || (req.path === "/api/generate-exam" && !req.query?.topic)) {
+      if (
+        HEALTH_PROBE_PATHS.has(req.path) ||
+        (req.path === "/api/generate-exam" && (!req.query?.topic || (typeof req.query.topic === "string" && !req.query.topic.trim())))
+      ) {
         return next();
       }
     }
@@ -732,7 +743,11 @@ async function verifyFirebaseEmailFromRequest(
 
 async function requireTeacherAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
   if (req.method === "OPTIONS") return res.status(204).end();
-  if (req.method === "GET" && (req.path !== "/api/generate-exam" || !String(req.query?.topic || "").trim())) {
+  if (
+    req.method === "GET" &&
+    (req.path !== "/api/generate-exam" ||
+      (typeof req.query?.topic === "string" ? !req.query.topic.trim() : req.query?.topic === undefined))
+  ) {
     return next();
   }
   const check = await verifyTeacherFromRequest(req);
@@ -3943,7 +3958,8 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
             else break;
           }
         }
-        const authHeaderForProbe = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+        const safeProbeToken = extractSafeBearerToken(req);
+        const authHeaderForProbe = safeProbeToken ? `Bearer ${safeProbeToken}` : undefined;
         const fsProbe = await fetchFirestoreSingleLiveStudent(cleanPin, docId, authHeaderForProbe);
         const fsStu = fsProbe.student;
         if (fsStu && fsStu.locked === false && fsStu.remoteUnlockId) {
@@ -4080,7 +4096,8 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
     let fsMirror: { synced: LiveRelayStudent | null; authExpired?: boolean; status?: number } = { synced: null };
     let throttledFirestoreMirror = false;
     if (isCriticalTransition && !isFirestoreRestQuotaCoolingDown()) {
-      const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+      const safeMirrorToken = extractSafeBearerToken(req);
+      const authHeader = safeMirrorToken ? `Bearer ${safeMirrorToken}` : undefined;
       fsMirror = await mirrorLiveHeartbeatToFirestore(cleanPin, docId, nextRecord, authHeader);
       if (fsMirror.status === 429) {
         throttledFirestoreMirror = true;
@@ -4196,14 +4213,19 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
   res.setHeader("Cache-Control", "no-store");
   try {
     const baseUrl = getFirestoreRestBaseUrl();
-    const authHeader = String(req.headers.authorization || "");
+    const safeToken = extractSafeBearerToken(req);
+    const authHeader = safeToken ? `Bearer ${safeToken}` : "";
     const teacher = (req as any).teacherAuth as { email: string; uid: string } | undefined;
     const teacherEmail = String(teacher?.email || "").trim().toLowerCase();
     const isPrimary = PRIMARY_TEACHER_EMAILS.has(teacherEmail);
     if (!baseUrl || !authHeader) {
       return res.json({ ok: true, serverTimeMs: Date.now(), sessions: [] });
     }
-    const forceRefresh = req.query?.force === "1" || req.query?.force === "true";
+    const forceQ = readSingleQueryString(req.query?.force);
+    if (!forceQ.ok) {
+      return res.status(400).json({ error: "Parametro query non valido." });
+    }
+    const forceRefresh = forceQ.value === "1" || forceQ.value === "true";
     const useCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !forceRefresh;
     const cacheKey = isPrimary ? "__primary__" : teacherEmail;
     const cached = liveSessionsListCache.get(cacheKey);
@@ -4356,10 +4378,17 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
       }
     }
 
-    const authHeader = String(req.headers.authorization || "");
-    const includeDrafts = req.query?.includeDrafts === "1" || req.query?.includeDrafts === "true";
-    const forceFs = req.query?.forceFs === "1" || req.query?.forceFs === "true";
-    const ramOnly = (req.query?.ramOnly === "1" || req.query?.ramOnly === "true") && !includeDrafts && !forceFs;
+    const safeToken = extractSafeBearerToken(req);
+    const authHeader = safeToken ? `Bearer ${safeToken}` : "";
+    const includeDraftsQ = readSingleQueryString(req.query?.includeDrafts);
+    const forceFsQ = readSingleQueryString(req.query?.forceFs);
+    const ramOnlyQ = readSingleQueryString(req.query?.ramOnly);
+    if (!includeDraftsQ.ok || !forceFsQ.ok || !ramOnlyQ.ok) {
+      return res.status(400).json({ error: "Parametri query non validi." });
+    }
+    const includeDrafts = includeDraftsQ.value === "1" || includeDraftsQ.value === "true";
+    const forceFs = forceFsQ.value === "1" || forceFsQ.value === "true";
+    const ramOnly = (ramOnlyQ.value === "1" || ramOnlyQ.value === "true") && !includeDrafts && !forceFs;
     const useFsCache = process.env.DISABLE_AUTO_LISTEN !== "1" && !includeDrafts && !forceFs;
 
     let fsRes: { students: LiveRelayStudent[] | null; status: number } = { students: null, status: 0 };
@@ -4471,7 +4500,8 @@ app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict
         return res.status(403).json({ error: "Non sei autorizzato a gestire questa sessione." });
       }
     }
-    const authHeader = String(req.headers.authorization || "");
+    const safeToken = extractSafeBearerToken(req);
+    const authHeader = safeToken ? `Bearer ${safeToken}` : "";
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
       return res.status(400).json({ error: "Richiesta azione live non valida." });
     }
@@ -5018,7 +5048,12 @@ app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, async (req, res) =
     return res.status(404).json({ error: "Job non trovato." });
   }
 
-  const providedToken = req.headers["x-job-token"] ?? req.query.token;
+  const headerToken = req.headers["x-job-token"];
+  const queryTokenQ = readSingleQueryString(req.query?.token);
+  if (Array.isArray(headerToken) || !queryTokenQ.ok) {
+    return res.status(400).json({ error: "Token di stato non valido." });
+  }
+  const providedToken = headerToken ?? (queryTokenQ.value || undefined);
   if (!isValidJobToken(job, providedToken)) {
     return res.status(403).json({ error: "Accesso non autorizzato allo stato del job." });
   }
@@ -5293,6 +5328,9 @@ function encodeSubmissionFieldsWithAllowlist(
 app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Richiesta non valida." });
+    }
     const docId = String(req.body?.docId || "").trim();
     const submissionData = req.body?.submissionData;
     if (!docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
@@ -5419,6 +5457,9 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
 app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Richiesta non valida." });
+    }
     const docId = String(req.params.docId || "").trim();
     if (!docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
       return res.status(400).json({ error: "Identificativo consegna non valido." });
@@ -5428,7 +5469,8 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
       return res.status(400).json({ error: "Dati di aggiornamento mancanti." });
     }
     const baseUrl = getFirestoreRestBaseUrl();
-    const authHeader = String(req.headers.authorization || "");
+    const safeToken = extractSafeBearerToken(req);
+    const authHeader = safeToken ? `Bearer ${safeToken}` : "";
     if (!baseUrl || !authHeader) {
       return res.status(401).json({ error: "Autenticazione docente richiesta." });
     }
@@ -5498,6 +5540,9 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
 app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Richiesta non valida." });
+    }
     const docId = String(req.params.docId || "").trim();
     if (!docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
       return res.status(400).json({ error: "Identificativo consegna non valido." });
@@ -5596,7 +5641,8 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
   res.setHeader("Cache-Control", "no-store");
   try {
     const baseUrl = getFirestoreRestBaseUrl();
-    const authHeader = String(req.headers.authorization || "");
+    const safeToken = extractSafeBearerToken(req);
+    const authHeader = safeToken ? `Bearer ${safeToken}` : "";
     const teacherAuth = (req as any).teacherAuth as { email: string; uid: string } | undefined;
     if (!baseUrl || !authHeader || !teacherAuth?.email) {
       return res.status(401).json({ error: "Autenticazione docente richiesta." });
@@ -5606,9 +5652,15 @@ app.get("/api/submissions/list", submissionRelayRateLimiter, requireTeacherAuthS
     }
 
     const isPrimary = PRIMARY_TEACHER_EMAILS.has(teacherAuth.email.toLowerCase());
-    const cleanPin = String(req.query?.pin || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
-    const wantsAll = req.query?.all === "1" || req.query?.all === "true";
-    const parsedLimit = Number(req.query?.limit);
+    const pinQ = readSingleQueryString(req.query?.pin);
+    const allQ = readSingleQueryString(req.query?.all);
+    const limitQ = readSingleQueryString(req.query?.limit);
+    if (!pinQ.ok || !allQ.ok || !limitQ.ok) {
+      return res.status(400).json({ error: "Parametri query non validi." });
+    }
+    const cleanPin = pinQ.value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+    const wantsAll = allQ.value === "1" || allQ.value === "true";
+    const parsedLimit = limitQ.value ? Number(limitQ.value) : NaN;
     const maxDocs = wantsAll
       ? 1500
       : Number.isFinite(parsedLimit) && parsedLimit > 0
@@ -6054,7 +6106,10 @@ app.all("/api/analyze-exam", teacherAiRateLimiter, requireTeacherAuth, async (re
     return res.status(405).json({ error: "Metodo HTTP non consentito." });
   }
 
-  const { examJson, customInstruction } = req.body || {};
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Richiesta non valida." });
+  }
+  const { examJson, customInstruction } = req.body;
 
   if (!examJson) {
     return res.status(400).json({ error: "Nessun contenuto JSON fornito per l'analisi dei criteri." });
@@ -6217,7 +6272,10 @@ app.all("/api/extend-exam-json", teacherAiRateLimiter, requireTeacherAuth, async
     return res.status(405).json({ error: "Metodo HTTP non consentito." });
   }
 
-  const { examJson, instruction, additionType } = req.body || {};
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Richiesta non valida." });
+  }
+  const { examJson, instruction, additionType } = req.body;
 
   if (!examJson || typeof examJson !== "string") {
     return res.status(400).json({ error: "Nessun contenuto JSON dell'esame fornito." });
@@ -6579,7 +6637,11 @@ REGOLE TASSATIVE:
 // strictly using a canonical URL reconstructed from the validated 11-char video ID.
 app.get("/api/youtube-metadata", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const rawUrl = String(req.query?.url || "").trim();
+  const urlQ = readSingleQueryString(req.query?.url);
+  if (!urlQ.ok) {
+    return res.status(400).json({ error: "Parametro url non valido." });
+  }
+  const rawUrl = urlQ.value.trim();
   const parsed = parseYoutubeUrl(rawUrl);
   if (!parsed) {
     return res.status(400).json({
@@ -6634,6 +6696,16 @@ app.all("/api/generate-exam", teacherAiRateLimiter, requireTeacherAuth, async (r
     return res.status(405).json({ error: "Metodo HTTP non consentito." });
   }
   const isGet = req.method === "GET";
+  if (!isGet && (!req.body || typeof req.body !== "object" || Array.isArray(req.body))) {
+    return res.status(400).json({ error: "Richiesta non valida." });
+  }
+  if (isGet) {
+    for (const v of Object.values(req.query || {})) {
+      if (Array.isArray(v) || (v !== undefined && typeof v !== "string")) {
+        return res.status(400).json({ error: "Parametri query non validi." });
+      }
+    }
+  }
   const params = isGet ? req.query : (req.body || {});
   const topic = String(params.topic || "");
   const gradeLevel = sanitizePromptTag(params.gradeLevel || "", 80);
@@ -6942,6 +7014,9 @@ function safeDeepCloneForPrepare(obj: unknown): { ok: true; value: any } | { ok:
 app.post("/api/session/prepare", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Richiesta non valida." });
+    }
     const rawExam = req.body?.examData;
     const rawFilaB = req.body?.filaBExamData;
     const reduceDistractors = Boolean(req.body?.reduceDistractors);
@@ -7058,6 +7133,9 @@ app.post("/api/submissions/verify-integrity", teacherAiRateLimiter, requireTeach
 app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Richiesta non valida." });
+    }
     const cleanPin = String(req.body?.pin || "").trim().toUpperCase();
     const requestedSessionId = String(req.body?.sessionId || "").trim();
     const encryptedAnswerKey = String(req.body?.encryptedAnswerKey || "").trim();
@@ -8029,7 +8107,11 @@ async function fetchJsonQuietly(url: string, headers: Record<string, string> = {
 app.get("/api/forms-import", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const formUrl = buildFormViewUrl(String(req.query.url || ""));
+    const urlQ = readSingleQueryString(req.query.url);
+    if (!urlQ.ok) {
+      throw new FormImportError("Parametro url non valido.", 400);
+    }
+    const formUrl = buildFormViewUrl(urlQ.value);
     const { html, finalUrl } = await fetchFormPage(formUrl);
     let form = parseFormHtml(html, finalUrl);
 
@@ -8236,7 +8318,12 @@ function explainAppsScriptAnswer(answer: AppsScriptAnswer, target: string): stri
 app.get("/api/forms-script", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const endpoint = normalizeAppsScriptExecUrl(String(req.query.app || ""));
+    const appQ = readSingleQueryString(req.query.app);
+    const formQ = readSingleQueryString(req.query.form);
+    if (!appQ.ok || !formQ.ok) {
+      throw new FormImportError("Parametri della richiesta non validi.", 400);
+    }
+    const endpoint = normalizeAppsScriptExecUrl(appQ.value);
     if (!endpoint) {
       throw new FormImportError(
         "Incolla l'URL del Web App di Apps Script (script.google.com/macros/s/…/exec).",
@@ -8244,7 +8331,7 @@ app.get("/api/forms-script", teacherAiRateLimiter, requireTeacherAuthStrict, asy
       );
     }
 
-    const formParam = String(req.query.form || "").trim();
+    const formParam = formQ.value.trim();
     let formId = "";
     if (formParam) {
       // Accetta sia l'URL completo del modulo (/edit o /viewform) che l'ID nudo.
@@ -8839,6 +8926,9 @@ app.get("/api/google/status", liveRelayRateLimiter, (req, res) => {
 // can read the form JSON and hydrate embedded question images without CORS tainting.
 app.post("/api/google/forms-direct", teacherAiRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Richiesta non valida." });
+  }
   // NOTE: Google Frontend (GFE) strips all incoming `X-Google-*` headers from browser requests.
   // Accept the short-lived Google Forms OAuth token from the HTTPS JSON POST body (never logged)
   // or a non-reserved header (`x-forms-access-token`).
@@ -8939,7 +9029,9 @@ app.get("/api/google/oauth/start", teacherAiRateLimiter, (req, res) => {
   }
 
   try {
-    const formUrl = buildFormViewUrl(String(req.query.url || ""));
+    const urlQ = readSingleQueryString(req.query.url);
+    if (!urlQ.ok) throw new FormImportError("Parametro link del modulo non valido.", 400);
+    const formUrl = buildFormViewUrl(urlQ.value);
     const formId = extractFormIdFromUrl(formUrl);
     if (!formId) throw new FormImportError("Link del modulo non riconosciuto: incolla il link docs.google.com/forms/… del modulo.", 400);
 
@@ -8980,7 +9072,14 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
   if (!cfg.configured) return fail("L'accesso Google non è configurato su questo server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).");
   if (!base) return fail("URL pubblico dell'app non determinabile: imposta la variabile APP_URL.");
 
-  const rawGoogleError = String(req.query.error || "").trim();
+  const errorQ = readSingleQueryString(req.query.error);
+  const stateQ = readSingleQueryString(req.query.state);
+  const codeQ = readSingleQueryString(req.query.code);
+  if (!errorQ.ok || !stateQ.ok || !codeQ.ok) {
+    return fail("Parametri di ritorno Google non validi: riprova dal riquadro di importazione.");
+  }
+
+  const rawGoogleError = errorQ.value.trim();
   if (rawGoogleError) {
     const safeGoogleError = /^[A-Za-z0-9_.-]{1,64}$/.test(rawGoogleError) ? rawGoogleError : "oauth_error";
     return fail(
@@ -8992,12 +9091,12 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
 
   const cookieNonce = readCookieValue(req, OAUTH_NONCE_COOKIE_NAME);
   clearNonceCookie();
-  const state = verifyGoogleState(String(req.query.state || ""), cookieNonce, cfg.clientSecret);
+  const state = verifyGoogleState(stateQ.value, cookieNonce, cfg.clientSecret);
   if (!state) {
     return fail("La richiesta di accesso è scaduta o non è valida: premi di nuovo “Connetti Google” nel riquadro dell'import.");
   }
 
-  const code = String(req.query.code || "").trim();
+  const code = codeQ.value.trim();
   if (!code || code.length > 4096 || /[\s\r\n]/.test(code)) {
     return fail("Google non ha restituito un codice di autorizzazione valido: riprova.");
   }
@@ -9087,8 +9186,12 @@ app.get("/api/google/oauth/callback", teacherAiRateLimiter, async (req, res) => 
 
 app.get("/api/google/oauth/result", teacherAiRateLimiter, requireTeacherAuthStrict, (req, res) => {
   cleanupPendingGoogleImports();
-  const id = String(req.query.id || "").trim();
+  const idQ = readSingleQueryString(req.query.id);
   res.setHeader("Cache-Control", "no-store");
+  if (!idQ.ok) {
+    return res.status(400).json({ error: "Identificativo importazione non valido." });
+  }
+  const id = idQ.value.trim();
   const entry = id && /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? pendingGoogleImports.get(id) : undefined;
   if (!entry) {
     return res.status(404).json({
@@ -9121,7 +9224,7 @@ function expressErrorHandler(err: any, _req: any, res: any, _next: any) {
 
 // Guarantee that unhandled /api/* requests always return structured 404 JSON (never SPA HTML)
 // in both live server and test runs without reflecting untrusted URL paths or query strings.
-app.all("/api/*", (req, res) => {
+app.all("/api/*", liveRelayRateLimiter, (req, res) => {
   const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
   console.warn(`[CATCH-ALL API] Unhandled ${req.method} ${safePath}`);
   res.setHeader("Cache-Control", "no-store");
@@ -9154,7 +9257,7 @@ async function startServer() {
   console.log(
     ` - Gemini API key: ${
       startupKey
-        ? `configured (ends with ...${startupKey.slice(-4)})`
+        ? "configured"
         : "MISSING (set GEMINI_API_KEY): AI corrections will fail"
     }`
   );
