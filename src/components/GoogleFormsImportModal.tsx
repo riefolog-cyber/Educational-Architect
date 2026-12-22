@@ -1090,6 +1090,8 @@ export default function GoogleFormsImportModal({
                           <img
                             src={safeImage}
                             alt="Figura della domanda"
+                            loading="lazy"
+                            decoding="async"
                             className="max-h-24 w-auto max-w-full rounded-lg border border-[#DCE2EC] dark:border-white/10 bg-white p-1 object-contain"
                           />
                           <div className="flex flex-col gap-1 shrink-0">
@@ -1291,6 +1293,7 @@ export default function GoogleFormsImportModal({
               {fileName && <p className="text-[10px] font-mono text-slate-600 dark:text-slate-400">File caricato: {fileName}</p>}
 
               <textarea
+                aria-label="Contenuto CSV o JSON da importare da Google Moduli"
                 value={rawText}
                 onChange={(e) => {
                   setRawText(e.target.value);

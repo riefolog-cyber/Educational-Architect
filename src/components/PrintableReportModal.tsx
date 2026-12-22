@@ -509,7 +509,7 @@ export default function PrintableReportModal({
                     const caption = figureLabelMap.get(qid) || `Figura ${qid}`;
                     return (
                       <div key={qid} className="border border-slate-200 rounded-xl p-2 bg-white space-y-1.5 print-break-avoid">
-                        <img src={src} alt={caption} className="max-h-48 w-auto max-w-full object-contain mx-auto" />
+                        <img src={src} alt={caption} decoding="async" className="max-h-48 w-auto max-w-full object-contain mx-auto" />
                         <p className="text-[10px] text-slate-600 text-center font-medium truncate" title={caption}>
                           {caption}
                         </p>

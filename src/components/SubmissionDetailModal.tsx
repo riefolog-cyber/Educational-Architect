@@ -1501,6 +1501,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                         />
                                       </div>
                                       <textarea
+                                        aria-label="Nota didattica per lo studente"
                                         rows={2}
                                         value={itemFeedbackInput}
                                         onChange={(e) => setItemFeedbackInput(e.target.value)}
@@ -1769,6 +1770,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                       />
                                     </div>
                                     <textarea
+                                      aria-label="Nota didattica per lo studente"
                                       rows={2}
                                       value={itemFeedbackInput}
                                       onChange={(e) => setItemFeedbackInput(e.target.value)}

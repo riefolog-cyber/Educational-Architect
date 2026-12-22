@@ -188,6 +188,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               <span>Ordina:</span>
             </span>
             <select
+              aria-label="Ordina consegne cronologiche"
               value={chronologicalSortBy}
               onChange={(e) => setChronologicalSortBy(e.target.value as ChronologicalSortMode)}
               className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.1] text-slate-900 dark:text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-blue-400/70 font-medium cursor-pointer"
@@ -208,6 +209,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               <span>Ordina:</span>
             </span>
             <select
+              aria-label="Ordina elenco studenti"
               value={studentSortBy}
               onChange={(e) => setStudentSortBy(e.target.value as StudentSortMode)}
               className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.1] text-slate-900 dark:text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-blue-400/70 font-medium cursor-pointer"
@@ -228,6 +230,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               <span>Ordina:</span>
             </span>
             <select
+              aria-label="Ordina elenco prove"
               value={examSortBy}
               onChange={(e) => setExamSortBy(e.target.value as ExamSortMode)}
               className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.1] text-slate-900 dark:text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-blue-400/70 font-medium cursor-pointer"
@@ -248,6 +251,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
               <span>Ordina classi:</span>
             </span>
             <select
+              aria-label="Ordina elenco classi"
               value={classSortBy}
               onChange={(e) => setClassSortBy(e.target.value as ClassSortMode)}
               className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.1] text-slate-900 dark:text-[#F3F5F8] text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-blue-400/70 font-medium cursor-pointer"
@@ -324,6 +328,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
         <div className="flex gap-2 shrink-0 flex-wrap items-center">
           {availableClasses.length > 0 && (
             <select
+              aria-label="Filtra le consegne per classe o sezione"
               value={filterClass}
               onChange={(e) => setFilterClass(e.target.value)}
               className="px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-blue-500/30 text-blue-800 dark:text-blue-200 outline-none focus:border-blue-400 cursor-pointer"

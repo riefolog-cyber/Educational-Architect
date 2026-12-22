@@ -61,6 +61,9 @@ app.use((req, res, next) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  if (req.path.startsWith("/api/")) {
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  }
   res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=()");
   const fwdProtoH = readSingleHeaderString(req.headers["x-forwarded-proto"]);
   const fwdProto = fwdProtoH.ok ? fwdProtoH.value.split(",")[0].trim().toLowerCase() : "";

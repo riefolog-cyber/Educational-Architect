@@ -7543,6 +7543,65 @@ async function main() {
       const filterSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherSubmissionsFilterBar.tsx"), "utf8");
       assert.ok(filterSrc.includes('role={deleteNotify.type === "error" ? "alert" : "status"}') && filterSrc.includes("aria-live="), "TeacherSubmissionsFilterBar deve annunciare deleteNotify tramite live region");
     });
+
+    await runTest("Round 22 Security, Perf & A11y: CORP same-origin su /api/*, 100% select/textarea etichettati, decoding=async su tutte le img e zero hover scuri in tema chiaro", async () => {
+      // 1. Live HTTP PoC: /api/health returns Cross-Origin-Resource-Policy: same-origin
+      const healthResp = await originalFetch(`http://127.0.0.1:${port}/api/health`);
+      assert.equal(healthResp.status, 200);
+      assert.equal(
+        healthResp.headers.get("cross-origin-resource-policy"),
+        "same-origin",
+        "Le risposte /api/* devono includere Cross-Origin-Resource-Policy: same-origin"
+      );
+
+      // 2. Scan all TSX components for 100% labeled <select>/<textarea>, decoding="async" on <img>, and zero light-mode dark-hover regressions
+      const srcRoot = path.resolve(process.cwd(), "src");
+      const tsxFiles: string[] = [];
+      const walkTsx = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) walkTsx(full);
+          else if (full.endsWith(".tsx")) tsxFiles.push(full);
+        }
+      };
+      walkTsx(srcRoot);
+
+      const unlabeledControls: string[] = [];
+      const imgsWithoutAsync: string[] = [];
+      const darkHoverInLightMode: string[] = [];
+
+      for (const f of tsxFiles) {
+        const src = fs.readFileSync(f, "utf8");
+        const rel = path.relative(process.cwd(), f);
+        // Strip single-line comments before checking JSX tags
+        const noLineComments = src.replace(/\/\/[^\n]*/g, "");
+        const ctrlRe = /<(select|textarea)\b([^>]*)>/g;
+        let m: RegExpExecArray | null;
+        while ((m = ctrlRe.exec(noLineComments)) !== null) {
+          if (!/\b(aria-label|aria-labelledby|id)=/.test(m[2])) {
+            const line = noLineComments.slice(0, m.index).split("\n").length;
+            unlabeledControls.push(`${rel}:${line} <${m[1]}>`);
+          }
+        }
+        const imgRe = /<img\b([^>]*)>/g;
+        while ((m = imgRe.exec(noLineComments)) !== null) {
+          if (!/\bdecoding=/.test(m[1])) {
+            const line = noLineComments.slice(0, m.index).split("\n").length;
+            imgsWithoutAsync.push(`${rel}:${line}`);
+          }
+        }
+        const lines = src.split("\n");
+        lines.forEach((l, i) => {
+          if (/(?<![:\w-])hover:bg-slate-950\/[2-9][0-9]\b/.test(l)) {
+            darkHoverInLightMode.push(`${rel}:${i + 1}`);
+          }
+        });
+      }
+
+      assert.deepEqual(unlabeledControls, [], "Tutti i <select> e <textarea> devono avere aria-label, aria-labelledby o id associato");
+      assert.deepEqual(imgsWithoutAsync, [], "Tutti gli elementi <img> devono dichiarare decoding='async'");
+      assert.deepEqual(darkHoverInLightMode, [], "Nessun controllo in tema chiaro deve avere hover:bg-slate-950 ad alta opacità");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

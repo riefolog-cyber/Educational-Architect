@@ -250,6 +250,8 @@ function QuestionFigure({ src }: { src?: string }) {
     <img
       src={safeSrc}
       alt="Figura della domanda"
+      loading="lazy"
+      decoding="async"
       draggable={false}
       onContextMenu={(e) => e.preventDefault()}
       className="block max-h-64 w-auto max-w-full rounded-xl border border-[#DCE2EC] dark:border-white/10 bg-white p-2 object-contain print:max-h-none print:max-w-full print:border-slate-300 select-none pointer-events-auto"
@@ -8478,6 +8480,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         {isDropdownMc ? (
                           <div className="pl-2 max-w-md">
                             <select
+                              aria-label={`Seleziona risposta per la domanda ${qIdx + 1}`}
                               value={typeof userSel === "number" && userSel >= 0 ? String(userSel) : ""}
                               onChange={(e) => {
                                 const raw = e.target.value;
@@ -8671,6 +8674,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           choiceType === "DROP_DOWN" ? (
                             <div className="pl-2 max-w-md">
                               <select
+                                aria-label={`Seleziona opzione per il quesito ${qIdx + 1}`}
                                 value={choiceState.selected[0] || ""}
                                 onChange={(e) => handleInputOE(q.id, e.target.value)}
                                 className="w-full px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-[#131820]/80 border border-slate-300 dark:border-white/15 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-400 transition-colors cursor-pointer"
@@ -8922,6 +8926,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                         ) : (
                           <div className="space-y-1.5">
                             <textarea
+                              aria-label={`Risposta aperta alla domanda ${qIdx + 1}`}
                               value={savedValue}
                               onChange={(e) => handleInputOE(q.id, e.target.value)}
                               placeholder="Scrivi qui i dettagli..."
@@ -9088,6 +9093,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             </p>
                             <div className="space-y-1.5">
                               <textarea
+                                aria-label={`Risposta alla domanda di riflessione ${qIdx + 1}`}
                                 value={savedValue}
                                 onChange={(e) => {
                                   handleInputOE(q.id, e.target.value);
@@ -9342,6 +9348,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   <QuestionMeta q={rq} tone="teal" />
                                 </p>
                                 <textarea
+                                  aria-label={`Risposta alla domanda di riflessione ${rIdx + 1}`}
                                   value={rqValue}
                                   onChange={(e) => handleInputRq(rq.id, e.target.value)}
                                   placeholder="Inserisci la tua argomentazione ed i nessi logici..."
@@ -9368,7 +9375,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             const itemKey = `${sIdx}_${itemIdx}`;
                             const isChecked = !!checkedChecklist[itemKey];
                             return (
-                              <label key={itemIdx} className="flex items-start gap-2.5 p-2 bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 hover:bg-slate-950/40 rounded-lg cursor-pointer select-none transition-colors">
+                              <label key={itemIdx} className="flex items-start gap-2.5 p-2 bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 hover:bg-slate-100 dark:hover:bg-[#0C0F14]/50 rounded-lg cursor-pointer select-none transition-colors">
                                 <input
                                   type="checkbox"
                                   checked={isChecked}
@@ -9406,6 +9413,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               <QuestionMeta q={rq} tone="teal" />
                             </p>
                             <textarea
+                              aria-label={`Risposta alla domanda di riflessione ${rIdx + 1}`}
                               value={rqValue}
                               onChange={(e) => handleInputRq(rq.id, e.target.value)}
                               placeholder="Inserisci la tua argomentazione ed i nessi logici..."
@@ -9447,6 +9455,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
           <div className="space-y-6">
             <select
+              aria-label="Seleziona il voto di autovalutazione"
               value={studentSelfGrade}
               onChange={(e) => setStudentSelfGrade(e.target.value)}
               className="w-full max-w-xs mx-auto py-3 px-4 bg-slate-100 dark:bg-[#0C0F14] border border-slate-300/80 dark:border-white/[0.12] rounded-xl text-slate-900 dark:text-[#F3F5F8] font-semibold text-center focus:outline-none focus:border-blue-400 transition-colors"

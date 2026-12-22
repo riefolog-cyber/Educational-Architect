@@ -937,6 +937,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     </div>
                   </div>
                   <textarea
+                    aria-label="Elenco nomi studenti da pseudonimizzare"
                     rows={5}
                     value={namesText}
                     onChange={(e) => {

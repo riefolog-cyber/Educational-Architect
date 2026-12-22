@@ -777,6 +777,7 @@ export default function AiExamGeneratorModal({
                           alt="Anteprima video YouTube"
                           className="w-24 h-14 object-cover rounded-lg border border-[#DCE2EC] dark:border-white/10 shrink-0 bg-white dark:bg-[#131820]"
                           loading="lazy"
+                          decoding="async"
                         />
                         <div className="min-w-0 flex-1 space-y-0.5">
                           {loadingYoutubeMeta ? (
@@ -907,6 +908,7 @@ export default function AiExamGeneratorModal({
                   </span>
                 </label>
                 <textarea
+                  aria-label="Argomento della verifica o testo didattico"
                   rows={sourceTab === "transcript" ? (parsedYoutube && !transcriptFileName ? 3 : 5) : 4}
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
@@ -973,6 +975,7 @@ export default function AiExamGeneratorModal({
                     Livello Scolastico
                   </label>
                   <select
+                    aria-label="Livello scolastico"
                     value={gradeLevel}
                     onChange={(e) => setGradeLevel(e.target.value)}
                     className="w-full p-2 bg-slate-50 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none"
@@ -990,6 +993,7 @@ export default function AiExamGeneratorModal({
                     Difficoltà
                   </label>
                   <select
+                    aria-label="Livello di difficoltà"
                     value={difficulty}
                     onChange={(e) => setDifficulty(e.target.value as any)}
                     className="w-full p-2 bg-slate-50 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none"
@@ -1007,6 +1011,7 @@ export default function AiExamGeneratorModal({
                   </label>
                   {examType === "quiz" ? (
                     <select
+                      aria-label="Numero quesiti"
                       value={numQuestions}
                       onChange={(e) => setNumQuestions(Number(e.target.value))}
                       className="w-full p-2 bg-slate-50 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none"
@@ -1027,7 +1032,7 @@ export default function AiExamGeneratorModal({
               {/* Extra toggles */}
               <div className="space-y-2.5">
                 {examType === "quiz" && (
-                  <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-[#DCE2EC] dark:border-white/10 cursor-pointer hover:bg-slate-950/80 transition-colors">
+                  <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-[#DCE2EC] dark:border-white/10 cursor-pointer hover:bg-slate-100 dark:hover:bg-[#0C0F14]/80 transition-colors">
                     <input
                       type="checkbox"
                       checked={includeOpenEnded}

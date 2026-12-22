@@ -2797,6 +2797,7 @@ export default function ClassroomLiveMonitor({
           <form onSubmit={handleSendClassNotice} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             {noticeTargetClasses.length > 1 && (
               <select
+                aria-label="Destinatari avviso di classe"
                 value={classNoticeTargetClass}
                 onChange={(e) => setClassNoticeTargetClass(e.target.value)}
                 className="px-2.5 py-2 text-xs bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl text-blue-700 dark:text-blue-300 font-mono font-bold outline-none shrink-0 cursor-pointer"
@@ -2812,6 +2813,7 @@ export default function ClassroomLiveMonitor({
             )}
             <input
               type="text"
+              aria-label="Testo avviso di classe"
               value={classNoticeInput}
               onChange={(e) => setClassNoticeInput(e.target.value)}
               placeholder="Es. 'Ultimi 10 minuti prima della consegna automatica!' oppure 'Attenzione al quesito 4...'"

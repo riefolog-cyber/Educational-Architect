@@ -359,6 +359,8 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
         <img
           src={src}
           alt="Figura quesito"
+          loading="lazy"
+          decoding="async"
           className="max-h-48 rounded-xl border border-[#DCE2EC] dark:border-white/10 object-contain bg-slate-50 dark:bg-[#0C0F14]/60 p-1"
         />
       </div>

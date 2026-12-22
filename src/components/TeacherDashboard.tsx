@@ -7020,6 +7020,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </div>
                 </div>
                 <textarea
+                  aria-label="Struttura JSON della verifica"
                   placeholder="Incolla qui la struttura JSON dell'esame, caricala dalla libreria oppure sfoglia un file..."
                   value={jsonText}
                   onChange={(e) => { setJsonText(e.target.value); validateExamJSON(e.target.value); }}
@@ -7470,6 +7471,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                         {library.length > 0 && (
                           <select
+                            aria-label="Carica una verifica dalla libreria come Fila B"
                             value=""
                             onChange={async (e) => {
                               const picked = library.find((it) => it.id === e.target.value);
@@ -9196,6 +9198,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       <div className="flex items-center gap-1.5">
                                         <span className="text-slate-600 dark:text-slate-400">Ordina:</span>
                                         <select
+                                          aria-label="Ordina consegne della classe"
                                           value={classRosterSort}
                                           onChange={(e) => setClassRosterSort(e.target.value as any)}
                                           className="bg-slate-50 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/10 text-slate-900 dark:text-white text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
@@ -9809,6 +9812,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                       <div className="flex items-center gap-1.5">
                                         <span className="text-slate-600 dark:text-slate-400">Ordina:</span>
                                         <select
+                                          aria-label="Ordina consegne della prova"
                                           value={examRosterSort}
                                           onChange={(e) => setExamRosterSort(e.target.value as any)}
                                           className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] text-slate-900 dark:text-[#F3F5F8] text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
