@@ -56,7 +56,8 @@ import {
   GraduationCap,
   Unlock,
   KeyRound,
-  Monitor
+  Monitor,
+  Link2
 } from "lucide-react";
 
 import {
@@ -942,12 +943,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [appAlert]);
 
+  const [copiedExamPinLink, setCopiedExamPinLink] = useState<string | null>(null);
+  const copyPinLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       if (copyPinTimerRef.current) clearTimeout(copyPinTimerRef.current);
+      if (copyPinLinkTimerRef.current) clearTimeout(copyPinLinkTimerRef.current);
       stopVoicePreview();
     };
   }, []);
@@ -956,13 +961,29 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     e.stopPropagation();
     if (!pinValue || pinValue === "—") return;
     void copyTextToClipboard(pinValue).then((ok) => {
-      if (!ok) return;
+      if (!ok || !mountedRef.current) return;
       setCopiedExamPin(pinValue);
       if (copyPinTimerRef.current) clearTimeout(copyPinTimerRef.current);
       copyPinTimerRef.current = setTimeout(() => {
         copyPinTimerRef.current = null;
-        setCopiedExamPin(prev => prev === pinValue ? null : prev);
+        if (mountedRef.current) setCopiedExamPin(prev => prev === pinValue ? null : prev);
       }, 2000);
+    });
+  };
+
+  const handleCopyPinLink = (pinValue: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const clean = String(pinValue || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+    if (!clean || typeof window === "undefined") return;
+    const shareUrl = `${window.location.origin}/?pin=${encodeURIComponent(clean)}`;
+    void copyTextToClipboard(shareUrl).then((ok) => {
+      if (!ok || !mountedRef.current) return;
+      setCopiedExamPinLink(clean);
+      if (copyPinLinkTimerRef.current) clearTimeout(copyPinLinkTimerRef.current);
+      copyPinLinkTimerRef.current = setTimeout(() => {
+        copyPinLinkTimerRef.current = null;
+        if (mountedRef.current) setCopiedExamPinLink(prev => prev === clean ? null : prev);
+      }, 2200);
     });
   };
 
@@ -6676,24 +6697,44 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                         PIN identificativo
                       </label>
                       {pin.trim() && (
-                        <button
-                          type="button"
-                          onClick={(e) => handleCopyPin(pin.trim().toUpperCase(), e)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:text-blue-800 dark:hover:text-blue-200 transition-colors cursor-pointer"
-                          title="Copia il PIN negli appunti per condividerlo in aula"
-                        >
-                          {copiedExamPin === pin.trim().toUpperCase() ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                              <span className="text-emerald-700 dark:text-emerald-300">Copiato</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copia PIN</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="inline-flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyPin(pin.trim().toUpperCase(), e)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:text-blue-800 dark:hover:text-blue-200 transition-colors cursor-pointer"
+                            title="Copia il PIN negli appunti per condividerlo in aula"
+                          >
+                            {copiedExamPin === pin.trim().toUpperCase() ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                <span className="text-emerald-700 dark:text-emerald-300">Copiato</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copia PIN</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyPinLink(pin.trim().toUpperCase(), e)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-[#A3AFBF] hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
+                            title="Copia il link diretto con PIN precompilato per Classroom o chat"
+                          >
+                            {copiedExamPinLink === pin.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32) ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                <span className="text-emerald-700 dark:text-emerald-300">Link copiato</span>
+                              </>
+                            ) : (
+                              <>
+                                <Link2 className="w-3 h-3" />
+                                <span>Copia link</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       )}
                     </div>
                     <input
@@ -8449,6 +8490,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={handleLoadSubmissions}
                       disabled={loadingSubmissions}
                       className="flex items-center gap-1 py-1.5 px-3 bg-slate-100 dark:bg-[#1B222D] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-40"
@@ -8761,6 +8803,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                                             <div className="flex items-center gap-1.5 pl-2 border-l border-[#DCE2EC] dark:border-white/10">
                                               <button
+                                                type="button"
                                                 onClick={(e) => {
                                                   e.stopPropagation();
                                                   setPrintableSub(sub);
@@ -8768,10 +8811,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                 }}
                                                 className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
                                                 title="Stampa Scheda Valutazione A4 / PDF"
+                                                aria-label="Stampa scheda valutazione A4 o PDF"
                                               >
                                                 <Printer className="w-3.5 h-3.5" />
                                               </button>
                                               <button
+                                                type="button"
                                                 onClick={(e) => {
                                                   e.stopPropagation();
                                                   setSelectedSub(sub);
@@ -8781,12 +8826,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                 Esamina
                                               </button>
                                               <button
+                                                type="button"
                                                 onClick={(e) => {
                                                   e.stopPropagation();
                                                   handleExportPDF(sub);
                                                 }}
                                                 className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-blue-700 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
                                                 title="Scarica PDF Esito"
+                                                aria-label="Scarica PDF esito"
                                               >
                                                 <Download className="w-3.5 h-3.5" />
                                               </button>
@@ -9288,16 +9335,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                 <td className="p-2 text-right">
                                                   <div className="flex items-center justify-end gap-1.5">
                                                     <button
+                                                      type="button"
                                                       onClick={() => {
                                                         setPrintableSub(sub);
                                                         setShowPrintModal(true);
                                                       }}
                                                       className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
                                                       title="Stampa Scheda Valutazione A4 / PDF"
+                                                      aria-label="Stampa scheda valutazione A4 o PDF"
                                                     >
                                                       <Printer className="w-3.5 h-3.5" />
                                                     </button>
                                                     <button
+                                                      type="button"
                                                       onClick={() => {
                                                         setSpeedGraderScopeIds(orderedIds);
                                                         setSelectedSub(sub);
@@ -9307,22 +9357,26 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                       Esamina
                                                     </button>
                                                     <button
+                                                      type="button"
                                                       onClick={() => handleExportPDF(sub)}
                                                       className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-blue-700 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
                                                       title="Scarica PDF Esito"
+                                                      aria-label="Scarica PDF esito"
                                                     >
                                                       <Download className="w-3.5 h-3.5" />
                                                     </button>
                                                     {confirmDeleteId === sub.id ? (
                                                       <div className="flex items-center gap-1 bg-red-50 dark:bg-red-950/60 border border-red-500/40 p-0.5 rounded-lg animate-fadeIn">
                                                         <button
+                                                          type="button"
                                                           onClick={() => handleDeleteSubmissionDirectly(sub.id)}
-                                                          className="px-1.5 py-0.5 bg-red-500 hover:bg-red-400 text-slate-950 font-bold text-[9px] rounded transition-colors cursor-pointer select-none"
+                                                          className="px-1.5 py-0.5 bg-red-600 hover:bg-red-500 text-white font-bold text-[9px] rounded transition-colors cursor-pointer select-none"
                                                           title="Conferma eliminazione"
                                                         >
                                                           Sì
                                                         </button>
                                                         <button
+                                                          type="button"
                                                           onClick={() => setConfirmDeleteId(null)}
                                                           className="px-1.5 py-0.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[9px] rounded transition-colors cursor-pointer select-none"
                                                           title="Annulla"
@@ -9332,9 +9386,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                       </div>
                                                     ) : (
                                                       <button
+                                                        type="button"
                                                         onClick={() => setConfirmDeleteId(sub.id)}
                                                         className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/20"
                                                         title="Elimina questa singola consegna"
+                                                        aria-label="Elimina questa singola consegna"
                                                       >
                                                         <Trash2 className="w-3.5 h-3.5" />
                                                       </button>
@@ -9905,16 +9961,19 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                               <td className="p-2 text-right">
                                                 <div className="flex items-center justify-end gap-1.5">
                                                   <button
+                                                    type="button"
                                                     onClick={() => {
                                                       setPrintableSub(sub);
                                                       setShowPrintModal(true);
                                                     }}
                                                     className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
                                                     title="Stampa Scheda Valutazione A4 / PDF"
+                                                    aria-label="Stampa scheda valutazione A4 o PDF"
                                                   >
                                                     <Printer className="w-3.5 h-3.5" />
                                                   </button>
                                                   <button
+                                                    type="button"
                                                     onClick={() => {
                                                       setSpeedGraderScopeIds(orderedIds);
                                                       setSelectedSub(sub);
@@ -9924,9 +9983,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     Esamina
                                                   </button>
                                                   <button
+                                                    type="button"
                                                     onClick={() => handleExportPDF(sub)}
                                                     className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-blue-700 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
                                                     title="Scarica PDF Esito"
+                                                    aria-label="Scarica PDF esito"
                                                   >
                                                     <Download className="w-3.5 h-3.5" />
                                                   </button>
@@ -9934,13 +9995,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                   {confirmDeleteId === sub.id ? (
                                                     <div className="flex items-center gap-1 bg-red-50 dark:bg-red-950/60 border border-red-500/40 p-0.5 rounded-lg animate-fadeIn">
                                                       <button
+                                                        type="button"
                                                         onClick={() => handleDeleteSubmissionDirectly(sub.id)}
-                                                        className="px-1.5 py-0.5 bg-red-500 hover:bg-red-400 text-slate-950 font-bold text-[9px] rounded transition-colors cursor-pointer select-none"
+                                                        className="px-1.5 py-0.5 bg-red-600 hover:bg-red-500 text-white font-bold text-[9px] rounded transition-colors cursor-pointer select-none"
                                                         title="Conferma eliminazione"
                                                       >
                                                         Sì
                                                       </button>
                                                       <button
+                                                        type="button"
                                                         onClick={() => setConfirmDeleteId(null)}
                                                         className="px-1.5 py-0.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[9px] rounded transition-colors cursor-pointer select-none"
                                                         title="Annulla"
@@ -9950,9 +10013,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                                     </div>
                                                   ) : (
                                                     <button
+                                                      type="button"
                                                       onClick={() => setConfirmDeleteId(sub.id)}
                                                       className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/20"
                                                       title="Elimina questa singola consegna"
+                                                      aria-label="Elimina questa singola consegna"
                                                     >
                                                       <Trash2 className="w-3.5 h-3.5" />
                                                     </button>

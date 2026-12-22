@@ -169,7 +169,12 @@ export default defineConfig(() => {
             ) {
               return 'vendor-react';
             }
-            if (id.includes('firebase') || id.includes('@firebase')) return 'vendor-firebase';
+            if (id.includes('@firebase/firestore') || id.includes('/firebase/firestore')) {
+              return 'vendor-firestore';
+            }
+            if (id.includes('firebase') || id.includes('@firebase')) {
+              return 'vendor-firebase-auth';
+            }
             if (id.includes('lucide-react')) return 'vendor-icons';
             return undefined;
           },

@@ -5,12 +5,6 @@
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Outfit", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-
-  --color-swiss-canvas: #0C0F14;
-  --color-swiss-surface: #131820;
-  --color-swiss-elevated: #1B222D;
-  --color-swiss-cobalt: #2563EB;
-  --color-swiss-indigo: #4F46E5;
 }
 
 :root {

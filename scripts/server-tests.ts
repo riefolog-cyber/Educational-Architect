@@ -7391,6 +7391,158 @@ async function main() {
       assert.ok(studentSrc.includes('aria-label="Cancella PIN inserito"'), "StudentView deve includere il tasto rapido per cancellare il PIN");
       assert.ok(studentSrc.includes('role="button"') && studentSrc.includes("tabIndex={0}"), "Le righe cronologia di StudentView devono essere navigabili da tastiera");
     });
+
+    await runTest("Round 20 Security, Perf & UX: COOP header, difesa header duplicati, vendor-firestore split, 11/11 modali accessibili e Copia link su TeacherDashboard", async () => {
+      // 1. Live HTTP check: Cross-Origin-Opener-Policy header on /api/health
+      const healthResp = await originalFetch(`http://127.0.0.1:${port}/api/health`);
+      assert.equal(healthResp.status, 200);
+      assert.equal(
+        healthResp.headers.get("cross-origin-opener-policy"),
+        "same-origin-allow-popups",
+        "Le risposte devono includere Cross-Origin-Opener-Policy: same-origin-allow-popups"
+      );
+
+      // 2. Live HTTP PoC: non-string body.studentSessionToken rejected with 400 on /api/live/heartbeat
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const urlStr = typeof input === "string" ? input : String(input?.url || "");
+        if (urlStr.includes("identitytoolkit.googleapis.com")) {
+          return new Response(
+            JSON.stringify({
+              users: [{ localId: "teacher-r20", email: "riefolog@gmail.com", emailVerified: true }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (urlStr.includes("/documents/active_sessions/R20PIN")) {
+          return new Response(
+            JSON.stringify({
+              fields: { active: { booleanValue: true }, teacherEmail: { stringValue: "riefolog@gmail.com" } },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return origFetch(input, init);
+      }) as any;
+
+      try {
+        const hbBadToken = await httpJsonRequest(
+          port,
+          "POST",
+          "/api/live/heartbeat",
+          {
+            pin: "R20PIN",
+            studentEmail: "studente.r20@scuola.it",
+            studentSessionToken: ["array-token-spoof"],
+          },
+          { "X-Forwarded-For": "203.0.113.200" }
+        );
+        assert.equal(hbBadToken.status, 400, "studentSessionToken non stringa deve essere rifiutato con HTTP 400");
+
+        // 3. Unit PoC: publicBaseUrl ignores/rejects array proxy headers cleanly
+        const prevAppUrl = process.env.APP_URL;
+        delete process.env.APP_URL;
+        try {
+          const arrayFwd = publicBaseUrl({
+            protocol: "https",
+            headers: {
+              "x-forwarded-proto": ["https", "http"] as any,
+              "x-forwarded-host": ["evil.example", "scuola.example.it"] as any,
+              host: "legit.example.it",
+            },
+            get: (h: string) => (h.toLowerCase() === "host" ? "legit.example.it" : undefined),
+          } as any);
+          assert.equal(arrayFwd, "https://legit.example.it", "publicBaseUrl deve ignorare header x-forwarded-host/proto array e usare host singolo valido");
+        } finally {
+          if (prevAppUrl !== undefined) process.env.APP_URL = prevAppUrl;
+        }
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 4. Performance, cleanup & follow-up UX assertions
+      const viteSrc = fs.readFileSync(path.resolve(process.cwd(), "vite.config.ts"), "utf8");
+      assert.ok(viteSrc.includes("vendor-firestore") && viteSrc.includes("vendor-firebase-auth"), "vite.config.ts deve separare vendor-firestore da vendor-firebase-auth");
+      const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+      assert.equal(/--color-swiss-/.test(cssSrc), false, "src/index.css non deve contenere token CSS --color-swiss-* inutilizzati");
+      const dashSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(dashSrc.includes("handleCopyPinLink") && dashSrc.includes("Copia link"), "TeacherDashboard deve offrire Copia link diretto accanto a Copia PIN");
+      const aiGenSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/AiExamGeneratorModal.tsx"), "utf8");
+      assert.ok(aiGenSrc.includes("i\\.ytimg\\.com|img\\.youtube\\.com"), "AiExamGeneratorModal deve validare l'origine della miniatura YouTube");
+      const monitorSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
+      assert.ok(monitorSrc.includes("const delayMs = hasFuture ? 1000 : 10_000"), "ClassroomLiveMonitor deve ridurre la frequenza del checkExpiry a 10s a scadenze concluse");
+      const studentSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      assert.ok(studentSrc.includes('document.addEventListener("visibilitychange", onVisibility)'), "StudentView deve sospendere il polling differito quando la scheda è nascosta");
+
+      // 5. All 11 modals enforce role=dialog, aria-modal, Escape, and close button aria-label
+      const modalDir = path.resolve(process.cwd(), "src/components");
+      const modalFiles = fs.readdirSync(modalDir).filter((f) => f.endsWith("Modal.tsx"));
+      assert.ok(modalFiles.length >= 11, "Devono essere presenti tutti i modali applicativi");
+      for (const mf of modalFiles) {
+        const src = fs.readFileSync(path.join(modalDir, mf), "utf8");
+        assert.ok(/role=["']dialog["']/.test(src), `${mf} deve avere role="dialog"`);
+        assert.ok(/aria-modal/.test(src), `${mf} deve avere aria-modal`);
+        assert.ok(/Escape/.test(src), `${mf} deve supportare chiusura con Escape`);
+        assert.ok(/aria-label=(?:["']Chiudi|\{[^}]*Chiudi)/.test(src), `${mf} deve avere aria-label descrittivo sul tasto di chiusura`);
+      }
+    });
+
+    await runTest("Round 21 A11y, Contrast & Perf: 0 button senza type, 100% aria-label su icon-only, contrasto WCAG AA+, React.memo e intestazioni ordinabili da tastiera", async () => {
+      const srcRoot = path.resolve(process.cwd(), "src");
+      const tsxFiles: string[] = [];
+      const walkTsx = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) walkTsx(full);
+          else if (full.endsWith(".tsx")) tsxFiles.push(full);
+        }
+      };
+      walkTsx(srcRoot);
+      assert.ok(tsxFiles.length >= 15, "Devono esistere i componenti TSX dell'applicazione");
+
+      const untypedButtons: string[] = [];
+      const iconOnlyMissingAria: string[] = [];
+      const lowContrastButtons: string[] = [];
+      const btnRe = /<button\b([^>]*)>([\s\S]*?)<\/button>/g;
+
+      for (const f of tsxFiles) {
+        const src = fs.readFileSync(f, "utf8");
+        const rel = path.relative(process.cwd(), f);
+        let m: RegExpExecArray | null;
+        while ((m = btnRe.exec(src)) !== null) {
+          const attrs = m[1];
+          const body = m[2].trim();
+          const line = src.slice(0, m.index).split("\n").length;
+          if (!/\btype=/.test(attrs)) untypedButtons.push(`${rel}:${line}`);
+          if (/^<[A-Z][A-Za-z0-9]*\b[^>]*\/>$/.test(body) && !/\baria-label=/.test(attrs)) {
+            iconOnlyMissingAria.push(`${rel}:${line}`);
+          }
+          if (/(?:bg-(?:red|rose)-500[^>]*text-(?:slate-950|#0C0F14|black)|bg-blue-500[^>]*text-blue-950)/.test(attrs)) {
+            lowContrastButtons.push(`${rel}:${line}`);
+          }
+        }
+      }
+
+      assert.deepEqual(untypedButtons, [], "Ogni <button> TSX deve specificare esplicitamente type=");
+      assert.deepEqual(iconOnlyMissingAria, [], "Ogni pulsante solo-icona deve includere aria-label");
+      assert.deepEqual(lowContrastButtons, [], "I pulsanti primari/distruttivi devono rispettare il contrasto WCAG AA+");
+
+      // Performance: heavy teacher sub-components memoized with React.memo
+      for (const relPath of [
+        "src/components/TeacherChronologicalTable.tsx",
+        "src/components/TeacherSubmissionsFilterBar.tsx",
+        "src/components/TeacherActionSummaryBar.tsx",
+      ]) {
+        const src = fs.readFileSync(path.resolve(process.cwd(), relPath), "utf8");
+        assert.ok(src.includes("React.memo("), `${relPath} deve essere avvolto in React.memo`);
+      }
+
+      // Keyboard-sortable headers with aria-sort & live-region feedback
+      const tableSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherChronologicalTable.tsx"), "utf8");
+      assert.ok(tableSrc.includes("aria-sort=") && tableSrc.includes('scope="col"'), "TeacherChronologicalTable deve esporre aria-sort e scope='col' sulle intestazioni ordinabili");
+      const filterSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherSubmissionsFilterBar.tsx"), "utf8");
+      assert.ok(filterSrc.includes('role={deleteNotify.type === "error" ? "alert" : "status"}') && filterSrc.includes("aria-live="), "TeacherSubmissionsFilterBar deve annunciare deleteNotify tramite live region");
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

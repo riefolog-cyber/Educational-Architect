@@ -65,7 +65,7 @@ export interface TeacherSubmissionsFilterBarProps {
   deleteNotify: { type: "success" | "error"; message: string } | null;
 }
 
-export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarProps> = ({
+export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarProps> = React.memo(({
   dashboardTab,
   setDashboardTab,
   submissionViewMode,
@@ -524,6 +524,8 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
 
       {deleteNotify && (
         <div
+          role={deleteNotify.type === "error" ? "alert" : "status"}
+          aria-live={deleteNotify.type === "error" ? "assertive" : "polite"}
           className={`p-3.5 rounded-xl mb-4 text-xs font-semibold border ${
             deleteNotify.type === "success"
               ? "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25"
@@ -535,4 +537,5 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
       )}
     </>
   );
-};
+});
+TeacherSubmissionsFilterBar.displayName = "TeacherSubmissionsFilterBar";

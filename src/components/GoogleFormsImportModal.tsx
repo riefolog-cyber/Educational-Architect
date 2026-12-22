@@ -675,6 +675,7 @@ export default function GoogleFormsImportModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Chiudi importazione Google Moduli"
             className="p-2 rounded-xl bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
             title="Chiudi"
           >
@@ -1384,7 +1385,7 @@ export default function GoogleFormsImportModal({
                   type="button"
                   onClick={handleDirectImport}
                   disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
-                  className="px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-blue-950 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
                 >
                   Importa direttamente nell&apos;editor
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -1405,7 +1406,7 @@ export default function GoogleFormsImportModal({
             <button
               type="button"
               onClick={handleApply}
-              className="px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-blue-950 text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
             >
               Importa nell&apos;editor
               <ArrowRight className="w-3.5 h-3.5" />

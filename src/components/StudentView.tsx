@@ -617,6 +617,7 @@ const SelfAssessmentSubmitButton: React.FC<{
   const blocked = earlySubmitGate.locked && !earlySubmitGate.isExpired;
   return (
     <button
+      type="button"
       onClick={onFinalSubmit}
       className={
         blocked
@@ -3426,8 +3427,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       }
     };
     checkDeadline();
-    const timer = setInterval(checkDeadline, 5000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      checkDeadline();
+    }, 5000);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        checkDeadline();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [
     activeScreen,
     deferSolutionsSession,
@@ -6917,6 +6930,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                       <div className="space-y-6 animate-fadeIn text-left text-slate-900 dark:text-slate-100">
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                           <button
+                            type="button"
                             onClick={() => setSelectedPastSub(null)}
                             className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                           >
@@ -7705,7 +7719,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {activeScreen === "warning" && (
         <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] p-6 sm:p-10 rounded-2xl">
           <div className="flex justify-between items-center mb-6 pb-4 border-b border-[#DCE2EC] dark:border-white/[0.08]">
-            <button 
+            <button
+              type="button"
               onClick={() => setActiveScreen("enter-pin")}
               className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
             >
@@ -7895,16 +7910,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           </div>
 
           <button
+            type="button"
             onClick={handleStartExam}
             className={`w-full py-4 font-bold rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98] ${
               splitScreenInfo.isSplit
                 ? "bg-red-600 text-white hover:bg-red-500 border border-red-400/30 shadow-red-500/20"
-                : "bg-blue-500 text-blue-950 hover:bg-blue-400 shadow-blue-500/10"
+                : "bg-blue-600 text-white hover:bg-blue-500 shadow-blue-500/15"
             }`}
           >
             {splitScreenInfo.isSplit ? (
               <>
-                <AlertTriangle className="w-5 h-5 text-amber-800 dark:text-amber-200" />
+                <AlertTriangle className="w-5 h-5 text-amber-200" />
                 <span>⚠️ Schermo Diviso Rilevato — Chiudi l'altra app per Iniziare</span>
               </>
             ) : (
@@ -10243,6 +10259,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             )}
 
             <button
+              type="button"
               onClick={handleRestart}
               className="w-full py-4 bg-slate-100 dark:bg-[#1B222D] text-slate-900 dark:text-white font-bold hover:bg-slate-200 dark:hover:bg-slate-700 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
             >
@@ -10274,6 +10291,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             Clicca sul pulsante qui sotto per riattivare immediatamente la modalità a Schermo Intero e continuare il test.
           </div>
           <button
+            type="button"
             onClick={async () => {
               await requestAppFullScreen();
               if (isAppFullScreen()) {
@@ -10306,6 +10324,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             Chiudi l'altra applicazione oppure trascina il separatore per espandere il test a tutto schermo.
           </div>
           <button
+            type="button"
             onClick={async () => {
               if (!isAppleMobile()) await requestAppFullScreen();
               const next = detectSplitScreenStatus();
@@ -10387,6 +10406,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
             {infractionModalMsg}
           </p>
           <button
+            type="button"
             onClick={() => { setInfractionModalMsg(null); }}
             className="px-8 py-3 bg-[#F3F5F8] text-[#0C0F14] font-bold hover:bg-white rounded-xl max-w-xs transition-colors cursor-pointer"
           >

@@ -40,14 +40,30 @@ function readSingleQueryString(raw: unknown): { ok: true; value: string } | { ok
   if (typeof raw === "string") return { ok: true, value: raw };
   return { ok: false };
 }
+// Reject repeated HTTP headers (string[]) on single-value auth/session/proxy headers
+// to eliminate header smuggling and array-to-comma string coercion.
+function readSingleHeaderString(raw: unknown): { ok: true; value: string } | { ok: false } {
+  if (raw === undefined || raw === null) return { ok: true, value: "" };
+  if (typeof raw === "string") return { ok: true, value: raw };
+  return { ok: false };
+}
+
+function hasBearerAuthHeader(req: express.Request): boolean {
+  const raw = req.headers.authorization;
+  return typeof raw === "string" && /^Bearer\s+\S+/i.test(raw);
+}
+
 // Baseline iframe-safe security headers (no X-Frame-Options so AI Studio preview iframe works;
+// COOP same-origin-allow-popups protects standalone/PWA windows while preserving Firebase signInWithPopup;
 // microphone is explicitly blocked at browser policy level — zero student voice capture).
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
   res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=()");
-  const fwdProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  const fwdProtoH = readSingleHeaderString(req.headers["x-forwarded-proto"]);
+  const fwdProto = fwdProtoH.ok ? fwdProtoH.value.split(",")[0].trim().toLowerCase() : "";
   if (req.secure || fwdProto === "https") {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
@@ -3843,12 +3859,14 @@ app.post("/api/live/heartbeat", liveRelayRateLimiter, async (req, res) => {
 
     // Anti-spoofing: verify student session token if supplied or enforced for this active student
     const tokenSecret = getSessionVaultKey().toString("hex");
-    const rawHeaderToken = req.headers["x-student-session-token"];
-    const incomingSessionToken = String(
-      (Array.isArray(rawHeaderToken) ? rawHeaderToken[0] : rawHeaderToken) ||
-        body.studentSessionToken ||
-        ""
-    ).trim();
+    const headerTokenRes = readSingleHeaderString(req.headers["x-student-session-token"]);
+    if (!headerTokenRes.ok) {
+      return res.status(400).json({ error: "Header di sessione studente non valido." });
+    }
+    if (body.studentSessionToken !== undefined && body.studentSessionToken !== null && typeof body.studentSessionToken !== "string") {
+      return res.status(400).json({ error: "Token di sessione studente non valido." });
+    }
+    const incomingSessionToken = (headerTokenRes.value || (typeof body.studentSessionToken === "string" ? body.studentSessionToken : "")).trim();
     const targetEmailNorm = String(existing?.studentEmail || studentEmail).trim().toLowerCase();
     let validatedSessionToken = "";
     if (incomingSessionToken) {
@@ -5048,12 +5066,12 @@ app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, async (req, res) =
     return res.status(404).json({ error: "Job non trovato." });
   }
 
-  const headerToken = req.headers["x-job-token"];
+  const headerTokenRes = readSingleHeaderString(req.headers["x-job-token"]);
   const queryTokenQ = readSingleQueryString(req.query?.token);
-  if (Array.isArray(headerToken) || !queryTokenQ.ok) {
+  if (!headerTokenRes.ok || !queryTokenQ.ok) {
     return res.status(400).json({ error: "Token di stato non valido." });
   }
-  const providedToken = headerToken ?? (queryTokenQ.value || undefined);
+  const providedToken = headerTokenRes.value || queryTokenQ.value || undefined;
   if (!isValidJobToken(job, providedToken)) {
     return res.status(403).json({ error: "Accesso non autorizzato allo stato del job." });
   }
@@ -5365,8 +5383,11 @@ app.post("/api/submissions/save", submissionRelayRateLimiter, async (req, res) =
     }
 
     // Verify student session token whenever supplied, OR enforce it when active in liveRoomStore
-    const rawSubToken = req.headers["x-student-session-token"];
-    const incomingSubToken = String(Array.isArray(rawSubToken) ? rawSubToken[0] : rawSubToken || "").trim();
+    const subTokenRes = readSingleHeaderString(req.headers["x-student-session-token"]);
+    if (!subTokenRes.ok) {
+      return res.status(400).json({ error: "Header di sessione studente non valido." });
+    }
+    const incomingSubToken = subTokenRes.value.trim();
     const submissionPin = String(submissionData.Pin || "").trim().toUpperCase();
     if (incomingSubToken) {
       const tokenCheck = verifyStudentSessionToken(getSessionVaultKey().toString("hex"), incomingSubToken, {
@@ -5553,8 +5574,11 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
     }
     const clampedPlan = rawPlan.slice(0, 39_500);
 
-    const rawSubToken = req.headers["x-student-session-token"];
-    const incomingSubToken = String(Array.isArray(rawSubToken) ? rawSubToken[0] : rawSubToken || "").trim();
+    const subTokenRes = readSingleHeaderString(req.headers["x-student-session-token"]);
+    if (!subTokenRes.ok) {
+      return res.status(400).json({ error: "Header di sessione studente non valido." });
+    }
+    const incomingSubToken = subTokenRes.value.trim();
     const cleanPin = String(req.body?.pin || "").trim().toUpperCase();
     const studentEmail = String(req.body?.studentEmail || "").trim().toLowerCase();
     if (incomingSubToken) {
@@ -5989,7 +6013,7 @@ app.post("/api/generate-recovery-plan", evalRateLimiter, async (req, res) => {
   const rawStudentClass = String(sanitizedReqBody?.studentClass || "").trim();
   const studentEmailForGuard = String(sanitizedReqBody?.studentEmail || "").trim().toLowerCase();
   const studentClass = resolveAuthoritativeStudentClass(cleanPin, rawStudentClass, studentEmailForGuard);
-  const hasRecoveryAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
+  const hasRecoveryAuthHeader = hasBearerAuthHeader(req);
   const teacherCheck = await verifyTeacherFromRequest(req);
   if (!teacherCheck.ok) {
     if (hasRecoveryAuthHeader && !cleanPin && "error" in teacherCheck && teacherCheck.status === 401) {
@@ -7156,7 +7180,7 @@ app.post("/api/session/unlock-solutions", evalRateLimiter, async (req, res) => {
     let resolvedSessionId = requestedSessionId;
 
     // Verify against Firestore active_sessions/{pin} unless caller is an authenticated teacher
-    const hasUnlockAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
+    const hasUnlockAuthHeader = hasBearerAuthHeader(req);
     const teacherCheck = await verifyTeacherFromRequest(req);
     if (!teacherCheck.ok) {
       if (hasUnlockAuthHeader && "error" in teacherCheck && teacherCheck.status === 401) {
@@ -7507,7 +7531,7 @@ app.post("/api/tts", ttsRateLimiter, async (req, res) => {
 
   // Authorize caller: either an authenticated teacher (for voice preview during exam setup)
   // OR a student participating in an active exam session with allowQuestionReadAloud enabled.
-  const hasAuthHeader = /^Bearer\s+.+/i.test(String(req.headers.authorization || ""));
+  const hasAuthHeader = hasBearerAuthHeader(req);
   const rawPin = typeof req.body?.pin === "string" ? req.body.pin : "";
   let authorized = false;
   let teacherAuthStatus = 0;
@@ -8629,14 +8653,16 @@ export function publicBaseUrl(req: express.Request): string {
     }
     return "";
   }
-  const rawProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https")
+  const fwdProtoRes = readSingleHeaderString(req.headers["x-forwarded-proto"]);
+  const fwdHostRes = readSingleHeaderString(req.headers["x-forwarded-host"]);
+  const rawProto = String((fwdProtoRes.ok ? fwdProtoRes.value : "") || req.protocol || "https")
     .split(",")[0]
     .trim()
     .toLowerCase();
   const proto = rawProto === "http" || rawProto === "https" ? rawProto : "https";
   const host =
-    sanitizeHostHeader(String(req.headers["x-forwarded-host"] || "")) ||
-    sanitizeHostHeader(String(req.get?.("host") || req.headers.host || ""));
+    sanitizeHostHeader(fwdHostRes.ok ? fwdHostRes.value : "") ||
+    sanitizeHostHeader(String(req.get?.("host") || (typeof req.headers.host === "string" ? req.headers.host : "")));
   return host ? `${proto}://${host}` : "";
 }
 
@@ -8933,9 +8959,11 @@ app.post("/api/google/forms-direct", teacherAiRateLimiter, requireTeacherAuthStr
   // Accept the short-lived Google Forms OAuth token from the HTTPS JSON POST body (never logged)
   // or a non-reserved header (`x-forms-access-token`).
   const rawBodyToken = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
-  const rawTokenHeader = req.headers["x-forms-access-token"];
-  const fallbackHeaderToken = Array.isArray(rawTokenHeader) ? rawTokenHeader[0] : rawTokenHeader || "";
-  const googleAccessToken = String(rawBodyToken || fallbackHeaderToken).trim();
+  const headerTokenRes = readSingleHeaderString(req.headers["x-forms-access-token"]);
+  if (!headerTokenRes.ok) {
+    return res.status(400).json({ error: "Header token Google Forms non valido." });
+  }
+  const googleAccessToken = String(rawBodyToken || headerTokenRes.value).trim();
   if (!googleAccessToken || googleAccessToken.length > 4096 || /[\s\r\n]/.test(googleAccessToken)) {
     return res.status(401).json({
       error: "Connetti prima il tuo account Google per leggere i moduli privati.",

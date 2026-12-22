@@ -21,7 +21,7 @@ export interface TeacherActionSummaryBarProps {
   onSelectTodayOrLive: () => void;
 }
 
-export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = ({
+export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = React.memo(({
   pendingNvCount,
   unvalidatedCount,
   violationsCount,
@@ -220,4 +220,5 @@ export const TeacherActionSummaryBar: React.FC<TeacherActionSummaryBarProps> = (
       </div>
     </section>
   );
-};
+});
+TeacherActionSummaryBar.displayName = "TeacherActionSummaryBar";

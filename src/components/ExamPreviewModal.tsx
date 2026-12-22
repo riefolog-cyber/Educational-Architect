@@ -714,6 +714,7 @@ const ExamPreviewModal: React.FC<ExamPreviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Chiudi anteprima studente"
             className="p-2 rounded-xl bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
             title="Chiudi anteprima"
           >

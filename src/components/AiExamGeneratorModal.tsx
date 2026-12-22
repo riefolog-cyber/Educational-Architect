@@ -592,6 +592,7 @@ export default function AiExamGeneratorModal({
           <button
             type="button"
             onClick={handleCloseModal}
+            aria-label={isLoading ? "Chiudi generatore e interrompi generazione" : "Chiudi generatore esami IA"}
             title={isLoading ? "Interrompi generazione e chiudi" : "Chiudi"}
             className="p-2 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
@@ -703,6 +704,7 @@ export default function AiExamGeneratorModal({
                           type="button"
                           onClick={handleRemovePdf}
                           title="Rimuovi documento"
+                          aria-label="Rimuovi documento"
                           className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -748,6 +750,7 @@ export default function AiExamGeneratorModal({
                             setError(null);
                           }}
                           title="Rimuovi link YouTube"
+                          aria-label="Rimuovi link YouTube"
                           className="p-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white absolute right-2 rounded-lg hover:bg-slate-900/[0.04] dark:hover:bg-white/5 cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -765,7 +768,12 @@ export default function AiExamGeneratorModal({
                     {parsedYoutube && (
                       <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-[#0C0F14]/75 border border-blue-500/30 rounded-xl">
                         <img
-                          src={youtubeMeta?.thumbnailUrl || parsedYoutube.thumbnailUrl}
+                          src={
+                            youtubeMeta?.thumbnailUrl &&
+                            /^https:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\/[a-zA-Z0-9_./-]+$/.test(youtubeMeta.thumbnailUrl)
+                              ? youtubeMeta.thumbnailUrl
+                              : parsedYoutube.thumbnailUrl
+                          }
                           alt="Anteprima video YouTube"
                           className="w-24 h-14 object-cover rounded-lg border border-[#DCE2EC] dark:border-white/10 shrink-0 bg-white dark:bg-[#131820]"
                           loading="lazy"
@@ -860,6 +868,7 @@ export default function AiExamGeneratorModal({
                             type="button"
                             onClick={handleRemoveTranscript}
                             title="Rimuovi trascrizione"
+                            aria-label="Rimuovi trascrizione"
                             className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />

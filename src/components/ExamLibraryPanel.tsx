@@ -157,6 +157,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
             onClick={onRefreshLibrary}
             disabled={libraryLoading}
             title="Aggiorna elenco verifiche salvate"
+            aria-label="Aggiorna elenco verifiche salvate"
             className="p-1.5 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-900/[0.045] dark:hover:bg-white/[0.05] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${libraryLoading ? "animate-spin" : ""}`} />
@@ -301,6 +302,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                       onClick={onCancelRename}
                       disabled={isSavingRename}
                       title="Annulla"
+                      aria-label="Annulla rinomina"
                       className="p-1.5 text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] rounded-lg transition-colors cursor-pointer shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />

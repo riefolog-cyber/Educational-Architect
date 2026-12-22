@@ -1469,6 +1469,7 @@ export default function ClassroomLiveMonitor({
           candidateExtKeys.add(seenKey);
         }
       }
+      let hasFutureDeadline = diff > 0;
       let triggeredExtSweepThisTick = false;
       for (const extKey of candidateExtKeys) {
         const extIso = extKey.slice(extPrefix.length);
@@ -1477,6 +1478,7 @@ export default function ClassroomLiveMonitor({
         // Skip maxExtendedExpiry itself (already coordinated by TeacherDashboard)
         if (maxExtMs !== null && Math.abs(extMs - maxExtMs) < 1500) continue;
         if (extMs > nowMs) {
+          hasFutureDeadline = true;
           sawFutureExpiryKeyRef.current[extKey] = true;
         } else if (
           sawFutureExpiryKeyRef.current[extKey] &&
@@ -1492,11 +1494,22 @@ export default function ClassroomLiveMonitor({
           }
         }
       }
+      return hasFutureDeadline;
     };
 
-    checkExpiry();
-    const timer = window.setInterval(checkExpiry, 1000);
-    return () => window.clearInterval(timer);
+    let disposed = false;
+    let nextTickTimer: number | null = null;
+    const scheduleLoop = () => {
+      if (disposed) return;
+      const hasFuture = checkExpiry();
+      const delayMs = hasFuture ? 1000 : 10_000;
+      nextTickTimer = window.setTimeout(scheduleLoop, delayMs);
+    };
+    scheduleLoop();
+    return () => {
+      disposed = true;
+      if (nextTickTimer !== null) window.clearTimeout(nextTickTimer);
+    };
   }, [cleanPin, activeMonitoredSession?.active, activeMonitoredSession?.expiry, activeMonitoredSession?.maxExtendedExpiry, serverClockOffsetMs, expirySoundEnabled]);
 
   const handleExtendStudentTime = async (student: LiveStudentData, minutesToAdd: number) => {

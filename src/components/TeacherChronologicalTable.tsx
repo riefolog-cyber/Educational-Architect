@@ -33,7 +33,7 @@ export interface TeacherChronologicalTableProps {
   onDeleteSubmission: (id: string) => void;
 }
 
-export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps> = ({
+export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps> = React.memo(({
   filteredSubmissions,
   submissionMetaMap,
   chronologicalSortBy,
@@ -81,52 +81,78 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-100 dark:bg-[#0C0F14] text-slate-600 dark:text-[#8E9AAE] font-semibold text-[11px] border-b border-[#DCE2EC] dark:border-white/[0.08] select-none">
-              <th className="p-2.5 sm:p-3 text-center w-12 font-mono">#</th>
+              <th scope="col" className="p-2.5 sm:p-3 text-center w-12 font-mono">#</th>
               <th
-                onClick={() => setChronologicalSortBy((prev) => (prev === "name_asc" ? "recent" : "name_asc"))}
-                className="p-2.5 sm:p-3 cursor-pointer hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors"
-                title="Clicca per ordinare per nome studente (A–Z)"
+                scope="col"
+                aria-sort={chronologicalSortBy === "name_asc" ? "ascending" : "none"}
+                className="p-0"
               >
-                <span className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setChronologicalSortBy((prev) => (prev === "name_asc" ? "recent" : "name_asc"))}
+                  className="w-full p-2.5 sm:p-3 text-left cursor-pointer hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
+                  title="Clicca per ordinare per nome studente (A–Z)"
+                >
                   <span>Studente</span>
-                  {chronologicalSortBy === "name_asc" && <span className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
-                </span>
+                  {chronologicalSortBy === "name_asc" && <span aria-hidden="true" className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
+                </button>
               </th>
               <th
-                onClick={() => setChronologicalSortBy("recent")}
-                className="p-2.5 sm:p-3 cursor-pointer hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors"
-                title="Clicca per ordinare per data consegna più recente"
+                scope="col"
+                aria-sort={chronologicalSortBy === "recent" ? "descending" : "none"}
+                className="p-0"
               >
-                <span className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setChronologicalSortBy("recent")}
+                  className="w-full p-2.5 sm:p-3 text-left cursor-pointer hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
+                  title="Clicca per ordinare per data consegna più recente"
+                >
                   <span>Prova e consegna</span>
-                  {chronologicalSortBy === "recent" && <span className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
-                </span>
+                  {chronologicalSortBy === "recent" && <span aria-hidden="true" className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
+                </button>
               </th>
               <th
-                onClick={() => setChronologicalSortBy((prev) => (prev === "grade_desc" ? "grade_asc" : "grade_desc"))}
-                className="p-2.5 sm:p-3 text-center cursor-pointer hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
-                title="Clicca per invertire ordinamento Voto IA"
-              >
-                <span className="inline-flex items-center gap-1 justify-center">
-                  <span>Voto IA</span>
-                  {chronologicalSortBy === "grade_desc" && <span className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
-                  {chronologicalSortBy === "grade_asc" && <span className="text-blue-700 dark:text-blue-400 font-bold">↑</span>}
-                </span>
-              </th>
-              <th className="p-2.5 sm:p-3 text-center">Autoval.</th>
-              <th
-                onClick={() =>
-                  setChronologicalSortBy((prev) => (prev === "violations_desc" ? "grade_desc" : "violations_desc"))
+                scope="col"
+                aria-sort={
+                  chronologicalSortBy === "grade_desc"
+                    ? "descending"
+                    : chronologicalSortBy === "grade_asc"
+                    ? "ascending"
+                    : "none"
                 }
-                className="p-2.5 sm:p-3 text-center cursor-pointer hover:text-amber-700 dark:hover:text-amber-300 transition-colors"
-                title="Clicca per ordinare per note anticopia"
+                className="p-0 text-center"
               >
-                <span className="inline-flex items-center gap-1 justify-center">
-                  <span>Integrità</span>
-                  {chronologicalSortBy === "violations_desc" && <span className="text-amber-700 dark:text-amber-400 font-bold">↓</span>}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setChronologicalSortBy((prev) => (prev === "grade_desc" ? "grade_asc" : "grade_desc"))}
+                  className="w-full p-2.5 sm:p-3 cursor-pointer hover:text-blue-700 dark:hover:text-blue-300 transition-colors inline-flex items-center gap-1 justify-center focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
+                  title="Clicca per invertire ordinamento Voto IA"
+                >
+                  <span>Voto IA</span>
+                  {chronologicalSortBy === "grade_desc" && <span aria-hidden="true" className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
+                  {chronologicalSortBy === "grade_asc" && <span aria-hidden="true" className="text-blue-700 dark:text-blue-400 font-bold">↑</span>}
+                </button>
               </th>
-              <th className="p-2.5 sm:p-3 text-right">Azioni</th>
+              <th scope="col" className="p-2.5 sm:p-3 text-center">Autoval.</th>
+              <th
+                scope="col"
+                aria-sort={chronologicalSortBy === "violations_desc" ? "descending" : "none"}
+                className="p-0 text-center"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setChronologicalSortBy((prev) => (prev === "violations_desc" ? "grade_desc" : "violations_desc"))
+                  }
+                  className="w-full p-2.5 sm:p-3 cursor-pointer hover:text-amber-700 dark:hover:text-amber-300 transition-colors inline-flex items-center gap-1 justify-center focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
+                  title="Clicca per ordinare per note anticopia"
+                >
+                  <span>Integrità</span>
+                  {chronologicalSortBy === "violations_desc" && <span aria-hidden="true" className="text-amber-700 dark:text-amber-400 font-bold">↓</span>}
+                </button>
+              </th>
+              <th scope="col" className="p-2.5 sm:p-3 text-right">Azioni</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06]">
@@ -314,7 +340,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                             <button
                               type="button"
                               onClick={() => onDeleteSubmission(sub.id)}
-                              className="px-2 py-1 bg-rose-500 hover:bg-rose-400 text-[#0C0F14] font-bold text-[10px] rounded-md transition-colors cursor-pointer select-none"
+                              className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white font-bold text-[10px] rounded-md transition-colors cursor-pointer select-none"
                             >
                               Sì
                             </button>
@@ -336,6 +362,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                               }}
                               className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-600 dark:text-[#A3AFBF] hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
                               title="Stampa scheda valutazione A4 / PDF"
+                              aria-label="Stampa scheda valutazione A4 o PDF"
                             >
                               <Printer className="w-3.5 h-3.5" />
                             </button>
@@ -351,6 +378,7 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
                               onClick={() => setConfirmDeleteId(sub.id)}
                               className="text-rose-700 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 p-1.5 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 rounded-lg transition-colors cursor-pointer"
                               title="Elimina valutazione"
+                              aria-label="Elimina valutazione"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -367,4 +395,5 @@ export const TeacherChronologicalTable: React.FC<TeacherChronologicalTableProps>
       </div>
     </div>
   );
-};
+});
+TeacherChronologicalTable.displayName = "TeacherChronologicalTable";
