@@ -44,10 +44,12 @@ import {
   Bell,
   X,
   Search,
-  Download
+  Download,
+  Bookmark
 } from "lucide-react";
 
 import { lazyWithRetry } from "../utils/lazyWithRetry";
+import StudentReadingRuler from "./StudentReadingRuler";
 import STUDENT_DESK_IMG from "../assets/images/student_desk_focus.webp";
 const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "student_printable_report");
 
@@ -747,7 +749,75 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [pastUnlockRetryNonce, setPastUnlockRetryNonce] = useState<number>(0);
   const [pastUnlockStatusMsg, setPastUnlockStatusMsg] = useState<string>("");
   const [printPastSub, setPrintPastSub] = useState<any | null>(null);
-  const [navOnlyMissing, setNavOnlyMissing] = useState<boolean>(false);
+  const [navFilter, setNavFilter] = useState<"all" | "missing" | "flagged">("all");
+  const [flaggedQuestions, setFlaggedQuestions] = useState<Record<string, boolean>>({});
+
+  // Restore session-scoped flagged questions ("Da rivedere") on reload for the active PIN
+  useEffect(() => {
+    const cleanPin = sessionPin.trim();
+    if (!cleanPin) {
+      setFlaggedQuestions({});
+      return;
+    }
+    try {
+      const raw = sessionStorage.getItem(`ea_flags_${cleanPin}_${examType}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const clean: Record<string, boolean> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (v === true && typeof k === "string" && k.length <= 120) {
+              clean[k] = true;
+            }
+          }
+          setFlaggedQuestions(clean);
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors on restricted browsers
+    }
+    setFlaggedQuestions({});
+  }, [sessionPin, examType]);
+
+  const toggleQuestionFlag = useCallback(
+    (anchorId: string) => {
+      setFlaggedQuestions((prev) => {
+        const next = { ...prev };
+        if (next[anchorId]) {
+          delete next[anchorId];
+        } else {
+          next[anchorId] = true;
+        }
+        const cleanPin = sessionPin.trim();
+        if (cleanPin) {
+          try {
+            if (Object.keys(next).length > 0) {
+              sessionStorage.setItem(`ea_flags_${cleanPin}_${examType}`, JSON.stringify(next));
+            } else {
+              sessionStorage.removeItem(`ea_flags_${cleanPin}_${examType}`);
+            }
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return next;
+      });
+    },
+    [sessionPin, examType]
+  );
+
+  const jumpToQuestionAnchor = useCallback((anchorId: string) => {
+    const el = document.getElementById(anchorId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("ring-2", "ring-blue-400", "transition-all", "duration-300");
+    window.setTimeout(() => {
+      el.classList.remove("ring-2", "ring-blue-400");
+    }, 2000);
+    const inputEl = el.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+    if (inputEl) inputEl.focus();
+  }, []);
 
   // Answers State
   const [answers, setAnswers] = useState<Answers>({
@@ -830,7 +900,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   const [fontSize, setFontSize] = useState<"normal" | "large" | "xlarge">("normal");
   const [contrastTheme, setContrastTheme] = useState<"dark" | "sepia" | "light">("dark");
   const [readingRuler, setReadingRuler] = useState(false);
-  const [mouseY, setMouseY] = useState(0);
+  const [wideSpacing, setWideSpacing] = useState(false);
 
   // Printable Report state
   const [showPrintModal, setShowPrintModal] = useState(false);
@@ -1276,31 +1346,40 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     );
   };
 
+  const renderFlagButton = (anchorId: string, questionLabel: string) => {
+    const isFlagged = Boolean(flaggedQuestions[anchorId]);
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          toggleQuestionFlag(anchorId);
+        }}
+        aria-pressed={isFlagged}
+        aria-label={
+          isFlagged
+            ? `Rimuovi segnalibro da rivedere per ${questionLabel}`
+            : `Segna da rivedere ${questionLabel}`
+        }
+        title={isFlagged ? "Segnata da rivedere (clicca per rimuovere)" : "Segna questa domanda da rivedere prima della consegna"}
+        className={`ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-bold align-middle transition-colors cursor-pointer select-none ${
+          isFlagged
+            ? "bg-amber-500/20 border-amber-500/50 text-amber-800 dark:text-amber-200 hover:bg-amber-500/30"
+            : "bg-slate-100/90 dark:bg-[#131820]/80 border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-amber-700 dark:hover:text-amber-300 hover:border-amber-500/40"
+        }`}
+      >
+        <Bookmark className={`w-3 h-3 ${isFlagged ? "fill-current" : ""}`} />
+        <span>{isFlagged ? "Da rivedere" : "Segna"}</span>
+      </button>
+    );
+  };
+
   // BES / DSA wrapper classes actually applied to the exam workspace
   const accessibilityClasses = [
     fontSize === "large" ? "dsa-scale-115" : "",
-    fontSize === "xlarge" ? "dsa-scale-130" : ""
+    fontSize === "xlarge" ? "dsa-scale-130" : "",
+    wideSpacing ? "dsa-spacing-wide" : "",
   ].filter(Boolean).join(" ");
-
-  // Reading ruler cursor tracker (RAF-throttled so 120Hz+ mouse moves don't saturate React renders)
-  useEffect(() => {
-    if (!readingRuler) return;
-    let rafId: number | null = null;
-    let latestY = 0;
-    const handleMouseMove = (e: MouseEvent) => {
-      latestY = e.clientY;
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        setMouseY(latestY);
-      });
-    };
-    window.addEventListener("mousemove", handleMouseMove, { passive: true });
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-    };
-  }, [readingRuler]);
 
   const onlineReconnectCounterRef = useRef(0);
   const lastAutoRetryReconnectRef = useRef(0);
@@ -6575,6 +6654,17 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     setExamData(null);
     setEncryptedAnswerKey("");
     mcOptionOrderRef.current = {};
+    try {
+      const cleanPin = sessionPin.trim();
+      if (cleanPin) {
+        sessionStorage.removeItem(`ea_flags_${cleanPin}_quiz`);
+        sessionStorage.removeItem(`ea_flags_${cleanPin}_workbook`);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setFlaggedQuestions({});
+    setNavFilter("all");
     setAnswers({ mc: {}, oe: {}, wbFib: {}, wbRq: {} });
     setBehavior({ tabSwitches: 0, pasteAttempts: 0, rightClicks: 0, infractionsLog: [] });
     setStudentSelfGrade("");
@@ -7938,19 +8028,8 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {/* Screen 3: Exam workspace space (Quiz OR Workbook) */}
       {activeScreen === "exam-space" && (
         <div className="space-y-6">
-          {/* Reading ruler overlay for dyslexic students */}
-          {readingRuler && (
-            <div 
-              className="fixed left-0 right-0 pointer-events-none z-50 transition-all duration-75"
-              style={{ 
-                top: `${mouseY - 24}px`, 
-                height: '48px', 
-                backgroundColor: 'rgba(250, 204, 21, 0.12)', 
-                borderTop: '2px solid rgba(234, 179, 8, 0.4)', 
-                borderBottom: '2px solid rgba(234, 179, 8, 0.4)' 
-              }}
-            />
-          )}
+          {/* Zero-rerender pointer + touch reading ruler overlay for BES/DSA students */}
+          <StudentReadingRuler active={readingRuler} contrastTheme={contrastTheme} />
 
           <div className={`${accessibilityClasses} p-5 sm:p-8 rounded-2xl border transition-colors select-none ${
             contrastTheme === "sepia"
@@ -7999,13 +8078,27 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   )}
                   <button
                     type="button"
+                    aria-pressed={wideSpacing}
+                    onClick={() => setWideSpacing((v) => !v)}
+                    className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
+                      wideSpacing
+                        ? "bg-blue-500/20 text-blue-800 dark:text-blue-200 border-blue-500/40"
+                        : "bg-white dark:bg-[#131820] text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                    title="Aumenta spaziatura tra lettere, parole e righe (alta leggibilità BES/DSA)"
+                  >
+                    Spaziatura DSA {wideSpacing ? "✓" : ""}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={readingRuler}
                     onClick={() => setReadingRuler(!readingRuler)}
                     className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
                       readingRuler
                         ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40"
                         : "bg-white dark:bg-[#131820] text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
                     }`}
-                    title="Attiva la riga guida di lettura che segue il puntatore"
+                    title="Attiva la riga guida di lettura che segue cursore o tocco"
                   >
                     Guida Riga {readingRuler ? "✓" : ""}
                   </button>
@@ -8080,17 +8173,32 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                   {/* Reading aids */}
                   <div className="space-y-1">
                     <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 block">Supporti di Lettura</span>
-                    <button
-                      type="button"
-                      onClick={() => setReadingRuler(!readingRuler)}
-                      className={`w-full py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all ${
-                        readingRuler
-                          ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40"
-                          : "bg-white dark:bg-[#131820] text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
-                      }`}
-                    >
-                      Guida Riga {readingRuler ? "✓" : ""}
-                    </button>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        aria-pressed={readingRuler}
+                        onClick={() => setReadingRuler(!readingRuler)}
+                        className={`py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all border ${
+                          readingRuler
+                            ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40"
+                            : "bg-white dark:bg-[#131820] text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        Guida Riga {readingRuler ? "✓" : ""}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={wideSpacing}
+                        onClick={() => setWideSpacing((v) => !v)}
+                        className={`py-1 px-2 rounded-lg font-bold text-[10px] cursor-pointer transition-all border ${
+                          wideSpacing
+                            ? "bg-blue-500/20 text-blue-800 dark:text-blue-200 border-blue-500/40"
+                            : "bg-white dark:bg-[#131820] text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/5 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        Spaziatura {wideSpacing ? "✓" : ""}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Voice speed & timbre controls when Question Read-Aloud is enabled */}
@@ -8343,68 +8451,115 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               if (navItems.length === 0) return null;
               const doneCount = navItems.filter((it) => it.answered).length;
               const missingCount = navItems.length - doneCount;
+              const flaggedItems = navItems.filter((it) => Boolean(flaggedQuestions[it.anchorId]));
+              const flaggedCount = flaggedItems.length;
               const pct = Math.round((doneCount / navItems.length) * 100);
-              const visibleNavItems = navOnlyMissing && missingCount > 0 ? navItems.filter((it) => !it.answered) : navItems;
+              const effectiveFilter =
+                navFilter === "missing" && missingCount > 0
+                  ? "missing"
+                  : navFilter === "flagged" && flaggedCount > 0
+                  ? "flagged"
+                  : "all";
+              const visibleNavItems =
+                effectiveFilter === "missing"
+                  ? navItems.filter((it) => !it.answered)
+                  : effectiveFilter === "flagged"
+                  ? flaggedItems
+                  : navItems;
               return (
                 <div className="mb-6 p-3.5 rounded-2xl bg-[#F7F8FA] dark:bg-[#0C0F14]/55 border border-[#DCE2EC] dark:border-white/10 space-y-2.5 text-left">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
                       <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
                         Progresso Prova: <span className="font-mono text-blue-700 dark:text-blue-300">{doneCount}/{navItems.length}</span>
                       </span>
                       <span className={`text-[11px] font-semibold ${missingCount === 0 ? "text-blue-700 dark:text-blue-300" : "text-amber-700 dark:text-amber-300"}`}>
                         {missingCount === 0 ? "Tutte completate ✓" : `${missingCount} da completare`}
                       </span>
+                      {flaggedCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                          <Bookmark className="w-3 h-3 fill-current" />
+                          <span>{flaggedCount} da rivedere</span>
+                        </span>
+                      )}
                     </div>
-                    {missingCount > 0 && navItems.length > 3 && (
-                      <button
-                        type="button"
-                        onClick={() => setNavOnlyMissing((v) => !v)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors self-start sm:self-auto ${
-                          navOnlyMissing
-                            ? "bg-amber-500/20 border-amber-400/50 text-amber-800 dark:text-amber-200"
-                            : "bg-white dark:bg-[#131820]/70 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                        }`}
-                      >
-                        {navOnlyMissing ? "Mostra tutti" : `Solo mancanti (${missingCount})`}
-                      </button>
+                    {(missingCount > 0 || flaggedCount > 0) && navItems.length > 2 && (
+                      <div className="flex items-center gap-1.5 flex-wrap self-start sm:self-auto">
+                        {effectiveFilter !== "all" && (
+                          <button
+                            type="button"
+                            onClick={() => setNavFilter("all")}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors bg-white dark:bg-[#131820]/70 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                          >
+                            Mostra tutti
+                          </button>
+                        )}
+                        {missingCount > 0 && (
+                          <button
+                            type="button"
+                            aria-pressed={effectiveFilter === "missing"}
+                            onClick={() => setNavFilter((prev) => (prev === "missing" ? "all" : "missing"))}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              effectiveFilter === "missing"
+                                ? "bg-amber-500/20 border-amber-400/50 text-amber-800 dark:text-amber-200"
+                                : "bg-white dark:bg-[#131820]/70 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                            }`}
+                          >
+                            Solo mancanti ({missingCount})
+                          </button>
+                        )}
+                        {flaggedCount > 0 && (
+                          <button
+                            type="button"
+                            aria-pressed={effectiveFilter === "flagged"}
+                            onClick={() => setNavFilter((prev) => (prev === "flagged" ? "all" : "flagged"))}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              effectiveFilter === "flagged"
+                                ? "bg-amber-500/25 border-amber-500/60 text-amber-900 dark:text-amber-100"
+                                : "bg-white dark:bg-[#131820]/70 border-amber-500/35 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10"
+                            }`}
+                          >
+                            <Bookmark className="w-3 h-3 fill-current" />
+                            <span>Da rivedere ({flaggedCount})</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                   <div className="h-1.5 w-full bg-white dark:bg-[#131820] rounded-full overflow-hidden border border-slate-200/80 dark:border-white/5">
                     <div
-                      className={`h-full transition-all duration-300 ${
-                        missingCount === 0 ? "bg-blue-400" : "bg-blue-400"
-                      }`}
+                      className="h-full transition-all duration-300 bg-blue-500 dark:bg-blue-400"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                    {visibleNavItems.map((it) => (
-                      <button
-                        key={it.anchorId}
-                        type="button"
-                        onClick={() => {
-                          const el = document.getElementById(it.anchorId);
-                          if (el) {
-                            el.scrollIntoView({ behavior: "smooth", block: "center" });
-                            el.classList.add("ring-2", "ring-blue-400", "transition-all", "duration-300");
-                            setTimeout(() => {
-                              el.classList.remove("ring-2", "ring-blue-400");
-                            }, 2000);
-                            const inputEl = el.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
-                            if (inputEl) inputEl.focus();
-                          }
-                        }}
-                        title={`Vai al quesito ${it.num} (${it.shortType})`}
-                        className={`w-7 h-7 rounded-lg text-xs font-mono font-bold border transition-all cursor-pointer flex items-center justify-center ${
-                          it.answered
-                            ? "bg-blue-500/20 border-blue-500/45 text-blue-800 dark:text-blue-200 hover:bg-blue-500/30"
-                            : "bg-white/95 dark:bg-[#131820]/80 border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-300 hover:border-amber-400/60 hover:text-amber-800 dark:hover:text-amber-200"
-                        }`}
-                      >
-                        {it.num}
-                      </button>
-                    ))}
+                    {visibleNavItems.map((it) => {
+                      const isFlagged = Boolean(flaggedQuestions[it.anchorId]);
+                      return (
+                        <button
+                          key={it.anchorId}
+                          type="button"
+                          onClick={() => jumpToQuestionAnchor(it.anchorId)}
+                          title={`Vai al quesito ${it.num} (${it.shortType})${isFlagged ? " · Segnato da rivedere" : ""}`}
+                          aria-label={`Vai al quesito ${it.num}, ${it.shortType}${it.answered ? ", completato" : ", da completare"}${isFlagged ? ", segnato da rivedere" : ""}`}
+                          className={`relative w-7 h-7 rounded-lg text-xs font-mono font-bold border transition-all cursor-pointer flex items-center justify-center ${
+                            isFlagged
+                              ? "bg-amber-500/20 border-amber-500/65 text-amber-900 dark:text-amber-200 hover:bg-amber-500/30"
+                              : it.answered
+                              ? "bg-blue-500/20 border-blue-500/45 text-blue-800 dark:text-blue-200 hover:bg-blue-500/30"
+                              : "bg-white/95 dark:bg-[#131820]/80 border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-300 hover:border-amber-400/60 hover:text-amber-800 dark:hover:text-amber-200"
+                          }`}
+                        >
+                          {it.num}
+                          {isFlagged && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 border border-white dark:border-[#0C0F14]"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -8468,6 +8623,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               `${q.question}. ${q.description ? `${q.description}. ` : ""}${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
                               `quiz_mc_${itemKey}`
                             )}
+                            {renderFlagButton(`q_mc_${itemKey}`, `quesito ${displayNum}`)}
                             <QuestionMeta q={q} />
                           </p>
                           {typeof q.description === "string" && q.description.trim() && (
@@ -8660,6 +8816,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               <span className="text-rose-700 dark:text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
                             )}
                             {renderSpeakButton(oeSpeechText, `quiz_oe_${itemKey}`)}
+                            {renderFlagButton(`q_oe_${itemKey}`, `quesito ${displayNum}`)}
                             <QuestionMeta q={q} />
                           </p>
                           {typeof q.description === "string" && q.description.trim() && (
@@ -9089,6 +9246,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               </span>
                               {q.question}
                               {renderSpeakButton(String(q.question || ""), `quiz_rq_${q.id || qIdx}`)}
+                              {renderFlagButton(`q_rq_${q.id || qIdx}`, `domanda di riflessione ${qIdx + 1}`)}
                               <QuestionMeta q={q} tone="teal" />
                             </p>
                             <div className="space-y-1.5">
@@ -9140,6 +9298,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 `${q.question}. ${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
                                 `wb_root_mc_${q.id || qIdx}`
                               )}
+                              {renderFlagButton(`wb_root_mc_${q.id || qIdx}`, `quesito ${qIdx + 1}`)}
                               <QuestionMeta q={q} tone="teal" />
                             </p>
                             <QuestionFigure src={examData?.images?.[q.id]} />
@@ -9189,6 +9348,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             <span>{before}</span>
                             <input
                               type="text"
+                              aria-label={`Completamento frase ${fIdx + 1}`}
                               value={userText}
                               onChange={(e) => handleInputFib(fib.id, e.target.value)}
                               placeholder="..."
@@ -9199,6 +9359,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                               `${before} spazio da completare ${after}`,
                               `wb_root_fib_${fib.id || fIdx}`
                             )}
+                            {renderFlagButton(`wb_root_fib_${fib.id || fIdx}`, `completamento ${fIdx + 1}`)}
                             <QuestionMeta q={fib} tone="teal" />
                           </div>
                         );
@@ -9260,6 +9421,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 <span>{before}</span>
                                 <input
                                   type="text"
+                                  aria-label={`Completamento sezione ${sIdx + 1}, frase ${fIdx + 1}`}
                                   value={userText}
                                   onChange={(e) => handleInputFib(fib.id, e.target.value)}
                                   placeholder="..."
@@ -9270,6 +9432,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   `${before} spazio da completare ${after}`,
                                   `wb_sec_${sIdx}_fib_${fib.id || fIdx}`
                                 )}
+                                {renderFlagButton(`wb_sec_${sIdx}_fib_${fib.id || fIdx}`, `completamento ${fIdx + 1}`)}
                                 <QuestionMeta q={fib} tone="teal" />
                               </div>
                             );
@@ -9297,6 +9460,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                     `${q.question}. ${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
                                     `wb_sec_${sIdx}_mc_${q.id || qIdx}`
                                   )}
+                                  {renderFlagButton(`wb_sec_${sIdx}_mc_${q.id || qIdx}`, `quesito ${qIdx + 1}`)}
                                   <QuestionMeta q={q} tone="teal" />
                                 </p>
                                 <QuestionFigure src={examData?.images?.[q.id]} />
@@ -9345,6 +9509,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                   {rIdx + 1}. {rq.question}
                                   {renderSpeakButton(String(rq.question || ""), `wb_sec_${sIdx}_rq_${rq.id || rIdx}`)}
+                                  {renderFlagButton(`wb_sec_${sIdx}_rq_${rq.id || rIdx}`, `domanda di riflessione ${rIdx + 1}`)}
                                   <QuestionMeta q={rq} tone="teal" />
                                 </p>
                                 <textarea
@@ -9410,6 +9575,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                             <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                               {rIdx + 1}. {rq.question}
                               {renderSpeakButton(String(rq.question || ""), `wb_root_rq_${rq.id || rIdx}`)}
+                              {renderFlagButton(`wb_root_rq_${rq.id || rIdx}`, `domanda di riflessione ${rIdx + 1}`)}
                               <QuestionMeta q={rq} tone="teal" />
                             </p>
                             <textarea
@@ -9430,6 +9596,31 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                 )}
               </div>
             )}
+
+            {(() => {
+              const flaggedKeys = Object.keys(flaggedQuestions).filter((k) => flaggedQuestions[k]);
+              if (flaggedKeys.length === 0) return null;
+              return (
+                <div className="mt-6 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-left">
+                  <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 font-semibold">
+                    <Bookmark className="w-4 h-4 fill-current shrink-0 text-amber-700 dark:text-amber-300" />
+                    <span>
+                      Hai {flaggedKeys.length} {flaggedKeys.length === 1 ? "quesito segnato" : "quesiti segnati"} da rivedere prima della consegna.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = flaggedKeys.find((k) => Boolean(document.getElementById(k))) || flaggedKeys[0];
+                      if (target) jumpToQuestionAnchor(target);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+                  >
+                    Vai al primo segnato
+                  </button>
+                </div>
+              );
+            })()}
 
             <ExamSubmitGateFooter
               store={timerUiStore}

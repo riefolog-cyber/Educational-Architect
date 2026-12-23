@@ -273,6 +273,14 @@ export interface StudentSummary {
   averageGradeNumber: number | null;
   averageGradeFormatted: string;
   trend: { dir: 'up' | 'down' | 'same'; delta: number } | null;
+  gradeSamples: Array<{
+    id: string;
+    timestampMs: number;
+    grade: number;
+    tipo?: string;
+    pin?: string;
+    dateLabel?: string;
+  }>;
   uniquePins: string[];
   classes: string[];
   totalTabSwitches: number;

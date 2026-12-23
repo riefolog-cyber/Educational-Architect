@@ -7602,6 +7602,134 @@ async function main() {
       assert.deepEqual(imgsWithoutAsync, [], "Tutti gli elementi <img> devono dichiarare decoding='async'");
       assert.deepEqual(darkHoverInLightMode, [], "Nessun controllo in tema chiaro deve avere hover:bg-slate-950 ad alta opacità");
     });
+
+    await runTest("Round 23 Perf, Privacy & A11y: zero variabili CSS inutilizzate, PII mascherata nei log Firestore client, callback memoizzate stabili e accordion accessibili da tastiera", async () => {
+      // 1. Zero unused --ea-* CSS custom properties in src/index.css
+      const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+      const varRe = /(--ea-[a-zA-Z0-9_-]+)\s*:/g;
+      const declared = new Set<string>();
+      let vm: RegExpExecArray | null;
+      while ((vm = varRe.exec(cssSrc)) !== null) declared.add(vm[1]);
+      for (const v of declared) {
+        const refCount = (cssSrc.match(new RegExp(`var\\(${v}\\)`, "g")) || []).length;
+        assert.ok(refCount > 0, `Variabile CSS ${v} deve essere effettivamente utilizzata in src/index.css`);
+      }
+
+      // 2. Client Firestore diagnostic logs mask email and UID
+      const fbSrc = fs.readFileSync(path.resolve(process.cwd(), "src/firebase.ts"), "utf8");
+      assert.ok(
+        fbSrc.includes("function maskEmailForLog(") &&
+          fbSrc.includes("function maskUidForLog(") &&
+          fbSrc.includes("email: maskEmailForLog(auth?.currentUser?.email)") &&
+          fbSrc.includes("userId: maskUidForLog(auth?.currentUser?.uid)"),
+        "src/firebase.ts deve mascherare email e UID nei log diagnostici client"
+      );
+
+      // 3. Memoized child components receive stable useCallback handlers (not inline lambdas)
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(
+        tdSrc.includes("onSelectPendingNv={handleSummarySelectPendingNv}") &&
+          tdSrc.includes("onInspectSubmission={handleTableInspectSubmission}") &&
+          tdSrc.includes("onPrintSubmission={handleTablePrintSubmission}") &&
+          tdSrc.includes("onDeleteSubmission={handleTableDeleteSubmission}"),
+        "TeacherDashboard deve passare callback stabili ai componenti memoizzati"
+      );
+
+      // 4. All 3 grouped accordion headers (Studente, Classe, Prova) support role=button + aria-expanded + Enter/Space
+      const accordionMatches = tdSrc.match(/role="button"\s+tabIndex=\{0\}\s+aria-expanded=\{isExpanded\}/g) || [];
+      assert.ok(accordionMatches.length >= 3, "Le 3 intestazioni accordion raggruppate devono supportare tastiera e aria-expanded");
+    });
+
+    await runTest("Round 24 Innovazione, Perf & Inclusione: traiettoria voti sparkline, segnalibri Da Rivedere e BES/DSA zero-rerender", async () => {
+      // 1. Pure longitudinal trend & sparkline geometry tests
+      const {
+        computeStudentProgressTrend,
+        buildSparklineGeometry,
+        formatItalianGradeValue,
+      } = await import("../src/utils/studentTrend");
+
+      const empty = computeStudentProgressTrend([
+        { id: "nv1", timestampMs: 1000, grade: -1 },
+        { id: "nv2", timestampMs: 2000, grade: Number.NaN },
+      ]);
+      assert.equal(empty.gradedCount, 0);
+      assert.equal(empty.direction, null);
+      assert.equal(formatItalianGradeValue(empty.averageGrade), "N/D");
+
+      // Unordered input must sort chronologically and calculate upward delta + sufficiency rate
+      const rising = computeStudentProgressTrend([
+        { id: "s3", timestampMs: 3000, grade: 8.0, tipo: "Quiz" },
+        { id: "s1", timestampMs: 1000, grade: 5.5, tipo: "Quiz" },
+        { id: "s2", timestampMs: 2000, grade: 6.5, tipo: "Workbook" },
+      ]);
+      assert.equal(rising.gradedCount, 3);
+      assert.deepEqual(
+        rising.points.map((p) => p.id),
+        ["s1", "s2", "s3"]
+      );
+      assert.equal(rising.firstGrade, 5.5);
+      assert.equal(rising.latestGrade, 8.0);
+      assert.equal(rising.minGrade, 5.5);
+      assert.equal(rising.maxGrade, 8.0);
+      assert.equal(rising.sufficientCount, 2);
+      assert.equal(rising.sufficiencyRate, 67);
+      assert.equal(rising.delta, 2.5);
+      assert.equal(rising.direction, "up");
+      assert.equal(formatItalianGradeValue(rising.latestGrade), "8,0");
+
+      const stable = computeStudentProgressTrend([
+        { id: "a", timestampMs: 1000, grade: 7.0 },
+        { id: "b", timestampMs: 2000, grade: 7.2 },
+      ]);
+      assert.equal(stable.direction, "stable");
+
+      const falling = computeStudentProgressTrend([
+        { id: "a", timestampMs: 1000, grade: 7.5 },
+        { id: "b", timestampMs: 2000, grade: 5.0 },
+      ]);
+      assert.equal(falling.direction, "down");
+      assert.equal(falling.delta, -2.5);
+
+      const geo = buildSparklineGeometry(rising.points, 420, 92, 24, 12);
+      assert.equal(geo.coords.length, 3);
+      assert.ok(geo.coords[0].x < geo.coords[1].x && geo.coords[1].x < geo.coords[2].x);
+      assert.ok(geo.coords[0].y > geo.coords[2].y, "Un voto più alto deve avere coordinata Y SVG più bassa (in alto)");
+      assert.ok(geo.sufficiencyY > 12 && geo.sufficiencyY < 80, "Soglia sufficienza 6 deve cadere all'interno del grafico");
+
+      // 2. Zero-rerender pointer + touch StudentReadingRuler (no mouseY state in StudentView)
+      const svSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const rulerSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentReadingRuler.tsx"), "utf8");
+      assert.ok(!svSrc.includes("setMouseY("), "StudentView non deve più re-renderizzare su ogni mousemove tramite mouseY state");
+      assert.ok(svSrc.includes("<StudentReadingRuler"), "StudentView deve usare il componente memoizzato StudentReadingRuler");
+      assert.ok(
+        rulerSrc.includes("pointermove") &&
+          rulerSrc.includes("touchmove") &&
+          rulerSrc.includes("translate3d(") &&
+          rulerSrc.includes("React.memo(StudentReadingRuler)"),
+        "StudentReadingRuler deve supportare pointer+touch con translate3d zero-rerender e React.memo"
+      );
+
+      // 3. Dyslexia-friendly spacing (.dsa-spacing-wide) + question bookmarking ("Da rivedere")
+      const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+      assert.ok(cssSrc.includes(".dsa-spacing-wide"), "src/index.css deve definire .dsa-spacing-wide");
+      assert.ok(
+        svSrc.includes("dsa-spacing-wide") &&
+          svSrc.includes("renderFlagButton(") &&
+          svSrc.includes('navFilter === "flagged"') &&
+          svSrc.includes("Vai al primo segnato"),
+        "StudentView deve supportare Spaziatura DSA, segnalibri Da Rivedere e filtro navigatore"
+      );
+
+      // 4. Longitudinal StudentProgressSparkline wired in TeacherDashboard with stable callback
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(
+        tdSrc.includes("<StudentProgressSparkline") &&
+          tdSrc.includes('variant="compact"') &&
+          tdSrc.includes('variant="expanded"') &&
+          tdSrc.includes("onSelectSubmissionId={handleSelectStudentSubById}"),
+        "TeacherDashboard deve integrare StudentProgressSparkline (compact + expanded) con callback stabile"
+      );
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

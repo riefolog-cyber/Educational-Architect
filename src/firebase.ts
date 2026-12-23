@@ -81,18 +81,35 @@ interface FirestoreErrorInfo {
   }
 }
 
+function maskEmailForLog(raw?: string | null): string | null | undefined {
+  if (!raw) return raw;
+  const trimmed = raw.trim();
+  const at = trimmed.indexOf("@");
+  if (at <= 0) return "***";
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  return `${local[0]}***@${domain}`;
+}
+
+function maskUidForLog(raw?: string | null): string | null | undefined {
+  if (!raw) return raw;
+  const trimmed = raw.trim();
+  if (trimmed.length <= 8) return "***";
+  return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`;
+}
+
 function buildFirestoreErrorInfo(error: unknown, operationType: OperationType, path: string | null): FirestoreErrorInfo {
   return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth?.currentUser?.uid,
-      email: auth?.currentUser?.email,
+      userId: maskUidForLog(auth?.currentUser?.uid),
+      email: maskEmailForLog(auth?.currentUser?.email),
       emailVerified: auth?.currentUser?.emailVerified,
       isAnonymous: auth?.currentUser?.isAnonymous,
       tenantId: auth?.currentUser?.tenantId,
       providerInfo: auth?.currentUser?.providerData?.map(provider => ({
         providerId: provider.providerId,
-        email: provider.email,
+        email: maskEmailForLog(provider.email),
       })) || []
     },
     operationType,

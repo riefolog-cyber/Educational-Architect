@@ -118,6 +118,8 @@ import {
 import { TeacherActionSummaryBar } from "./TeacherActionSummaryBar";
 import { TeacherSubmissionsFilterBar } from "./TeacherSubmissionsFilterBar";
 import { TeacherChronologicalTable } from "./TeacherChronologicalTable";
+import StudentProgressSparkline from "./StudentProgressSparkline";
+import { computeStudentProgressTrend, StudentGradeSample } from "../utils/studentTrend";
 import { chunkArray, countTodaySubmissions } from "../utils/archiveCleanup";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 const ExamLibraryPanel = lazyWithRetry(() => import("./ExamLibraryPanel"), "exam_library");
@@ -6135,23 +6137,29 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
       const averageGradeNumber = numericGradesCount > 0 ? numericGradesSum / numericGradesCount : null;
       const averageGradeFormatted = averageGradeNumber !== null ? formatItalianScholasticGrade(averageGradeNumber) : "N/D";
 
-      // Trend: chronological first vs latest valid grade (>= 0.5 point = movement)
-      let trend: StudentSummary["trend"] = null;
-      {
-        const chrono = [...studentSubs].sort(
-          (a, b) => safeTimeMs(a.Timestamp) - safeTimeMs(b.Timestamp)
-        );
-        const valid = chrono
-          .map((s) => submissionMetaMap.get(s.id)?.numericGrade ?? -1)
-          .filter((n) => n >= 1 && n <= 10.5);
-        if (valid.length >= 2) {
-          const delta = Math.round((valid[valid.length - 1] - valid[0]) * 10) / 10;
-          trend = {
-            dir: delta >= 0.5 ? "up" : delta <= -0.5 ? "down" : "same",
-            delta,
+      // Chronological grade samples + longitudinal trend (reused by StudentProgressSparkline)
+      const gradeSamples: StudentGradeSample[] = studentSubs
+        .map((s) => {
+          const meta = submissionMetaMap.get(s.id);
+          return {
+            id: s.id,
+            timestampMs: meta?.timestampMs ?? safeTimeMs(s.Timestamp),
+            grade: meta?.numericGrade ?? -1,
+            tipo: s.Tipo,
+            pin: s.Pin,
+            dateLabel: formatItalianDateTime(s.Timestamp, "date_short", ""),
           };
-        }
-      }
+        })
+        .filter((item) => item.grade >= 1 && item.grade <= 10.5);
+
+      const progress = computeStudentProgressTrend(gradeSamples);
+      const trend: StudentSummary["trend"] =
+        progress.direction !== null && progress.delta !== null
+          ? {
+              dir: progress.direction === "stable" ? "same" : progress.direction,
+              delta: progress.delta,
+            }
+          : null;
 
       list.push({
         key,
@@ -6166,6 +6174,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         averageGradeNumber,
         averageGradeFormatted,
         trend,
+        gradeSamples: progress.points,
         uniquePins: Array.from(pinsSet),
         classes: finalStudentClasses,
         totalTabSwitches,
@@ -6177,6 +6186,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
     return list;
   }, [classScopedSubmissions, submissionMetaMap]);
+
+  const submissionsByIdRef = useRef<Map<string, SavedSubmission>>(new Map());
+  submissionsByIdRef.current = React.useMemo(() => {
+    const m = new Map<string, SavedSubmission>();
+    submissions.forEach((s) => m.set(s.id, s));
+    return m;
+  }, [submissions]);
+
+  const handleSelectStudentSubById = React.useCallback((submissionId: string) => {
+    const found = submissionsByIdRef.current.get(submissionId);
+    if (found) setSelectedSub(found);
+  }, []);
 
   // Filtered and sorted students list
   const filteredStudentSummaries = React.useMemo(() => {
@@ -6525,6 +6546,66 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   }, [filterStatus, filteredExamSummaries, filteredClassSummaries]);
 
+  const latestLoadActiveSessionsRef = useRef(handleLoadActiveSessions);
+  latestLoadActiveSessionsRef.current = handleLoadActiveSessions;
+  const latestRecalculateGradeRef = useRef(handleRecalculateGrade);
+  latestRecalculateGradeRef.current = handleRecalculateGrade;
+  const latestDeleteSubmissionRef = useRef(handleDeleteSubmissionDirectly);
+  latestDeleteSubmissionRef.current = handleDeleteSubmissionDirectly;
+
+  const handleSummarySelectPendingNv = React.useCallback(() => {
+    setDashboardTab("grouped_exams");
+    setSubmissionViewMode("by_exam");
+    setFilterStatus((prev) => (prev === "pending_nv" ? "all" : "pending_nv"));
+    submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const handleSummarySelectUnvalidated = React.useCallback(() => {
+    setDashboardTab("grouped_exams");
+    setSubmissionViewMode("by_exam");
+    setFilterStatus((prev) => (prev === "unvalidated" ? "all" : "unvalidated"));
+    submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const handleSummarySelectViolations = React.useCallback(() => {
+    setDashboardTab("submissions");
+    setSubmissionViewMode("chronological");
+    setChronologicalSortBy("violations_desc");
+    setFilterStatus((prev) => (prev === "violations" ? "all" : "violations"));
+    submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const handleSummarySelectTodayOrLive = React.useCallback(() => {
+    if (activeLiveSessionsCount > 0) {
+      setDashboardTab("live_monitor");
+      void latestLoadActiveSessionsRef.current(false);
+    } else {
+      setDashboardTab("grouped_exams");
+      setSubmissionViewMode("by_exam");
+      setFilterStatus("all");
+      setExamSortBy("recent");
+    }
+    submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [activeLiveSessionsCount]);
+
+  const handleTableRecalculateGrade = React.useCallback((sub: SavedSubmission) => {
+    void latestRecalculateGradeRef.current(sub);
+  }, []);
+
+  const handleTableInspectSubmission = React.useCallback((sub: SavedSubmission) => {
+    setSpeedGraderScopeIds(null);
+    setSelectedSub(sub);
+  }, []);
+
+  const handleTablePrintSubmission = React.useCallback((sub: SavedSubmission) => {
+    setPrintableSub(sub);
+    setShowPrintModal(true);
+  }, []);
+
+  const handleTableDeleteSubmission = React.useCallback((id: string) => {
+    void latestDeleteSubmissionRef.current(id);
+  }, []);
+
   return (
     <div className="space-y-6 text-left animate-fadeIn">
       {/* Header banner */}
@@ -6621,37 +6702,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         activeLiveSessionsCount={activeLiveSessionsCount}
         totalSubmissionsCount={submissions.length}
         activeFilterStatus={filterStatus}
-        onSelectPendingNv={() => {
-          setDashboardTab("grouped_exams");
-          setSubmissionViewMode("by_exam");
-          setFilterStatus((prev) => (prev === "pending_nv" ? "all" : "pending_nv"));
-          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }}
-        onSelectUnvalidated={() => {
-          setDashboardTab("grouped_exams");
-          setSubmissionViewMode("by_exam");
-          setFilterStatus((prev) => (prev === "unvalidated" ? "all" : "unvalidated"));
-          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }}
-        onSelectViolations={() => {
-          setDashboardTab("submissions");
-          setSubmissionViewMode("chronological");
-          setChronologicalSortBy("violations_desc");
-          setFilterStatus((prev) => (prev === "violations" ? "all" : "violations"));
-          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }}
-        onSelectTodayOrLive={() => {
-          if (activeLiveSessionsCount > 0) {
-            setDashboardTab("live_monitor");
-            void handleLoadActiveSessions(false);
-          } else {
-            setDashboardTab("grouped_exams");
-            setSubmissionViewMode("by_exam");
-            setFilterStatus("all");
-            setExamSortBy("recent");
-          }
-          submissionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }}
+        onSelectPendingNv={handleSummarySelectPendingNv}
+        onSelectUnvalidated={handleSummarySelectUnvalidated}
+        onSelectViolations={handleSummarySelectViolations}
+        onSelectTodayOrLive={handleSummarySelectTodayOrLive}
       />
 
       <div className="flex flex-col gap-6">
@@ -8620,9 +8674,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 rounded-2xl transition-colors overflow-hidden"
                             >
                               {/* Main Student Summary Row */}
-                              <div 
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={isExpanded}
                                 onClick={() => setExpandedStudentKey(isExpanded ? null : stu.key)}
-                                className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]"
+                                onKeyDown={(e) => {
+                                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                                    e.preventDefault();
+                                    setExpandedStudentKey(isExpanded ? null : stu.key);
+                                  }
+                                }}
+                                className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
                               >
                                 <div className="flex items-center gap-3">
                                   {/* Avatar circle with ranking */}
@@ -8692,7 +8755,13 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                                     )}
                                   </div>
 
-                                  {/* Average Grade Pill */}
+                                  {/* Inline Compact Grade Trajectory Sparkline */}
+                                  <StudentProgressSparkline
+                                    samples={stu.gradeSamples}
+                                    variant="compact"
+                                  />
+
+                                  {/* Average Grade */}
                                   <div className="text-right shrink-0">
                                     <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Media Voti</span>
                                     <span className="font-extrabold text-blue-700 dark:text-blue-400 text-xs sm:text-sm font-display">
@@ -8718,6 +8787,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               {/* Accordion: Specific Tests Completed by this Student */}
                               {isExpanded && (
                                 <div className="p-3.5 sm:p-4 bg-white/90 dark:bg-[#131820]/60 border-t border-slate-200/80 dark:border-white/5 space-y-2.5 animate-fadeIn">
+                                  <StudentProgressSparkline
+                                    samples={stu.gradeSamples}
+                                    variant="expanded"
+                                    onSelectSubmissionId={handleSelectStudentSubById}
+                                  />
                                   <p className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-400 tracking-wider flex items-center gap-1.5">
                                     <FileCode className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                                     <span>Tutte le {stu.submissions.length} prove completate da questo studente:</span>
@@ -8990,8 +9064,17 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               className="bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/35 rounded-2xl transition-all overflow-hidden"
                             >
                               <div
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={isExpanded}
                                 onClick={() => toggleClassExpanded(cls.className)}
-                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]"
+                                onKeyDown={(e) => {
+                                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                                    e.preventDefault();
+                                    toggleClassExpanded(cls.className);
+                                  }
+                                }}
+                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
                               >
                                 <div className="space-y-1.5 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -9493,9 +9576,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                               className="bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/35 rounded-2xl transition-all overflow-hidden"
                             >
                               {/* Exam Group Header */}
-                              <div 
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={isExpanded}
                                 onClick={() => toggleExamExpanded(exam.key)}
-                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]"
+                                onKeyDown={(e) => {
+                                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                                    e.preventDefault();
+                                    toggleExamExpanded(exam.key);
+                                  }
+                                }}
+                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
                               >
                                 <div className="space-y-1.5 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -10058,16 +10150,10 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     confirmDeleteId={confirmDeleteId}
                     setConfirmDeleteId={setConfirmDeleteId}
                     displaySubmissionGrade={displaySubmissionGrade}
-                    onRecalculateGrade={handleRecalculateGrade}
-                    onInspectSubmission={(sub) => {
-                      setSpeedGraderScopeIds(null);
-                      setSelectedSub(sub);
-                    }}
-                    onPrintSubmission={(sub) => {
-                      setPrintableSub(sub);
-                      setShowPrintModal(true);
-                    }}
-                    onDeleteSubmission={handleDeleteSubmissionDirectly}
+                    onRecalculateGrade={handleTableRecalculateGrade}
+                    onInspectSubmission={handleTableInspectSubmission}
+                    onPrintSubmission={handleTablePrintSubmission}
+                    onDeleteSubmission={handleTableDeleteSubmission}
                   />
                 )}
               </>

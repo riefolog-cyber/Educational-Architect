@@ -10,10 +10,8 @@
 :root {
   --ea-canvas: #F7F8FA;
   --ea-surface: #FFFFFF;
-  --ea-surface-elevated: #EEF1F6;
   --ea-border: #DCE2EC;
   --ea-ink: #0E1117;
-  --ea-ink-muted: #4B5565;
   --ea-grid-line: rgba(14, 17, 23, 0.032);
   --ea-zenith-glow: rgba(29, 78, 216, 0.055);
   --ea-secondary-glow: rgba(79, 70, 229, 0.038);
@@ -29,10 +27,8 @@
 html.dark {
   --ea-canvas: #0C0F14;
   --ea-surface: #131820;
-  --ea-surface-elevated: #1B222D;
   --ea-border: rgba(148, 163, 184, 0.15);
   --ea-ink: #F3F5F8;
-  --ea-ink-muted: #94A3B8;
   --ea-grid-line: rgba(148, 163, 184, 0.045);
   --ea-zenith-glow: rgba(59, 130, 246, 0.085);
   --ea-secondary-glow: rgba(99, 102, 241, 0.055);
@@ -149,9 +145,14 @@ select option {
   color: var(--ea-select-ink);
 }
 
-/* BES / DSA text scaling applied on the exam workspace root */
+/* BES / DSA text scaling & high-legibility spacing applied on the exam workspace root */
 .dsa-scale-115 { font-size: 115%; }
 .dsa-scale-130 { font-size: 130%; }
+.dsa-spacing-wide {
+  letter-spacing: 0.04em;
+  word-spacing: 0.14em;
+  line-height: 1.85;
+}
 
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
