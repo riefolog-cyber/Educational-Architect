@@ -123,6 +123,7 @@ import { ClassSubmissionSample } from "../utils/classDistribution";
 import { parseSelfAssessmentGrade } from "../utils/metacognitiveCalibration";
 import { chunkArray, countTodaySubmissions } from "../utils/archiveCleanup";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { useExamLaunchConfig } from "../hooks/useExamLaunchConfig";
 const TeacherChronologicalTable = lazyWithRetry(
   () => import("./TeacherChronologicalTable").then((m) => ({ default: m.TeacherChronologicalTable })),
   "teacher_chronological_tab"
@@ -667,27 +668,39 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
   const [validatingId, setValidatingId] = useState<string | null>(null);
 
   // New features state
-  const [randomizeQuestions, setRandomizeQuestions] = useState<boolean>(true);
-  const [deferSolutions, setDeferSolutions] = useState<boolean>(true);
-  const [autoReleaseSolutions, setAutoReleaseSolutions] = useState<boolean>(true);
-  const [enforceMinSubmitTime, setEnforceMinSubmitTime] = useState<boolean>(true);
-  const [besExtraTimePercent, setBesExtraTimePercent] = useState<0 | 25 | 50>(0);
-  const [besReduceDistractors, setBesReduceDistractors] = useState<boolean>(false);
-  const [besAutoOpenBar, setBesAutoOpenBar] = useState<boolean>(false);
-  const [mixFilaAB, setMixFilaAB] = useState<boolean>(false);
-  const [filaBExamJson, setFilaBExamJson] = useState<string>("");
-  const [filaBTitle, setFilaBTitle] = useState<string>("");
-  const [generatingFilaB, setGeneratingFilaB] = useState<boolean>(false);
-  const [allowQuestionReadAloud, setAllowQuestionReadAloud] = useState<boolean>(false);
-  const [allowRecoveryPlan, setAllowRecoveryPlan] = useState<boolean>(false);
-  const [disableAiOpenGrading, setDisableAiOpenGrading] = useState<boolean>(false);
-  const [zeroPiiMode, setZeroPiiMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("ea_teacher_zero_pii_pref") === "true";
-    } catch {
-      return false;
-    }
-  });
+  const {
+    randomizeQuestions,
+    setRandomizeQuestions,
+    deferSolutions,
+    setDeferSolutions,
+    autoReleaseSolutions,
+    setAutoReleaseSolutions,
+    enforceMinSubmitTime,
+    setEnforceMinSubmitTime,
+    besExtraTimePercent,
+    setBesExtraTimePercent,
+    besReduceDistractors,
+    setBesReduceDistractors,
+    besAutoOpenBar,
+    setBesAutoOpenBar,
+    mixFilaAB,
+    setMixFilaAB,
+    filaBExamJson,
+    setFilaBExamJson,
+    filaBTitle,
+    setFilaBTitle,
+    validatedFilaBForWorkload,
+    generatingFilaB,
+    setGeneratingFilaB,
+    allowQuestionReadAloud,
+    setAllowQuestionReadAloud,
+    allowRecoveryPlan,
+    setAllowRecoveryPlan,
+    disableAiOpenGrading,
+    setDisableAiOpenGrading,
+    zeroPiiMode,
+    setZeroPiiMode,
+  } = useExamLaunchConfig();
   const [zeroPiiRosters, setZeroPiiRosters] = useState<ZeroPiiClassRoster[]>(() => loadZeroPiiSessionCache());
   const [showZeroPiiModal, setShowZeroPiiModal] = useState<boolean>(false);
   const [zeroPiiModalClassHint, setZeroPiiModalClassHint] = useState<string>("");
@@ -716,6 +729,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     filterLabel?: string;
   } | null>(null);
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
+  const [previewInitialPrintMode, setPreviewInitialPrintMode] = useState<"single" | "dual">("single");
   const [showArchiveModal, setShowArchiveModal] = useState<boolean>(false);
   const [registerExportScope, setRegisterExportScope] = useState<{
     submissions: SavedSubmission[];
@@ -7616,31 +7630,47 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                             <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                             <span>Fila B pronta: {filaBTitle || "Variante personalizzata"}</span>
                           </p>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const parsedB = safeParseJson(filaBExamJson);
-                              if (!parsedB) {
-                                showNotify("error", "Struttura Fila B non valida per l'esportazione.");
-                                return;
-                              }
-                              try {
-                                const { exportBlankExamPaperPdf } = await import("../utils/pdfExport");
-                                await exportBlankExamPaperPdf(parsedB, {
-                                  title: filaBTitle || materia.trim() || "Verifica",
-                                  trackLabel: "Fila B",
-                                  includeTeacherKeyPage: true,
-                                });
-                                showNotify("success", "Traccia Fila B esportata in PDF!");
-                              } catch (err: any) {
-                                showNotify("error", err?.message || "Errore esportazione Fila B.");
-                              }
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.1] text-slate-700 dark:text-[#C6D0DF] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <Printer className="w-3 h-3" />
-                            <span>PDF Fila B</span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {validationOk && validatedFilaBForWorkload && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewInitialPrintMode("dual");
+                                  setShowPreviewModal(true);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                                title="Apri anteprima combinata e stampa in sequenza A4 prima Fila A e poi Fila B su nuova pagina (senza soluzioni)"
+                              >
+                                <Printer className="w-3 h-3" />
+                                <span>Stampa A4 (Fila A + B)</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const parsedB = safeParseJson(filaBExamJson);
+                                if (!parsedB) {
+                                  showNotify("error", "Struttura Fila B non valida per l'esportazione.");
+                                  return;
+                                }
+                                try {
+                                  const { exportBlankExamPaperPdf } = await import("../utils/pdfExport");
+                                  await exportBlankExamPaperPdf(parsedB, {
+                                    title: filaBTitle || materia.trim() || "Verifica",
+                                    trackLabel: "Fila B",
+                                    includeTeacherKeyPage: true,
+                                  });
+                                  showNotify("success", "Traccia Fila B esportata in PDF!");
+                                } catch (err: any) {
+                                  showNotify("error", err?.message || "Errore esportazione Fila B.");
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.1] text-slate-700 dark:text-[#C6D0DF] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>PDF Fila B</span>
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <p className="text-slate-600 dark:text-[#8E9AAE]">
@@ -8020,6 +8050,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                     <ExamWorkloadBadge
                       examData={validatedExamForWorkload}
+                      secondaryExamData={validatedFilaBForWorkload}
                       expiryTime={expiryTime}
                       isExpiryCustom={isExpiryCustom}
                       onApplyRecommendedMinutes={handleApplyRecommendedMinutes}
@@ -9589,10 +9620,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
         <Suspense fallback={null}>
           <ExamPreviewModal
             isOpen={showPreviewModal}
-            onClose={() => setShowPreviewModal(false)}
+            onClose={() => {
+              setShowPreviewModal(false);
+              setPreviewInitialPrintMode("single");
+            }}
             examData={safeParseJson(jsonText)}
             titleOverride={materia}
             defaultReadAloudEnabled={allowQuestionReadAloud}
+            secondaryExamData={validatedFilaBForWorkload}
+            secondaryTitleOverride={filaBTitle}
+            primaryTrackLabel={mixFilaAB && validatedFilaBForWorkload ? "Fila A" : undefined}
+            secondaryTrackLabel="Fila B"
+            initialPrintMode={previewInitialPrintMode}
           />
         </Suspense>
       )}

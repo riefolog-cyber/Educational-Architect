@@ -37,3 +37,29 @@ jobs:
 
       - name: Smoke E2E tests
         run: npm run test:smoke
+
+  e2e-browser:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Production build
+        run: npm run build
+
+      - name: Install Playwright Chromium (CI only)
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run headless Chromium E2E & A4 print tests
+        run: npm run test:e2e:browser
+

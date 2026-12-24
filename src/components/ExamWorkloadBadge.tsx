@@ -1,7 +1,8 @@
 import React, { useMemo } from "react";
-import { Clock, AlertTriangle, Accessibility, History } from "lucide-react";
+import { Clock, AlertTriangle, Accessibility, History, Scale, CheckCircle } from "lucide-react";
 import {
   calibrateWorkloadFromHistory,
+  compareTrackWorkloads,
   computeRemainingMinutesFromHHMM,
   estimateExamWorkload,
   HistoricalSessionRef,
@@ -10,6 +11,8 @@ import {
 
 interface ExamWorkloadBadgeProps {
   examData: unknown;
+  secondaryExamData?: unknown;
+  secondaryTrackLabel?: string;
   expiryTime: string;
   isExpiryCustom: boolean;
   onApplyRecommendedMinutes?: (minutes: number) => void;
@@ -20,10 +23,12 @@ interface ExamWorkloadBadgeProps {
 /**
  * Displays a compact workload breakdown and realistic completion-time estimate
  * (Standard + BES/DSA +30% per Legge 170/2010), optionally refined with historical
- * completion times from the teacher's past sessions.
+ * completion times and Fila A vs Fila B workload balance diagnostics.
  */
 const ExamWorkloadBadge: React.FC<ExamWorkloadBadgeProps> = ({
   examData,
+  secondaryExamData,
+  secondaryTrackLabel = "Fila B",
   expiryTime,
   isExpiryCustom,
   onApplyRecommendedMinutes,
@@ -37,6 +42,10 @@ const ExamWorkloadBadge: React.FC<ExamWorkloadBadgeProps> = ({
         ? calibrateWorkloadFromHistory(workload, examData, historicalSubmissions, historicalSessions)
         : null,
     [workload, examData, historicalSubmissions, historicalSessions]
+  );
+  const trackComparison = useMemo(
+    () => (secondaryExamData ? compareTrackWorkloads(examData, secondaryExamData) : null),
+    [examData, secondaryExamData]
   );
 
   if (!workload) return null;
@@ -123,6 +132,40 @@ const ExamWorkloadBadge: React.FC<ExamWorkloadBadgeProps> = ({
         </div>
       )}
 
+      {trackComparison && (
+        <div
+          className={`pt-1.5 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+            trackComparison.status === "imbalanced"
+              ? "border-amber-500/30 text-amber-800 dark:text-amber-300"
+              : trackComparison.status === "slight_diff"
+              ? "border-indigo-500/20 text-indigo-800 dark:text-indigo-300"
+              : "border-slate-200/80 dark:border-white/[0.06] text-emerald-800 dark:text-emerald-300"
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            {trackComparison.status === "imbalanced" ? (
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            ) : trackComparison.status === "balanced" ? (
+              <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Scale className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>
+              Equilibrio Fila A vs {secondaryTrackLabel}:{" "}
+              <strong className="font-mono tabular-nums">
+                ~{trackComparison.filaAMinutes}m ({trackComparison.filaAQuestions} q.) vs ~{trackComparison.filaBMinutes}m ({trackComparison.filaBQuestions} q.)
+              </strong>
+            </span>
+          </span>
+          <span className="font-semibold tabular-nums">
+            {trackComparison.summaryLabel}
+            {trackComparison.minutesDelta !== 0
+              ? ` (${trackComparison.minutesDelta > 0 ? `+${trackComparison.minutesDelta}` : trackComparison.minutesDelta}m)`
+              : ""}
+          </span>
+        </div>
+      )}
+
       {isDurationTight && (
         <div className="pt-2 border-t border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-300">
           <span className="inline-flex items-center gap-1.5 font-medium">
@@ -147,3 +190,4 @@ const ExamWorkloadBadge: React.FC<ExamWorkloadBadgeProps> = ({
 };
 
 export default React.memo(ExamWorkloadBadge);
+

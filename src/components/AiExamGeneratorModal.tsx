@@ -129,8 +129,11 @@ export default function AiExamGeneratorModal({
     }
   }, [isOpen, initialPrefill]);
 
+  const [youtubeThumbFailed, setYoutubeThumbFailed] = useState(false);
+
   // Fetch lightweight YouTube title/channel preview when a valid link is pasted in Video / YouTube tab
   useEffect(() => {
+    setYoutubeThumbFailed(false);
     if (!isOpen || sourceTab !== "transcript" || !parsedYoutube) {
       setYoutubeMeta(null);
       setLoadingYoutubeMeta(false);
@@ -769,18 +772,26 @@ export default function AiExamGeneratorModal({
 
                     {parsedYoutube && (
                       <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-[#0C0F14]/75 border border-blue-500/30 rounded-xl">
-                        <img
-                          src={
-                            youtubeMeta?.thumbnailUrl &&
-                            /^https:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\/[a-zA-Z0-9_./-]+$/.test(youtubeMeta.thumbnailUrl)
-                              ? youtubeMeta.thumbnailUrl
-                              : parsedYoutube.thumbnailUrl
-                          }
-                          alt="Anteprima video YouTube"
-                          className="w-24 h-14 object-cover rounded-lg border border-[#DCE2EC] dark:border-white/10 shrink-0 bg-white dark:bg-[#131820]"
-                          loading="lazy"
-                          decoding="async"
-                        />
+                        {youtubeThumbFailed ? (
+                          <div className="w-24 h-14 rounded-lg border border-[#DCE2EC] dark:border-white/10 shrink-0 bg-slate-100 dark:bg-[#131820] flex items-center justify-center text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                            Video
+                          </div>
+                        ) : (
+                          <img
+                            src={
+                              youtubeMeta?.thumbnailUrl &&
+                              /^https:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\/[a-zA-Z0-9_./-]+$/.test(youtubeMeta.thumbnailUrl)
+                                ? youtubeMeta.thumbnailUrl
+                                : parsedYoutube.thumbnailUrl
+                            }
+                            alt="Anteprima video YouTube"
+                            className="w-24 h-14 object-cover rounded-lg border border-[#DCE2EC] dark:border-white/10 shrink-0 bg-white dark:bg-[#131820]"
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() => setYoutubeThumbFailed(true)}
+                          />
+                        )}
                         <div className="min-w-0 flex-1 space-y-0.5">
                           {loadingYoutubeMeta ? (
                             <p className="text-xs text-blue-700 dark:text-blue-300 flex items-center gap-1.5 font-medium">

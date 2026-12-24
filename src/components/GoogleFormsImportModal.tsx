@@ -1094,6 +1094,7 @@ export default function GoogleFormsImportModal({
                             alt="Figura della domanda"
                             loading="lazy"
                             decoding="async"
+                            referrerPolicy="no-referrer"
                             className="max-h-24 w-auto max-w-full rounded-lg border border-[#DCE2EC] dark:border-white/10 bg-white p-1 object-contain"
                           />
                           <div className="flex flex-col gap-1 shrink-0">

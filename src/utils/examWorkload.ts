@@ -321,3 +321,59 @@ export function computeRemainingMinutesFromHHMM(
   if (diffMs <= 0) return 0;
   return Math.round(diffMs / 60000);
 }
+
+export interface TrackWorkloadComparison {
+  filaAMinutes: number;
+  filaBMinutes: number;
+  minutesDelta: number;
+  absMinutesDelta: number;
+  filaAQuestions: number;
+  filaBQuestions: number;
+  questionDelta: number;
+  status: "balanced" | "slight_diff" | "imbalanced";
+  summaryLabel: string;
+}
+
+/**
+ * Compares estimated completion workload between primary track (Fila A) and secondary track (Fila B)
+ * so teachers can detect unfair duration or question-count gaps before launching a dual-track exam.
+ */
+export function compareTrackWorkloads(
+  filaAExam: unknown,
+  filaBExam: unknown
+): TrackWorkloadComparison | null {
+  const estA = estimateExamWorkload(filaAExam);
+  const estB = estimateExamWorkload(filaBExam);
+  if (!estA || !estB) return null;
+
+  const minutesDelta = estB.standardMinutes - estA.standardMinutes;
+  const absMinutesDelta = Math.abs(minutesDelta);
+  const questionDelta = estB.totalQuestions - estA.totalQuestions;
+  const absQuestionDelta = Math.abs(questionDelta);
+
+  let status: TrackWorkloadComparison["status"];
+  let summaryLabel: string;
+  if (absMinutesDelta <= 5 && absQuestionDelta <= 1) {
+    status = "balanced";
+    summaryLabel = "Tracce equilibrate";
+  } else if (absMinutesDelta <= 10 && absQuestionDelta <= 3) {
+    status = "slight_diff";
+    summaryLabel = "Lieve scarto tra tracce";
+  } else {
+    status = "imbalanced";
+    summaryLabel = "Squilibrio di carico tra tracce";
+  }
+
+  return {
+    filaAMinutes: estA.standardMinutes,
+    filaBMinutes: estB.standardMinutes,
+    minutesDelta,
+    absMinutesDelta,
+    filaAQuestions: estA.totalQuestions,
+    filaBQuestions: estB.totalQuestions,
+    questionDelta,
+    status,
+    summaryLabel,
+  };
+}
+

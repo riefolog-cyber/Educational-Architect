@@ -8130,6 +8130,200 @@ async function main() {
         "PrintableLedgerModal e exportExamLedgerPdf devono esporre la sintesi pacing di fine sessione"
       );
     });
+
+    await runTest("Round 28 Master Prompt: convalida storico studente, lazy loading StudentView, param guards Express 5, equilibrio Fila A/B e stampa traccia A4 DSA", async () => {
+      // 1. Unit tests for compareTrackWorkloads (balanced, slight_diff, imbalanced, null)
+      const { compareTrackWorkloads } = await import("../src/utils/examWorkload");
+      const makeQuiz = (mcCount: number, oeCount: number) => ({
+        title: "Verifica",
+        multipleChoice: Array.from({ length: mcCount }, (_, i) => ({
+          id: `mc_${i}`,
+          question: `Quesito chiuso ${i + 1} sul programma svolto in classe?`,
+          options: ["Opzione A", "Opzione B", "Opzione C", "Opzione D"],
+        })),
+        openEnded: Array.from({ length: oeCount }, (_, i) => ({
+          id: `oe_${i}`,
+          question: `Argomenta in dettaglio il concetto numero ${i + 1}.`,
+        })),
+      });
+
+      const balanced = compareTrackWorkloads(makeQuiz(10, 2), makeQuiz(10, 2));
+      assert.ok(balanced !== null);
+      assert.equal(balanced!.status, "balanced");
+      assert.equal(balanced!.minutesDelta, 0);
+      assert.equal(balanced!.questionDelta, 0);
+
+      const slightDiff = compareTrackWorkloads(makeQuiz(10, 2), makeQuiz(10, 4));
+      assert.ok(slightDiff !== null);
+      assert.equal(slightDiff!.status, "slight_diff");
+      assert.ok(
+        slightDiff!.absMinutesDelta <= 10 &&
+          Math.abs(slightDiff!.questionDelta) <= 3 &&
+          (slightDiff!.absMinutesDelta > 5 || Math.abs(slightDiff!.questionDelta) > 1),
+        `Atteso lieve scarto entro 10m/3 quesiti, ottenuto delta=${slightDiff!.minutesDelta}m, qDelta=${slightDiff!.questionDelta}`
+      );
+
+      const imbalanced = compareTrackWorkloads(makeQuiz(8, 1), makeQuiz(12, 6));
+      assert.ok(imbalanced !== null);
+      assert.equal(imbalanced!.status, "imbalanced");
+      assert.ok(imbalanced!.absMinutesDelta > 10);
+
+      assert.equal(compareTrackWorkloads(makeQuiz(5, 1), null), null);
+      assert.equal(compareTrackWorkloads({}, makeQuiz(5, 1)), null);
+
+      // 2. StudentView bug fix (Convalida_Docente_At instead of dead Voto_Convalidato) & lazy-loading
+      const svSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const histHookSrc = fs.readFileSync(path.resolve(process.cwd(), "src/hooks/useStudentHistory.ts"), "utf8");
+      assert.ok(!svSrc.includes("Voto_Convalidato") && !histHookSrc.includes("Voto_Convalidato"), "Nessun modulo storico deve riferirsi al campo inesistente Voto_Convalidato");
+      assert.ok(
+        histHookSrc.includes("Boolean(item?.Convalida_Docente_At)"),
+        "useStudentHistory deve contare i voti convalidati leggendo Convalida_Docente_At"
+      );
+      assert.ok(
+        /lazyWithRetry\(\s*\(\)\s*=>\s*import\("\.\/StudentProgressInsightsCard"\)/.test(svSrc) &&
+          /lazyWithRetry\(\s*\(\)\s*=>\s*import\("\.\/GradeCalculationReport"\)/.test(svSrc),
+        "StudentView deve caricare in lazy-loading StudentProgressInsightsCard e GradeCalculationReport"
+      );
+
+      // 3. Express 5 single-string route parameter guard across all 5 parameterized API routes
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(serverSrc.includes("function readSingleRouteParam("), "server.ts deve definire readSingleRouteParam");
+      const guardMatches = serverSrc.match(/readSingleRouteParam\(req\.params\./g) || [];
+      assert.ok(
+        guardMatches.length >= 5,
+        `Tutti i 5 endpoint parametrizzati devono validare req.params con readSingleRouteParam (trovati ${guardMatches.length})`
+      );
+
+      // 4. 100% referrerPolicy="no-referrer" and decoding="async" across every <img> tag in src/
+      const srcRoot = path.resolve(process.cwd(), "src");
+      const imgViolations: string[] = [];
+      const scanImgs = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) scanImgs(full);
+          else if (entry.name.endsWith(".tsx")) {
+            const content = fs.readFileSync(full, "utf8");
+            const imgTags = content.match(/<img\b[\s\S]*?\/>/g) || [];
+            for (const tag of imgTags) {
+              if (!tag.includes('referrerPolicy="no-referrer"') || !tag.includes('decoding="async"')) {
+                imgViolations.push(`${path.relative(process.cwd(), full)}: ${tag.slice(0, 80)}`);
+              }
+            }
+          }
+        }
+      };
+      scanImgs(srcRoot);
+      assert.deepEqual(imgViolations, [], "Ogni <img> in src/ deve includere referrerPolicy='no-referrer' e decoding='async'");
+
+      // 5. Accessible focus-visible on custom role="button"/tabindex="0"/summary + print A4 & Fila A/B wiring
+      const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+      assert.ok(
+        cssSrc.includes('[role="button"]:focus-visible') &&
+          cssSrc.includes('[tabindex="0"]:focus-visible') &&
+          cssSrc.includes(".ea-scroll-anchor"),
+        "src/index.css deve estendere :focus-visible ai controlli interattivi custom e definire .ea-scroll-anchor"
+      );
+
+      const previewSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ExamPreviewModal.tsx"), "utf8");
+      assert.ok(
+        previewSrc.includes("createPortal(") &&
+          previewSrc.includes("printing-report-modal") &&
+          previewSrc.includes("dsaPrintMode") &&
+          previewSrc.includes("effectiveShowTeacherKey = showTeacherKey && !printingBlankSheet") &&
+          previewSrc.includes("Stampa Traccia A4"),
+        "ExamPreviewModal deve supportare stampa A4 senza soluzioni in portal isolato con formato DSA"
+      );
+
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      const badgeSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ExamWorkloadBadge.tsx"), "utf8");
+      assert.ok(
+        tdSrc.includes("secondaryExamData={validatedFilaBForWorkload}") &&
+          badgeSrc.includes("compareTrackWorkloads("),
+        "TeacherDashboard ed ExamWorkloadBadge devono confrontare automaticamente il carico Fila A vs Fila B"
+      );
+    });
+
+    await runTest("Round 29 Punti 7-8: stampa sequenziale A4 Fila A+B, hook useStudentHistory/useExamLaunchConfig, suite Playwright CI e overrides audit", async () => {
+      // 1. Unit tests for extracted pure helper computeStudentHistoryInsights
+      const { computeStudentHistoryInsights } = await import("../src/hooks/useStudentHistory");
+      const insights = computeStudentHistoryInsights([
+        {
+          id: "sub1",
+          Pin: "A123",
+          Tipo: "Quiz",
+          Timestamp: "2026-03-10T09:00:00.000Z",
+          Voto_Suggerito: "8+",
+          Autovalutazione: "7.5",
+          Convalida_Docente_At: "2026-03-10T10:00:00.000Z",
+        },
+        {
+          id: "sub2",
+          Pin: "B456",
+          Tipo: "Workbook",
+          Timestamp: "2026-03-12T09:00:00.000Z",
+          Voto_Suggerito: "7",
+          Autovalutazione: "7",
+        },
+        {
+          id: "sub3",
+          Pin: "C789",
+          Tipo: "Quiz",
+          Timestamp: "2026-03-14T09:00:00.000Z",
+          Voto_Suggerito: "In attesa di valutazione",
+          Convalida_Docente_At: "2026-03-14T11:00:00.000Z",
+        },
+      ]);
+      assert.equal(insights.validatedCount, 2, "Deve contare solo i record con Convalida_Docente_At valorizzato");
+      assert.equal(insights.gradeSamples.length, 2, "Le prove in attesa non entrano nel trend numerico");
+      assert.equal(insights.calibrationSamples.length, 2);
+      assert.ok(insights.avgNum !== null && insights.avgNum > 7.4 && insights.avgNum < 7.8);
+
+      // 2. Domain hook adoption in StudentView and TeacherDashboard
+      const svSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(svSrc.includes("useStudentHistory("), "StudentView deve usare l'hook estratto useStudentHistory");
+      assert.ok(tdSrc.includes("useExamLaunchConfig("), "TeacherDashboard deve usare l'hook estratto useExamLaunchConfig");
+
+      // 3. Dual-track sequential A4 printing wiring & print page-break utility
+      const previewSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ExamPreviewModal.tsx"), "utf8");
+      const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+      assert.ok(
+        previewSrc.includes("secondaryExamData") &&
+          previewSrc.includes("ea-print-page-break") &&
+          previewSrc.includes("break-before-page") &&
+          previewSrc.includes("Stampa Fila A + B"),
+        "ExamPreviewModal deve supportare stampa A4 sequenziale Fila A + B con interruzione di pagina"
+      );
+      assert.ok(
+        tdSrc.includes('setPreviewInitialPrintMode("dual")') &&
+          tdSrc.includes("Stampa A4 (Fila A + B)"),
+        "TeacherDashboard deve esporre l'azione diretta Stampa A4 (Fila A + B) nel pannello mixFilaAB"
+      );
+      assert.ok(
+        cssSrc.includes(".ea-print-page-break") && cssSrc.includes("break-before: page"),
+        "src/index.css deve definire .ea-print-page-break dentro @media print"
+      );
+
+      // 4. Playwright E2E script & GitHub Actions CI wiring + package.json overrides
+      const e2ePath = path.resolve(process.cwd(), "scripts/e2e-browser.mjs");
+      const ciPath = path.resolve(process.cwd(), ".github/workflows/ci.yml");
+      const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
+      assert.ok(fs.existsSync(e2ePath), "scripts/e2e-browser.mjs deve esistere");
+      const e2eSrc = fs.readFileSync(e2ePath, "utf8");
+      assert.ok(
+        e2eSrc.includes('emulateMedia({ media: "print" })') &&
+          e2eSrc.includes("page.pdf(") &&
+          e2eSrc.includes("ea-print-page-break"),
+        "scripts/e2e-browser.mjs deve verificare emulazione @media print A4, break-before-page e generazione PDF"
+      );
+      const ciSrc = fs.readFileSync(ciPath, "utf8");
+      assert.ok(
+        ciSrc.includes("e2e-browser:") && ciSrc.includes("npm run test:e2e:browser"),
+        ".github/workflows/ci.yml deve eseguire il job e2e-browser con Playwright Chromium"
+      );
+      assert.equal(pkg.scripts["test:e2e:browser"], "node scripts/e2e-browser.mjs");
+      assert.ok(pkg.overrides?.postcss && pkg.overrides?.nanoid && pkg.overrides?.["source-map-js"]);
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

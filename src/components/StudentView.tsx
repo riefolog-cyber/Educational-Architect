@@ -50,11 +50,17 @@ import {
 
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 import StudentReadingRuler from "./StudentReadingRuler";
-import StudentProgressInsightsCard from "./StudentProgressInsightsCard";
-import { StudentGradeSample } from "../utils/studentTrend";
-import { CalibrationSample, parseSelfAssessmentGrade } from "../utils/metacognitiveCalibration";
+import { useStudentHistory } from "../hooks/useStudentHistory";
 import STUDENT_DESK_IMG from "../assets/images/student_desk_focus.webp";
 const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "student_printable_report");
+const StudentProgressInsightsCard = lazyWithRetry(
+  () => import("./StudentProgressInsightsCard"),
+  "student_progress_insights"
+);
+const GradeCalculationReport = lazyWithRetry(
+  () => import("./GradeCalculationReport"),
+  "student_grade_calculation_report"
+);
 
 const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null && val !== "";
 
@@ -128,7 +134,6 @@ import {
   safeParseJson
 } from "../utils";
 import { normalizeExamStructure } from "../utils/examStructureRepair";
-import GradeCalculationReport from "./GradeCalculationReport";
 import {
   recoveryProgressLabel,
   recoveryProgressHint,
@@ -250,14 +255,28 @@ function QuestionMeta({ q, tone }: { q: any; tone?: "amber" | "teal" }) {
 /** Figura della domanda (importata da Google Moduli o allegata dal docente). */
 function QuestionFigure({ src }: { src?: string }) {
   const safeSrc = normalizeQuestionImage(src);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [safeSrc]);
   if (!safeSrc) return null;
+  if (failed) {
+    return (
+      <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[#DCE2EC] dark:border-white/15 bg-slate-50 dark:bg-[#0C0F14]/60 text-[11px] text-slate-600 dark:text-slate-400">
+        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+        <span>Immagine non disponibile offline o bloccata dalla rete scolastica.</span>
+      </div>
+    );
+  }
   return (
     <img
       src={safeSrc}
       alt="Figura della domanda"
       loading="lazy"
       decoding="async"
+      referrerPolicy="no-referrer"
       draggable={false}
+      onError={() => setFailed(true)}
       onContextMenu={(e) => e.preventDefault()}
       className="block max-h-64 w-auto max-w-full rounded-xl border border-[#DCE2EC] dark:border-white/10 bg-white p-2 object-contain print:max-h-none print:max-w-full print:border-slate-300 select-none pointer-events-auto"
     />
@@ -656,37 +675,28 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   
   const [activeScreen, setActiveScreen] = useState<"enter-pin" | "warning" | "exam-space" | "self-assessment" | "evaluating" | "results">("enter-pin");
   
-  // Student history & recovery plan states (Optimizations 2 & 3)
+  // Student history & recovery plan states (modularized via useStudentHistory)
   const [activeSubTab, setActiveSubTab] = useState<"enter-pin" | "view-history">("enter-pin");
-  const [historyList, setHistoryList] = useState<any[]>([]);
-  const historyInsights = useMemo(() => {
-    const gradeSamples: StudentGradeSample[] = [];
-    const calibrationSamples: CalibrationSample[] = [];
-    for (const item of historyList) {
-      if (!item || isSubmissionPendingGrade(item)) continue;
-      const numericGrade = parseItalianGrade(item?.Voto_Suggerito);
-      if (isNaN(numericGrade) || numericGrade < 1 || numericGrade > 10.5) continue;
-      gradeSamples.push({
-        id: String(item.id || `${item.Pin || "sub"}_${item.Timestamp || gradeSamples.length}`),
-        timestampMs: parseFlexibleTimestampMs(item.Timestamp),
-        grade: numericGrade,
-        tipo: item.Tipo,
-        pin: item.Pin,
-        dateLabel: formatItalianDateTime(item.Timestamp, "date_short", ""),
-      });
-      const selfNum = parseSelfAssessmentGrade(item?.Autovalutazione);
-      if (selfNum !== null) {
-        calibrationSamples.push({ selfGrade: selfNum, actualGrade: numericGrade });
-      }
-    }
-    return { gradeSamples, calibrationSamples };
-  }, [historyList]);
-  const [historyClassFilter, setHistoryClassFilter] = useState<string>("ALL");
-  const [historyTypeFilter, setHistoryTypeFilter] = useState<"ALL" | "Quiz" | "Workbook" | "DEFERRED">("ALL");
-  const [historySearchQuery, setHistorySearchQuery] = useState<string>("");
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState("");
-  const [selectedPastSub, setSelectedPastSub] = useState<any | null>(null);
+  const {
+    historyList,
+    setHistoryList,
+    historyInsights,
+    historyClassFilter,
+    setHistoryClassFilter,
+    historyTypeFilter,
+    setHistoryTypeFilter,
+    historySearchQuery,
+    setHistorySearchQuery,
+    historyLoading,
+    historyError,
+    selectedPastSub,
+    setSelectedPastSub,
+    loadHistory,
+  } = useStudentHistory({
+    userEmail: user?.email,
+    isZeroPiiUser,
+    zeroPiiCode,
+  });
   const [generatingPlan, setGeneratingPlan] = useState(false);
   const [recoveryProgress, setRecoveryProgress] = useState<RecoveryProgress | null>(null);
   const mountedRef = useRef<boolean>(true);
@@ -3174,78 +3184,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Optimization 2 & 3: Load history of submissions and generate personalized support plans
-  const loadHistory = async () => {
-    if (!dbFirestore || !user?.email) return;
-    if (isClientFirestoreQuotaCoolingDown()) {
-      setHistoryError("Quota giornaliera del database temporaneamente esaurita: lo storico tornerà disponibile dopo il reset giornaliero.");
-      return;
-    }
-    setHistoryLoading(true);
-    setHistoryError("");
-    try {
-      const q = query(
-        collection(dbFirestore, "valutazioni"),
-        where("Email", "==", user.email),
-        limit(30)
-      );
-      const querySnapshot = await withPromiseTimeout(
-        getDocs(q),
-        10_000,
-        "Timeout caricamento storico consegne."
-      );
-      const byId = new Map<string, any>();
-      querySnapshot.forEach((docSnap) => {
-        byId.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
-      });
-
-      // For Zero-PII students, also include submissions whose code was corrected by the teacher
-      // (Pseudo_Id reassigned to this student's real code while original synthetic Email stayed immutable).
-      if (isZeroPiiUser && zeroPiiCode) {
-        try {
-          const pseudoQ = query(
-            collection(dbFirestore, "valutazioni"),
-            where("Pseudo_Id", "==", zeroPiiCode),
-            limit(30)
-          );
-          const pseudoSnap = await withPromiseTimeout(
-            getDocs(pseudoQ),
-            10_000,
-            "Timeout caricamento storico pseudonimo."
-          );
-          pseudoSnap.forEach((docSnap) => {
-            byId.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
-          });
-        } catch (pseudoErr) {
-          if (isFirestoreQuotaExceededError(pseudoErr)) {
-            noteClientFirestoreQuotaExceeded();
-          }
-        }
-      }
-
-      const list: any[] = Array.from(byId.values()).filter((item) => {
-        // Prevent a Zero-PII student from seeing a classmate's mistyped submission that the teacher
-        // has already reassigned to a different Zero-PII code.
-        if (isZeroPiiUser && zeroPiiCode) {
-          return doesSubmissionBelongToZeroPiiCode(item, zeroPiiCode);
-        }
-        return true;
-      });
-      // Sort in-memory safely to protect against missing composite indexes and legacy Italian dates
-      list.sort((a, b) => parseFlexibleTimestampMs(b.Timestamp) - parseFlexibleTimestampMs(a.Timestamp));
-      setHistoryList(list);
-    } catch (err: any) {
-      if (isFirestoreQuotaExceededError(err)) {
-        noteClientFirestoreQuotaExceeded();
-        setHistoryError("Quota giornaliera del database temporaneamente esaurita: lo storico tornerà disponibile dopo il reset giornaliero.");
-      } else {
-        console.error("Errore caricamento storico:", err);
-        setHistoryError("Impossibile caricare lo storico delle prove: " + err.message);
-      }
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
+  // Student history loader is provided by useStudentHistory above.
 
   const persistRecoveryPlanToCloud = async (
     subId: string,
@@ -7630,50 +7569,37 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           )}
                         </div>
 
-                        {historyList.length > 0 && (() => {
-                          const numericGrades: number[] = [];
-                          let validatedCount = 0;
-                          for (const item of historyList) {
-                            if (item?.Voto_Convalidato) validatedCount++;
-                            if (!isSubmissionPendingGrade(item)) {
-                              const parsed = parseItalianGrade(item?.Voto_Suggerito);
-                              if (!isNaN(parsed) && parsed > 0) numericGrades.push(parsed);
-                            }
-                          }
-                          const avgNum =
-                            numericGrades.length > 0
-                              ? numericGrades.reduce((acc, v) => acc + v, 0) / numericGrades.length
-                              : null;
-                          return (
-                            <div className="grid grid-cols-3 divide-x divide-[#DCE2EC] dark:divide-white/[0.08] py-3 px-2 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/[0.08] text-left">
-                              <div className="px-2.5">
-                                <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Prove svolte</p>
-                                <p className="font-display text-lg font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                                  {historyList.length}
-                                </p>
-                              </div>
-                              <div className="px-2.5">
-                                <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Convalidate</p>
-                                <p className="font-display text-lg font-bold text-blue-700 dark:text-blue-400 tabular-nums mt-0.5">
-                                  {validatedCount}
-                                  <span className="text-xs font-normal text-slate-500 dark:text-[#8E9AAE]">/{historyList.length}</span>
-                                </p>
-                              </div>
-                              <div className="px-2.5">
-                                <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Media esiti</p>
-                                <p className="font-display text-lg font-bold text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">
-                                  {avgNum !== null ? formatItalianScholasticGrade(avgNum) : "—"}
-                                </p>
-                              </div>
+                        {historyList.length > 0 && (
+                          <div className="grid grid-cols-3 divide-x divide-[#DCE2EC] dark:divide-white/[0.08] py-3 px-2 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/[0.08] text-left">
+                            <div className="px-2.5">
+                              <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Prove svolte</p>
+                              <p className="font-display text-lg font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                                {historyList.length}
+                              </p>
                             </div>
-                          );
-                        })()}
+                            <div className="px-2.5">
+                              <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Convalidate</p>
+                              <p className="font-display text-lg font-bold text-blue-700 dark:text-blue-400 tabular-nums mt-0.5">
+                                {historyInsights.validatedCount}
+                                <span className="text-xs font-normal text-slate-500 dark:text-[#8E9AAE]">/{historyList.length}</span>
+                              </p>
+                            </div>
+                            <div className="px-2.5">
+                              <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Media esiti</p>
+                              <p className="font-display text-lg font-bold text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">
+                                {historyInsights.avgNum !== null ? formatItalianScholasticGrade(historyInsights.avgNum) : "—"}
+                              </p>
+                            </div>
+                          </div>
+                        )}
 
                         {historyList.length >= 2 && (
-                          <StudentProgressInsightsCard
-                            gradeSamples={historyInsights.gradeSamples}
-                            calibrationSamples={historyInsights.calibrationSamples}
-                          />
+                          <Suspense fallback={null}>
+                            <StudentProgressInsightsCard
+                              gradeSamples={historyInsights.gradeSamples}
+                              calibrationSamples={historyInsights.calibrationSamples}
+                            />
+                          </Suspense>
                         )}
 
                         {historyList.length > 0 && (
@@ -9878,25 +9804,27 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {/* Detailed Grade Calculation & Average breakdown (hidden until deferred solutions are unlocked) */}
             {evaluation && (!deferSolutionsSession || solutionsReleased) && (
-              <GradeCalculationReport
-                breakdown={computeGradeBreakdown({
-                  tipo: examType === "quiz" ? "Quiz" : "Workbook",
-                  examData,
-                  answers,
-                  evaluation,
-                  votoSuggerito: evaluation.suggestedGrade,
-                  // A suspended evaluation must show "N.V." (hold): never a
-                  // reserve grade and never zeros on ungraded open answers.
-                  // A deterministic reserve grade was computed on the objective
-                  // part only: the ungraded open questions must not look like
-                  // zeros and drag the displayed grade below the stored one.
-                  pendingSubjective: isEvaluationPending(evaluation)
-                    ? "hold"
-                    : evaluation.evaluationMode === "deterministic"
-                    ? "exclude"
-                    : "zero"
-                })}
-              />
+              <Suspense fallback={null}>
+                <GradeCalculationReport
+                  breakdown={computeGradeBreakdown({
+                    tipo: examType === "quiz" ? "Quiz" : "Workbook",
+                    examData,
+                    answers,
+                    evaluation,
+                    votoSuggerito: evaluation.suggestedGrade,
+                    // A suspended evaluation must show "N.V." (hold): never a
+                    // reserve grade and never zeros on ungraded open answers.
+                    // A deterministic reserve grade was computed on the objective
+                    // part only: the ungraded open questions must not look like
+                    // zeros and drag the displayed grade below the stored one.
+                    pendingSubjective: isEvaluationPending(evaluation)
+                      ? "hold"
+                      : evaluation.evaluationMode === "deterministic"
+                      ? "exclude"
+                      : "zero"
+                  })}
+                />
+              </Suspense>
             )}
 
             {/* General Overall feedback */}

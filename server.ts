@@ -48,6 +48,10 @@ function readSingleHeaderString(raw: unknown): { ok: true; value: string } | { o
   if (typeof raw === "string") return { ok: true, value: raw };
   return { ok: false };
 }
+// Express 5 types req.params.* as string | string[]; strictly accept only a single string segment.
+function readSingleRouteParam(raw: unknown): string | null {
+  return typeof raw === "string" ? raw : null;
+}
 
 function hasBearerAuthHeader(req: express.Request): boolean {
   const raw = req.headers.authorization;
@@ -4389,8 +4393,9 @@ app.get("/api/live/sessions", liveRelayRateLimiter, requireTeacherAuthStrict, as
 app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const cleanPin = String(req.params.pin || "").trim().toUpperCase();
-    if (!VALID_LIVE_PIN_RE.test(cleanPin)) {
+    const rawPinParam = readSingleRouteParam(req.params.pin);
+    const cleanPin = (rawPinParam || "").trim().toUpperCase();
+    if (!rawPinParam || !VALID_LIVE_PIN_RE.test(cleanPin)) {
       return res.status(400).json({ error: "PIN sessione non valido." });
     }
     const teacher = (req as any).teacherAuth as { email: string; uid: string };
@@ -4512,8 +4517,9 @@ app.get("/api/live/students/:pin", liveRelayRateLimiter, requireTeacherAuthStric
 app.post("/api/live/action/:pin", liveRelayRateLimiter, requireTeacherAuthStrict, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const cleanPin = String(req.params.pin || "").trim().toUpperCase();
-    if (!VALID_LIVE_PIN_RE.test(cleanPin)) {
+    const rawPinParam = readSingleRouteParam(req.params.pin);
+    const cleanPin = (rawPinParam || "").trim().toUpperCase();
+    if (!rawPinParam || !VALID_LIVE_PIN_RE.test(cleanPin)) {
       return res.status(400).json({ error: "PIN sessione non valido." });
     }
     const teacher = (req as any).teacherAuth as { email: string; uid: string };
@@ -5061,8 +5067,7 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
 
 app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const rawJobId = req.params.jobId;
-  const jobId = Array.isArray(rawJobId) ? rawJobId[0] : String(rawJobId || "");
+  const jobId = readSingleRouteParam(req.params.jobId) || "";
   if (!jobId || !/^[a-zA-Z0-9_-]{1,128}$/.test(jobId)) {
     return res.status(404).json({ error: "Job non trovato." });
   }
@@ -5487,8 +5492,9 @@ app.patch("/api/submissions/update/:docId", submissionRelayRateLimiter, requireT
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
       return res.status(400).json({ error: "Richiesta non valida." });
     }
-    const docId = String(req.params.docId || "").trim();
-    if (!docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
+    const rawDocId = readSingleRouteParam(req.params.docId);
+    const docId = (rawDocId || "").trim();
+    if (!rawDocId || !docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
       return res.status(400).json({ error: "Identificativo consegna non valido." });
     }
     const patchData = req.body?.updatePayload;
@@ -5570,8 +5576,9 @@ app.patch("/api/submissions/recovery-plan/:docId", submissionRelayRateLimiter, a
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
       return res.status(400).json({ error: "Richiesta non valida." });
     }
-    const docId = String(req.params.docId || "").trim();
-    if (!docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
+    const rawDocId = readSingleRouteParam(req.params.docId);
+    const docId = (rawDocId || "").trim();
+    if (!rawDocId || !docId || !/^[a-zA-Z0-9_-]{1,128}$/.test(docId)) {
       return res.status(400).json({ error: "Identificativo consegna non valido." });
     }
     const rawPlan = req.body?.pianoRecupero;
