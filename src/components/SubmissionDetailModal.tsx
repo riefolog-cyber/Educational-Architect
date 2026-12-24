@@ -656,6 +656,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <input
                     type="text"
+                    aria-label="Modifica codice anonimo dello studente"
                     value={codeEditValue}
                     onChange={(e) => {
                       setCodeEditValue(e.target.value.slice(0, 24));
@@ -697,6 +698,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <input
                     type="text"
+                    aria-label="Modifica classe assegnata alla consegna"
                     list="sub-detail-class-suggestions"
                     value={classEditValue}
                     onChange={(e) => {
@@ -1146,6 +1148,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
               <div className="flex items-center gap-2">
                 <input
                   type="text"
+                  aria-label="Nuovo voto manuale per la prova"
                   value={gradeEditValue}
                   onChange={(e) => {
                     setGradeEditValue(e.target.value);
@@ -1324,7 +1327,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                     Piano di Recupero IA
                   </p>
                   <div
-                    className="prose prose-invert max-w-none text-slate-700 dark:text-slate-300 text-[11.5px] leading-relaxed"
+                    className="prose dark:prose-invert max-w-none text-slate-700 dark:text-slate-300 text-[11.5px] leading-relaxed"
                     dangerouslySetInnerHTML={{ __html: formatMarkdown(submission.Piano_Recupero) }}
                   />
                 </div>
@@ -1489,6 +1492,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                         </label>
                                         <input
                                           type="number"
+                                          aria-label="Punteggio quesito da 0 a 10"
                                           min={0}
                                           max={10}
                                           step={0.5}
@@ -1758,6 +1762,7 @@ const SubmissionDetailModal: React.FC<SubmissionDetailModalProps> = React.memo((
                                       </label>
                                       <input
                                         type="number"
+                                        aria-label="Punteggio riflessione da 0 a 10"
                                         min={0}
                                         max={10}
                                         step={0.5}

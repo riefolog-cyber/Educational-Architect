@@ -26,6 +26,7 @@ dotenv.config();
 
 export const app = express();
 app.disable("x-powered-by");
+app.disable("etag");
 // Trust single reverse-proxy hop (Cloud Run / Nginx) so req.ip uses the proxy-appended IP
 // rather than trusting client-spoofed leading X-Forwarded-For entries.
 app.set("trust proxy", 1);
@@ -63,6 +64,7 @@ app.use((req, res, next) => {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
   if (req.path.startsWith("/api/")) {
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'");
   }
   res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=()");
   const fwdProtoH = readSingleHeaderString(req.headers["x-forwarded-proto"]);
@@ -5059,7 +5061,8 @@ app.all("/api/evaluate/enqueue", evalRateLimiter, async (req, res) => {
 
 app.get("/api/evaluate/status/:jobId", evalStatusRateLimiter, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const { jobId } = req.params;
+  const rawJobId = req.params.jobId;
+  const jobId = Array.isArray(rawJobId) ? rawJobId[0] : String(rawJobId || "");
   if (!jobId || !/^[a-zA-Z0-9_-]{1,128}$/.test(jobId)) {
     return res.status(404).json({ error: "Job non trovato." });
   }
@@ -9255,8 +9258,8 @@ function expressErrorHandler(err: any, _req: any, res: any, _next: any) {
 
 // Guarantee that unhandled /api/* requests always return structured 404 JSON (never SPA HTML)
 // in both live server and test runs without reflecting untrusted URL paths or query strings.
-app.all("/api/*", liveRelayRateLimiter, (req, res) => {
-  const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
+app.use("/api", liveRelayRateLimiter, (req, res) => {
+  const safePath = String(req.originalUrl || req.path || "").split("?")[0].replace(/[\r\n\t]+/g, " ").slice(0, 120);
   console.warn(`[CATCH-ALL API] Unhandled ${req.method} ${safePath}`);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Pragma", "no-cache");
@@ -9385,11 +9388,12 @@ async function startServer() {
 
     app.use(vite.middlewares);
 
-    app.post("*", (req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== "POST") return next();
       const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
       console.warn(`[CATCH-ALL DEV] Unhandled POST ${safePath}`);
       res.setHeader("Cache-Control", "no-store");
-      res.status(404).json({ error: "Risorsa non trovata." });
+      return res.status(404).json({ error: "Risorsa non trovata." });
     });
   } else {
     // Production Mode — strictly serve only the compiled dist/ directory (never fall back to workspace root)
@@ -9428,7 +9432,8 @@ async function startServer() {
       })
     );
 
-    app.get("*", (req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== "GET") return next();
       if (req.path.startsWith("/api/")) {
         res.setHeader("Cache-Control", "no-store");
         return res.status(404).json({ error: "Risorsa API non trovata." });
@@ -9441,11 +9446,12 @@ async function startServer() {
     });
 
     // Catch-all for POST requests that fell through
-    app.post("*", (req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== "POST") return next();
       const safePath = String(req.path || "").replace(/[\r\n\t]+/g, " ").slice(0, 120);
       console.warn(`[CATCH-ALL] Unhandled POST ${safePath}`);
       res.setHeader("Cache-Control", "no-store");
-      res.status(404).json({ error: "Risorsa non trovata." });
+      return res.status(404).json({ error: "Risorsa non trovata." });
     });
   }
 

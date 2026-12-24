@@ -665,6 +665,7 @@ export default function AiExamGeneratorModal({
                   <input
                     ref={pdfInputRef}
                     type="file"
+                    aria-label="Carica dispensa PDF o appunti del docente"
                     accept=".pdf,application/pdf,.txt,.md,text/plain"
                     onChange={handlePdfOrNoteFile}
                     className="hidden"
@@ -732,6 +733,7 @@ export default function AiExamGeneratorModal({
                       <Link2 className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                       <input
                         type="url"
+                        aria-label="Link video YouTube per analisi IA"
                         value={youtubeUrlInput}
                         onChange={(e) => {
                           setYoutubeUrlInput(e.target.value);
@@ -825,6 +827,7 @@ export default function AiExamGeneratorModal({
                   <input
                     ref={transcriptInputRef}
                     type="file"
+                    aria-label="Carica trascrizione video locale"
                     accept=".srt,.vtt,.txt,text/plain"
                     onChange={handleTranscriptFile}
                     className="hidden"

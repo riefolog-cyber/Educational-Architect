@@ -2,13 +2,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, Printer, Download, FileSpreadsheet, RefreshCw, ShieldCheck } from "lucide-react";
 import type { SavedSubmission } from "../types";
-import { buildExamLedgerSummary } from "../utils/examAnalytics";
+import { buildExamLedgerSummary, type ExamLedgerSessionRef } from "../utils/examAnalytics";
 import { formatItalianScholasticGrade } from "../utils";
 
 export interface PrintableLedgerModalProps {
   isOpen: boolean;
   onClose: () => void;
   submissions: SavedSubmission[];
+  sessions?: ExamLedgerSessionRef[];
   examTitle?: string;
   pin?: string;
   blindMode?: boolean;
@@ -20,6 +21,7 @@ export default function PrintableLedgerModal({
   isOpen,
   onClose,
   submissions,
+  sessions,
   examTitle,
   pin,
   blindMode = false,
@@ -51,9 +53,10 @@ export default function PrintableLedgerModal({
             pin,
             blindMode,
             filterLabel,
+            sessions,
           })
         : null,
-    [isOpen, submissions, examTitle, pin, blindMode, filterLabel]
+    [isOpen, submissions, sessions, examTitle, pin, blindMode, filterLabel]
   );
 
   if (!isOpen || !summary) return null;
@@ -96,6 +99,7 @@ export default function PrintableLedgerModal({
         blindMode,
         filterLabel,
         includeSignature,
+        sessions,
       });
       onNotify?.("success", `Tabellone Scrutinio PDF scaricato per "${summary.examTitle}".`);
     } catch (err: any) {
@@ -281,6 +285,42 @@ export default function PrintableLedgerModal({
                     ? ` — Scarto ${summary.filaEquity.gradeDelta} pt`
                     : ""}
                 </p>
+              )}
+              {summary.pacingSummary && (
+                <div className="mt-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+                  <span className="font-bold uppercase tracking-wider text-[10px] text-slate-800">
+                    Tempi e Pacing Sessione:
+                  </span>
+                  <span>
+                    Media <strong className="text-slate-950">{summary.pacingSummary.avgMinutes} min</strong>
+                  </span>
+                  <span>
+                    Mediana <strong className="text-slate-950">{summary.pacingSummary.medianMinutes} min</strong>
+                  </span>
+                  <span>
+                    Range{" "}
+                    <strong className="text-slate-950">
+                      {summary.pacingSummary.minMinutes}–{summary.pacingSummary.maxMinutes} min
+                    </strong>{" "}
+                    ({summary.pacingSummary.measuredCount}/{summary.pacingSummary.totalCount} consegne)
+                  </span>
+                  {summary.pacingSummary.scheduledMinutes !== null && (
+                    <span>
+                      Durata prevista{" "}
+                      <strong className="text-slate-950">{summary.pacingSummary.scheduledMinutes} min</strong>
+                    </span>
+                  )}
+                  {summary.pacingSummary.extensionMinutes > 0 && (
+                    <span className="font-semibold text-amber-800">
+                      Proroga +{summary.pacingSummary.extensionMinutes} min
+                    </span>
+                  )}
+                  {summary.pacingSummary.besExtraPercent !== null && (
+                    <span className="font-semibold text-blue-800">
+                      Tempo BES +{summary.pacingSummary.besExtraPercent}%
+                    </span>
+                  )}
+                </div>
               )}
             </div>
 

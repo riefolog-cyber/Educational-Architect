@@ -687,6 +687,7 @@ export default function GoogleFormsImportModal({
           <input
             ref={imageInputRef}
             type="file"
+            aria-label="Seleziona immagine da allegare al quesito"
             accept="image/png,image/jpeg,image/webp,image/gif"
             onChange={handleImageChosen}
             className="hidden"
@@ -748,6 +749,7 @@ export default function GoogleFormsImportModal({
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="url"
+                aria-label="Link del modulo Google Forms da importare"
                 value={link}
                 onChange={(e) => {
                   setLink(e.target.value);
@@ -1207,6 +1209,7 @@ export default function GoogleFormsImportModal({
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="url"
+                  aria-label="URL web app Google Apps Script per esportazione modulo"
                   value={scriptUrl}
                   onChange={(e) => {
                     setScriptUrl(e.target.value);

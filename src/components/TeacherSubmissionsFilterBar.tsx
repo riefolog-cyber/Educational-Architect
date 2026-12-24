@@ -273,6 +273,7 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           <input
             ref={searchInputRef}
             type="text"
+            aria-label="Cerca tra le consegne del registro"
             placeholder={
               blindGradingMode
                 ? submissionViewMode === "by_exam"

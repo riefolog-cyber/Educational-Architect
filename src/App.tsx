@@ -1192,6 +1192,7 @@ export default function App() {
                                     </label>
                                     <input
                                       type="text"
+                                      aria-label="Nome dello studente"
                                       required
                                       maxLength={70}
                                       autoComplete="given-name"
@@ -1210,6 +1211,7 @@ export default function App() {
                                     </label>
                                     <input
                                       type="text"
+                                      aria-label="Cognome dello studente"
                                       required
                                       maxLength={70}
                                       autoComplete="family-name"
@@ -1228,6 +1230,7 @@ export default function App() {
                                     </label>
                                     <input
                                       type="text"
+                                      aria-label="Classe dello studente"
                                       required
                                       maxLength={40}
                                       autoCapitalize="characters"
@@ -1284,6 +1287,7 @@ export default function App() {
                                   </div>
                                   <input
                                     type="text"
+                                    aria-label="Email scolastica dello studente"
                                     inputMode="email"
                                     autoComplete="email"
                                     autoCapitalize="none"
@@ -1359,6 +1363,7 @@ export default function App() {
                                     </label>
                                     <input
                                       type="text"
+                                      aria-label="Codice anonimo studente"
                                       required
                                       maxLength={24}
                                       autoCapitalize="characters"
@@ -1382,6 +1387,7 @@ export default function App() {
                                     </label>
                                     <input
                                       type="text"
+                                      aria-label="Classe o sezione per accesso anonimo"
                                       required
                                       maxLength={40}
                                       autoCapitalize="characters"
@@ -1408,6 +1414,7 @@ export default function App() {
                                   </label>
                                   <input
                                     type="text"
+                                    aria-label="PIN verifica alla LIM (opzionale)"
                                     maxLength={40}
                                     autoCapitalize="characters"
                                     autoCorrect="off"

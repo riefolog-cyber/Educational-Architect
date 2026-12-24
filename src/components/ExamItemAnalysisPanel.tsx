@@ -1104,7 +1104,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                   </div>
                   {errorSynthesis.summaryHtml && (
                     <div
-                      className="text-[11px] text-slate-800 dark:text-slate-200 leading-relaxed space-y-1 prose prose-invert max-w-none"
+                      className="text-[11px] text-slate-800 dark:text-slate-200 leading-relaxed space-y-1 prose dark:prose-invert max-w-none"
                       dangerouslySetInnerHTML={{ __html: sanitizeAiHtml(errorSynthesis.summaryHtml) }}
                     />
                   )}

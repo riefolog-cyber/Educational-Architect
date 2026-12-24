@@ -866,6 +866,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     <input
                       ref={classNameInputRef}
                       type="text"
+                      aria-label="Classe o sezione del registro Zero-PII"
                       value={classNameInput}
                       onChange={(e) => {
                         setClassNameInput(e.target.value);
@@ -897,6 +898,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                     </label>
                     <input
                       type="text"
+                      aria-label="Anno scolastico del registro Zero-PII"
                       value={schoolYearInput}
                       onChange={(e) => setSchoolYearInput(e.target.value)}
                       placeholder="2026/2027"
@@ -920,6 +922,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       <input
                         ref={rosterCsvInputRef}
                         type="file"
+                        aria-label="Importa elenco studenti da file locale"
                         accept=".csv,.txt,.tsv,.doc,.docx,.odt,.rtf,text/csv,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         onChange={(e) => void handleRosterFileImport(e)}
                         className="hidden"
@@ -1108,6 +1111,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                         <Search className="w-3.5 h-3.5 text-slate-500 dark:text-[#6F7B91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
+                          aria-label="Cerca cognome, nome o codice tra tutte le classi"
                           value={globalSearch}
                           onChange={(e) => setGlobalSearch(e.target.value)}
                           placeholder={`Cerca rapidamente cognome, nome o codice tra tutte le ${sortedRosters.length} classi...`}
@@ -1262,6 +1266,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                       <form onSubmit={handleAddSingleStudent} className="flex items-center gap-2">
                         <input
                           type="text"
+                          aria-label="Nome del nuovo alunno da aggiungere alla classe"
                           value={singleStudentName}
                           onChange={(e) => setSingleStudentName(e.target.value)}
                           placeholder={`Aggiungi un nuovo alunno a ${selectedRoster.className} (es. Verdi Marco)...`}
@@ -1282,6 +1287,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                           <Search className="w-3.5 h-3.5 text-slate-500 dark:text-[#6F7B91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
                             type="text"
+                            aria-label="Cerca alunno o codice nella classe selezionata"
                             value={studentSearch}
                             onChange={(e) => setStudentSearch(e.target.value)}
                             placeholder={`Cerca alunno o codice in ${selectedRoster.className}...`}
@@ -1332,6 +1338,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                                   {isEditing ? (
                                     <input
                                       type="text"
+                                      aria-label="Modifica nominativo studente"
                                       value={editingEntryName}
                                       onChange={(e) => setEditingEntryName(e.target.value)}
                                       onKeyDown={(e) => {
@@ -1422,6 +1429,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                 <div className="space-y-2">
                   <input
                     type="password"
+                    aria-label="Password locale per cifrare il file chiave"
                     value={exportPass}
                     onChange={(e) => setExportPass(e.target.value)}
                     placeholder="Password locale (min. 6 caratteri)"
@@ -1429,6 +1437,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                   />
                   <input
                     type="password"
+                    aria-label="Conferma password per file chiave"
                     value={exportPassConfirm}
                     onChange={(e) => setExportPassConfirm(e.target.value)}
                     placeholder="Conferma password"
@@ -1460,6 +1469,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                   <input
                     ref={fileInputRef}
                     type="file"
+                    aria-label="Seleziona file chiave Zero-PII da importare"
                     accept=".json,.zeropii.json,application/json"
                     onChange={handleImportFileSelect}
                     className="block w-full text-[11px] text-slate-700 dark:text-[#C6D0DF] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#161D2C] file:text-blue-300 hover:file:bg-[#242D3B] cursor-pointer"
@@ -1469,6 +1479,7 @@ export const ZeroPiiRosterModal: React.FC<ZeroPiiRosterModalProps> = ({
                   )}
                   <input
                     type="password"
+                    aria-label="Password per decifrare il file chiave importato"
                     value={importPass}
                     onChange={(e) => setImportPass(e.target.value)}
                     placeholder="Password del file chiave"

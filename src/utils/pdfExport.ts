@@ -22,7 +22,7 @@ import {
   isWorkbookExamData,
   safeParseJson,
 } from "../utils";
-import { buildExamLedgerSummary } from "./examAnalytics";
+import { buildExamLedgerSummary, type ExamLedgerSessionRef } from "./examAnalytics";
 import { getSubmissionBlindCode } from "./privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "./classGrouping";
 import { normalizeQuestionImage } from "./googleFormsLink";
@@ -1374,6 +1374,7 @@ export interface ExamLedgerPdfOptions {
   blindMode?: boolean;
   filterLabel?: string;
   includeSignature?: boolean;
+  sessions?: ExamLedgerSessionRef[];
 }
 
 /**
@@ -1542,8 +1543,33 @@ export async function exportExamLedgerPdf(
       14,
       currentY
     );
-    currentY += 6;
-  } else {
+    currentY += 5.5;
+  }
+
+  if (summary.pacingSummary) {
+    const p = summary.pacingSummary;
+    const pacingParts: string[] = [
+      `media ${p.avgMinutes}m`,
+      `mediana ${p.medianMinutes}m`,
+      `range ${p.minMinutes}-${p.maxMinutes}m (${p.measuredCount}/${p.totalCount} consegne)`,
+    ];
+    if (p.scheduledMinutes !== null) pacingParts.push(`prevista ${p.scheduledMinutes}m`);
+    if (p.extensionMinutes > 0) pacingParts.push(`proroga +${p.extensionMinutes}m`);
+    if (p.besExtraPercent !== null) pacingParts.push(`BES +${p.besExtraPercent}%`);
+    currentY += 0.5;
+    doc.setFont("Helvetica", "normal");
+    doc.setFontSize(8.2);
+    doc.setTextColor(51, 65, 85);
+    const wrappedPacing: string[] = doc.splitTextToSize(
+      sanitizePdfText(`Tempi e Pacing Sessione: ${pacingParts.join("  |  ")}`),
+      180
+    );
+    wrappedPacing.forEach((ln) => {
+      doc.text(ln, 14, currentY);
+      currentY += 4.3;
+    });
+    currentY += 1.5;
+  } else if (!summary.filaEquity.hasMixedFila) {
     currentY += 3;
   }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore, Suspense } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore, Suspense } from "react";
 export const __moduleReact = React;
 import { 
   collection, 
@@ -50,6 +50,9 @@ import {
 
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 import StudentReadingRuler from "./StudentReadingRuler";
+import StudentProgressInsightsCard from "./StudentProgressInsightsCard";
+import { StudentGradeSample } from "../utils/studentTrend";
+import { CalibrationSample, parseSelfAssessmentGrade } from "../utils/metacognitiveCalibration";
 import STUDENT_DESK_IMG from "../assets/images/student_desk_focus.webp";
 const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "student_printable_report");
 
@@ -656,6 +659,28 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   // Student history & recovery plan states (Optimizations 2 & 3)
   const [activeSubTab, setActiveSubTab] = useState<"enter-pin" | "view-history">("enter-pin");
   const [historyList, setHistoryList] = useState<any[]>([]);
+  const historyInsights = useMemo(() => {
+    const gradeSamples: StudentGradeSample[] = [];
+    const calibrationSamples: CalibrationSample[] = [];
+    for (const item of historyList) {
+      if (!item || isSubmissionPendingGrade(item)) continue;
+      const numericGrade = parseItalianGrade(item?.Voto_Suggerito);
+      if (isNaN(numericGrade) || numericGrade < 1 || numericGrade > 10.5) continue;
+      gradeSamples.push({
+        id: String(item.id || `${item.Pin || "sub"}_${item.Timestamp || gradeSamples.length}`),
+        timestampMs: parseFlexibleTimestampMs(item.Timestamp),
+        grade: numericGrade,
+        tipo: item.Tipo,
+        pin: item.Pin,
+        dateLabel: formatItalianDateTime(item.Timestamp, "date_short", ""),
+      });
+      const selfNum = parseSelfAssessmentGrade(item?.Autovalutazione);
+      if (selfNum !== null) {
+        calibrationSamples.push({ selfGrade: selfNum, actualGrade: numericGrade });
+      }
+    }
+    return { gradeSamples, calibrationSamples };
+  }, [historyList]);
   const [historyClassFilter, setHistoryClassFilter] = useState<string>("ALL");
   const [historyTypeFilter, setHistoryTypeFilter] = useState<"ALL" | "Quiz" | "Workbook" | "DEFERRED">("ALL");
   const [historySearchQuery, setHistorySearchQuery] = useState<string>("");
@@ -7644,12 +7669,20 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           );
                         })()}
 
+                        {historyList.length >= 2 && (
+                          <StudentProgressInsightsCard
+                            gradeSamples={historyInsights.gradeSamples}
+                            calibrationSamples={historyInsights.calibrationSamples}
+                          />
+                        )}
+
                         {historyList.length > 0 && (
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div className="relative flex-1">
                               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                               <input
                                 type="text"
+                                aria-label="Cerca nello storico esiti per PIN, materia o voto"
                                 value={historySearchQuery}
                                 onChange={(e) => setHistorySearchQuery(e.target.value)}
                                 placeholder="Cerca per PIN, materia o voto..."
@@ -8918,6 +8951,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                                   </button>
                                   <input
                                     type="text"
+                                    aria-label={`Specifica risposta Altro per il quesito ${displayNum}`}
                                     value={choiceState.otherText}
                                     onFocus={() => {
                                       if (!choiceState.otherSelected) handleChoiceOtherToggle();
@@ -9065,6 +9099,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           <div className="pl-1 max-w-xs">
                             <input
                               type={nativeInputType === "datetime" ? "datetime-local" : nativeInputType}
+                              aria-label={`Risposta al quesito ${displayNum}`}
                               value={savedValue}
                               onChange={(e) => handleInputOE(q.id, e.target.value)}
                               className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-[#0C0F14]/60 border border-slate-300 dark:border-white/15 rounded-xl text-slate-900 dark:text-white text-sm focus:outline-none focus:border-blue-500 transition-colors"
@@ -9074,6 +9109,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
                           <div className="pl-1 max-w-xl">
                             <input
                               type="text"
+                              aria-label={`Risposta breve al quesito ${displayNum}`}
                               value={savedValue}
                               onChange={(e) => handleInputOE(q.id, e.target.value)}
                               placeholder="La tua risposta"

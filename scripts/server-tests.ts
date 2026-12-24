@@ -7304,8 +7304,8 @@ async function main() {
 
       const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
       assert.ok(
-        serverSrc.includes('app.all("/api/*", liveRelayRateLimiter,'),
-        "Il catch-all /api/* deve includere il rate limiter liveRelayRateLimiter"
+        serverSrc.includes('app.use("/api", liveRelayRateLimiter,'),
+        "Il catch-all /api deve includere il rate limiter liveRelayRateLimiter"
       );
 
       // 3. UI & Follow-Up UX regression checks
@@ -7636,7 +7636,11 @@ async function main() {
       );
 
       // 4. All 3 grouped accordion headers (Studente, Classe, Prova) support role=button + aria-expanded + Enter/Space
-      const accordionMatches = tdSrc.match(/role="button"\s+tabIndex=\{0\}\s+aria-expanded=\{isExpanded\}/g) || [];
+      const accordionSources =
+        tdSrc +
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherByStudentTab.tsx"), "utf8") +
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherByClassTab.tsx"), "utf8");
+      const accordionMatches = accordionSources.match(/role="button"\s+tabIndex=\{0\}\s+aria-expanded=\{isExpanded\}/g) || [];
       assert.ok(accordionMatches.length >= 3, "Le 3 intestazioni accordion raggruppate devono supportare tastiera e aria-expanded");
     });
 
@@ -7720,14 +7724,410 @@ async function main() {
         "StudentView deve supportare Spaziatura DSA, segnalibri Da Rivedere e filtro navigatore"
       );
 
-      // 4. Longitudinal StudentProgressSparkline wired in TeacherDashboard with stable callback
+      // 4. Longitudinal StudentProgressSparkline wired in lazy TeacherByStudentTab with stable callback
       const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      const byStudentSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/components/TeacherByStudentTab.tsx"),
+        "utf8"
+      );
       assert.ok(
-        tdSrc.includes("<StudentProgressSparkline") &&
-          tdSrc.includes('variant="compact"') &&
-          tdSrc.includes('variant="expanded"') &&
-          tdSrc.includes("onSelectSubmissionId={handleSelectStudentSubById}"),
-        "TeacherDashboard deve integrare StudentProgressSparkline (compact + expanded) con callback stabile"
+        tdSrc.includes('import("./TeacherByStudentTab")') &&
+          byStudentSrc.includes("<StudentProgressSparkline") &&
+          byStudentSrc.includes('variant="compact"') &&
+          byStudentSrc.includes('variant="expanded"') &&
+          byStudentSrc.includes("onSelectSubmissionId={onSelectSubmissionById}"),
+        "TeacherByStudentTab (lazy da TeacherDashboard) deve integrare StudentProgressSparkline (compact + expanded) con callback stabile"
+      );
+    });
+
+    await runTest("Round 25 Innovazione & A11y: calibrazione metacognitiva, istogramma/radar recupero classe e 100% input etichettati", async () => {
+      // 1. Metacognitive calibration unit tests
+      const {
+        parseSelfAssessmentGrade,
+        computeMetacognitiveCalibration,
+        formatSignedItalianGap,
+      } = await import("../src/utils/metacognitiveCalibration");
+
+      assert.equal(parseSelfAssessmentGrade("7"), 7);
+      assert.equal(parseSelfAssessmentGrade("7½"), 7.5);
+      assert.equal(parseSelfAssessmentGrade("6+"), 6.25);
+      assert.equal(parseSelfAssessmentGrade("8 (Buono, concetti chiari)"), 8);
+      assert.equal(parseSelfAssessmentGrade(""), null);
+      assert.equal(parseSelfAssessmentGrade("N/D"), null);
+
+      const calibrated = computeMetacognitiveCalibration([
+        { selfGrade: 7.0, actualGrade: 7.2 },
+        { selfGrade: 8.0, actualGrade: 7.8 },
+      ]);
+      assert.equal(calibrated.profile, "calibrated");
+      assert.equal(calibrated.closeMatchRate, 100);
+      assert.equal(formatSignedItalianGap(calibrated.meanSignedGap), "0,0");
+
+      const under = computeMetacognitiveCalibration([
+        { selfGrade: 6.0, actualGrade: 7.5 },
+        { selfGrade: 6.5, actualGrade: 8.0 },
+      ]);
+      assert.equal(under.profile, "underestimates");
+      assert.equal(under.meanSignedGap, -1.5);
+      assert.equal(formatSignedItalianGap(under.meanSignedGap), "-1,5");
+
+      const over = computeMetacognitiveCalibration([
+        { selfGrade: 8.5, actualGrade: 6.5 },
+        { selfGrade: 8.0, actualGrade: 6.0 },
+      ]);
+      assert.equal(over.profile, "overestimates");
+      assert.equal(over.meanSignedGap, 2.0);
+      assert.equal(formatSignedItalianGap(over.meanSignedGap), "+2,0");
+
+      const variable = computeMetacognitiveCalibration([
+        { selfGrade: 9.0, actualGrade: 6.0 },
+        { selfGrade: 5.0, actualGrade: 8.0 },
+      ]);
+      assert.equal(variable.profile, "variable");
+
+      // 2. Class grade band distribution + prioritized recovery radar unit tests
+      const { computeClassAnalytics } = await import("../src/utils/classDistribution");
+      const analytics = computeClassAnalytics([
+        { id: "c1", studentKey: "alice", displayLabel: "Alice", timestampMs: 1000, grade: 4.5, selfGrade: 6.0 },
+        { id: "c2", studentKey: "alice", displayLabel: "Alice", timestampMs: 2000, grade: 5.5, selfGrade: 6.0 },
+        { id: "c3", studentKey: "bruno", displayLabel: "Bruno", timestampMs: 1000, grade: 8.0, selfGrade: 8.0 },
+        { id: "c4", studentKey: "bruno", displayLabel: "Bruno", timestampMs: 2000, grade: 6.5, selfGrade: 7.0 },
+        { id: "c5", studentKey: "clara", displayLabel: "Clara", timestampMs: 1000, grade: 8.5, selfGrade: 8.0 },
+      ]);
+      assert.equal(analytics.gradedCount, 5);
+      assert.equal(analytics.bands.find((b) => b.key === "severe")?.count, 1);
+      assert.equal(analytics.bands.find((b) => b.key === "insufficient")?.count, 1);
+      assert.equal(analytics.bands.find((b) => b.key === "sufficient")?.count, 1);
+      assert.equal(analytics.bands.find((b) => b.key === "excellent")?.count, 2);
+      assert.equal(analytics.excellenceCount, 1, "Solo Clara ha media >= 8");
+      assert.equal(analytics.recoveryCandidates.length, 2, "Alice (<6) e Bruno (calo -1.5) devono comparire nel radar");
+      assert.equal(analytics.recoveryCandidates[0].studentKey, "alice", "Media < 6 ha priorità sul calo");
+      assert.equal(analytics.recoveryCandidates[0].reason, "below_sufficiency");
+      assert.equal(analytics.recoveryCandidates[1].studentKey, "bruno");
+      assert.equal(analytics.recoveryCandidates[1].reason, "sharp_decline");
+      assert.equal(analytics.recoveryCandidates[1].latestSubmissionId, "c4");
+
+      // 3. 100% of non-hidden <input> elements across src/**/*.tsx must be labeled (aria-label/id or wrapped in <label>)
+      const srcRoot = path.resolve(process.cwd(), "src");
+      const tsxFiles: string[] = [];
+      const walkTsx = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) walkTsx(full);
+          else if (entry.name.endsWith(".tsx")) tsxFiles.push(full);
+        }
+      };
+      walkTsx(srcRoot);
+      const unlabeledInputs: string[] = [];
+      for (const f of tsxFiles) {
+        const src = fs.readFileSync(f, "utf8");
+        const clean = src.replace(/\/\/[^\n]*/g, "");
+        const inRe = /<input\b([^>]*)>/g;
+        let m: RegExpExecArray | null;
+        while ((m = inRe.exec(clean)) !== null) {
+          const attrs = m[1];
+          if (/type=["']hidden["']/.test(attrs)) continue;
+          if (/\b(aria-label|aria-labelledby|id)=/.test(attrs)) continue;
+          const before = clean.slice(Math.max(0, m.index - 600), m.index);
+          if (before.lastIndexOf("<label") > before.lastIndexOf("</label>")) continue;
+          const line = clean.slice(0, m.index).split("\n").length;
+          unlabeledInputs.push(`${path.relative(process.cwd(), f)}:${line}`);
+        }
+      }
+      assert.deepEqual(unlabeledInputs, [], "Tutti gli <input> visibili in src/ devono essere etichettati per accessibilità");
+
+      // 4. Wiring check for StudentProgressInsightsCard & lazy ClassDistributionCard
+      const svSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      const byClassSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/components/TeacherByClassTab.tsx"),
+        "utf8"
+      );
+      assert.ok(svSrc.includes("<StudentProgressInsightsCard"), "StudentView deve mostrare StudentProgressInsightsCard nello storico");
+      assert.ok(
+        tdSrc.includes('import("./TeacherByClassTab")') &&
+          byClassSrc.includes("<ClassDistributionCard") &&
+          byClassSrc.includes("onInspectSubmissionId={onSelectSubmissionById}"),
+        "TeacherByClassTab (lazy da TeacherDashboard) deve mostrare ClassDistributionCard nella vista Per Classe"
+      );
+    });
+
+    await runTest("Round 26 Hardening, UI Light-Mode & Innovazione: CSP/no-ETag API, sanitizeAiHtml URL, stima carico prova BES/DSA e pacing aula live", async () => {
+      // 1. Live HTTP headers on /api/health: strict API CSP present & weak ETag disabled
+      const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`);
+      assert.equal(healthRes.status, 200);
+      assert.equal(
+        healthRes.headers.get("content-security-policy"),
+        "default-src 'none'; base-uri 'none'; form-action 'none'",
+        "/api/health deve esporre CSP restrittiva default-src 'none'"
+      );
+      assert.equal(
+        healthRes.headers.get("etag"),
+        null,
+        "/api/* con Cache-Control: no-store non deve emettere header ETag"
+      );
+
+      // 2. sanitizeAiHtml defense-in-depth: reject backslash authority smuggling and CRLF in mailto
+      const { sanitizeAiHtml } = await import("../src/utils");
+      const safeLink = sanitizeAiHtml('<a href="https://example.org/guida">Guida</a>');
+      assert.ok(safeLink.includes('href="https://example.org/guida"'), "Link HTTPS valido deve essere preservato");
+      const safeMail = sanitizeAiHtml('<a href="mailto:docente@scuola.edu.it">Email</a>');
+      assert.ok(safeMail.includes('href="mailto:docente@scuola.edu.it"'), "Link mailto pulito deve essere preservato");
+
+      const bsLink = sanitizeAiHtml('<a href="https:\\\\evil.example/phish">Bad</a>');
+      assert.ok(!bsLink.includes("evil.example"), "URL con backslash deve essere neutralizzato");
+      const crlfMail = sanitizeAiHtml('<a href="mailto:a@b.it%0d%0aBcc:evil@x.it">CRLF</a>');
+      assert.ok(!crlfMail.includes("mailto:"), "mailto con CRLF encoded (%0d/%0a) deve essere neutralizzato");
+
+      // 3. Exam workload & BES/DSA (+30% Legge 170/2010) estimator
+      const { estimateExamWorkload, computeRemainingMinutesFromHHMM } = await import("../src/utils/examWorkload");
+      assert.equal(estimateExamWorkload(null), null);
+      assert.equal(estimateExamWorkload({ title: "Vuota" }), null);
+
+      const quizWorkload = estimateExamWorkload({
+        title: "Verifica Storia Contemporanea",
+        description: "Leggi con attenzione ogni consegna prima di rispondere.",
+        multipleChoice: Array.from({ length: 8 }, (_, i) => ({
+          id: `mc${i}`,
+          question: `Domanda a risposta multipla numero ${i + 1} sul Novecento`,
+          options: ["Opzione A", "Opzione B", "Opzione C", "Opzione D"],
+          correctIndex: 0,
+        })),
+        openEnded: [
+          { id: "oe1", question: "Analizza criticamente le cause della crisi economica del 1929." },
+          { id: "oe2", question: "Sintetizza in breve la data chiave.", shortAnswer: true },
+        ],
+      });
+      assert.ok(quizWorkload, "Quiz valido deve produrre stima carico");
+      assert.equal(quizWorkload.totalQuestions, 10);
+      assert.equal(quizWorkload.multipleChoiceCount, 8);
+      assert.equal(quizWorkload.openEndedCount, 2);
+      assert.ok(quizWorkload.standardMinutes >= 20 && quizWorkload.standardMinutes % 5 === 0);
+      assert.ok(
+        quizWorkload.besDsaMinutes >= Math.ceil(quizWorkload.standardMinutes * 1.3),
+        "Tempo BES/DSA deve garantire almeno +30%"
+      );
+
+      const wbWorkload = estimateExamWorkload({
+        title: "Workbook Scienze",
+        sections: [
+          {
+            title: "Cellula",
+            sintesi: "La cellula eucariote possiede nucleo e organuli membranosi.",
+            fillInTheBlank: [{ id: "f1", sentence: "Il ___ controlla la cellula.", answer: "nucleo" }],
+            reflectionQuestions: [{ id: "r1", question: "Spiega la differenza tra mitosi e meiosi." }],
+          },
+        ],
+      });
+      assert.ok(wbWorkload);
+      assert.equal(wbWorkload.fillInTheBlankCount, 1);
+      assert.equal(wbWorkload.reflectionCount, 1);
+      assert.equal(wbWorkload.densityLabel, "Leggera");
+
+      const refNow = new Date(2026, 4, 10, 10, 0, 0, 0);
+      assert.equal(computeRemainingMinutesFromHHMM("10:45", refNow), 45);
+      assert.equal(computeRemainingMinutesFromHHMM("09:30", refNow), 0);
+      assert.equal(computeRemainingMinutesFromHHMM("99:99", refNow), null);
+
+      // 4. Live classroom pacing & quiet-stall detector
+      const { computeClassroomPacing } = await import("../src/utils/liveClassroomPacing");
+      const baseStart = 1_700_000_000_000;
+      const baseExpiry = baseStart + 60 * 60 * 1000; // 60 min exam
+
+      // Behind pace (75% time elapsed, 45% avg progress, 15 min left) + 1 silent-stalled student
+      const behindSnap = computeClassroomPacing(
+        [
+          { id: "s1", displayLabel: "Studente A", status: "in_progress", locked: false, progressPercent: 0, answeredCount: 0 },
+          { id: "s2", displayLabel: "Studente B", status: "in_progress", locked: true, progressPercent: 0, answeredCount: 0 },
+          { id: "s3", displayLabel: "Studente C", status: "in_progress", locked: false, progressPercent: 80, answeredCount: 8 },
+          { id: "s4", displayLabel: "Studente D", status: "submitted", locked: false, progressPercent: 100, answeredCount: 10 },
+        ],
+        { startMs: baseStart, expiryMs: baseExpiry },
+        baseStart + 45 * 60 * 1000
+      );
+      assert.ok(behindSnap);
+      assert.equal(behindSnap.elapsedPercent, 75);
+      assert.equal(behindSnap.avgProgressPercent, 45);
+      assert.equal(behindSnap.status, "behind");
+      assert.equal(behindSnap.suggestExtension, true);
+      assert.equal(behindSnap.stalledStudents.length, 1, "Solo lo studente sbloccato e non consegnato a 0% deve comparire in stallo");
+      assert.equal(behindSnap.stalledStudents[0].id, "s1");
+
+      // Ahead pace (25% elapsed, 60% avg progress)
+      const aheadSnap = computeClassroomPacing(
+        [
+          { id: "s1", displayLabel: "A", status: "in_progress", locked: false, progressPercent: 60, answeredCount: 6 },
+          { id: "s2", displayLabel: "B", status: "in_progress", locked: false, progressPercent: 60, answeredCount: 6 },
+        ],
+        { startMs: baseStart, expiryMs: baseExpiry },
+        baseStart + 15 * 60 * 1000
+      );
+      assert.equal(aheadSnap?.status, "ahead");
+      assert.equal(aheadSnap?.suggestExtension, false);
+
+      // Wrapping up (all submitted)
+      const wrapSnap = computeClassroomPacing(
+        [
+          { id: "s1", displayLabel: "A", status: "submitted", locked: false, progressPercent: 100, answeredCount: 10 },
+          { id: "s2", displayLabel: "B", status: "submitted", locked: false, progressPercent: 100, answeredCount: 10 },
+        ],
+        { startMs: baseStart, expiryMs: baseExpiry },
+        baseStart + 40 * 60 * 1000
+      );
+      assert.equal(wrapSnap?.status, "wrapping_up");
+
+      // 5. Static regression checks: zero unscoped "prose prose-invert" & Phase 5 component wiring
+      const srcRoot = path.resolve(process.cwd(), "src");
+      const unscopedProseInvert: string[] = [];
+      const scanDir = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) scanDir(full);
+          else if (entry.name.endsWith(".tsx")) {
+            const content = fs.readFileSync(full, "utf8");
+            if (/\bprose\s+prose-invert\b/.test(content)) {
+              unscopedProseInvert.push(path.relative(process.cwd(), full));
+            }
+          }
+        }
+      };
+      scanDir(srcRoot);
+      assert.deepEqual(unscopedProseInvert, [], "Nessun file TSX deve usare 'prose prose-invert' senza prefisso dark:");
+
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      const clmSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
+      assert.ok(tdSrc.includes("<ExamWorkloadBadge"), "TeacherDashboard deve montare ExamWorkloadBadge");
+      assert.ok(clmSrc.includes("<ClassroomPacingStrip"), "ClassroomLiveMonitor deve montare ClassroomPacingStrip");
+    });
+
+    await runTest("Round 27 Evoluzioni Punto 8: Express 5, lazy tabs TeacherDashboard, calibrazione storica durata e pacing nel tabellone/PDF", async () => {
+      // 1. Express 5 /api catch-all returns clean JSON 404 and server.ts has no legacy wildcard syntax
+      const notFoundRes = await fetch(`http://127.0.0.1:${port}/api/round27-nonexistent`);
+      assert.equal(notFoundRes.status, 404);
+      const notFoundJson = (await notFoundRes.json()) as Record<string, unknown>;
+      assert.ok(typeof notFoundJson.error === "string" && notFoundJson.error.length > 0);
+
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(
+        !serverSrc.includes('app.all("/api/*"') && !serverSrc.includes('app.get("*"'),
+        "server.ts deve usare middleware Express 5 compatibili senza wildcard '*' legacy"
+      );
+
+      // 2. Historical workload duration calibration unit tests
+      const { estimateExamWorkload, calibrateWorkloadFromHistory } = await import("../src/utils/examWorkload");
+      const sampleQuiz = {
+        title: "Verifica Storia",
+        multipleChoice: Array.from({ length: 10 }, (_, i) => ({
+          id: `mc${i}`,
+          question: `Domanda ${i + 1} sulla storia contemporanea europea?`,
+          options: ["A", "B", "C", "D"],
+        })),
+        openEnded: [
+          { id: "oe1", question: "Spiega brevemente le cause principali." },
+          { id: "oe2", question: "Argomenta e confronta i due periodi storici analizzati." },
+        ],
+      };
+      const baseEst = estimateExamWorkload(sampleQuiz);
+      assert.ok(baseEst !== null && baseEst.standardMinutes > 0, "Stima base deve essere calcolata");
+
+      const baseStartIso = "2026-03-10T09:00:00.000Z";
+      const slowSessions = [
+        { sessionId: "sess-1", pin: "PIN111", createdAt: baseStartIso },
+      ];
+      // 5 deliveries all taking ~1.5x the theoretical standardMinutes
+      const targetSlowMins = Math.round(baseEst!.standardMinutes * 1.5);
+      const slowSubs = [-2, -1, 0, 1, 2].map((delta) => ({
+        Session_Id: "sess-1",
+        Pin: "PIN111",
+        Tipo: "Quiz" as const,
+        Domande_Esame: JSON.stringify(sampleQuiz),
+        Timestamp: new Date(Date.parse(baseStartIso) + (targetSlowMins + delta) * 60_000).toISOString(),
+      }));
+      const slowCal = calibrateWorkloadFromHistory(baseEst, sampleQuiz, slowSubs, slowSessions);
+      assert.ok(slowCal !== null, "Con 5 consegne valide la calibrazione storica deve attivarsi");
+      assert.ok(
+        slowCal!.factor > 1.1 && slowCal!.factor <= 1.65,
+        `Fattore atteso > 1.1 e <= 1.65, ottenuto ${slowCal!.factor}`
+      );
+      assert.ok(
+        slowCal!.calibratedStandardMinutes > baseEst!.standardMinutes,
+        "Durata calibrata deve aumentare per classi più lente"
+      );
+      assert.ok(
+        slowCal!.calibratedBesDsaMinutes >= slowCal!.calibratedStandardMinutes,
+        "Durata BES/DSA calibrata deve includere +30%"
+      );
+      assert.equal(slowCal!.sessionsAnalyzed, 1);
+      assert.equal(slowCal!.deliveriesAnalyzed, 5);
+      assert.equal(slowCal!.matchedType, "Quiz");
+
+      // Fast class (< 1.0x factor)
+      const targetFastMins = Math.max(5, Math.round(baseEst!.standardMinutes * 0.7));
+      const fastSubs = [-1, 0, 1, 2].map((delta) => ({
+        Session_Id: "sess-1",
+        Pin: "PIN111",
+        Tipo: "Quiz" as const,
+        Domande_Esame: JSON.stringify(sampleQuiz),
+        Timestamp: new Date(Date.parse(baseStartIso) + (targetFastMins + delta) * 60_000).toISOString(),
+      }));
+      const fastCal = calibrateWorkloadFromHistory(baseEst, sampleQuiz, fastSubs, slowSessions);
+      assert.ok(fastCal !== null && fastCal.factor < 1.0 && fastCal.factor >= 0.65, "Classe rapida deve produrre fattore in [0.65, 1.0)");
+
+      // Insufficient samples (< 2 deliveries) returns null cleanly
+      const tooFew = calibrateWorkloadFromHistory(baseEst, sampleQuiz, slowSubs.slice(0, 1), slowSessions);
+      assert.equal(tooFew, null, "Con meno di 2 consegne misurate non deve sovrascrivere la stima base");
+
+      // 3. End-of-session pacing summary inside buildExamLedgerSummary
+      const { buildExamLedgerSummary } = await import("../src/utils/examAnalytics");
+      const pacingSessions = [
+        {
+          sessionId: "sess-p1",
+          pin: "P555",
+          createdAt: "2026-03-12T08:00:00.000Z",
+          expiry: "2026-03-12T08:45:00.000Z",
+          maxExtendedExpiry: "2026-03-12T08:55:00.000Z",
+          besOptions: { extraTimePercent: 30 },
+        },
+      ];
+      const pacingSubs: any[] = [
+        { id: "p1", Nome: "Anna", Pin: "P555", Session_Id: "sess-p1", Tipo: "Quiz", Voto_Suggerito: "8", Timestamp: "2026-03-12T08:25:00.000Z" },
+        { id: "p2", Nome: "Luca", Pin: "P555", Session_Id: "sess-p1", Tipo: "Quiz", Voto_Suggerito: "7", Timestamp: "2026-03-12T08:35:00.000Z" },
+        { id: "p3", Nome: "Sara", Pin: "P555", Session_Id: "sess-p1", Tipo: "Quiz", Voto_Suggerito: "6", Timestamp: "2026-03-12T08:45:00.000Z" },
+      ];
+      const ledgerWithPacing = buildExamLedgerSummary(pacingSubs, { sessions: pacingSessions });
+      assert.ok(ledgerWithPacing.pacingSummary !== null, "pacingSummary deve essere popolato quando le sessioni combaciano");
+      assert.equal(ledgerWithPacing.pacingSummary!.measuredCount, 3);
+      assert.equal(ledgerWithPacing.pacingSummary!.avgMinutes, 35);
+      assert.equal(ledgerWithPacing.pacingSummary!.medianMinutes, 35);
+      assert.equal(ledgerWithPacing.pacingSummary!.minMinutes, 25);
+      assert.equal(ledgerWithPacing.pacingSummary!.maxMinutes, 45);
+      assert.equal(ledgerWithPacing.pacingSummary!.scheduledMinutes, 45);
+      assert.equal(ledgerWithPacing.pacingSummary!.extensionMinutes, 10);
+      assert.equal(ledgerWithPacing.pacingSummary!.besExtraPercent, 30);
+
+      const ledgerWithoutSessions = buildExamLedgerSummary(pacingSubs);
+      assert.equal(ledgerWithoutSessions.pacingSummary, null, "Senza metadati sessione pacingSummary deve restare null");
+
+      // 4. Wiring checks across TeacherDashboard, PrintableLedgerModal, and pdfExport
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      const ledgerModalSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/PrintableLedgerModal.tsx"), "utf8");
+      const pdfExportSrc = fs.readFileSync(path.resolve(process.cwd(), "src/utils/pdfExport.ts"), "utf8");
+      assert.ok(
+        tdSrc.includes('lazyWithRetry(() => import("./TeacherByStudentTab")') &&
+          tdSrc.includes('lazyWithRetry(() => import("./TeacherByClassTab")') &&
+          tdSrc.includes('import("./TeacherChronologicalTable")'),
+        "TeacherDashboard deve caricare in lazy-loading i tab secondari"
+      );
+      assert.ok(
+        tdSrc.includes("historicalSubmissions={submissions}") &&
+          tdSrc.includes("historicalSessions={activeSessions}") &&
+          tdSrc.includes("sessions={activeSessions}"),
+        "TeacherDashboard deve passare storico a ExamWorkloadBadge e sessioni a PrintableLedgerModal"
+      );
+      assert.ok(
+        ledgerModalSrc.includes("Tempi e Pacing Sessione") &&
+          pdfExportSrc.includes("Tempi e Pacing Sessione:"),
+        "PrintableLedgerModal e exportExamLedgerPdf devono esporre la sintesi pacing di fine sessione"
       );
     });
   } finally {

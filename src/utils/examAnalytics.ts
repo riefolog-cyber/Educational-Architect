@@ -1062,6 +1062,30 @@ export function computeGradeDistribution(submissions: SavedSubmission[]): GradeD
   };
 }
 
+export interface ExamLedgerSessionRef {
+  pin?: string | null;
+  sessionId?: string | null;
+  createdAt?: string | null;
+  expiry?: string | null;
+  maxExtendedExpiry?: string | null;
+  besOptions?: {
+    extraTimePercent?: number;
+  } | null;
+}
+
+export interface ExamLedgerPacingSummary {
+  measuredCount: number;
+  totalCount: number;
+  avgMinutes: number;
+  medianMinutes: number;
+  minMinutes: number;
+  maxMinutes: number;
+  scheduledMinutes: number | null;
+  extensionMinutes: number;
+  extendedSessionsCount: number;
+  besExtraPercent: number | null;
+}
+
 export interface ExamLedgerRow {
   submissionId: string;
   studentLabel: string;
@@ -1089,17 +1113,132 @@ export interface ExamLedgerSummary {
   classes: string[];
   distribution: GradeDistributionSummary;
   filaEquity: FilaEquitySummary;
+  pacingSummary: ExamLedgerPacingSummary | null;
   rows: ExamLedgerRow[];
+}
+
+function parseIsoMs(raw: string | null | undefined): number {
+  const s = String(raw ?? "").trim();
+  if (!s) return NaN;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+export function computeExamLedgerPacing(
+  submissions: SavedSubmission[],
+  sessions?: ExamLedgerSessionRef[]
+): ExamLedgerPacingSummary | null {
+  if (!Array.isArray(submissions) || submissions.length === 0) return null;
+  if (!Array.isArray(sessions) || sessions.length === 0) return null;
+
+  const bySessionId = new Map<string, ExamLedgerSessionRef>();
+  const byPin = new Map<string, ExamLedgerSessionRef>();
+
+  for (const s of sessions) {
+    if (!s) continue;
+    const sid = String(s.sessionId ?? "").trim();
+    if (sid) bySessionId.set(sid, s);
+    const pin = String(s.pin ?? "").trim().toUpperCase();
+    if (pin && !byPin.has(pin)) byPin.set(pin, s);
+  }
+
+  const durations: number[] = [];
+  const matchedSessions = new Set<ExamLedgerSessionRef>();
+
+  for (const sub of submissions) {
+    if (!sub) continue;
+    const sid = String(sub.Session_Id ?? "").trim();
+    const pin = String(sub.Pin ?? "").trim().toUpperCase();
+    const session = (sid && bySessionId.get(sid)) || (pin && byPin.get(pin)) || null;
+    if (!session) continue;
+    matchedSessions.add(session);
+
+    const startMs = parseIsoMs(session.createdAt);
+    const endMs = parseIsoMs(sub.Timestamp);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
+    const mins = (endMs - startMs) / 60_000;
+    if (mins >= 2 && mins <= 240) {
+      durations.push(mins);
+    }
+  }
+
+  if (durations.length === 0) return null;
+
+  durations.sort((a, b) => a - b);
+  const sum = durations.reduce((acc, v) => acc + v, 0);
+  const avgMinutes = Math.round(sum / durations.length);
+  const mid = Math.floor(durations.length / 2);
+  const rawMedian =
+    durations.length % 2 === 1
+      ? durations[mid]
+      : (durations[mid - 1] + durations[mid]) / 2;
+  const medianMinutes = Math.round(rawMedian);
+  const minMinutes = Math.round(durations[0]);
+  const maxMinutes = Math.round(durations[durations.length - 1]);
+
+  const scheduledValues: number[] = [];
+  let maxExtensionMinutes = 0;
+  let extendedSessionsCount = 0;
+  let maxBesExtraPercent = 0;
+
+  for (const session of matchedSessions) {
+    const startMs = parseIsoMs(session.createdAt);
+    const expMs = parseIsoMs(session.expiry);
+    if (Number.isFinite(startMs) && Number.isFinite(expMs) && expMs > startMs) {
+      const sched = Math.round((expMs - startMs) / 60_000);
+      if (sched >= 5 && sched <= 360) scheduledValues.push(sched);
+    }
+
+    const extMs = parseIsoMs(session.maxExtendedExpiry);
+    if (Number.isFinite(expMs) && Number.isFinite(extMs) && extMs > expMs) {
+      const extMins = Math.round((extMs - expMs) / 60_000);
+      if (extMins >= 1 && extMins <= 180) {
+        extendedSessionsCount++;
+        if (extMins > maxExtensionMinutes) maxExtensionMinutes = extMins;
+      }
+    }
+
+    const besPct = Number(session.besOptions?.extraTimePercent ?? 0);
+    if (Number.isFinite(besPct) && besPct > maxBesExtraPercent) {
+      maxBesExtraPercent = Math.round(besPct);
+    }
+  }
+
+  let scheduledMinutes: number | null = null;
+  if (scheduledValues.length > 0) {
+    scheduledValues.sort((a, b) => a - b);
+    scheduledMinutes = scheduledValues[Math.floor(scheduledValues.length / 2)];
+  }
+
+  return {
+    measuredCount: durations.length,
+    totalCount: submissions.length,
+    avgMinutes,
+    medianMinutes,
+    minMinutes,
+    maxMinutes,
+    scheduledMinutes,
+    extensionMinutes: maxExtensionMinutes,
+    extendedSessionsCount,
+    besExtraPercent: maxBesExtraPercent > 0 ? maxBesExtraPercent : null,
+  };
 }
 
 export function buildExamLedgerSummary(
   submissions: SavedSubmission[],
-  options?: { examTitle?: string; pin?: string; blindMode?: boolean; filterLabel?: string }
+  options?: {
+    examTitle?: string;
+    pin?: string;
+    blindMode?: boolean;
+    filterLabel?: string;
+    sessions?: ExamLedgerSessionRef[];
+  }
 ): ExamLedgerSummary {
   const safeList = Array.isArray(submissions) ? [...submissions] : [];
   const blindMode = Boolean(options?.blindMode);
   const distribution = computeGradeDistribution(safeList);
   const filaEquity = computeFilaEquitySummary(safeList);
+  const pacingSummary = computeExamLedgerPacing(safeList, options?.sessions);
 
   const pin =
     String(
@@ -1198,6 +1337,7 @@ export function buildExamLedgerSummary(
     classes: Array.from(classSet).sort((a, b) => a.localeCompare(b, "it", { numeric: true })),
     distribution,
     filaEquity,
+    pacingSummary,
     rows,
   };
 }

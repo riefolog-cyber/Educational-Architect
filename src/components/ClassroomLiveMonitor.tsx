@@ -59,6 +59,8 @@ import { copyTextToClipboard, downloadBlobFile } from "../utils";
 import { primeExamAlertAudio, playExamExpirySound } from "../utils/examSoundAlert";
 import { parseExamExpiryMs } from "../utils/examTimeGate";
 import { collectExtendedSessionDeadlines } from "../utils/examExpiryGrading";
+import ClassroomPacingStrip from "./ClassroomPacingStrip";
+import type { LivePacingSessionWindow, LivePacingStudentInput } from "../utils/liveClassroomPacing";
 
 interface LiveStudentData {
   id: string;
@@ -968,6 +970,61 @@ export default function ClassroomLiveMonitor({
   }, [students]);
 
   const activeMonitoredSession = sessions.find((s) => (s.pin || "").trim().toUpperCase() === cleanPin);
+
+  const pacingNowMs = currentTime + serverClockOffsetMs;
+
+  const pacingStudents = useMemo<LivePacingStudentInput[]>(() => {
+    const out: LivePacingStudentInput[] = [];
+    for (const s of resolvedStudents) {
+      if (s.status === "offline") continue;
+      out.push({
+        id: s.id,
+        displayLabel: getMonitorName(s),
+        status: s.status,
+        locked: Boolean(s.locked),
+        progressPercent: Number.isFinite(s.currentProgressPercent) ? s.currentProgressPercent : 0,
+        answeredCount: Number.isFinite(s.answeredCount) ? s.answeredCount : 0,
+      });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedStudents, blindLimMode, zeroPiiLookupMap, cleanPin]);
+
+  const pacingSessionWindow = useMemo<LivePacingSessionWindow>(() => {
+    const expiryMs = parseExamExpiryMs(activeMonitoredSession?.expiry);
+    let startMs: number | null = null;
+    if (activeMonitoredSession?.createdAt) {
+      const parsedCreated = Date.parse(activeMonitoredSession.createdAt);
+      if (Number.isFinite(parsedCreated)) startMs = parsedCreated;
+    }
+    if (startMs === null) {
+      for (const s of resolvedStudents) {
+        if (!s.joinedAt) continue;
+        const joined = Date.parse(s.joinedAt);
+        if (Number.isFinite(joined) && (startMs === null || joined < startMs)) {
+          startMs = joined;
+        }
+      }
+    }
+    return { startMs, expiryMs };
+  }, [activeMonitoredSession?.createdAt, activeMonitoredSession?.expiry, resolvedStudents]);
+
+  const handleSelectStalledStudentForNotice = React.useCallback(
+    (studentId: string) => {
+      const target = resolvedStudents.find((s) => s.id === studentId);
+      setFilter("all");
+      setSearch("");
+      setNoticeError(null);
+      setNoticeTargetId(studentId);
+      setNoticeText(target?.teacherNotice || "Hai bisogno di aiuto o chiarimenti su una domanda?");
+    },
+    [resolvedStudents]
+  );
+
+  const handleExtendPacingTenMinutes = React.useCallback(() => {
+    if (!onExtendSessionTime || !cleanPin) return;
+    void onExtendSessionTime(cleanPin, 10);
+  }, [onExtendSessionTime, cleanPin]);
 
   const noticeTargetClasses = useMemo(() => {
     const clsSet = new Set<string>(distinctClasses);
@@ -3148,7 +3205,7 @@ export default function ClassroomLiveMonitor({
                       }
                     }}
                     title="Copia l'elenco degli assenti pronto da incollare sul registro di classe"
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-100 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-200/80 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     {copiedMissingList ? (
                       <Check className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
@@ -3184,7 +3241,7 @@ export default function ClassroomLiveMonitor({
                         }
                       }}
                       title="Clicca per copiare il codice anonimo dell'alunno (utile se ha smarrito il talloncino)"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-100 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-200/80 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs transition-colors cursor-pointer"
                     >
                       <span className="font-mono font-bold text-blue-700 dark:text-blue-300 tabular-nums">{entry.code}</span>
                       {!blindLimMode && (
@@ -3204,12 +3261,27 @@ export default function ClassroomLiveMonitor({
         );
       })()}
 
+      {/* Proactive Live Classroom Pacing & Silent-Stall Strip */}
+      <ClassroomPacingStrip
+        students={pacingStudents}
+        sessionWindow={pacingSessionWindow}
+        nowMs={pacingNowMs}
+        onExtendTenMinutes={
+          onExtendSessionTime && activeMonitoredSession?.active !== false
+            ? handleExtendPacingTenMinutes
+            : undefined
+        }
+        extending={extendingSessionPin === cleanPin}
+        onSelectStudentForNotice={handleSelectStalledStudentForNotice}
+      />
+
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
         <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 text-slate-500 dark:text-[#6F7B91] absolute left-3 top-2.5" />
           <input
             type="text"
+            aria-label="Cerca alunno nel monitoraggio live"
             placeholder={
               blindLimMode
                 ? "Cerca codice anonimo (es. STU-7K4M9P)..."
@@ -3787,6 +3859,7 @@ export default function ClassroomLiveMonitor({
                       >
                         <input
                           type="text"
+                          aria-label="Messaggio di avviso rapido per lo studente"
                           value={noticeText}
                           onChange={(e) => setNoticeText(e.target.value)}
                           placeholder={`Scrivi un avviso rapido a ${getMonitorName(student)} (es. 'Mancano 5 minuti, procedi alla consegna')...`}

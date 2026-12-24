@@ -117,6 +117,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
           <input
             ref={libraryImportRef}
             type="file"
+            aria-label="Importa file di backup libreria verifiche"
             accept=".json,application/json"
             onChange={onImportBackupFileChange}
             className="hidden"
@@ -172,6 +173,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
             <Search className="w-3.5 h-3.5 text-slate-500 dark:text-[#6F7B91] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
+              aria-label="Cerca verifica per titolo nella libreria"
               placeholder="Cerca verifica per titolo..."
               value={librarySearch}
               onChange={(e) => onLibrarySearchChange(e.target.value)}
@@ -273,6 +275,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                   >
                     <input
                       type="text"
+                      aria-label="Nuovo titolo della verifica"
                       value={renamingTitle}
                       onChange={(e) => onRenamingTitleChange(e.target.value)}
                       onKeyDown={(e) => {

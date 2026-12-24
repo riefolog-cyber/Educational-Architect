@@ -2256,7 +2256,10 @@ export function sanitizeAiHtml(rawHtml: string): string {
           const rawHref = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? "").trim();
           // Strip ASCII control characters & whitespace before protocol check
           const normalizedHref = rawHref.replace(/[\u0000-\u0020\u007f]+/g, "");
-          if (/^(?:https?:\/\/|mailto:|#)/i.test(normalizedHref)) {
+          const hasDisallowedUrlChars =
+            /\\|%0[ad]/i.test(normalizedHref) ||
+            /^mailto:.*[\r\n]/i.test(rawHref);
+          if (!hasDisallowedUrlChars && /^(?:https?:\/\/|mailto:|#)/i.test(normalizedHref)) {
             const escapedHref = rawHref
               .replace(/[\u0000-\u001f\u007f]+/g, "")
               .replace(/"/g, "&quot;")
