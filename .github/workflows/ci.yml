@@ -40,3 +40,6 @@ jobs:
 
       - name: Production build
         run: bun run build
+
+      - name: Smoke E2E tests
+        run: bun scripts/smoke-e2e.ts
