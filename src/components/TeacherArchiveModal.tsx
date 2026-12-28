@@ -18,6 +18,7 @@ import {
   selectSubmissionsForArchive,
 } from "../utils/archiveCleanup";
 import { downloadBlobFile } from "../utils";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 
 export interface ArchiveExamOption {
   key: string;
@@ -81,9 +82,18 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
     text: string;
   } | null>(null);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  busyRef.current = purging || exporting;
+
+  useDialogFocusTrap(isOpen, dialogRef, {
+    onEscape: () => {
+      if (!busyRef.current) onCloseRef.current();
+    },
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -99,17 +109,6 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
       setStatusMessage(null);
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !purging && !exporting) {
-        onCloseRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, purging, exporting]);
 
   const matchingSubmissions = useMemo(
     () =>
@@ -286,8 +285,10 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
       className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-slate-700 dark:text-[#C6D0DF] shadow-[0_24px_80px_rgba(0,0,0,0.65)] my-8"
+        className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl max-w-2xl w-full p-5 sm:p-7 space-y-5 text-left text-slate-700 dark:text-[#C6D0DF] shadow-[0_24px_80px_rgba(0,0,0,0.65)] my-8 outline-none"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[#DCE2EC] dark:border-white/[0.08] pb-4">
@@ -506,6 +507,8 @@ export const TeacherArchiveModal: React.FC<TeacherArchiveModalProps> = ({
 
         {statusMessage && (
           <div
+            role={statusMessage.type === "error" ? "alert" : "status"}
+            aria-live={statusMessage.type === "error" ? "assertive" : "polite"}
             className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
               statusMessage.type === "success"
                 ? "bg-blue-50/90 dark:bg-blue-950/40 border-blue-500/35 text-blue-800 dark:text-blue-200"

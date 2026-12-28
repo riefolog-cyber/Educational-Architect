@@ -7,9 +7,6 @@ import {
   getDocs, 
   getDocsFromCache,
   doc, 
-  setDoc, 
-  addDoc,
-  getDoc,
   query, 
   where,
   orderBy,
@@ -26,7 +23,6 @@ import {
   AlertCircle,
   CheckCircle, 
   Search, 
-  Trash2, 
   Download, 
   Clock, 
   ArrowLeft,
@@ -37,22 +33,15 @@ import {
   Eye,
   Wand2,
   Printer,
-  Shuffle,
-  Users,
   ChevronDown,
   ChevronUp,
-  Award,
-  BarChart2,
   HelpCircle,
   Layers,
   Copy,
   Check,
   PlusCircle,
-  Undo2,
   FileUp,
   Archive,
-  Volume2,
-  Square,
   GraduationCap,
   Unlock,
   KeyRound,
@@ -71,10 +60,9 @@ import {
   OperationType,
   getAuthHeaders,
 } from "../firebase";
-import { SavedSubmission, LiveSessionSummary, ExamSummary, StudentSummary, ClassSummary, AiModalPrefill, BesOptions } from "../types";
-import { TTS_VOICE_OPTIONS, TtsVoiceName, pickBestItalianSpeechVoice } from "../utils/speechUtils";
-import { serializeExamForSubmission, serializeBoundedJson } from "../utils/submissionSerialization";
-import { MAX_OFFLINE_RECEIPT_JSON_BYTES, parseOfflineSubmissionReceipts } from "../utils/offlineReceipt";
+import { SavedSubmission, LiveSessionSummary, ExamSummary, StudentSummary, ClassSummary, AiModalPrefill } from "../types";
+import { TtsVoiceName, pickBestItalianSpeechVoice } from "../utils/speechUtils";
+import { serializeBoundedJson } from "../utils/submissionSerialization";
 import {
   normalizeClassLabel,
   parseAllowedClassList,
@@ -83,12 +71,10 @@ import {
   buildClassSummaries,
   UNSPECIFIED_CLASS_LABEL
 } from "../utils/classGrouping";
-import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, formatSelfAssessmentDisplay, isFibAnswerCorrect, extractFibExpected, mcWeightedScore, fibWeightedScore, detectGibberish, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isEvaluationPending, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, sanitizeAiHtml, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, evaluateMcSelection, copyTextToClipboard, downloadBlobFile } from "../utils";
+import { formatItalianDateTime, formatItalianScholasticGrade, formatObjectiveScoreLabel, isFibAnswerCorrect, mcWeightedScore, fibWeightedScore, detectGradeDiscrepancy, parseFlexibleTimestampMs, parseItalianGrade, computeGradeBreakdown, extractBreakdownFromSubmission, auditSubjectiveEvaluation, applySubjectiveRetouchToDetails, isSubmissionPendingGrade, getPendingSubjectiveCount, safeParseJson, isWorkbookExamData, collectExamMultipleChoice, collectQuizOpenEnded, collectWorkbookFillInTheBlank, collectWorkbookReflections, copyTextToClipboard } from "../utils";
 import {
-  deriveStudentPseudonym,
   getSubmissionBlindCode,
   getStudentRosterBlindCode,
-  scrubAnswersForAi,
 } from "../utils/privacyPseudonym";
 import {
   autoCorrectExamJSON,
@@ -121,7 +107,7 @@ import ExamWorkloadBadge from "./ExamWorkloadBadge";
 import { computeStudentProgressTrend, StudentGradeSample } from "../utils/studentTrend";
 import { ClassSubmissionSample } from "../utils/classDistribution";
 import { parseSelfAssessmentGrade } from "../utils/metacognitiveCalibration";
-import { chunkArray, countTodaySubmissions } from "../utils/archiveCleanup";
+import { countTodaySubmissions } from "../utils/archiveCleanup";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 import { useExamLaunchConfig } from "../hooks/useExamLaunchConfig";
 const TeacherChronologicalTable = lazyWithRetry(
@@ -130,12 +116,18 @@ const TeacherChronologicalTable = lazyWithRetry(
 );
 const TeacherByStudentTab = lazyWithRetry(() => import("./TeacherByStudentTab"), "teacher_by_student_tab");
 const TeacherByClassTab = lazyWithRetry(() => import("./TeacherByClassTab"), "teacher_by_class_tab");
+const TeacherByExamTab = lazyWithRetry(() => import("./TeacherByExamTab"), "teacher_by_exam_tab");
+const TeacherAiReviewPanel = lazyWithRetry(() => import("./TeacherAiReviewPanel"), "teacher_ai_review_panel");
+const TeacherSessionControlsGrid = lazyWithRetry(
+  () => import("./TeacherSessionControlsGrid").then((m) => ({ default: m.TeacherSessionControlsGrid })),
+  "teacher_session_controls_grid"
+);
+import { handleTablistKeyDown } from "../utils/tablistKeyboard";
 const ExamLibraryPanel = lazyWithRetry(() => import("./ExamLibraryPanel"), "exam_library");
 const AiExamGeneratorModal = lazyWithRetry(() => import("./AiExamGeneratorModal"), "ai_exam_gen");
 const ClassroomLiveMonitor = lazyWithRetry(() => import("./ClassroomLiveMonitor"), "live_monitor");
 const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "printable_report");
 const PrintableLedgerModal = lazyWithRetry(() => import("./PrintableLedgerModal"), "printable_ledger");
-const ExamItemAnalysisPanel = lazyWithRetry(() => import("./ExamItemAnalysisPanel"), "item_analysis");
 const SubmissionDetailModal = lazyWithRetry(() => import("./SubmissionDetailModal"), "submission_detail");
 const ExamPreviewModal = lazyWithRetry(() => import("./ExamPreviewModal"), "exam_preview");
 const GoogleFormsImportModal = lazyWithRetry(() => import("./GoogleFormsImportModal"), "google_forms_import");
@@ -161,40 +153,28 @@ import {
   stripExamAnswers,
   restoreExamFromTeacherSources,
   validateExamKeysForLaunch,
-  reconstructExamMcOrder,
-  applyMcOptionOrderToExam,
 } from "../utils/examSecurity";
 import { extractReusableExamFromSubmissions } from "../utils/examPreview";
-import { sanitizeCsvCell, formatPlainRegisterNote } from "../utils/gradebookExport";
-import { fetchWithAuthRetry, fetchWithTimeout, isTransientProxyStatus, parseRetryAfterMs, withPromiseTimeout, sleepAbortable } from "../utils/networkResilience";
+import { fetchWithAuthRetry, fetchWithTimeout, withPromiseTimeout } from "../utils/networkResilience";
 import {
-  buildDeterministicSubmissionDocId,
-  countDeferredSelfEvaluatingLiveStudents,
-  mergeLiveExpirySnapshots,
   partitionPendingNvSubmissions,
   selectAutoRecoverableExpiredNvSubmissions,
   selectDueSessionExpiryFinalizations,
   selectOrphanedArchivedSessionsToPurge,
-  selectPendingNvSubmissionsForSession,
-  selectUnsubmittedExpiredLiveStudents,
-  type LiveStudentExpirySnapshot,
 } from "../utils/examExpiryGrading";
 import {
   ZeroPiiClassRoster,
   buildZeroPiiLookupMap,
   clearZeroPiiSessionCache,
   extractZeroPiiCodeFromEntity,
-  formatSubmissionEmailOrCode,
   getSubmissionStudentGroupKey,
   inferClassFromZeroPiiCode,
   isValidZeroPiiCode,
   isZeroPiiSubmission,
-  isZeroPiiSyntheticEmail,
   loadZeroPiiSessionCache,
   normalizeZeroPiiCode,
   resolveZeroPiiDisplayName,
   saveZeroPiiSessionCache,
-  sortZeroPiiRostersByClass,
 } from "../utils/zeroPiiRoster";
 
 interface TeacherDashboardProps {
@@ -296,211 +276,7 @@ function clusterInfractionsHint(log: any[]): string | null {
   return `⚠️ ${maxBurst} episodi ravvicinati${bursts > 1 ? ` in ${bursts} raffiche` : ""}: schema compatibile con consultazione esterna. Episodi isolati e brevi restano fisiologici (notifiche, rotazione schermo).`;
 }
 
-/**
- * Re-runs the real AI evaluation through the same queue used by students.
- * Teacher recalculation must never invent a grade: it waits for the AI verdict
- * and returns the evaluation object produced by the server.
- */
-async function requestAiReevaluation(
-  payload: any,
-  onQueueProgress?: (info: { status: "pending" | "processing"; position?: number }) => void,
-  signal?: AbortSignal
-): Promise<any> {
-  const throwIfAborted = () => {
-    if (signal?.aborted) {
-      const err = new Error("Ricalcolo interrotto.");
-      err.name = "AbortError";
-      throw err;
-    }
-  };
-  const sleepWithSignal = (ms: number) => sleepAbortable(ms, signal);
-
-  throwIfAborted();
-
-  const ENQUEUE_TIMEOUT_MS = 40_000;
-  const MAX_ENQUEUE_ATTEMPTS = 3;
-  const MAX_REENQUEUES = 4;
-
-  const enqueueOnce = async () => {
-    throwIfAborted();
-
-    let enqueueResp: Response | null = null;
-    let lastEnqueueErr: any = null;
-    const enqueueBody = JSON.stringify({ ...payload, preferInline: true });
-
-    for (let attempt = 1; attempt <= MAX_ENQUEUE_ATTEMPTS; attempt++) {
-      throwIfAborted();
-      if (attempt > 1) {
-        await sleepWithSignal(1200 * attempt);
-      }
-      try {
-        const resp = await fetchWithAuthRetry(
-          "/api/evaluate/enqueue",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: enqueueBody,
-          },
-          getAuthHeaders,
-          ENQUEUE_TIMEOUT_MS,
-          signal
-        );
-        if (isTransientProxyStatus(resp.status) && attempt < MAX_ENQUEUE_ATTEMPTS) {
-          lastEnqueueErr = new Error(`Server temporaneamente occupato (HTTP ${resp.status}).`);
-          continue;
-        }
-        enqueueResp = resp;
-        break;
-      } catch (err: any) {
-        if (err?.name === "AbortError" || signal?.aborted) throw err;
-        lastEnqueueErr = err;
-        if (attempt >= MAX_ENQUEUE_ATTEMPTS) throw err;
-      }
-    }
-    if (!enqueueResp) {
-      throw lastEnqueueErr || new Error("Impossibile accodare il ricalcolo sul server.");
-    }
-
-    const enqueueRaw = await enqueueResp.text();
-    let enqueueData: any = {};
-    try {
-      enqueueData = enqueueRaw ? JSON.parse(enqueueRaw) : {};
-    } catch {}
-
-    if (!enqueueResp.ok) {
-      throw new Error(enqueueData?.error || `Errore di rete durante l'accodamento (HTTP ${enqueueResp.status}).`);
-    }
-    if (enqueueData?.status === "failed") {
-      throw new Error(enqueueData?.error || "La correzione IA è fallita sul server.");
-    }
-    return enqueueData;
-  };
-
-  let enqueueData = await enqueueOnce();
-  if (enqueueData?.status === "completed") {
-    if (!enqueueData.evaluation) {
-      throw new Error("Il server non ha restituito la valutazione IA.");
-    }
-    return enqueueData.evaluation;
-  }
-
-  let jobId = enqueueData?.jobId;
-  let jobToken = String(enqueueData?.jobToken || "");
-  if (!jobId) {
-    throw new Error("Il server non ha restituito un identificativo della correzione IA.");
-  }
-
-  onQueueProgress?.({
-    status: enqueueData?.status === "processing" ? "processing" : "pending",
-    position: Number(enqueueData?.position) || undefined,
-  });
-
-  const maxWaitMs = 10 * 60 * 1000;
-  const POLL_TIMEOUT_MS = 15_000;
-  const MAX_CONSECUTIVE_NET_ERRORS = 8;
-  const startedAt = Date.now();
-  let attempt = 0;
-  let consecutiveNetErrors = 0;
-  let reenqueues = 0;
-
-  while (Date.now() - startedAt < maxWaitMs) {
-    throwIfAborted();
-    if (attempt > 0) {
-      const baseDelay =
-        consecutiveNetErrors > 0
-          ? Math.min(1500 * consecutiveNetErrors, 4500)
-          : Math.min(800 + attempt * 150, 3000);
-      await sleepWithSignal(baseDelay + Math.random() * 300);
-    }
-    attempt++;
-
-    const statusUrl = `/api/evaluate/status/${encodeURIComponent(jobId)}`;
-
-    let statusResp: Response;
-    try {
-      statusResp = await fetchWithTimeout(
-        statusUrl,
-        { headers: jobToken ? { "x-job-token": jobToken } : undefined },
-        POLL_TIMEOUT_MS,
-        signal
-      );
-    } catch (err: any) {
-      if (err?.name === "AbortError" || signal?.aborted) throw err;
-      consecutiveNetErrors++;
-      if (consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-        throw err || new Error("Errore di rete prolungato durante la verifica della correzione IA.");
-      }
-      continue;
-    }
-
-    if (isTransientProxyStatus(statusResp.status)) {
-      consecutiveNetErrors++;
-      if (consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-        throw new Error(`Servizio temporaneamente non raggiungibile (HTTP ${statusResp.status}). Riprova tra qualche istante.`);
-      }
-      const retryAfter = statusResp.status === 429 ? parseRetryAfterMs(statusResp) : null;
-      if (retryAfter) {
-        await sleepWithSignal(retryAfter);
-      }
-      continue;
-    }
-
-    consecutiveNetErrors = 0;
-
-    if (statusResp.status === 404) {
-      if (reenqueues < MAX_REENQUEUES) {
-        reenqueues++;
-        await sleepWithSignal(1000 * reenqueues);
-        enqueueData = await enqueueOnce();
-        if (enqueueData?.status === "completed") {
-          if (!enqueueData.evaluation) {
-            throw new Error("Il server non ha restituito la valutazione IA.");
-          }
-          return enqueueData.evaluation;
-        }
-        if (enqueueData?.jobId) {
-          jobId = enqueueData.jobId;
-          jobToken = String(enqueueData.jobToken || "");
-          attempt = 0;
-          continue;
-        }
-      }
-      throw new Error("La sessione di correzione IA è scaduta o il server è stato riavviato. Riprova.");
-    }
-    if (!statusResp.ok) {
-      throw new Error(`Errore di rete durante la verifica della correzione (HTTP ${statusResp.status}).`);
-    }
-
-    let statusData: any;
-    try {
-      statusData = await statusResp.json();
-    } catch {
-      consecutiveNetErrors++;
-      if (consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-        throw new Error("Risposta non valida dal server durante il ricalcolo. Riprova.");
-      }
-      continue;
-    }
-
-    if (statusData.status === "pending" || statusData.status === "processing") {
-      onQueueProgress?.({
-        status: statusData.status,
-        position: typeof statusData.position === "number" ? statusData.position : undefined,
-      });
-    }
-    if (statusData.status === "completed") {
-      if (!statusData.evaluation) {
-        throw new Error("Il server non ha restituito la valutazione IA.");
-      }
-      return statusData.evaluation;
-    }
-    if (statusData.status === "failed") {
-      throw new Error(statusData.error || "La correzione IA è fallita sul server.");
-    }
-  }
-
-  throw new Error("Tempo di attesa per la correzione IA scaduto. Riprova tra qualche minuto.");
-}
+// requestAiReevaluation è caricato dinamicamente da ../utils/teacherAiReeval solo quando il docente avvia un ricalcolo o una chiusura automatica.
 
 const getCurrentTimeHHMM = () => {
   const d = new Date();
@@ -1320,121 +1096,22 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setImportingReceipts(true);
-    let importedCount = 0;
-    let alreadyPresentCount = 0;
-    let invalidCount = 0;
-    let quotaStopped = false;
-    const newlyMerged: SavedSubmission[] = [];
-
     try {
-      const fileList: File[] = Array.from<File>(files).slice(0, 50);
-      for (const file of fileList) {
-        if (quotaStopped) break;
-        if (file.size > MAX_OFFLINE_RECEIPT_JSON_BYTES) {
-          invalidCount += 1;
-          continue;
-        }
-        const text = await file.text().catch(() => "");
-        const parsed = parseOfflineSubmissionReceipts(text);
-        invalidCount += parsed.invalidCount;
-
-        for (const receipt of parsed.receipts) {
-          const payload: Record<string, any> = {
-            ...receipt.submissionData,
-            Docente_Email: String(receipt.submissionData.Docente_Email || user?.email || "").trim(),
-          };
-          let savedOk = false;
-          let existed = false;
-
-          if (dbFirestore) {
-            try {
-              const ref = doc(dbFirestore, "valutazioni", receipt.docId);
-              await withPromiseTimeout(setDoc(ref, payload), 10_000, "Timeout importazione ricevuta.");
-              savedOk = true;
-            } catch (fsErr: any) {
-              if (isFirestoreQuotaExceededError(fsErr)) {
-                quotaStopped = true;
-                noteClientFirestoreQuotaExceeded();
-                setFirestoreQuotaBanner(
-                  "Quota giornaliera gratuita Firestore esaurita: impossibile importare le ricevute sul Cloud oggi. Riprova domani dopo il reset della quota."
-                );
-                break;
-              }
-              // Do not blindly treat permission-denied as "already exists":
-              // fall through to /api/submissions/save which authoritatively distinguishes HTTP 409 (alreadyExists) vs real save/validation error.
-            }
-          }
-
-          if (!savedOk && !existed && !quotaStopped) {
-            try {
-              const resp = await fetchWithAuthRetry(
-                "/api/submissions/save",
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ docId: receipt.docId, submissionData: payload }),
-                },
-                getAuthHeaders,
-                12_000
-              );
-              if (resp.status === 429) {
-                quotaStopped = true;
-                noteClientFirestoreQuotaExceeded();
-                setFirestoreQuotaBanner(
-                  "Quota giornaliera gratuita Firestore esaurita: impossibile importare le ricevute sul Cloud oggi. Riprova domani dopo il reset della quota."
-                );
-                break;
-              }
-              if (resp.ok) {
-                const body = await resp.json().catch(() => ({}));
-                if (body?.alreadyExists) existed = true;
-                else savedOk = true;
-              }
-            } catch {}
-          }
-
-          if (savedOk) {
-            importedCount += 1;
-            newlyMerged.push({ id: receipt.docId, ...payload } as SavedSubmission);
-          } else if (existed) {
-            alreadyPresentCount += 1;
-            newlyMerged.push({ id: receipt.docId, ...payload } as SavedSubmission);
-          } else if (!quotaStopped) {
-            invalidCount += 1;
-          }
-        }
-      }
-
-      if (newlyMerged.length > 0) {
-        setSubmissions((prev) => {
-          const byId = new Map<string, SavedSubmission>();
-          for (const item of prev) byId.set(item.id, item);
-          for (const item of newlyMerged) byId.set(item.id, item);
-          return Array.from(byId.values()).sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
-        });
-      }
-
-      if (quotaStopped) {
-        showNotify(
-          "error",
-          importedCount > 0
-            ? `Importate ${importedCount} ricevute prima del blocco quota giornaliera Firestore. Riprova domani per le restanti.`
-            : "Quota giornaliera Firestore esaurita: conserva i file .json delle ricevute e importali domani dopo il reset.",
-          6500
-        );
-      } else if (importedCount > 0 || alreadyPresentCount > 0) {
-        const parts: string[] = [];
-        if (importedCount > 0) parts.push(`${importedCount} importate nel registro`);
-        if (alreadyPresentCount > 0) parts.push(`${alreadyPresentCount} già presenti`);
-        if (invalidCount > 0) parts.push(`${invalidCount} non valide`);
-        showNotify("success", `Ricevute offline: ${parts.join(", ")}.`, 5500);
-      } else {
-        showNotify(
-          "error",
-          "Nessuna ricevuta consegna valida trovata nei file selezionati.",
-          4500
-        );
-      }
+      const { importOfflineReceiptsOnDemand } = await import("../utils/teacherOfflineReceipts");
+      await importOfflineReceiptsOnDemand({
+        files,
+        userEmail: user?.email || "",
+        onMerged: (newlyMerged) => {
+          setSubmissions((prev) => {
+            const byId = new Map<string, SavedSubmission>();
+            for (const item of prev) byId.set(item.id, item);
+            for (const item of newlyMerged) byId.set(item.id, item);
+            return Array.from(byId.values()).sort((a, b) => safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp));
+          });
+        },
+        onQuotaBanner: (message) => setFirestoreQuotaBanner(message),
+        showNotify,
+      });
     } finally {
       setImportingReceipts(false);
       if (offlineReceiptInputRef.current) {
@@ -3301,313 +2978,60 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
   // Activate exams PIN handler
   const handleActivateSession = async () => {
-    setPinStatus("");
-    const targetPin = pin.trim().toUpperCase();
-    
-    if (!targetPin) {
-      setAppAlert({ msg: "⚠️ Digita un PIN identificativo per attivare la sessione." });
-      return;
-    }
-    if (!expiryTime) {
-      setAppAlert({ msg: "⚠️ Scegli un'ora di scadenza valida per la sessione." });
-      return;
-    }
-
-    let examObj = validateExamJSON(jsonText);
-    if (!examObj && canAutoCorrectStructure(jsonText)) {
-      const repairResult = autoCorrectExamJSON(jsonText, materia.trim());
-      if (repairResult.success) {
-        setJsonText(repairResult.correctedJson);
-        setAutoCorrectionNotice(repairResult);
-        if (repairResult.missingAnswerKeysCount && repairResult.missingAnswerKeysCount > 0) {
-          validateExamJSON(repairResult.correctedJson);
-          setAppAlert({
-            msg: `⚠️ Attivazione sospesa per verifica chiavi: ${repairResult.missingAnswerKeysCount} domanda/e erano prive di chiave corretta e sono state impostate temporaneamente su opzione A (indice 0). Controlla il JSON riparato nell'editor prima di attivare la sessione.`,
-          });
-          return;
-        }
-        examObj = validateExamJSON(repairResult.correctedJson);
-      }
-    }
-
-    if (!examObj) {
-      setAppAlert({ msg: "⚠️ Correggi la sintassi JSON o applica la correzione automatica della struttura prima dell'attivazione." });
-      return;
-    }
-
-    normalizeExamStructure(examObj);
-    
-    if (materia.trim()) {
-      examObj.title = materia.trim();
-    }
-
-    // Set precise expiry timestamp: Today + selected Hour/Minute
-    const expiryDate = new Date();
-    const nowMs = Date.now();
-    if (expiryTime && expiryTime.includes(":")) {
-      const [h, m] = expiryTime.split(":");
-      const parsedH = parseInt(h, 10);
-      const parsedM = parseInt(m, 10);
-      if (!isNaN(parsedH) && !isNaN(parsedM)) {
-        expiryDate.setHours(parsedH, parsedM, 0, 0);
-        // Prevent activating an untouched "current time" default (which would either
-        // expire immediately for students or wrap 24h into tomorrow by 1 second).
-        if (!isExpiryCustom || (expiryDate.getTime() <= nowMs && nowMs - expiryDate.getTime() < 2 * 60 * 1000)) {
-          setAppAlert({
-            msg: "⚠️ L'ora di scadenza coincide con l'ora attuale. Scegli un orario di fine prova futuro oppure usa una scorciatoia (+30m, +1 Ora, +2 Ore) prima di attivare la sessione."
-          });
-          return;
-        }
-        // Smart adjustment: if the teacher explicitly picked an earlier hour today (e.g. tomorrow morning), schedule tomorrow
-        if (expiryDate.getTime() < nowMs) {
-          expiryDate.setDate(expiryDate.getDate() + 1);
-        }
-      } else {
-        setAppAlert({ msg: "⚠️ Scegli un'ora di scadenza valida per la sessione." });
-        return;
-      }
-    } else {
-      setAppAlert({ msg: "⚠️ Scegli un'ora di scadenza valida per la sessione." });
-      return;
-    }
-
-    let filaBExamObj: any = null;
-    if (mixFilaAB) {
-      filaBExamObj = validateExamJSON(filaBExamJson);
-      if (!filaBExamObj && canAutoCorrectStructure(filaBExamJson)) {
-        const repairedB = autoCorrectExamJSON(filaBExamJson, (filaBTitle || `${examObj.title || "Verifica"} (Fila B)`).trim());
-        if (repairedB.success) {
-          if (repairedB.missingAnswerKeysCount && repairedB.missingAnswerKeysCount > 0) {
-            setFilaBExamJson(repairedB.correctedJson);
-            setAppAlert({
-              msg: `⚠️ Fila B: ${repairedB.missingAnswerKeysCount} domanda/e erano prive di chiave corretta (impostate temporaneamente su opzione A). Verifica le risposte corrette della Fila B prima di attivare la sessione.`,
-            });
-            return;
-          }
-          filaBExamObj = validateExamJSON(repairedB.correctedJson);
-        }
-      }
-      if (!filaBExamObj) {
-        setAppAlert({ msg: "⚠️ Hai attivato Fila A/B Mista: genera prima la Variante Fila B con IA o selezionala dalla libreria." });
-        return;
-      }
-      normalizeExamStructure(filaBExamObj);
-      if (!filaBExamObj.title) {
-        filaBExamObj.title = filaBTitle || `${examObj.title || "Esame"} (Fila B)`;
-      }
-    }
-
-    if (dbFirestore) {
-      try {
-        // Safe Protection: Check if this PIN is already active from a different teacher in Firestore and has not expired
-        const docRef = doc(dbFirestore, "active_sessions", targetPin);
-        const currentSessionSnap = await withPromiseTimeout(
-          getDoc(docRef),
-          10_000,
-          "Timeout verifica disponibilità PIN."
-        );
-        if (currentSessionSnap.exists()) {
-          const existingSession = currentSessionSnap.data();
-          const hasNotExpired = existingSession.expiry ? (new Date(existingSession.expiry).getTime() > Date.now()) : true;
-          const isSessionTrulyActive = existingSession.active && hasNotExpired;
-
-          if (isSessionTrulyActive && existingSession.teacherEmail && !belongsToTeacherEmail(existingSession.teacherEmail, user?.email || "")) {
-            setAppAlert({
-              msg: `🚨 CONFLITTO DI PIN BLOCCATO!\n\nIl PIN "${targetPin}" è attualmente attivo ed è gestito da un altro docente (${existingSession.teacherEmail}).\n\nPer evitare collisioni d'esame in aula, la sovrascrittura automatica è stata inibita dal sistema. Scegli o digita un codice PIN diverso per attivare questa sessione.`
-            });
-            setPinStatus(`❌ Errore: Il PIN ${targetPin} è occupato da un altro docente. Prova con un altro PIN.`);
-            return;
-          }
-        }
-
-        // Strip solution keys on the server so students never receive correctIndex/answer in browser memory
-        const createdAtIso = new Date().toISOString();
-        const newSessionId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const prepBody = JSON.stringify({
-          examData: examObj,
-          ...(filaBExamObj ? { filaBExamData: filaBExamObj } : {}),
-          reduceDistractors: besReduceDistractors,
-          pin: targetPin,
-          sessionId: newSessionId,
-          deferSolutions: Boolean(deferSolutions),
-          disableAiOpenGrading: Boolean(disableAiOpenGrading),
-          zeroPiiMode: Boolean(zeroPiiMode),
-        });
-        let prepResp: Response | null = null;
-        let lastPrepErr: any = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          if (attempt > 0) {
-            await new Promise((r) => setTimeout(r, 1200));
-          }
-          try {
-            const candidate = await fetchWithAuthRetry(
-              "/api/session/prepare",
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: prepBody,
-              },
-              getAuthHeaders,
-              20_000
-            );
-            if (isTransientProxyStatus(candidate.status) && attempt === 0) {
-              lastPrepErr = new Error(`Server temporaneamente occupato (HTTP ${candidate.status}).`);
-              continue;
-            }
-            prepResp = candidate;
-            break;
-          } catch (netErr: any) {
-            lastPrepErr = netErr;
-            if (attempt === 1) throw netErr;
-          }
-        }
-        if (!prepResp) {
-          throw lastPrepErr || new Error("Impossibile proteggere le chiavi di risposta sul server.");
-        }
-        const prepData = await prepResp.json().catch(() => ({}));
-        if (!prepResp.ok || !prepData?.sanitizedExam || !prepData?.encryptedAnswerKey) {
-          throw new Error(prepData?.error || "Impossibile proteggere le chiavi di risposta sul server.");
-        }
-        if (mixFilaAB && (!prepData?.sanitizedFilaBExam || !prepData?.encryptedFilaBAnswerKey)) {
-          throw new Error("Impossibile proteggere la variante Fila B sul server.");
-        }
-        const sanitizedExam = prepData.sanitizedExam;
-        const encryptedAnswerKey = prepData.encryptedAnswerKey;
-
-        const besOptionsPayload: BesOptions = {
-          extraTimePercent: besExtraTimePercent,
-          reduceDistractors: besReduceDistractors,
-          autoOpenAccessibilityBar: besAutoOpenBar,
-        };
-
-        const parsedClasses = parseAllowedClassList(targetClass);
-        const cleanTargetClass = parsedClasses.length === 1 ? parsedClasses[0] : (parsedClasses.length === 0 ? normalizeClassLabel(targetClass) : "");
-        const effectiveAllowedClasses = parsedClasses.length > 0 ? parsedClasses : (cleanTargetClass ? [cleanTargetClass] : []);
-        const effectiveRestrictClasses = !!(restrictToAllowedClasses && effectiveAllowedClasses.length > 0);
-
-        // Purge leftovers from any previous run of this same PIN so two different
-        // classes sharing a PIN code can never be mixed inside the live monitor.
-        // Skip the Firestore subcollection scan when activating a brand-new PIN not present in activeSessions.
-        const pinAlreadyExists = activeSessions.some((s) => (s.pin || "").trim().toUpperCase() === targetPin);
-        await purgeLiveStudents(targetPin, { skipFirestorePurge: !pinAlreadyExists });
-
-        // Store heavy exam body + encrypted keys in a dedicated sub-document read ONCE on student entry,
-        // keeping active_sessions/{pin} tiny (~1 KB = 1 Read Unit) for live listeners and session lists.
-        const payloadDocRef = doc(dbFirestore, "active_sessions", targetPin, "payload", "exam");
-        const externalPayloadDoc = {
-          pin: targetPin,
-          sessionId: newSessionId,
-          teacherEmail: user?.email || "docente_sandbox@scuola.it",
-          data: sanitizedExam,
-          encryptedAnswerKey,
-          ...(mixFilaAB && prepData?.sanitizedFilaBExam
-            ? {
-                filaBData: prepData.sanitizedFilaBExam,
-                encryptedFilaBAnswerKey: prepData.encryptedFilaBAnswerKey,
-              }
-            : {}),
-          updatedAt: createdAtIso,
-        };
-        await setDoc(payloadDocRef, externalPayloadDoc);
-
-        const firestoreMetadataPayload = {
-          pin: targetPin,
-          title: examObj.title || "Esame attivato",
-          expiry: expiryDate.toISOString(),
-          teacherEmail: user?.email || "docente_sandbox@scuola.it",
-          teacherId: user?.uid || "mock_teacher",
-          hasExternalPayload: true,
-          randomizeQuestions,
-          deferSolutions,
-          solutionsReleased: !deferSolutions,
-          autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
-          enforceMinSubmitTime,
-          besOptions: besOptionsPayload,
-          allowQuestionReadAloud,
-          allowRecoveryPlan,
-          disableAiOpenGrading,
-          zeroPiiMode,
-          ...(cleanTargetClass ? { targetClass: cleanTargetClass } : {}),
-          ...(effectiveAllowedClasses.length > 0 ? { allowedClasses: effectiveAllowedClasses } : {}),
-          ...(effectiveRestrictClasses ? { restrictToAllowedClasses: true } : {}),
-          mixFilaAB: !!(mixFilaAB && prepData?.sanitizedFilaBExam),
-          ...(mixFilaAB && prepData?.sanitizedFilaBExam
-            ? { filaBTitle: filaBExamObj.title || filaBTitle || `${examObj.title || "Esame"} (Fila B)` }
-            : {}),
-          severityPreset: "normale",
-          active: true,
-          maxExtendedExpiry: "",
-          createdAt: createdAtIso,
-          sessionId: newSessionId,
-          backendUrl: "AI_STUDIO_GENAI_INTEGRATA"
-        };
-
-        await setDoc(docRef, firestoreMetadataPayload);
-
-        // Update local activeSessions list directly instead of re-reading active_sessions from Firestore
-        const createdSummary: LiveSessionSummary = {
-          pin: targetPin,
-          title: firestoreMetadataPayload.title,
-          expiry: firestoreMetadataPayload.expiry,
-          maxExtendedExpiry: null,
-          createdAt: createdAtIso,
-          sessionId: newSessionId,
-          active: true,
-          archived: false,
-          archivedAt: null,
-          teacherEmail: firestoreMetadataPayload.teacherEmail,
-          deferSolutions,
-          solutionsReleased: !deferSolutions,
-          autoReleaseSolutions: !!(deferSolutions && autoReleaseSolutions),
-          enforceMinSubmitTime,
-          solutionsReleasedAt: null,
-          besOptions: besOptionsPayload,
-          mixFilaAB: firestoreMetadataPayload.mixFilaAB,
-          filaBTitle: (firestoreMetadataPayload as any).filaBTitle,
-          allowQuestionReadAloud,
-          allowRecoveryPlan,
-          disableAiOpenGrading,
-          zeroPiiMode,
-          targetClass: cleanTargetClass || undefined,
-          allowedClasses: effectiveAllowedClasses.length > 0 ? effectiveAllowedClasses : undefined,
-          restrictToAllowedClasses: effectiveRestrictClasses,
-        };
+    const { activateSessionOnDemand } = await import("../utils/teacherActivateSession");
+    await activateSessionOnDemand({
+      pin,
+      expiryTime,
+      isExpiryCustom,
+      jsonText,
+      materia,
+      mixFilaAB,
+      filaBExamJson,
+      filaBTitle,
+      randomizeQuestions,
+      deferSolutions,
+      autoReleaseSolutions,
+      enforceMinSubmitTime,
+      besExtraTimePercent,
+      besReduceDistractors,
+      besAutoOpenBar,
+      allowQuestionReadAloud,
+      allowRecoveryPlan,
+      disableAiOpenGrading,
+      zeroPiiMode,
+      targetClass,
+      restrictToAllowedClasses,
+      activeSessions,
+      userEmail: user?.email || "",
+      userUid: user?.uid || "",
+      validateExamJSON,
+      purgeLiveStudents,
+      setPinStatus,
+      setAppAlert,
+      setJsonText,
+      setAutoCorrectionNotice,
+      setFilaBExamJson,
+      setFirestoreQuotaBanner,
+      onSessionActivated: (createdSummary, targetPin, expiryDate) => {
         setActiveSessions((prev) => [createdSummary, ...prev.filter((s) => s.pin !== targetPin)]);
         lastSessionsLoadedAtRef.current = Date.now();
-
-        setPinStatus(`✅ Sessione Live per il PIN ${targetPin} attivata (chiavi protette lato server)! Gli studenti bloccati possono essere sbloccati con 1 click dal Monitor d'Aula.`);
+        setPinStatus(
+          `✅ Sessione Live per il PIN ${targetPin} attivata (chiavi protette lato server)! Gli studenti bloccati possono essere sbloccati con 1 click dal Monitor d'Aula.`
+        );
         setDashboardTab("live_monitor");
         setPin(targetPin);
         setMonitorPin(targetPin);
-        
         const friendlyScadenza = expiryDate.toLocaleString("it-IT", {
           day: "2-digit",
           month: "2-digit",
           hour: "2-digit",
-          minute: "2-digit"
+          minute: "2-digit",
         });
-        setAppAlert({ msg: `Sessione attivata correttamente!\nPIN: ${targetPin}\nScadenza fissata alle: ${friendlyScadenza}` });
-
-      } catch (err: any) {
-        console.error("Firestore activation failed:", err);
-        if (isFirestoreQuotaExceededError(err)) {
-          setFirestoreQuotaBanner(
-            (prev) =>
-              prev ||
-              "Quota giornaliera gratuita Firestore esaurita: l'attivazione di nuove sessioni Cloud tornerà disponibile dopo il reset giornaliero o l'upgrade del database."
-          );
-          const friendlyQuotaMsg =
-            "Quota giornaliera gratuita del database Firestore esaurita: riprova dopo il reset giornaliero oppure attiva il piano Blaze dal banner in alto.";
-          setPinStatus(`❌ ${friendlyQuotaMsg}`);
-          setAppAlert({ msg: `❌ Impossibile attivare la sessione: ${friendlyQuotaMsg}` });
-        } else {
-          setPinStatus(`❌ Errore d'attivazione: ${err.message}`);
-          setAppAlert({ msg: `❌ Errore durante l'attivazione della sessione: ${err.message}` });
-        }
-      }
-    } else {
-      setPinStatus("⚠️ Modalità Sandbox: Database scolastico non connesso. Usa i codici STORIA42 o SCIENZA101 nello Studente.");
-    }
+        setAppAlert({
+          msg: `Sessione attivata correttamente!\nPIN: ${targetPin}\nScadenza fissata alle: ${friendlyScadenza}`,
+        });
+      },
+    });
   };
 
   // AI Exam analysis & criteria reviews handlers
@@ -3862,534 +3286,64 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // Batch archive-and-purge handler invoked after ZIP safety export in TeacherArchiveModal
+  // Batch archive-and-purge handler invoked after ZIP safety export in TeacherArchiveModal (lazy-loaded)
   const handlePurgeArchivedData = async (
     submissionIds: string[],
     sessionPins: string[],
     onProgress: (done: number, total: number) => void
   ): Promise<{ deletedSubmissions: number; deletedSessions: number }> => {
-    if (!dbFirestore) {
-      throw new Error("Database scolastico non disponibile.");
-    }
-
-    const totalOps = submissionIds.length + sessionPins.length;
-    let completed = 0;
-    let deletedSubmissions = 0;
-    let deletedSessions = 0;
-
-    try {
-      const subChunks = chunkArray(submissionIds, 350);
-      for (const chunk of subChunks) {
-        const batch = writeBatch(dbFirestore);
-        for (const id of chunk) {
-          batch.delete(doc(dbFirestore, "valutazioni", id));
-        }
-        await batch.commit();
-        deletedSubmissions += chunk.length;
-        completed += chunk.length;
-        onProgress(completed, totalOps);
-      }
-
-      if (deletedSubmissions > 0) {
-        const idSet = new Set(submissionIds);
+    const { purgeArchivedDataOnDemand } = await import("../utils/teacherArchivePurge");
+    return purgeArchivedDataOnDemand({
+      submissionIds,
+      sessionPins,
+      onProgress,
+      onSubmissionsDeleted: (idSet) => {
         setSubmissions((prev) => prev.filter((sub) => !idSet.has(sub.id)));
         if (selectedSub && idSet.has(selectedSub.id)) {
           setSelectedSub(null);
         }
-      }
-
-      for (const rawPin of sessionPins) {
-        const cleanPin = String(rawPin || "").trim().toUpperCase();
-        if (!cleanPin) continue;
-        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")).catch(() => {});
-        await deleteDoc(doc(dbFirestore, "active_sessions", cleanPin));
-        deletedSessions += 1;
-        completed += 1;
-        onProgress(completed, totalOps);
-      }
-
-      if (deletedSessions > 0) {
-        const pinSet = new Set(sessionPins.map((p) => String(p || "").trim().toUpperCase()));
+      },
+      onSessionsDeleted: (pinSet) => {
         setActiveSessions((prev) => prev.filter((s) => !pinSet.has(String(s.pin || "").trim().toUpperCase())));
-      }
-
-      showNotify(
-        "success",
-        `✅ Archivio completato: rimosse ${deletedSubmissions} consegne e ${deletedSessions} sessioni chiuse dal Cloud.`,
-        5500
-      );
-      return { deletedSubmissions, deletedSessions };
-    } catch (e: any) {
-      reportFirestoreError(e, OperationType.DELETE, "valutazioni/archive_purge");
-      if (isFirestoreQuotaExceededError(e)) {
-        noteClientFirestoreQuotaExceeded();
+      },
+      onQuotaExceeded: () => {
         setFirestoreQuotaBanner(
           (prev) =>
             prev ||
             "Quota giornaliera gratuita Firestore esaurita: le operazioni Cloud sono sospese fino al reset automatico di domani."
         );
-        throw new Error(
-          "Quota giornaliera Firestore esaurita: il backup ZIP è comunque al sicuro sul dispositivo, riprova la pulizia dopo il reset."
-        );
-      }
-      throw e;
-    }
+      },
+      showNotify,
+    });
   };
 
   // Single source of truth: compare the stored grade with an independent
-  // recomputation from exam + answers + evaluations. This removes the old
-  // heuristics (which flagged a correct 5/10 pure-MC test as anomalous).
+  // recomputation from exam + answers + evaluations.
   const hasGradeDiscrepancy = (sub: SavedSubmission): boolean =>
     detectGradeDiscrepancy(sub);
 
-  // Recalculates and repairs a single submission (shared by single click & bulk N.V. retry)
+  // Recalculates and repairs a single submission (shared by single click & bulk N.V. retry, lazy-loaded)
   const recalculateSingleSubmission = async (
     sub: SavedSubmission,
     options?: { silent?: boolean }
   ): Promise<{ grade: string }> => {
-    if (!dbFirestore) {
-      throw new Error("Database scolastico non disponibile.");
-    }
-
-    let effectiveDomandeObj = safeParseJson(sub.Domande_Esame);
-    const ansObj = safeParseJson(sub.Risposte_Studente) || {};
-    let evalObj = safeParseJson(sub.Full_Evaluation) || {};
-
-    // Hydrate objective keys from server vault if deferred solutions were stripped before saving
-    const initialMcList = collectExamMultipleChoice(effectiveDomandeObj);
-    const initialFibList = collectWorkbookFillInTheBlank(effectiveDomandeObj);
-    const hasMissingMcKey = initialMcList.some((q: any) => !evaluateMcSelection(q, 0).hasCorrectKey);
-    const hasMissingFibKey = initialFibList.some((f: any) => !extractFibExpected(f));
-
-    if ((hasMissingMcKey || hasMissingFibKey) && sub.Pin) {
-      try {
-        const unlockResp = await fetchWithAuthRetry(
-          "/api/session/unlock-solutions",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              pin: sub.Pin,
-              sessionId: sub.Session_Id || "",
-              studentEmail: sub.Email || "",
-              studentClass: resolveSubmissionClass(sub),
-              assignedFila: sub.Assigned_Fila || "",
-              mcOptionOrder: safeParseJson(sub.MC_Order) || undefined,
-              examData: effectiveDomandeObj,
-              answers: ansObj,
-              tipo: sub.Tipo || "Quiz",
-            }),
-          },
-          getAuthHeaders,
-          15_000
-        );
-        if (unlockResp.ok) {
-          const unlockData = await unlockResp.json();
-          if (
-            unlockData?.unlocked !== false &&
-            unlockData?.keyRestored !== false &&
-            unlockData?.resolvedDomande &&
-            typeof unlockData.resolvedDomande === "object"
-          ) {
-            effectiveDomandeObj = unlockData.resolvedDomande;
-          }
-        }
-      } catch {
-        // Fall back to teacher library/sibling below
-      }
-    }
-
-    const postVaultMcList = collectExamMultipleChoice(effectiveDomandeObj);
-    const postVaultFibList = collectWorkbookFillInTheBlank(effectiveDomandeObj);
-    if (
-      postVaultMcList.some((q: any) => !evaluateMcSelection(q, 0).hasCorrectKey) ||
-      postVaultFibList.some((f: any) => !extractFibExpected(f))
-    ) {
-      const siblingObjs = submissions
-        .filter((s) => s.id !== sub.id)
-        .map((s) => safeParseJson(s.Domande_Esame))
-        .filter((o) => o && typeof o === "object");
-      const libRes = restoreExamFromTeacherSources(effectiveDomandeObj, {
-        titleHint: sub.Session_Titolo || effectiveDomandeObj?.title,
-        libraryItems: library,
-        fallbackExamObjects: siblingObjs,
-        mcOptionOrder: safeParseJson(sub.MC_Order) || undefined,
-      });
-      if (libRes.restored) {
-        effectiveDomandeObj = libRes.restoredExam;
-      }
-    }
-
-    const verifiedMcList = collectExamMultipleChoice(effectiveDomandeObj);
-    const verifiedFibList = collectWorkbookFillInTheBlank(effectiveDomandeObj);
-    if (
-      verifiedMcList.some((q: any) => !evaluateMcSelection(q, 0).hasCorrectKey) ||
-      verifiedFibList.some((f: any) => !extractFibExpected(f))
-    ) {
-      throw new Error(
-        "Chiavi di correzione oggettive mancanti o non decifrabili per questa consegna: ricalcolo annullato per evitare di azzerare i punteggi MC/FIB."
-      );
-    }
-
-    let newGrade = sub.Voto_Suggerito;
-    let newErrors = sub.Errori_Principali;
-    let newFeedback = sub.Feedback_Generale;
-    let updatedPunteggioMC = sub.Punteggio_MC;
-    let updatedPunteggioFIB = sub.Punteggio_FIB;
-
-    if (sub.Tipo === "Quiz") {
-      const mcList = collectExamMultipleChoice(effectiveDomandeObj);
-      const oeList = collectQuizOpenEnded(effectiveDomandeObj);
-
-      let correctCount = 0;
-      const wrongQuestions: Array<{ number: number; question: string; studentChoice: string; correctChoice: string }> = [];
-
-      mcList.forEach((q: any, idx: number) => {
-        const sel = evaluateMcSelection(q, ansObj.mc?.[q.id]);
-        if (sel.hasCorrectKey && sel.isCorrect) {
-          correctCount++;
-        } else {
-          wrongQuestions.push({
-            number: idx + 1,
-            question: q.question,
-            studentChoice: sel.hasSelection && sel.selectedText ? sel.selectedText : "Nessuna opzione selezionata",
-            correctChoice: sel.correctText || ""
-          });
-        }
-      });
-
-      const hasMcAnswers = Object.keys(ansObj.mc || {}).length > 0;
-      if (!hasMcAnswers && correctCount === 0 && sub.Punteggio_MC && sub.Punteggio_MC > 0) {
-        correctCount = sub.Punteggio_MC;
-      }
-      updatedPunteggioMC = correctCount;
-
-      const isDeferredLocked = Boolean(sub.Soluzioni_Differite);
-      const deferredNotice = "Soluzioni e dettagli degli errori nascosti fino al rilascio da parte del docente.";
-      const clearPendingEvalFlags = (obj: any) => {
-        obj.evaluationMode = "ai";
-        delete obj.requiresManualReview;
-        delete obj.manualReviewReason;
-        delete obj.objectiveKeysMissing;
-      };
-
-      const mcs = mcWeightedScore(mcList, ansObj.mc || {});
-
-      if (oeList.length === 0) {
-        const breakdown = computeGradeBreakdown({
-          tipo: "Quiz",
-          examData: effectiveDomandeObj,
-          answers: hasMcAnswers ? ansObj : undefined,
-          punteggioMC: correctCount
-        });
-        newGrade = breakdown.finalGradeFormatted;
-        clearPendingEvalFlags(evalObj);
-        evalObj.openEndedDetails = [];
-        evalObj.suggestedGrade = newGrade;
-        evalObj.openEndedEvaluation = `Valutazione corretta della prova a scelta multipla: l'alunno ha conseguito il risultato di ${correctCount} risposte esatte su ${mcList.length} (voto matematico: ${newGrade}). L'autovalutazione indicata dallo studente (${formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "non espressa" }).text}) è stata considerata nell'analisi complessiva.`;
-        newFeedback = evalObj.openEndedEvaluation;
-
-        if (isDeferredLocked) {
-          evalObj.deferredSolutionsLocked = true;
-          delete evalObj.gradeBreakdown;
-          evalObj.mainErrors = deferredNotice;
-          newErrors = deferredNotice;
-        } else {
-          evalObj.gradeBreakdown = breakdown;
-          if (wrongQuestions.length > 0) {
-            evalObj.mainErrors = `Errori riscontrati nella prova a scelta multipla (${wrongQuestions.length} su ${mcList.length}): ${wrongQuestions.map(w => `Domanda ${w.number}: "${w.question}"`).join(", ")}.`;
-            newErrors = evalObj.mainErrors;
-          } else {
-            evalObj.mainErrors = `Nessun errore: tutte le ${mcList.length} domande a risposta multipla sono esatte.`;
-            newErrors = evalObj.mainErrors;
-          }
-        }
-      } else {
-        const sanitizedAnswers = { ...(ansObj || {}), oe: { ...(ansObj?.oe || {}) } };
-        oeList.forEach((q: any) => {
-          const text = String(ansObj.oe?.[q?.id] ?? ansObj.openEnded?.[q?.id] ?? ansObj.wbRq?.[q?.id] ?? "");
-          if (detectGibberish(text)) sanitizedAnswers.oe[q.id] = "[VUOTO]";
-          else if (!sanitizedAnswers.oe[q.id] && text) {
-            sanitizedAnswers.oe[q.id] = text;
-          }
-        });
-
-        const studentPseudoId =
-          extractZeroPiiCodeFromEntity(sub) ||
-          deriveStudentPseudonym(
-            sub.Email || sub.id || sub.Nome || "anonimo",
-            sub.Session_Id || sub.Pin || ""
-          );
-        const { scrubbedAnswers: aiSafeQuizAnswers } = scrubAnswersForAi(sanitizedAnswers, {
-          fullName: sub.Nome,
-          email: sub.Email,
-        });
-
-        const evaluation = await requestAiReevaluation({
-          tipo: "Quiz",
-          forceReevaluation: true,
-          deferSolutions: isDeferredLocked,
-          prompt:
-            "Ricalcola la valutazione delle domande aperte di questa prova. Valuta il contenuto reale di ogni risposta con la rubrica docimologica: assegna il voto che la risposta merita, senza voti fissi o di comodo. Solo le risposte vuote o non pertinenti valgono 0.",
-          studentPseudoId,
-          assignedFila: sub.Assigned_Fila || "",
-          sessionPin: sub.Pin || "",
-          sessionId: sub.Session_Id || "",
-          studentClass: resolveSubmissionClass(sub),
-          report: {
-            domande: effectiveDomandeObj,
-            risposte: aiSafeQuizAnswers,
-            punteggioMC: correctCount,
-            punteggioMCPesato: mcs.weightedCorrect,
-            pesoMCTotale: mcs.weightedTotal,
-            autovalutazione: sub.Autovalutazione || ""
-          }
-        }, (qInfo) => {
-          if (!options?.silent && qInfo.status === "pending" && qInfo.position) {
-            showNotify("success", `⏳ Ricalcolo in coda (posizione ${qInfo.position})...`, 3500);
-          }
-        }, reevalAbortRef.current?.signal);
-
-        const audit = auditSubjectiveEvaluation({
-          questions: oeList,
-          details: evaluation?.openEndedDetails || [],
-          getAnswer: (id) => String(sanitizedAnswers.oe?.[id] ?? ""),
-          getDetailId: (d) => d?.questionId ?? d?.id,
-        });
-        if (!audit.complete) {
-          throw new Error(
-            `Correzione IA incompleta: ${audit.missing.length} domanda/e aperta/e non ha/hanno ricevuto un voto. ` +
-            `La valutazione NON è stata salvata` +
-            (evaluation?.manualReviewReason ? ` (${evaluation.manualReviewReason})` : "") +
-            `. Riprova tra qualche minuto.`
-          );
-        }
-        evaluation.openEndedDetails = audit.details;
-
-        evalObj = { ...evalObj, ...evaluation };
-        clearPendingEvalFlags(evalObj);
-        evalObj.openEndedDetails = Array.isArray(evaluation.openEndedDetails) ? evaluation.openEndedDetails : [];
-        const breakdown = computeGradeBreakdown({
-          tipo: "Quiz",
-          examData: effectiveDomandeObj,
-          answers: sanitizedAnswers,
-          evaluation: evalObj,
-          punteggioMC: correctCount
-        });
-        newGrade = breakdown.finalGradeFormatted;
-        evalObj.suggestedGrade = newGrade;
-        if (isDeferredLocked) {
-          evalObj.deferredSolutionsLocked = true;
-          delete evalObj.gradeBreakdown;
-          evalObj.mainErrors = deferredNotice;
-          newErrors = deferredNotice;
-        } else {
-          evalObj.gradeBreakdown = breakdown;
-          newErrors = evaluation.mainErrors || newErrors;
-        }
-        newFeedback = evaluation.openEndedEvaluation || evaluation.overallFeedback || newFeedback;
-      }
-    } else if (sub.Tipo === "Workbook") {
-      const rqList = collectWorkbookReflections(effectiveDomandeObj);
-      const fibList = collectWorkbookFillInTheBlank(effectiveDomandeObj);
-
-      const fibAnswersMap = ansObj.wbFib || ansObj.fib || {};
-      const hasFibAnswers = Object.keys(fibAnswersMap).length > 0;
-
-      let correctFib = 0;
-      fibList.forEach((fib: any) => {
-        if (isFibAnswerCorrect(fibAnswersMap?.[fib.id], extractFibExpected(fib), fib.sentence)) correctFib++;
-      });
-
-      if (!hasFibAnswers && correctFib === 0 && sub.Punteggio_FIB && sub.Punteggio_FIB > 0) {
-        correctFib = sub.Punteggio_FIB;
-      }
-      updatedPunteggioFIB = correctFib;
-
-      const fibs = fibWeightedScore(fibList, fibAnswersMap, isFibAnswerCorrect);
-
-      const wbMcList = collectExamMultipleChoice(effectiveDomandeObj);
-      const hasWbMcAnswers = Object.keys(ansObj.mc || {}).length > 0;
-      let correctMc = 0;
-      if (wbMcList.length > 0) {
-        wbMcList.forEach((q: any) => {
-          const sel = evaluateMcSelection(q, ansObj.mc?.[q.id]);
-          if (sel.hasCorrectKey && sel.isCorrect) {
-            correctMc++;
-          }
-        });
-        if (!hasWbMcAnswers && correctMc === 0 && sub.Punteggio_MC && sub.Punteggio_MC > 0) {
-          correctMc = sub.Punteggio_MC;
-        }
-        updatedPunteggioMC = correctMc;
-      }
-      const wbMcs = mcWeightedScore(wbMcList, ansObj.mc || {});
-
-      const breakdownAnswers: any = {};
-      if (hasFibAnswers) breakdownAnswers.wbFib = fibAnswersMap;
-      if (hasWbMcAnswers) breakdownAnswers.mc = ansObj.mc;
-
-      const isDeferredLocked = Boolean(sub.Soluzioni_Differite);
-      const clearPendingEvalFlags = (obj: any) => {
-        obj.evaluationMode = "ai";
-        delete obj.requiresManualReview;
-        delete obj.manualReviewReason;
-        delete obj.objectiveKeysMissing;
-      };
-
-      if (rqList.length === 0) {
-        const breakdown = computeGradeBreakdown({
-          tipo: "Workbook",
-          examData: effectiveDomandeObj,
-          answers: breakdownAnswers,
-          punteggioFIB: correctFib,
-          punteggioMC: correctMc
-        });
-        newGrade = breakdown.finalGradeFormatted;
-        clearPendingEvalFlags(evalObj);
-        evalObj.reflectionDetails = [];
-        evalObj.fibScore = correctFib;
-        evalObj.fibTotal = fibList.length;
-        evalObj.totalFIB = fibList.length;
-        evalObj.suggestedGrade = newGrade;
-        if (isDeferredLocked) {
-          evalObj.deferredSolutionsLocked = true;
-          delete evalObj.gradeBreakdown;
-          newErrors = "";
-        } else {
-          evalObj.gradeBreakdown = breakdown;
-        }
-        evalObj.overallFeedback = wbMcList.length > 0
-          ? `Valutazione completata del quaderno di lavoro: l'alunno ha conseguito ${correctFib}/${fibList.length} termini FIB e ${correctMc}/${wbMcList.length} risposte a scelta multipla (voto matematico: ${newGrade}).`
-          : `Valutazione completata del quaderno di lavoro (completamento del testo): l'alunno ha inserito correttamente ${correctFib} risposte su ${fibList.length} termini da individuare (voto matematico: ${newGrade}).`;
-        newFeedback = evalObj.overallFeedback;
-      } else {
-        const sanitizedAnswers = { ...(ansObj || {}), wbRq: { ...(ansObj?.wbRq || {}) } };
-        rqList.forEach((r: any) => {
-          const text = String(ansObj.wbRq?.[r?.id] ?? ansObj.oe?.[r?.id] ?? "");
-          if (detectGibberish(text)) sanitizedAnswers.wbRq[r.id] = "[VUOTO]";
-          else if (!sanitizedAnswers.wbRq[r.id] && ansObj.oe?.[r?.id]) {
-            sanitizedAnswers.wbRq[r.id] = String(ansObj.oe[r.id]);
-          }
-        });
-
-        const studentPseudoId =
-          extractZeroPiiCodeFromEntity(sub) ||
-          deriveStudentPseudonym(
-            sub.Email || sub.id || sub.Nome || "anonimo",
-            sub.Session_Id || sub.Pin || ""
-          );
-        const { scrubbedAnswers: aiSafeWbAnswers } = scrubAnswersForAi(sanitizedAnswers, {
-          fullName: sub.Nome,
-          email: sub.Email,
-        });
-
-        const evaluation = await requestAiReevaluation({
-          tipo: "Workbook",
-          forceReevaluation: true,
-          deferSolutions: isDeferredLocked,
-          prompt:
-            "Ricalcola la valutazione delle riflessioni critiche di questo quaderno. Valuta il contenuto reale di ogni riflessione con la rubrica docimologica: assegna il voto che la risposta merita, senza voti fissi o di comodo. Solo le riflessioni vuote o non pertinenti valgono 0.",
-          studentPseudoId,
-          assignedFila: sub.Assigned_Fila || "",
-          sessionPin: sub.Pin || "",
-          sessionId: sub.Session_Id || "",
-          studentClass: resolveSubmissionClass(sub),
-          report: {
-            domande: effectiveDomandeObj,
-            risposte: aiSafeWbAnswers,
-            punteggioMC: correctMc,
-            punteggioMCPesato: wbMcs.weightedCorrect,
-            pesoMCTotale: wbMcs.weightedTotal,
-            punteggioFIB: correctFib,
-            totaleFIB: fibList.length,
-            punteggioFIBPesato: fibs.weightedCorrect,
-            pesoFIBTotale: fibs.weightedTotal,
-            autovalutazione: sub.Autovalutazione || ""
-          }
-        }, (qInfo) => {
-          if (!options?.silent && qInfo.status === "pending" && qInfo.position) {
-            showNotify("success", `⏳ Ricalcolo in coda (posizione ${qInfo.position})...`, 3500);
-          }
-        }, reevalAbortRef.current?.signal);
-
-        const audit = auditSubjectiveEvaluation({
-          questions: rqList,
-          details: evaluation?.reflectionDetails || [],
-          getAnswer: (id) => String(sanitizedAnswers.wbRq?.[id] ?? sanitizedAnswers.oe?.[id] ?? ""),
-          getDetailId: (d) => d?.id ?? d?.questionId,
-        });
-        if (!audit.complete) {
-          throw new Error(
-            `Correzione IA incompleta: ${audit.missing.length} riflessione/i critica/he non ha/hanno ricevuto un voto. ` +
-            `La valutazione NON è stata salvata` +
-            (evaluation?.manualReviewReason ? ` (${evaluation.manualReviewReason})` : "") +
-            `. Riprova tra qualche minuto.`
-          );
-        }
-        evaluation.reflectionDetails = audit.details;
-
-        evalObj = { ...evalObj, ...evaluation };
-        clearPendingEvalFlags(evalObj);
-        evalObj.reflectionDetails = Array.isArray(evaluation.reflectionDetails) ? evaluation.reflectionDetails : [];
-        evalObj.fibScore = correctFib;
-        evalObj.fibTotal = fibList.length;
-        evalObj.totalFIB = fibList.length;
-        const breakdown = computeGradeBreakdown({
-          tipo: "Workbook",
-          examData: effectiveDomandeObj,
-          answers: breakdownAnswers,
-          evaluation: evalObj,
-          punteggioFIB: correctFib,
-          punteggioMC: correctMc
-        });
-        newGrade = breakdown.finalGradeFormatted;
-        evalObj.suggestedGrade = newGrade;
-        if (isDeferredLocked) {
-          evalObj.deferredSolutionsLocked = true;
-          delete evalObj.gradeBreakdown;
-          newErrors = "";
-        } else {
-          evalObj.gradeBreakdown = breakdown;
-          if (!newErrors) {
-            newErrors = (evaluation.reflectionDetails || []).some((d: any) => Number(d.score) === 0)
-              ? "Alcune riflessioni risultano senza risposta o non pertinenti."
-              : "Nessun errore grave rilevato nelle riflessioni critiche.";
-          }
-        }
-        newFeedback = evaluation.overallFeedback || newFeedback;
-      }
-    }
-
-    const clampStr = (v: any, max: number) => {
-      const s = typeof v === "string" ? v : "";
-      return s.length > max ? s.slice(0, max) : s;
-    };
-    const updatePayload: any = {
-      Voto_Suggerito: clampStr(String(newGrade ?? sub.Voto_Suggerito ?? "N.V."), 40),
-      Full_Evaluation: serializeBoundedJson(evalObj, 295_000, {
-        suggestedGrade: clampStr(String(newGrade ?? sub.Voto_Suggerito ?? "N.V."), 40),
-      }),
-      Errori_Principali: clampStr(typeof newErrors === "string" ? newErrors : "", 95_000),
-      Feedback_Generale: clampStr(typeof newFeedback === "string" ? newFeedback : "", 95_000)
-    };
-    if (updatedPunteggioMC !== undefined) {
-      updatePayload.Punteggio_MC = updatedPunteggioMC;
-    }
-    if (updatedPunteggioFIB !== undefined) {
-      updatePayload.Punteggio_FIB = updatedPunteggioFIB;
-    }
-
-    await persistSubmissionPatch(
-      sub.id,
-      updatePayload,
-      "Timeout durante il salvataggio del voto ricalcolato."
-    );
-
-    const updatedSub = { ...sub, ...updatePayload };
-    setSubmissions(prev => prev.map(item => item.id === sub.id ? updatedSub : item));
-    setSelectedSub(prev => (prev?.id === sub.id ? updatedSub : prev));
-    return { grade: String(updatePayload.Voto_Suggerito || "N.V.") };
+    const { recalculateSingleSubmissionOnDemand } = await import("../utils/teacherRecalculateSubmission");
+    const { grade, updatedSub } = await recalculateSingleSubmissionOnDemand({
+      sub,
+      submissions,
+      library,
+      options,
+      signal: reevalAbortRef.current?.signal,
+      requestAiReevaluation: async (body, onQueueUpdate, abortSig) => {
+        const { requestAiReevaluation } = await import("../utils/teacherAiReeval");
+        return requestAiReevaluation(body, onQueueUpdate, abortSig);
+      },
+      persistSubmissionPatch,
+      showNotify,
+    });
+    setSubmissions((prev) => prev.map((item) => (item.id === sub.id ? updatedSub : item)));
+    setSelectedSub((prev) => (prev?.id === sub.id ? updatedSub : prev));
+    return { grade };
   };
   recalculateSingleSubmissionRef.current = recalculateSingleSubmission;
 
@@ -4486,8 +3440,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     }
   };
 
-  // Automatically resolves pending N.V. submissions and grades expired unsubmitted live_students
-  // (e.g. disconnected, locked-out, or closed-tab students) without touching BES/extended active students.
+  // Automatically resolves pending N.V. submissions and grades expired unsubmitted live_students (lazy-loaded)
   const handleFinalizeExpiredSessionGrades = async (
     targetPin: string,
     options?: { autoTriggered?: boolean; isFollowUpSweep?: boolean }
@@ -4512,600 +3465,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     setFinalizingExpiredProgress({ current: 0, total: 1, label: "Verifica aula" });
 
     try {
-      const sessionSnap = await withPromiseTimeout(
-        getDoc(doc(dbFirestore, "active_sessions", cleanPin)),
-        10_000,
-        "Timeout lettura sessione da finalizzare."
-      );
-      if (!sessionSnap.exists()) {
-        if (!options?.autoTriggered) {
-          showNotify("error", `Sessione PIN ${cleanPin} non trovata nel database.`, 4500);
-        }
-        return;
-      }
-      const sessionData: any = sessionSnap.data() || {};
-      const sessionId = String(sessionData.sessionId || "").trim();
-      const sessionTitle = String(sessionData.title || "Verifica").trim().slice(0, 300);
-      const sessionTargetClass = String(sessionData.targetClass || "").trim();
-      const sessionExpiry = typeof sessionData.expiry === "string" ? sessionData.expiry : null;
-      const teacherEmailOwner = String(sessionData.teacherEmail || user?.email || "").trim().slice(0, 200);
-      const isDeferredLockedForClass = (studentClass?: string): boolean =>
-        !isDeferredUnlockedForStudent({
-          deferSolutions: Boolean(sessionData.deferSolutions),
-          solutionsReleased: Boolean(sessionData.solutionsReleased),
-          releasedClasses: Array.isArray(sessionData.releasedClasses) ? sessionData.releasedClasses : undefined,
-          studentClass,
-          autoReleaseSolutions: Boolean(sessionData.autoReleaseSolutions),
-          expiry: sessionExpiry,
-          createdAt: typeof sessionData.createdAt === "string" ? sessionData.createdAt : null,
-          maxExtendedExpiry: typeof sessionData.maxExtendedExpiry === "string" ? sessionData.maxExtendedExpiry : null,
-          besExtraTimePercent:
-            sessionData?.besOptions?.extraTimePercent === 50
-              ? 50
-              : sessionData?.besOptions?.extraTimePercent === 25
-              ? 25
-              : 0,
-        });
-      const allowRecoveryPlan = Boolean(sessionData.allowRecoveryPlan);
-      const randomizeQuestionsFlag = Boolean(sessionData.randomizeQuestions);
-
-      const loadFreshPinSubmissions = async (): Promise<SavedSubmission[]> => {
-        const byId = new Map<string, SavedSubmission>();
-        for (const s of submissions) {
-          if (String(s.Pin || "").trim().toUpperCase() === cleanPin) {
-            byId.set(s.id, s);
-          }
-        }
-        let queriedFirestore = false;
-        let hitQuotaLimit = isClientFirestoreQuotaCoolingDown();
-        if (!hitQuotaLimit) {
-          try {
-            const qPin = query(
-              collection(dbFirestore, "valutazioni"),
-              where("Pin", "==", cleanPin),
-              limit(250)
-            );
-            const pinSnap = await withPromiseTimeout(getDocs(qPin), 12_000, "Timeout lettura consegne PIN.");
-            pinSnap.forEach((d) => {
-              byId.set(d.id, { id: d.id, ...(d.data() as any) } as SavedSubmission);
-            });
-            queriedFirestore = true;
-          } catch (qErr) {
-            if (isFirestoreQuotaExceededError(qErr)) {
-              noteClientFirestoreQuotaExceeded();
-              hitQuotaLimit = true;
-            }
-            console.warn("[FinalizeExpired] Impossibile interrogare valutazioni per PIN via SDK:", qErr);
-          }
-        }
-        if (!queriedFirestore && !hitQuotaLimit) {
-          try {
-            const listResp = await fetchWithAuthRetry(
-              `/api/submissions/list?pin=${encodeURIComponent(cleanPin)}`,
-              { method: "GET" },
-              getAuthHeaders,
-              12_000
-            );
-            if (listResp.status === 429) {
-              noteClientFirestoreQuotaExceeded();
-            } else if (listResp.ok) {
-              const listData = await listResp.json().catch(() => null);
-              if (Array.isArray(listData?.submissions)) {
-                for (const s of listData.submissions as SavedSubmission[]) {
-                  if (s?.id && String(s.Pin || "").trim().toUpperCase() === cleanPin) {
-                    byId.set(s.id, s);
-                  }
-                }
-              }
-            }
-          } catch (relayListErr) {
-            console.warn("[FinalizeExpired] Fallback /api/submissions/list non riuscito:", relayListErr);
-          }
-        }
-        return Array.from(byId.values());
-      };
-
-      const loadFirestoreLiveStudents = async (): Promise<LiveStudentExpirySnapshot[]> => {
-        if (isClientFirestoreQuotaCoolingDown()) return [];
-        try {
-          const liveSnap = await withPromiseTimeout(
-            getDocs(
-              query(
-                collection(dbFirestore, "active_sessions", cleanPin, "live_students"),
-                limit(150)
-              )
-            ),
-            12_000,
-            "Timeout lettura aula live Firestore."
-          );
-          const list: LiveStudentExpirySnapshot[] = [];
-          liveSnap.forEach((d) => {
-            const data = d.data() as any;
-            const rawServerTs = data.lastHeartbeatServer;
-            const lastHeartbeatServerMs =
-              rawServerTs && typeof rawServerTs.toMillis === "function"
-                ? rawServerTs.toMillis()
-                : rawServerTs && typeof rawServerTs.seconds === "number"
-                ? rawServerTs.seconds * 1000
-                : undefined;
-            list.push({
-              id: d.id,
-              studentName: data.studentName,
-              studentEmail: data.studentEmail,
-              studentClass: data.studentClass,
-              status: data.status,
-              assignedFila: data.assignedFila,
-              besExpiryIso: data.besExpiryIso,
-              extendedExpiryIso: data.extendedExpiryIso,
-              draftAnswersJson: data.draftAnswersJson,
-              draftUpdatedAt: typeof data.draftUpdatedAt === "string" ? data.draftUpdatedAt : undefined,
-              tabSwitches: data.tabSwitches,
-              pasteAttempts: data.pasteAttempts,
-              locked: data.locked,
-              lockReason: data.lockReason,
-              lastHeartbeat: typeof data.lastHeartbeat === "string" ? data.lastHeartbeat : undefined,
-              lastHeartbeatServerMs,
-            });
-          });
-          return list;
-        } catch (fsLiveErr) {
-          if (isFirestoreQuotaExceededError(fsLiveErr)) {
-            noteClientFirestoreQuotaExceeded();
-          }
-          console.warn("[FinalizeExpired] Lettura live_students Firestore non riuscita, uso relay server:", fsLiveErr);
-          return [];
-        }
-      };
-
-      const loadRelayLiveStudentsWithDrafts = async (): Promise<LiveStudentExpirySnapshot[]> => {
-        try {
-          const resp = await fetchWithAuthRetry(
-            `/api/live/students/${encodeURIComponent(cleanPin)}?includeDrafts=1`,
-            { method: "GET" },
-            getAuthHeaders,
-            10_000
-          );
-          if (!resp.ok) return [];
-          const data = await resp.json().catch(() => null);
-          const rawList = Array.isArray(data?.students) ? data.students : [];
-          return rawList.map((row: any) => ({
-            id: String(row.id || ""),
-            studentName: row.studentName,
-            studentEmail: row.studentEmail,
-            studentClass: row.studentClass,
-            status: row.status,
-            assignedFila: row.assignedFila,
-            besExpiryIso: row.besExpiryIso,
-            extendedExpiryIso: row.extendedExpiryIso,
-            draftAnswersJson: typeof row.draftAnswersJson === "string" ? row.draftAnswersJson : undefined,
-            draftUpdatedAt: typeof row.draftUpdatedAt === "string" ? row.draftUpdatedAt : undefined,
-            tabSwitches: row.tabSwitches,
-            pasteAttempts: row.pasteAttempts,
-            locked: row.locked,
-            lockReason: row.lockReason,
-            lastHeartbeat: typeof row.lastHeartbeat === "string" ? row.lastHeartbeat : undefined,
-            lastHeartbeatServerMs:
-              typeof row.lastHeartbeatServerMs === "number" && Number.isFinite(row.lastHeartbeatServerMs)
-                ? row.lastHeartbeatServerMs
-                : undefined,
-          }));
-        } catch (relayErr) {
-          console.warn("[FinalizeExpired] Lettura relay live_students non riuscita:", relayErr);
-          return [];
-        }
-      };
-
-      const [fsLiveStudents, relayLiveStudents, initialPinSubs] = await Promise.all([
-        loadFirestoreLiveStudents(),
-        loadRelayLiveStudentsWithDrafts(),
-        loadFreshPinSubmissions(),
-      ]);
-
-      const liveStudents = mergeLiveExpirySnapshots(fsLiveStudents, relayLiveStudents);
-
-      const nowMs = Date.now();
-      // On the initial automatic sweep right after expiry, give students who are actively in
-      // self_evaluating a 90s grace window so the teacher doesn't fire duplicate Gemini calls.
-      const deferActiveMs = options?.autoTriggered && !options?.isFollowUpSweep ? 90_000 : 0;
-
-      const pendingNvSubs = selectPendingNvSubmissionsForSession(initialPinSubs, cleanPin, sessionId, {
-        disableAiOpenGrading: Boolean(sessionData.disableAiOpenGrading),
+      const { finalizeExpiredSessionGradesOnDemand } = await import("../utils/teacherFinalizeExpired");
+      return await finalizeExpiredSessionGradesOnDemand({
+        cleanPin,
+        userEmail: user?.email || "",
+        submissions,
+        options,
+        signal: reevalAbortRef.current?.signal,
+        onProgress: (p) => setFinalizingExpiredProgress(p),
+        recalculateSingleSubmission,
+        reloadSubmissions: () => handleLoadSubmissions(),
+        showNotify,
       });
-      const unsubmittedCandidates = selectUnsubmittedExpiredLiveStudents({
-        liveStudents,
-        existingSubmissions: initialPinSubs,
-        sessionPin: cleanPin,
-        sessionId,
-        sessionExpiry,
-        sessionTargetClass,
-        nowMs,
-        deferActiveSelfEvaluatingMs: deferActiveMs,
-      });
-      const deferredCount = deferActiveMs > 0
-        ? countDeferredSelfEvaluatingLiveStudents({
-            liveStudents,
-            existingSubmissions: initialPinSubs,
-            sessionPin: cleanPin,
-            sessionId,
-            sessionExpiry,
-            nowMs,
-            deferActiveSelfEvaluatingMs: deferActiveMs,
-          })
-        : 0;
-
-      const totalWork = pendingNvSubs.length + unsubmittedCandidates.length;
-      if (totalWork === 0) {
-        if (!options?.autoTriggered) {
-          showNotify("success", `✅ Tutti gli studenti del PIN ${cleanPin} hanno già un voto calcolato (nessun N.V. o consegna mancante).`, 4500);
-        }
-        return { deferredCount, autoGradedCount: 0, resolvedNvCount: 0, savedNvCount: 0, failedCount: 0 };
-      }
-
-      let processed = 0;
-      let resolvedNvCount = 0;
-      let autoGradedCount = 0;
-      let savedNvCount = 0;
-      let skippedDuplicateCount = 0;
-      let failedCount = 0;
-
-      // Pass 1: Resolve any pending N.V. submissions belonging to this session (with 1 automatic retry)
-      for (const sub of pendingNvSubs) {
-        processed++;
-        setFinalizingExpiredProgress({ current: processed, total: totalWork, label: "Ricalcolo N.V." });
-        let ok = false;
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          try {
-            const res = await recalculateSingleSubmission(sub, { silent: true });
-            if (res.grade && res.grade.toUpperCase() !== "N.V.") {
-              ok = true;
-              break;
-            }
-          } catch (err) {
-            if (attempt === 1) {
-              await new Promise((r) => setTimeout(r, 3500));
-            } else {
-              console.warn("[FinalizeExpired] Ricalcolo N.V. fallito per", sub.id, err);
-            }
-          }
-        }
-        if (ok) resolvedNvCount++;
-        else failedCount++;
-      }
-
-      // Pass 2: Auto-grade expired, unsubmitted live_students using their saved draftAnswersJson
-      let effectiveSessionPayload: any = sessionData;
-      if (
-        unsubmittedCandidates.length > 0 &&
-        (sessionData.hasExternalPayload === true || (!sessionData.data && !sessionData.filaBData))
-      ) {
-        try {
-          const payloadSnap = await withPromiseTimeout(
-            getDoc(doc(dbFirestore, "active_sessions", cleanPin, "payload", "exam")),
-            10_000,
-            "Timeout lettura traccia esterna della sessione."
-          );
-          if (payloadSnap.exists()) {
-            const p = payloadSnap.data();
-            effectiveSessionPayload = {
-              ...sessionData,
-              ...(p?.data !== undefined ? { data: p.data } : {}),
-              ...(p?.filaBData !== undefined ? { filaBData: p.filaBData } : {}),
-              ...(p?.encryptedAnswerKey ? { encryptedAnswerKey: p.encryptedAnswerKey } : {}),
-              ...(p?.encryptedFilaBAnswerKey ? { encryptedFilaBAnswerKey: p.encryptedFilaBAnswerKey } : {}),
-            };
-          }
-        } catch (payloadErr) {
-          console.warn("[FinalizeExpired] Lettura payload esterno sessione non riuscita:", payloadErr);
-        }
-      }
-      const parseSessionExamObj = (rawVal: any): any => {
-        if (!rawVal) return null;
-        if (typeof rawVal === "object") return rawVal;
-        return safeParseJson(String(rawVal));
-      };
-      const baseExamObj = parseSessionExamObj(effectiveSessionPayload.data);
-      const filaBExamObj = parseSessionExamObj(effectiveSessionPayload.filaBData);
-      const baseEncKey = typeof effectiveSessionPayload.encryptedAnswerKey === "string" ? effectiveSessionPayload.encryptedAnswerKey : "";
-      const filaBEncKey = typeof effectiveSessionPayload.encryptedFilaBAnswerKey === "string" ? effectiveSessionPayload.encryptedFilaBAnswerKey : "";
-
-      const clampStr = (val: unknown, maxLen: number) => {
-        const s = val === undefined || val === null ? "" : String(val);
-        return s.length > maxLen ? s.slice(0, maxLen) : s;
-      };
-      const clampInt = (val: unknown, maxVal: number) =>
-        Math.min(maxVal, Math.max(0, Math.round(Number(val) || 0)));
-
-      for (const cand of unsubmittedCandidates) {
-        processed++;
-        setFinalizingExpiredProgress({ current: processed, total: totalWork, label: "Calcolo voti" });
-
-        const isCandZeroPii = Boolean(sessionData.zeroPiiMode) || isZeroPiiSyntheticEmail(cand.studentEmail);
-        const candZeroPiiCode = isCandZeroPii
-          ? extractZeroPiiCodeFromEntity({
-              Zero_PII: true,
-              Email: cand.studentEmail,
-              Nome: cand.studentName,
-            })
-          : null;
-        const studentPseudoId =
-          candZeroPiiCode || deriveStudentPseudonym(cand.studentEmail, sessionId || cleanPin);
-        const deterministicDocId = buildDeterministicSubmissionDocId(sessionId, studentPseudoId);
-        const deterministicRef = doc(dbFirestore, "valutazioni", deterministicDocId);
-
-        // O(1) point-read on the shared deterministic doc ID before invoking AI
-        const preEvalDocSnap = await withPromiseTimeout(
-          getDoc(deterministicRef),
-          8_000,
-          "Timeout verifica consegna esistente."
-        ).catch(() => null);
-        if (preEvalDocSnap?.exists()) {
-          skippedDuplicateCount++;
-          continue;
-        }
-
-        const useFilaB = cand.assignedFila === "B" && Boolean(filaBExamObj);
-        const rawExamObjForStudent = useFilaB ? filaBExamObj : baseExamObj;
-        const encKeyForStudent = useFilaB && filaBEncKey ? filaBEncKey : baseEncKey;
-        if (!rawExamObjForStudent || typeof rawExamObjForStudent !== "object") {
-          failedCount++;
-          continue;
-        }
-
-        // Align MC options array to the exact deterministic per-student shuffle order
-        // so both scoring and saved Domande_Esame / MC_Order match what the student saw.
-        const studentMcOrder = randomizeQuestionsFlag
-          ? reconstructExamMcOrder(rawExamObjForStudent, cand.studentEmail, cleanPin, sessionId)
-          : undefined;
-        const examObjForStudent =
-          studentMcOrder && Object.keys(studentMcOrder).length > 0
-            ? applyMcOptionOrderToExam(rawExamObjForStudent, studentMcOrder)
-            : rawExamObjForStudent;
-
-        const isWb = isWorkbookExamData(examObjForStudent);
-        const tipoLabel: "Quiz" | "Workbook" = isWb ? "Workbook" : "Quiz";
-
-        const sanitizedAnswers = {
-          mc: { ...(cand.answers.mc || {}) },
-          oe: { ...(cand.answers.oe || {}) },
-          wbFib: { ...(cand.answers.wbFib || {}) },
-          wbRq: { ...(cand.answers.wbRq || {}) },
-        };
-        if (tipoLabel === "Quiz") {
-          collectQuizOpenEnded(examObjForStudent).forEach((q: any) => {
-            const text = String(sanitizedAnswers.oe[q.id] || "");
-            if (detectGibberish(text)) sanitizedAnswers.oe[q.id] = "[VUOTO]";
-          });
-        } else {
-          collectWorkbookReflections(examObjForStudent).forEach((rq: any) => {
-            const text = String(sanitizedAnswers.wbRq[rq.id] || "");
-            if (detectGibberish(text)) sanitizedAnswers.wbRq[rq.id] = "[VUOTO]";
-          });
-        }
-
-        const piiScrub = scrubAnswersForAi(sanitizedAnswers, {
-          fullName: cand.studentName,
-          email: cand.studentEmail,
-        });
-
-        const candDeferLocked = isDeferredLockedForClass(cand.studentClass);
-        const evalReqBody = {
-          tipo: tipoLabel,
-          forceReevaluation: true,
-          deferSolutions: candDeferLocked,
-          disableAiOpenGrading: Boolean(sessionData.disableAiOpenGrading),
-          randomizeQuestions: randomizeQuestionsFlag,
-          ...(studentMcOrder && Object.keys(studentMcOrder).length > 0
-            ? { mcOptionOrder: studentMcOrder }
-            : {}),
-          studentPseudoId,
-          studentEmail: cand.studentEmail,
-          studentName: candZeroPiiCode ? `Studente ${candZeroPiiCode}` : cand.studentName,
-          assignedFila: cand.assignedFila || "",
-          sessionPin: cleanPin,
-          sessionId,
-          studentClass: cand.studentClass,
-          encryptedAnswerKey: encKeyForStudent,
-          prompt:
-            "Chiusura automatica a scadenza tempo: valuta oggettivamente le risposte presenti nella bozza con la rubrica docimologica. Le domande rimaste senza risposta valgono 0.",
-          report: {
-            domande: examObjForStudent,
-            risposte: piiScrub.scrubbedAnswers,
-            autovalutazione: "Non espressa (chiusura automatica a fine tempo)",
-          },
-        };
-
-        let rawEval: any = null;
-        const maxAutoAttempts = sessionData.disableAiOpenGrading ? 1 : 3;
-        for (let attempt = 1; attempt <= maxAutoAttempts; attempt++) {
-          try {
-            const candidateEval = await requestAiReevaluation(evalReqBody, undefined, reevalAbortRef.current?.signal);
-            rawEval = candidateEval;
-            if (
-              !isEvaluationPending(candidateEval) ||
-              candidateEval?.aiOpenGradingDisabled ||
-              candidateEval?.objectiveKeysMissing
-            ) {
-              break;
-            }
-            if (attempt < maxAutoAttempts) {
-              await new Promise((r) => setTimeout(r, 3500 * attempt));
-            }
-          } catch (evalErr) {
-            if (attempt < maxAutoAttempts) {
-              await new Promise((r) => setTimeout(r, 3500 * attempt));
-            } else {
-              console.warn("[FinalizeExpired] Valutazione automatica fallita per", cand.studentEmail, evalErr);
-            }
-          }
-        }
-
-        if (!rawEval) {
-          failedCount++;
-          continue;
-        }
-
-        const resolvedDomande = rawEval.resolvedDomande || examObjForStudent;
-        const calcMc = typeof rawEval.calculatedMCScore === "number" ? rawEval.calculatedMCScore : 0;
-        const calcFib = typeof rawEval.calculatedFIBScore === "number" ? rawEval.calculatedFIBScore : 0;
-        const {
-          resolvedDomande: _omitDom,
-          calculatedMCScore: _omitMc,
-          calculatedFIBScore: _omitFib,
-          totalFIB: rawTotalFib,
-          ...cleanEvalObj
-        } = rawEval;
-        if (tipoLabel === "Workbook" && typeof rawTotalFib === "number" && cleanEvalObj.fibTotal === undefined) {
-          cleanEvalObj.fibTotal = rawTotalFib;
-        }
-
-        // Re-check deterministic doc right before writing to guarantee zero duplicates
-        const preSaveDocSnap = await withPromiseTimeout(
-          getDoc(deterministicRef),
-          8_000,
-          "Timeout verifica duplicato prima del salvataggio."
-        ).catch(() => null);
-        if (preSaveDocSnap?.exists()) {
-          skippedDuplicateCount++;
-          continue;
-        }
-
-        const savedDomandeObj = candDeferLocked
-          ? stripExamAnswers(resolvedDomande).sanitizedExam
-          : resolvedDomande;
-
-        const submissionDoc: Record<string, any> = {
-          Timestamp: new Date().toISOString(),
-          Docente_Email: teacherEmailOwner,
-          Tipo: tipoLabel,
-          Pin: cleanPin,
-          Session_Id: clampStr(sessionId, 128),
-          Session_Titolo: sessionTitle,
-          Nome: clampStr(candZeroPiiCode ? `Studente ${candZeroPiiCode}` : cand.studentName, 200),
-          Email: clampStr(cand.studentEmail, 200),
-          Classe: clampStr(cand.studentClass.length >= 2 ? cand.studentClass : "NON SPEC.", 40),
-          Pseudo_Id: clampStr(studentPseudoId, 64),
-          PII_Oscurate_Count: clampInt(piiScrub.redactionsCount, 10000),
-          Voto_Suggerito: clampStr(String(cleanEvalObj.suggestedGrade || "N.V."), 40),
-          Autovalutazione: "Non espressa (chiusura automatica a fine tempo)",
-          AntiCopia_TabSwitch: clampInt(cand.tabSwitches, 10000),
-          AntiCopia_IncollaBloccato: clampInt(cand.pasteAttempts, 10000),
-          AntiCopia_SchermoDiviso: 0,
-          AntiCopia_InfractionsLog: clampStr(
-            cand.locked && cand.lockReason
-              ? JSON.stringify([{ type: "blocco_attivo_a_scadenza", timestamp: new Date().toISOString(), details: cand.lockReason }])
-              : "[]",
-            100_000
-          ),
-          Feedback_Generale: clampStr(
-            cleanEvalObj.openEndedEvaluation || cleanEvalObj.overallFeedback || "",
-            100_000
-          ),
-          Full_Evaluation: serializeBoundedJson(cleanEvalObj, 295_000, {
-            suggestedGrade: String(cleanEvalObj.suggestedGrade || "N.V."),
-          }),
-          Risposte_Studente: serializeBoundedJson(cand.answers, 245_000, {}),
-          Domande_Esame: serializeExamForSubmission(savedDomandeObj),
-          Soluzioni_Differite: candDeferLocked,
-          Piano_Recupero_Abilitato: allowRecoveryPlan,
-          ...(sessionData.zeroPiiMode || isZeroPiiSyntheticEmail(cand.studentEmail) ? { Zero_PII: true } : {}),
-        };
-        if (studentMcOrder && Object.keys(studentMcOrder).length > 0) {
-          submissionDoc.MC_Order = clampStr(JSON.stringify(studentMcOrder), 40_000);
-        }
-        if (tipoLabel === "Quiz") {
-          submissionDoc.Punteggio_MC = clampInt(calcMc, 1000);
-          submissionDoc.Errori_Principali = clampStr(cleanEvalObj.mainErrors || "", 100_000);
-        } else {
-          submissionDoc.Punteggio_FIB = clampInt(calcFib, 1000);
-          if (collectExamMultipleChoice(examObjForStudent).length > 0) {
-            submissionDoc.Punteggio_MC = clampInt(calcMc, 1000);
-          }
-        }
-        if (cand.assignedFila === "A" || cand.assignedFila === "B") {
-          submissionDoc.Assigned_Fila = cand.assignedFila;
-        }
-
-        try {
-          let savedOk = false;
-          try {
-            if (sessionId) {
-              await withPromiseTimeout(
-                setDoc(deterministicRef, submissionDoc),
-                12_000,
-                "Timeout salvataggio consegna scaduta."
-              );
-            } else {
-              await withPromiseTimeout(
-                addDoc(collection(dbFirestore, "valutazioni"), submissionDoc),
-                12_000,
-                "Timeout salvataggio consegna scaduta."
-              );
-            }
-            savedOk = true;
-          } catch (directSaveErr) {
-            // Fallback to server-side Firestore REST relay on blocked school networks
-            const relayResp = await fetchWithAuthRetry(
-              "/api/submissions/save",
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ docId: deterministicDocId, submissionData: submissionDoc }),
-              },
-              getAuthHeaders,
-              15_000
-            );
-            if (!relayResp.ok) {
-              throw directSaveErr;
-            }
-            savedOk = true;
-          }
-
-          if (savedOk) {
-            autoGradedCount++;
-            if (!sessionData.disableAiOpenGrading && isEvaluationPending(cleanEvalObj)) {
-              savedNvCount++;
-            }
-            if (cand.id) {
-              await updateDoc(doc(dbFirestore, "active_sessions", cleanPin, "live_students", cand.id), {
-                status: "submitted",
-                draftAnswersJson: "",
-                draftUpdatedAt: new Date().toISOString(),
-              }).catch(() => {});
-              // Keep live server relay immediately consistent with submitted status
-              void fetchWithAuthRetry(
-                `/api/live/action/${encodeURIComponent(cleanPin)}`,
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ action: "mark_submitted", studentId: cand.id }),
-                },
-                getAuthHeaders,
-                6_000
-              ).catch(() => {});
-            }
-          }
-        } catch (saveErr) {
-          console.warn("[FinalizeExpired] Salvataggio valutazione automatica fallito per", cand.studentEmail, saveErr);
-          failedCount++;
-        }
-      }
-
-      await handleLoadSubmissions();
-
-      const parts: string[] = [];
-      if (autoGradedCount > 0) parts.push(`${autoGradedCount} consegne scadute calcolate`);
-      if (resolvedNvCount > 0) parts.push(`${resolvedNvCount} N.V. ricalcolati`);
-      if (skippedDuplicateCount > 0) parts.push(`${skippedDuplicateCount} già consegnati in autonomia`);
-      if (failedCount > 0) parts.push(`${failedCount} non riusciti`);
-
-      if (parts.length > 0) {
-        showNotify(
-          failedCount > 0 && autoGradedCount === 0 && resolvedNvCount === 0 ? "error" : "success",
-          `${failedCount > 0 ? "⚠️" : "✅"} Chiusura voti PIN ${cleanPin}: ${parts.join(", ")}.`,
-          6500
-        );
-      }
-      return { deferredCount, autoGradedCount, resolvedNvCount, savedNvCount, failedCount };
     } catch (err: any) {
       console.error("[FinalizeExpired] Errore chiusura automatica voti:", err);
       if (!options?.autoTriggered) {
@@ -5562,59 +3933,15 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     return sub.Tipo === "Quiz" ? "Quiz Didattico Senza PIN" : "Workbook Didattico Senza PIN";
   };
 
-  const downloadCsvFile = (filename: string, headers: string[], rows: Array<Array<unknown>>) => {
-    const csvContent =
-      "\uFEFF" +
-      [headers.map(sanitizeCsvCell).join(";"), ...rows.map((r) => r.map(sanitizeCsvCell).join(";"))].join("\r\n");
-    downloadBlobFile(csvContent, filename, "text/csv;charset=utf-8;", 1000);
-  };
-
-  // Export single exam roster directly to CSV for class gradebook
-  const handleExportSingleExamCSV = (exam: ExamSummary) => {
-    const headers = [
-      blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-      blindGradingMode ? "Modalità Privacy" : "Email / Codice",
-      "Classe",
-      "PIN Sessione",
-      "Fila",
-      "Titolo Prova",
-      "Tipologia",
-      "Voto IA Suggerito",
-      "Quesiti Giusti",
-      "Autovalutazione",
-      "Uscite Pagina (Tab Switch)",
-      "Incolla Bloccati",
-      "Errori Principali",
-      "Feedback Generale",
-      "Data e Ora Consegna",
-      "Convalida Docente"
-    ];
-
-    const rows = exam.submissions.map(sub => [
-      blindGradingMode ? `Studente ${getSubmissionBlindCode(sub)}` : (sub.Nome || "Anonimo"),
-      blindGradingMode ? "Identità anonimizzata (GDPR)" : formatSubmissionEmailOrCode(sub),
-      submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub),
-      sub.Pin || exam.pin,
-      sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
-      exam.title,
-      sub.Tipo || "",
-      displaySubmissionGrade(sub),
-      submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
-      sub.Autovalutazione || "",
-      sub.AntiCopia_TabSwitch || 0,
-      sub.AntiCopia_IncollaBloccato || 0,
-      formatPlainRegisterNote(sub.Errori_Principali || "", 500),
-      formatPlainRegisterNote(sub.Feedback_Generale || "", 500),
-      formatItalianDateTime(sub.Timestamp, "full", ""),
-      sub.Convalida_Docente_At ? formatItalianDateTime(sub.Convalida_Docente_At, "full", "Convalidato") : "In attesa"
-    ]);
-
-    const cleanTitle = (exam.pin !== "—" ? `pin_${exam.pin}` : exam.title).toLowerCase().replace(/[^a-z0-9]/g, "_");
-    downloadCsvFile(
-      blindGradingMode ? `tabellone_voti_cieco_${cleanTitle}.csv` : `tabellone_voti_${cleanTitle}.csv`,
-      headers,
-      rows
-    );
+  // Export single exam roster directly to CSV for class gradebook (lazy-loaded module)
+  const handleExportSingleExamCSV = async (exam: ExamSummary) => {
+    const { exportSingleExamCsv } = await import("../utils/teacherCsvExport");
+    exportSingleExamCsv({
+      exam,
+      blindGradingMode,
+      submissionMetaMap,
+      displaySubmissionGrade,
+    });
     showNotify(
       "success",
       `✅ CSV prova esportato (${describeExportIdentityMode(exam.submissions)}).`,
@@ -5622,46 +3949,16 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     );
   };
 
-  // Export single class roster directly to CSV
-  const handleExportSingleClassCSV = (cls: ClassSummary) => {
-    const headers = [
-      "Classe",
-      blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-      blindGradingMode ? "Modalità Privacy" : "Email / Codice",
-      "Titolo Prova",
-      "PIN Sessione",
-      "Tipologia",
-      "Voto IA Suggerito",
-      "Quesiti Giusti",
-      "Autovalutazione",
-      "Uscite Pagina (Tab Switch)",
-      "Incolla Bloccati",
-      "Data e Ora Consegna",
-      "Convalida Docente"
-    ];
-
-    const rows = cls.submissions.map(sub => [
-      cls.className,
-      blindGradingMode ? `Studente ${getSubmissionBlindCode(sub)}` : (sub.Nome || "Anonimo"),
-      blindGradingMode ? "Identità anonimizzata (GDPR)" : formatSubmissionEmailOrCode(sub),
-      submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub),
-      sub.Pin || "",
-      sub.Tipo || "",
-      displaySubmissionGrade(sub),
-      submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
-      sub.Autovalutazione || "",
-      sub.AntiCopia_TabSwitch || 0,
-      sub.AntiCopia_IncollaBloccato || 0,
-      formatItalianDateTime(sub.Timestamp, "full", ""),
-      sub.Convalida_Docente_At ? formatItalianDateTime(sub.Convalida_Docente_At, "full", "Convalidato") : "In attesa"
-    ]);
-
-    const cleanCls = cls.className.toLowerCase().replace(/[^a-z0-9]/g, "_");
-    downloadCsvFile(
-      blindGradingMode ? `tabellone_classe_cieco_${cleanCls}.csv` : `tabellone_classe_${cleanCls}.csv`,
-      headers,
-      rows
-    );
+  // Export single class roster directly to CSV (lazy-loaded module)
+  const handleExportSingleClassCSV = async (cls: ClassSummary) => {
+    const { exportSingleClassCsv } = await import("../utils/teacherCsvExport");
+    exportSingleClassCsv({
+      cls,
+      blindGradingMode,
+      submissionMetaMap,
+      displaySubmissionGrade,
+      getSubmissionExamTitle,
+    });
     showNotify(
       "success",
       `✅ CSV classe "${cls.className}" esportato (${describeExportIdentityMode(cls.submissions)}).`,
@@ -5669,199 +3966,27 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
     );
   };
 
-  // Export current list to CSV for Excel / Google Sheets
-  const handleExportCSV = () => {
-    const dateFormatted = new Date().toISOString().split("T")[0];
-
-    // Branch A0: Aggregated Classes Export
-    if (dashboardTab === "grouped_classes" || submissionViewMode === "by_class") {
-      if (filteredClassSummaries.length === 0) {
-        setAppAlert({ msg: "⚠️ Nessuna classe da esportare con i filtri attuali." });
-        return;
-      }
-      const headers = [
-        "Classe",
-        "Studenti Unici",
-        "Consegne Totali",
-        "Quiz",
-        "Workbook",
-        "Media Voti Classe",
-        "Voto Più Alto",
-        "Voto Più Basso",
-        "% Sufficienza",
-        "Convalidati",
-        "Segnalazioni AntiCopia Totali",
-        "PIN Sessioni"
-      ];
-      const rows = filteredClassSummaries.map(cls => [
-        cls.className,
-        cls.uniqueStudents,
-        cls.totalSubmissions,
-        cls.quizCount,
-        cls.workbookCount,
-        cls.averageGradeFormatted,
-        cls.highestGrade,
-        cls.lowestGrade,
-        `${cls.passRate}%`,
-        cls.validatedCount,
-        cls.totalViolations,
-        cls.uniquePins.join("; ")
-      ]);
-      downloadCsvFile(`riepilogo_classi_${dateFormatted}.csv`, headers, rows);
-      showNotify("success", "✅ Riepilogo classi esportato in CSV.", 4000);
+  // Export current list to CSV for Excel / Google Sheets (lazy-loaded module)
+  const handleExportCSV = async () => {
+    const { exportDashboardViewCsv } = await import("../utils/teacherCsvExport");
+    const outcome = exportDashboardViewCsv({
+      dashboardTab,
+      submissionViewMode,
+      blindGradingMode,
+      filteredClassSummaries,
+      filteredStudentSummaries,
+      filteredExamSummaries,
+      filteredSubmissions,
+      submissionMetaMap,
+      displaySubmissionGrade,
+      getSubmissionExamTitle,
+      describeExportIdentityMode,
+    });
+    if ("alertMsg" in outcome) {
+      setAppAlert({ msg: outcome.alertMsg });
       return;
     }
-
-    // Branch A: Aggregated Students Export
-    if (submissionViewMode === "by_student") {
-      if (filteredStudentSummaries.length === 0) {
-        setAppAlert({ msg: "⚠️ Nessun dato studente da esportare con i filtri attuali." });
-        return;
-      }
-      const headers = [
-        blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-        blindGradingMode ? "Modalità Privacy" : "Email / Codice",
-        "Classe / Classi",
-        "Totale Prove Svolte",
-        "Quiz Svolti",
-        "Workbook Svolti",
-        "Media Voti",
-        "Ultimo Voto Conseguito",
-        "Data Ultima Consegna",
-        "PIN Sessioni Svolte",
-        "Uscite Pagina Totali (Tab Switch)",
-        "Tentativi Incolla Bloccati Totali"
-      ];
-      const rows = filteredStudentSummaries.map(stu => [
-        blindGradingMode ? `Studente ${getStudentRosterBlindCode(stu.email || stu.key)}` : stu.name,
-        blindGradingMode ? "Identità anonimizzata (GDPR)" : stu.email,
-        stu.classes.join(", ") || UNSPECIFIED_CLASS_LABEL,
-        stu.totalTests,
-        stu.quizCount,
-        stu.workbookCount,
-        stu.averageGradeFormatted,
-        stu.latestSubmission ? displaySubmissionGrade(stu.latestSubmission) : "",
-        formatItalianDateTime(stu.latestDate, "full", ""),
-        stu.uniquePins.join("; "),
-        stu.totalTabSwitches,
-        stu.totalPasteAttempts
-      ]);
-
-      downloadCsvFile(
-        blindGradingMode
-          ? `elenco_studenti_cieco_${dateFormatted}.csv`
-          : `elenco_studenti_prove_fatte_${dateFormatted}.csv`,
-        headers,
-        rows
-      );
-      showNotify(
-        "success",
-        `✅ CSV riepilogo esportato (${describeExportIdentityMode(filteredStudentSummaries.flatMap((s) => s.submissions))}).`,
-        4500
-      );
-      return;
-    }
-
-    // Branch B: Aggregated Exams Export
-    if (dashboardTab === "grouped_exams" || submissionViewMode === "by_exam") {
-      if (filteredExamSummaries.length === 0) {
-        setAppAlert({ msg: "⚠️ Nessuna prova da esportare con i filtri attuali." });
-        return;
-      }
-      const headers = [
-        "PIN Sessione",
-        "Titolo Prova",
-        "Tipologia",
-        "Totale Consegne",
-        "Media Voti Prova",
-        "Voto Più Alto",
-        "Voto Più Basso",
-        "Sufficienti (>=6)",
-        "Insufficienti (<6)",
-        "% Sufficienza",
-        "Segnalazioni AntiCopia Totali",
-        "Data Prima Consegna",
-        "Data Ultima Consegna"
-      ];
-      const rows = filteredExamSummaries.map(ex => [
-        ex.pin,
-        ex.title,
-        ex.tipo,
-        ex.totalStudents,
-        ex.averageGradeFormatted,
-        ex.highestGrade,
-        ex.lowestGrade,
-        ex.passedCount,
-        ex.failedCount,
-        `${ex.passRate}%`,
-        ex.totalViolations,
-        formatItalianDateTime(ex.firstDate, "full", ""),
-        formatItalianDateTime(ex.latestDate, "full", "")
-      ]);
-
-      downloadCsvFile(`riepilogo_prove_esami_${dateFormatted}.csv`, headers, rows);
-      showNotify("success", "✅ Riepilogo prove esportato in CSV.", 4000);
-      return;
-    }
-
-    // Branch C: Chronological Submissions Export
-    if (filteredSubmissions.length === 0) {
-      setAppAlert({ msg: "⚠️ Nessun dato da esportare con i filtri attuali." });
-      return;
-    }
-
-    const headers = [
-      blindGradingMode ? "Codice Anonimo Studente" : "Nome Studente",
-      blindGradingMode ? "Modalità Privacy" : "Email / Codice",
-      "Classe",
-      "Titolo Prova",
-      "Fila",
-      "Tipologia",
-      "PIN Sessione",
-      "Data e Ora Consegna",
-      "Voto IA Suggerito",
-      "Quesiti Giusti",
-      "Autovalutazione",
-      "Uscite Pagina (Tab Switch)",
-      "Tentativi Incolla Bloccati",
-      "Schermo Diviso",
-      "Errori Principali",
-      "Feedback Generale",
-      "Convalida Docente"
-    ];
-
-    const rows = filteredSubmissions.map(sub => [
-      blindGradingMode ? `Studente ${getSubmissionBlindCode(sub)}` : (sub.Nome || "Anonimo"),
-      blindGradingMode ? "Identità anonimizzata (GDPR)" : formatSubmissionEmailOrCode(sub),
-      submissionMetaMap.get(sub.id)?.resolvedClass || resolveSubmissionClass(sub),
-      submissionMetaMap.get(sub.id)?.examTitle || getSubmissionExamTitle(sub),
-      sub.Assigned_Fila ? `Fila ${sub.Assigned_Fila}` : "Unica",
-      sub.Tipo || "",
-      sub.Pin || "",
-      formatItalianDateTime(sub.Timestamp, "full", ""),
-      displaySubmissionGrade(sub),
-      submissionMetaMap.get(sub.id)?.objectiveScoreLabel || "",
-      sub.Autovalutazione || "",
-      sub.AntiCopia_TabSwitch || 0,
-      sub.AntiCopia_IncollaBloccato || 0,
-      sub.AntiCopia_SchermoDiviso || 0,
-      formatPlainRegisterNote(sub.Errori_Principali || "", 500),
-      formatPlainRegisterNote(sub.Feedback_Generale || "", 500),
-      sub.Convalida_Docente_At ? formatItalianDateTime(sub.Convalida_Docente_At, "full", "Convalidato") : "In attesa"
-    ]);
-
-    downloadCsvFile(
-      blindGradingMode
-        ? `registro_voti_cieco_${dateFormatted}.csv`
-        : `registro_voti_alunni_${dateFormatted}.csv`,
-      headers,
-      rows
-    );
-    showNotify(
-      "success",
-      `✅ Registro CSV esportato (${describeExportIdentityMode(filteredSubmissions)}).`,
-      4500
-    );
+    showNotify("success", outcome.notifyMsg, outcome.durationMs);
   };
 
   const zeroPiiLookupMap = React.useMemo(() => buildZeroPiiLookupMap(zeroPiiRosters), [zeroPiiRosters]);
@@ -6820,7 +4945,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="block text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
+                      <label htmlFor="teacher-session-pin" className="block text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
                         PIN identificativo
                       </label>
                       {pin.trim() && (
@@ -6865,8 +4990,11 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                       )}
                     </div>
                     <input
+                      id="teacher-session-pin"
                       type="text"
                       aria-label="PIN identificativo della sessione"
+                      aria-invalid={Boolean(pinStatus && /^(?:❌|⚠️)|errore|non valid|manca|impossibile/i.test(pinStatus)) || undefined}
+                      aria-describedby={pinStatus ? "teacher-pin-status" : undefined}
                       placeholder="es. 3A12"
                       value={pin}
                       onChange={(e) => setPin(e.target.value)}
@@ -6874,12 +5002,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
+                    <label htmlFor="teacher-target-class" className="block text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
                       Classi ammesse (opzionale)
                     </label>
                     <input
+                      id="teacher-target-class"
                       type="text"
                       aria-label="Classi ammesse alla verifica"
+                      aria-describedby={zeroPiiMode ? "teacher-zeropii-status" : undefined}
                       list="ea-class-suggestions"
                       placeholder="es. 3A oppure 3A, 3B"
                       value={targetClass}
@@ -6912,7 +5042,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 {/* Schedule / Expiry Box */}
                 <div className="space-y-2.5 bg-slate-100 dark:bg-[#0C0F14] p-4 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08]">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
+                    <label htmlFor="teacher-expiry-time" className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
                       <span>Orario scadenza sessione</span>
                     </label>
@@ -6926,9 +5056,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1">
                       <input
+                        id="teacher-expiry-time"
                         ref={timeInputRef}
                         type="time"
                         aria-label="Orario di scadenza della sessione"
+                        aria-invalid={Boolean(expiryTime && !/^\d{2}:\d{2}$/.test(expiryTime)) || undefined}
+                        aria-describedby={pinStatus && /scadenz|orari|durat|tempo/i.test(pinStatus) ? "teacher-pin-status" : undefined}
                         value={expiryTime}
                         onChange={(e) => {
                           setIsExpiryCustom(true);
@@ -7048,7 +5181,12 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </button>
 
                   {pinStatus && (
-                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.1] text-xs font-medium text-slate-700 dark:text-[#C6D0DF]">
+                    <div
+                      id="teacher-pin-status"
+                      role={/^(?:❌|⚠️)|errore|non valid|manca|impossibile/i.test(pinStatus) ? "alert" : "status"}
+                      aria-live={/^(?:❌|⚠️)|errore|non valid|manca|impossibile/i.test(pinStatus) ? "assertive" : "polite"}
+                      className="p-3 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.1] text-xs font-medium text-slate-700 dark:text-[#C6D0DF]"
+                    >
                       {pinStatus}
                     </div>
                   )}
@@ -7060,7 +5198,7 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
               <div className="space-y-3">
                 <div className="flex justify-between items-center gap-2 flex-wrap">
-                  <label className="text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
+                  <label htmlFor="teacher-exam-json" className="text-xs font-medium text-slate-600 dark:text-[#A3AFBF]">
                     Struttura verifica (JSON)
                   </label>
                   <div className="flex items-center gap-3 flex-wrap">
@@ -7150,384 +5288,57 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </div>
                 </div>
                 <textarea
+                  id="teacher-exam-json"
                   aria-label="Struttura JSON della verifica"
+                  aria-invalid={Boolean(validationError) || undefined}
+                  aria-describedby={validationError ? "teacher-json-validation-error" : undefined}
                   placeholder="Incolla qui la struttura JSON dell'esame, caricala dalla libreria oppure sfoglia un file..."
                   value={jsonText}
                   onChange={(e) => { setJsonText(e.target.value); validateExamJSON(e.target.value); }}
                   className="w-full min-h-[150px] p-3 bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.1] rounded-xl text-slate-900 dark:text-[#E6ECF2] placeholder-[#5F6C82] text-[11px] font-mono outline-none focus:border-blue-400/70 transition-colors"
                 />
 
-                {/* Uniform Architectural Session Controls Grid */}
+                {/* Uniform Architectural Session Controls Grid (lazy-loaded) */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {/* Anti-cheat Question & Option Randomization Toggle */}
-                <label className={`flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl cursor-pointer transition-colors ${
-                  randomizeQuestions ? "border-blue-500/35" : "border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.15]"
-                }`}>
-                  <input
-                    type="checkbox"
-                    checked={randomizeQuestions}
-                    onChange={(e) => setRandomizeQuestions(e.target.checked)}
-                    className="w-4 h-4 mt-0.5 accent-blue-500 rounded cursor-pointer shrink-0"
+                <Suspense fallback={null}>
+                  <TeacherSessionControlsGrid
+                    randomizeQuestions={randomizeQuestions}
+                    onChangeRandomizeQuestions={setRandomizeQuestions}
+                    deferSolutions={deferSolutions}
+                    onChangeDeferSolutions={setDeferSolutions}
+                    autoReleaseSolutions={autoReleaseSolutions}
+                    onChangeAutoReleaseSolutions={setAutoReleaseSolutions}
+                    enforceMinSubmitTime={enforceMinSubmitTime}
+                    onChangeEnforceMinSubmitTime={setEnforceMinSubmitTime}
+                    disableAiOpenGrading={disableAiOpenGrading}
+                    onChangeDisableAiOpenGrading={setDisableAiOpenGrading}
+                    allowRecoveryPlan={allowRecoveryPlan}
+                    onChangeAllowRecoveryPlan={setAllowRecoveryPlan}
+                    zeroPiiMode={zeroPiiMode}
+                    onChangeZeroPiiMode={setZeroPiiMode}
+                    zeroPiiRosters={zeroPiiRosters}
+                    zeroPiiDecodedCount={zeroPiiDecodedCount}
+                    targetClass={targetClass}
+                    onChangeTargetClass={setTargetClass}
+                    onOpenZeroPiiModal={(classHint) => {
+                      setZeroPiiModalClassHint(classHint);
+                      setShowZeroPiiModal(true);
+                    }}
+                    besExtraTimePercent={besExtraTimePercent}
+                    onChangeBesExtraTimePercent={setBesExtraTimePercent}
+                    besReduceDistractors={besReduceDistractors}
+                    onChangeBesReduceDistractors={setBesReduceDistractors}
+                    besAutoOpenBar={besAutoOpenBar}
+                    onChangeBesAutoOpenBar={setBesAutoOpenBar}
+                    allowQuestionReadAloud={allowQuestionReadAloud}
+                    onChangeAllowQuestionReadAloud={setAllowQuestionReadAloud}
+                    previewVoiceName={previewVoiceName}
+                    onChangePreviewVoiceName={setPreviewVoiceName}
+                    previewVoiceState={previewVoiceState}
+                    onStopVoicePreview={stopVoicePreview}
+                    onPreviewReadAloudVoice={(voice) => void handlePreviewReadAloudVoice(voice)}
                   />
-                  <div className="text-left">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
-                      <Shuffle className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
-                      <span>Randomizza domande e opzioni</span>
-                    </span>
-                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
-                      Mescola l&apos;ordine dei quesiti per ogni banco mantenendo intatta la correzione.
-                    </p>
-                  </div>
-                </label>
-
-                {/* Deferred Solutions Release Toggle */}
-                <div className={`p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl space-y-2 text-left transition-colors ${
-                  deferSolutions ? "border-[#818CF8]/45" : "border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.15]"
-                }`}>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={deferSolutions}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setDeferSolutions(checked);
-                        if (!checked) {
-                          setEnforceMinSubmitTime(false);
-                        }
-                      }}
-                      className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
-                    />
-                    <div className="text-left">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8] shrink-0" />
-                        <span>Rilascio differito soluzioni</span>
-                      </span>
-                      <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
-                        Nasconde risposte esatte e spiegazioni finché non le sblocchi dal Monitor d&apos;Aula.
-                      </p>
-                    </div>
-                  </label>
-                  {deferSolutions && (
-                    <label className="flex items-start gap-2 pl-6 pt-2 border-t border-slate-200/80 dark:border-white/[0.06] cursor-pointer text-[11px] text-slate-700 dark:text-[#C6D0DF]">
-                      <input
-                        type="checkbox"
-                        checked={autoReleaseSolutions}
-                        onChange={(e) => setAutoReleaseSolutions(e.target.checked)}
-                        className="w-3.5 h-3.5 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
-                      />
-                      <span>
-                        Pubblica automaticamente allo scadere del tempo (attende eventuali proroghe BES)
-                      </span>
-                    </label>
-                  )}
-                </div>
-
-                {/* Early Submit 70% Minimum Exam-Time Gate Toggle */}
-                <label className={`md:col-span-2 flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl cursor-pointer transition-colors ${
-                  enforceMinSubmitTime ? "border-[#818CF8]/45" : "border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.15]"
-                }`}>
-                  <input
-                    type="checkbox"
-                    checked={enforceMinSubmitTime}
-                    onChange={(e) => setEnforceMinSubmitTime(e.target.checked)}
-                    className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
-                  />
-                  <div className="text-left">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8] shrink-0" />
-                      <span>Blocca consegna anticipata (attesa 70% del tempo)</span>
-                    </span>
-                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
-                      Se attivo, gli studenti possono inviare la prova solo dopo il 70% del tempo previsto. Se disattivo, la consegna è sempre libera fin da subito (modificabile anche dal Monitor d&apos;Aula).
-                    </p>
-                  </div>
-                </label>
-
-                {/* D.M. 215/2026 & EU AI Act Control: Disable AI grading on open-ended answers */}
-                <label className={`flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl cursor-pointer transition-colors ${
-                  disableAiOpenGrading ? "border-[#818CF8]/45" : "border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.15]"
-                }`}>
-                  <input
-                    type="checkbox"
-                    checked={disableAiOpenGrading}
-                    onChange={(e) => setDisableAiOpenGrading(e.target.checked)}
-                    className="w-4 h-4 mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
-                  />
-                  <div className="text-left">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8] shrink-0" />
-                      <span>Valutazione senza IA (D.M. 215/2026)</span>
-                    </span>
-                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
-                      Valuta solo i quesiti oggettivi e lascia le risposte aperte alla correzione manuale del docente.
-                    </p>
-                  </div>
-                </label>
-
-                {/* Optional AI Recovery Plan Toggle ("Docenza Tutor", default OFF) */}
-                <label className={`flex items-start gap-2.5 p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl cursor-pointer transition-colors ${
-                  allowRecoveryPlan ? "border-blue-500/35" : "border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.15]"
-                }`}>
-                  <input
-                    type="checkbox"
-                    checked={allowRecoveryPlan}
-                    onChange={(e) => setAllowRecoveryPlan(e.target.checked)}
-                    className="w-4 h-4 mt-0.5 accent-blue-500 rounded cursor-pointer shrink-0"
-                  />
-                  <div className="text-left">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
-                      <GraduationCap className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
-                      <span>Piano di recupero IA (Docenza Tutor)</span>
-                    </span>
-                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
-                      Consente agli studenti di generare un piano di ripasso personalizzato a fine prova.
-                    </p>
-                  </div>
-                </label>
-
-                {/* D.M. 215/2026 Point 1: Optional per-class Zero-PII Two-Domain Mode */}
-                <div className={`md:col-span-2 p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl space-y-2 transition-colors ${
-                  zeroPiiMode ? "border-blue-500/45 bg-blue-500/[0.04]" : "border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.15]"
-                }`}>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={zeroPiiMode}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setZeroPiiMode(checked);
-                        try {
-                          localStorage.setItem("ea_teacher_zero_pii_pref", String(checked));
-                        } catch {}
-                      }}
-                      className="w-4 h-4 mt-0.5 accent-blue-500 rounded cursor-pointer shrink-0"
-                    />
-                    <div className="text-left">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5 flex-wrap">
-                        <KeyRound className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
-                        <span>Modalità Pseudonimizzazione per questa classe (solo codice anonimo)</span>
-                      </span>
-                      <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
-                        Gli studenti entrano solo con PIN e codice assegnato (es. <code className="font-mono text-blue-700 dark:text-blue-300">3B-02</code>): zero nomi ed email sul cloud. La decodifica resta cifrata solo sul tuo PC.
-                      </p>
-                    </div>
-                  </label>
-                  {zeroPiiMode && (() => {
-                    const sortedLocalRosters = sortZeroPiiRostersByClass(zeroPiiRosters).filter(
-                      (r) => (r.entries?.length || 0) > 0
-                    );
-                    const targetClasses = parseAllowedClassList(targetClass);
-                    const rosterByClass = new Map<string, ZeroPiiClassRoster>(
-                      sortedLocalRosters.map((r) => [normalizeClassLabel(r.className), r])
-                    );
-                    const missingClasses = targetClasses.filter((cls) => {
-                      const found = rosterByClass.get(cls);
-                      return !found || (found.entries?.length || 0) === 0;
-                    });
-                    const readyCount = targetClasses.reduce(
-                      (acc, cls) => acc + (rosterByClass.get(cls)?.entries?.length || 0),
-                      0
-                    );
-                    const firstMissingClass = missingClasses[0] || "";
-                    const toggleTargetRosterClass = (cls: string) => {
-                      const norm = normalizeClassLabel(cls);
-                      if (!norm) return;
-                      const current = parseAllowedClassList(targetClass);
-                      const next = current.includes(norm)
-                        ? current.filter((c) => c !== norm)
-                        : [...current, norm];
-                      setTargetClass(next.join(", "));
-                    };
-                    return (
-                      <div className="pl-6 space-y-2.5 pt-2 border-t border-slate-200/90 dark:border-white/[0.07] text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          {targetClasses.length > 0 && missingClasses.length > 0 ? (
-                            <span className="text-amber-700 dark:text-amber-300 font-medium">
-                              Manca il registro di pseudonimizzazione locale per: <b className="font-mono">{missingClasses.join(", ")}</b> — crea i codici prima di avviare la prova.
-                            </span>
-                          ) : targetClasses.length > 0 ? (
-                            <span className="text-blue-700 dark:text-blue-300/95">
-                              Registro pronto per <b className="font-mono">{targetClasses.join(", ")}</b> ({readyCount} codici pronti in locale).
-                            </span>
-                          ) : zeroPiiDecodedCount > 0 ? (
-                            <span className="text-blue-700 dark:text-blue-300/90">
-                              Chiave locale attiva: {sortedLocalRosters.length} classi ({zeroPiiDecodedCount} codici pronti). Seleziona una classe qui sotto:
-                            </span>
-                          ) : (
-                            <span className="text-amber-700 dark:text-amber-300/90">
-                              Genera o carica prima i codici della classe per stampare i talloncini.
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setZeroPiiModalClassHint(firstMissingClass);
-                              setShowZeroPiiModal(true);
-                            }}
-                            className={`px-3 py-1.5 rounded-lg font-semibold text-[11px] cursor-pointer transition-colors border ${
-                              missingClasses.length > 0
-                                ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border-amber-500/35"
-                                : "bg-blue-500/15 hover:bg-blue-500/25 text-blue-800 dark:text-blue-200 border-blue-500/35"
-                            }`}
-                          >
-                            {firstMissingClass ? `Crea registro per ${firstMissingClass}` : "Registri e talloncini Pseudonimizzazione"}
-                          </button>
-                        </div>
-                        {sortedLocalRosters.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#6F7B91] mr-0.5">
-                              Seleziona classe:
-                            </span>
-                            {sortedLocalRosters.map((r) => {
-                              const cls = normalizeClassLabel(r.className);
-                              const isSelected = targetClasses.includes(cls);
-                              return (
-                                <button
-                                  key={r.id}
-                                  type="button"
-                                  onClick={() => toggleTargetRosterClass(cls)}
-                                  className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
-                                    isSelected
-                                      ? "bg-blue-500 text-white border-blue-400"
-                                      : "bg-white dark:bg-[#131820] text-slate-600 dark:text-[#A3AFBF] border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 hover:text-slate-900 dark:hover:text-white"
-                                  }`}
-                                  title={
-                                    isSelected
-                                      ? `Rimuovi ${cls} dalle classi ammesse`
-                                      : `Aggiungi ${cls} (${r.entries.length} alunni) alle classi ammesse`
-                                  }
-                                >
-                                  {cls}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                {/* BES / DSA Session Inclusivity Controls */}
-                <div className="md:col-span-2 p-3 bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl space-y-2.5 text-left">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8]">
-                      Strumenti didattici BES / DSA (sessione)
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {([0, 25, 50] as const).map((pct) => (
-                        <button
-                          key={pct}
-                          type="button"
-                          onClick={() => setBesExtraTimePercent(pct)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold cursor-pointer border transition-colors ${
-                            besExtraTimePercent === pct
-                              ? "bg-slate-200/80 dark:bg-[#242D3B] border-blue-500/40 text-blue-700 dark:text-blue-300"
-                              : "bg-white dark:bg-[#131820] border-[#DCE2EC] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white"
-                          }`}
-                        >
-                          {pct === 0 ? "Tempo std" : `+${pct}%`}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    <label className="flex items-center gap-2 p-2 rounded-lg bg-white dark:bg-[#131820] border border-slate-200/90 dark:border-white/[0.07] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={besReduceDistractors}
-                        onChange={(e) => setBesReduceDistractors(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-blue-500 rounded cursor-pointer shrink-0"
-                      />
-                      <span className="text-slate-700 dark:text-[#C6D0DF] text-[11px] font-medium">Riduci distrattori crocette (4 → 3)</span>
-                    </label>
-                    <label className="flex items-center gap-2 p-2 rounded-lg bg-white dark:bg-[#131820] border border-slate-200/90 dark:border-white/[0.07] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={besAutoOpenBar}
-                        onChange={(e) => setBesAutoOpenBar(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-blue-500 rounded cursor-pointer shrink-0"
-                      />
-                      <span className="text-slate-700 dark:text-[#C6D0DF] text-[11px] font-medium">Apri barra leggibilità all&apos;avvio</span>
-                    </label>
-                  </div>
-                </div>
-
-                {/* Optional Question Read-Aloud Toggle (High-Quality Neural Voice for BES/DSA) */}
-                <div className={`md:col-span-2 p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl space-y-2 transition-colors ${
-                  allowQuestionReadAloud ? "border-blue-500/35" : "border-[#DCE2EC] dark:border-white/[0.08] hover:border-white/[0.15]"
-                }`}>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allowQuestionReadAloud}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setAllowQuestionReadAloud(checked);
-                        if (!checked && previewVoiceState !== "idle") stopVoicePreview();
-                      }}
-                      className="w-4 h-4 mt-0.5 accent-blue-500 rounded cursor-pointer shrink-0"
-                    />
-                    <div className="text-left">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8] flex items-center gap-1.5">
-                        <Volume2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
-                        <span>Lettura vocale domande (voce naturale HD)</span>
-                      </span>
-                      <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-snug mt-0.5">
-                        Mostra il pulsante «Ascolta» su domande, sintesi e glossario (attivabile anche dal vivo).
-                      </p>
-                    </div>
-                  </label>
-                  {allowQuestionReadAloud && (
-                    <div className="pt-2 border-t border-slate-200/90 dark:border-white/[0.07] flex items-center justify-between flex-wrap gap-2 text-[11px] pl-6">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-slate-600 dark:text-[#8E9AAE]">Voce:</span>
-                        {TTS_VOICE_OPTIONS.map((v) => (
-                          <button
-                            key={v.id}
-                            type="button"
-                            onClick={() => {
-                              setPreviewVoiceName(v.id);
-                              if (previewVoiceState !== "idle") stopVoicePreview();
-                            }}
-                            className={`px-2 py-0.5 rounded-lg border font-medium cursor-pointer transition-colors ${
-                              previewVoiceName === v.id
-                                ? "bg-slate-200/80 dark:bg-[#242D3B] border-blue-500/40 text-blue-700 dark:text-blue-300"
-                                : "bg-white dark:bg-[#131820] border-[#DCE2EC] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white"
-                            }`}
-                          >
-                            {v.label}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handlePreviewReadAloudVoice(previewVoiceName)}
-                        className={`px-2.5 py-1 rounded-lg border font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                          previewVoiceState !== "idle"
-                            ? "bg-amber-500/15 border-amber-400/40 text-amber-800 dark:text-amber-200"
-                            : "bg-slate-100 dark:bg-[#1B222D] border-blue-500/35 text-blue-800 dark:text-blue-200 hover:bg-slate-200/80 dark:hover:bg-[#242D3B]"
-                        }`}
-                        title="Ascolta un breve esempio della voce naturale ad alta qualità"
-                      >
-                        {previewVoiceState === "loading" ? (
-                          <RefreshCw className="w-3 h-3 animate-spin" />
-                        ) : previewVoiceState === "playing" ? (
-                          <Square className="w-3 h-3 fill-current" />
-                        ) : (
-                          <Volume2 className="w-3 h-3" />
-                        )}
-                        <span>
-                          {previewVoiceState === "loading"
-                            ? "Generazione..."
-                            : previewVoiceState === "playing"
-                            ? "Ferma prova"
-                            : "Prova voce"}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                </Suspense>
 
                 {/* Mixed Fila A / Fila B under Single PIN */}
                 <div className={`md:col-span-2 p-3 bg-slate-100 dark:bg-[#0C0F14] border rounded-xl space-y-2.5 text-left transition-colors ${
@@ -7682,354 +5493,31 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 </div>
                 </div>
 
-                {/* Validation Error Message */}
-                {validationError && (
-                  <div className="space-y-2">
-                    <p className="p-2.5 rounded-lg bg-red-500/5 text-red-700 dark:text-red-400 border border-red-500/10 text-[11px] flex items-start gap-1.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span>{validationError}</span>
-                    </p>
-
-                    {/* Automatic correction card when unrecognized structure or repairable syntax detected */}
-                    {(canAutoRepair || validationError.includes("Struttura non riconosciuta") || validationError.includes("Mancano 'sections'")) && (
-                      <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-left space-y-2.5 shadow-sm">
-                        <div className="flex items-start gap-2">
-                          <Wand2 className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-                          <div>
-                            <p className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                              Correzione Automatica Struttura Disponibile (con Avviso)
-                            </p>
-                            <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">
-                              Rilevata struttura non standard (ad es. lista di domande senza 'sections' o 'multipleChoice', chiavi in italiano o campi da normalizzare). Clicca in basso per adattare e correggere istantaneamente l'esame nel formato ufficiale.
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleAutoCorrect(true)}
-                          className="w-full py-2 px-3 bg-amber-500 hover:bg-amber-400 text-[#0C0F14] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <Wand2 className="w-3.5 h-3.5" />
-                          Correggi e adatta automaticamente la struttura (con avviso)
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Auto-Correction Applied Notice Banner */}
-                {autoCorrectionNotice && (() => {
-                  const hasKeyWarnings =
-                    Array.isArray(autoCorrectionNotice.warnings) && autoCorrectionNotice.warnings.length > 0;
-                  return (
-                    <div
-                      className={`p-3.5 rounded-xl text-left space-y-2.5 shadow-md border ${
-                        hasKeyWarnings
-                          ? "bg-amber-50/90 dark:bg-amber-950/40 border-amber-500/40"
-                          : "bg-blue-50/90 dark:bg-blue-950/40 border-blue-500/30"
-                      }`}
-                    >
-                      <div
-                        className={`flex items-start justify-between gap-2 pb-2 border-b ${
-                          hasKeyWarnings ? "border-amber-500/20" : "border-blue-500/15"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <div
-                            className={`p-1 rounded-md ${
-                              hasKeyWarnings
-                                ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                                : "bg-blue-500/20 text-blue-700 dark:text-blue-400"
-                            }`}
-                          >
-                            {hasKeyWarnings ? (
-                              <AlertCircle className="w-4 h-4" />
-                            ) : (
-                              <CheckCircle className="w-4 h-4" />
-                            )}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span
-                                className={`text-xs font-bold ${
-                                  hasKeyWarnings ? "text-amber-700 dark:text-amber-300" : "text-blue-700 dark:text-blue-300"
-                                }`}
-                              >
-                                {hasKeyWarnings
-                                  ? "Correzione Applicata — Verifica Chiavi Richiesta"
-                                  : "Avviso: Correzione Automatica Effettuata con Successo"}
-                              </span>
-                              <span
-                                className={`text-[9px] font-mono px-1.5 py-0.5 rounded border font-bold ${
-                                  hasKeyWarnings
-                                    ? "bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-500/30"
-                                    : "bg-blue-500/20 text-blue-800 dark:text-blue-200 border-blue-500/30"
-                                }`}
-                              >
-                                Formato {autoCorrectionNotice.detectedType}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">
-                              {autoCorrectionNotice.summaryNotice}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setAutoCorrectionNotice(null)}
-                          className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs p-1"
-                          title="Chiudi avviso"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {hasKeyWarnings && (
-                        <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1">
-                          <p className="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-300">
-                            ⚠️ Chiavi Mancanti da Controllare ({autoCorrectionNotice.warnings!.length}):
-                          </p>
-                          <ul className="space-y-1 text-[11px] text-amber-900 dark:text-amber-100/90 pl-1">
-                            {autoCorrectionNotice.warnings!.map((w, wIdx) => (
-                              <li key={wIdx} className="flex items-start gap-1.5">
-                                <span className="text-amber-700 dark:text-amber-400 font-bold">!</span>
-                                <span>{w}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      {autoCorrectionNotice.changes && autoCorrectionNotice.changes.length > 0 && (
-                        <div className="space-y-1">
-                          <p
-                            className={`text-[10px] uppercase font-bold ${
-                              hasKeyWarnings ? "text-amber-700 dark:text-amber-400/80" : "text-blue-700 dark:text-blue-400/80"
-                            }`}
-                          >
-                            Modifiche di Adattamento Applicate:
-                          </p>
-                          <ul className="space-y-1 text-[11px] text-slate-700 dark:text-slate-300 pl-1">
-                            {autoCorrectionNotice.changes
-                              .filter((c) => !c.startsWith("⚠️"))
-                              .map((change, cIdx) => (
-                                <li key={cIdx} className="flex items-start gap-1.5">
-                                  <span className="text-blue-700 dark:text-blue-400 font-bold">✓</span>
-                                  <span>{change}</span>
-                                </li>
-                              ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      <div
-                        className={`pt-1.5 border-t flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400 ${
-                          hasKeyWarnings ? "border-amber-500/15" : "border-blue-500/10"
-                        }`}
-                      >
-                        <span>
-                          {hasKeyWarnings
-                            ? "Controlla i campi 'correctIndex' evidenziati prima di attivare la sessione."
-                            : "Struttura esame convalidata e pronta per l'attivazione."}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setAutoCorrectionNotice(null)}
-                          className={`${
-                            hasKeyWarnings ? "text-amber-700 dark:text-amber-300" : "text-blue-700 dark:text-blue-400"
-                          } hover:underline font-semibold`}
-                        >
-                          Nascondi avviso
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Undo / Changes Applied Notice Banner */}
-                {(lastExtensionResult || previousJsonBackup) && (
-                  <div className="p-3.5 bg-blue-50/90 dark:bg-blue-950/40 border border-blue-500/35 rounded-xl text-left space-y-2.5 animate-fadeIn shadow-md">
-                    <div className="flex items-start justify-between gap-2 border-b border-blue-500/20 pb-2">
-                      <div className="flex items-center gap-2">
-                        <CheckCircle className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
-                        <div>
-                          <span className="text-xs font-bold text-blue-700 dark:text-blue-300">
-                            {lastExtensionResult?.summary || "Modifiche applicate all'esame con successo!"}
-                          </span>
-                          {previousJsonBackup && (
-                            <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
-                              Stato salvato ({previousJsonBackup.reason}). Puoi annullare la modifica in qualsiasi momento.
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      {previousJsonBackup && (
-                        <button
-                          type="button"
-                          onClick={handleUndoPreviousJson}
-                          className="px-2.5 py-1 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200 dark:hover:bg-slate-700 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-sm shrink-0"
-                          title="Annulla l'ultima modifica e ripristina la versione precedente dell'esame"
-                        >
-                          <Undo2 className="w-3 h-3" />
-                          <span>Annulla Modifica</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {lastExtensionResult?.addedItems && lastExtensionResult.addedItems.length > 0 && (
-                      <div className="space-y-1.5 pt-0.5">
-                        <span className="text-[10px] uppercase font-bold text-blue-700 dark:text-blue-400/90 tracking-wider">
-                          Elementi Nuovi Integrati ({lastExtensionResult.addedItems.length}):
-                        </span>
-                        <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1">
-                          {lastExtensionResult.addedItems.map((item, itIdx) => (
-                            <div key={itIdx} className="p-2 rounded-lg bg-slate-200/70 dark:bg-black/40 border border-blue-500/20 text-xs text-slate-800 dark:text-slate-200">
-                              <div className="flex items-center gap-1.5 font-bold text-blue-700 dark:text-blue-300">
-                                <Check className="w-3 h-3 shrink-0" />
-                                <span>{item.title}</span>
-                              </div>
-                              {item.previewText && (
-                                <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-1 line-clamp-3 italic">
-                                  &quot;{item.previewText}&quot;
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="pt-2 border-t border-blue-500/20 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => handleSaveToLibrary("Editor + IA")}
-                          disabled={librarySaving}
-                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer transition-all shadow-md shadow-blue-600/20 disabled:opacity-50"
-                        >
-                          <PlusCircle className="w-3.5 h-3.5" />
-                          <span>{librarySaving ? "Salvataggio..." : "Salva l'esame aggiornato in Libreria"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => downloadTextFile(libraryFilename(materia || "verifica_esame_aggiornata"), jsonText)}
-                          className="px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-700 dark:text-blue-300 border border-blue-500/30 text-xs font-bold rounded-xl flex items-center gap-1 cursor-pointer transition-all"
-                          title="Scarica subito il file JSON aggiornato con tutte le nuove domande"
-                        >
-                          <Download className="w-3 h-3" />
-                          <span>Scarica JSON</span>
-                        </button>
-                      </div>
-                      <span className="text-[10px] text-blue-700 dark:text-blue-400 font-medium">
-                        ✓ Contenuti integrati nell'editor: pronto per salvataggio o avvio prova
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* OPTION: Add other content not contained in the loaded JSON with AI */}
-                {jsonText.trim() && (
-                  <div className="p-4 bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl text-left space-y-3">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.06] pb-2.5">
-                      <div className="flex items-center gap-2 text-slate-900 dark:text-[#F3F5F8] font-semibold text-xs">
-                        <PlusCircle className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
-                        <span>Arricchisci la verifica con l&apos;IA</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowExtendCard(!showExtendCard)}
-                        className="text-[11px] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white font-medium cursor-pointer"
-                      >
-                        {showExtendCard ? "Riduci" : "Espandi"}
-                      </button>
-                    </div>
-
-                    <p className="text-[11px] text-slate-600 dark:text-[#8E9AAE] leading-relaxed">
-                      Aggiungi nuovi quesiti o rubriche direttamente nel JSON mantenendo intatte le domande attuali.
-                    </p>
-
-                    {/* Quick One-Click Chips */}
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        disabled={isExtending}
-                        onClick={() => handleExtendExam("Aggiungi 1 domanda a risposta aperta stimolante e articolata, con criteri di valutazione analitici (rubrica per la correzione automatica IA).", "open_ended")}
-                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white border border-[#DCE2EC] dark:border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        + 1 domanda aperta
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isExtending}
-                        onClick={() => handleExtendExam("Aggiungi 2 nuove domande a risposta multipla (4 alternative plausibili ciascuna con una sola corretta ed id progressivo) coerenti con l'argomento dell'esame.", "multiple_choice")}
-                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white border border-[#DCE2EC] dark:border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        + 2 crocette
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isExtending}
-                        onClick={() => {
-                          const parsedPreview = safeParseJson(jsonText);
-                          const isWorkbook = isWorkbookExamData(parsedPreview);
-                          if (isWorkbook) {
-                            handleExtendExam("Aggiungi una domanda di riflessione critica all'interno delle sezioni del Workbook con criteri di valutazione.", "reflection");
-                          } else {
-                            handleExtendExam("Aggiungi 1 domanda a risposta aperta di riflessione critica e personale collegata all'esperienza o all'attualità per stimolare il giudizio autonomo dello studente, inserendola nell'array 'openEnded' con criteri di correzione.", "open_ended");
-                          }
-                        }}
-                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-white border border-[#DCE2EC] dark:border-white/[0.08] text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        + 1 riflessione critica
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isExtending}
-                        onClick={() => handleExtendExam("Arricchisci i criteri di valutazione docimologici dell'esame aggiungendo rubriche di valutazione analitiche sia per le domande aperte che per le riflessioni, per guidare con massima equità la correzione automatica dell'IA.", "criteria")}
-                        className="px-2.5 py-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-[#4338CA] dark:text-[#818CF8] hover:text-amber-800 dark:hover:text-amber-200 border border-[#818CF8]/25 text-[11px] rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        + Rubriche e criteri IA
-                      </button>
-                    </div>
-
-                    {/* Custom prompt input */}
-                    <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.06]">
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          aria-label="Istruzioni per aggiungere nuovi quesiti con IA"
-                          value={extendPrompt}
-                          onChange={(e) => setExtendPrompt(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !e.shiftKey) {
-                              e.preventDefault();
-                              handleExtendExam();
-                            }
-                          }}
-                          placeholder="Descrivi cosa aggiungere (es. 2 quesiti sulle cause storiche)..."
-                          className="flex-1 px-3 py-2 bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-xl text-slate-900 dark:text-[#F3F5F8] text-xs placeholder:text-slate-400 dark:placeholder:text-[#5F6C82] outline-none focus:border-blue-400/70"
-                        />
-                        <button
-                          type="button"
-                          disabled={isExtending || !extendPrompt.trim()}
-                          onClick={() => handleExtendExam()}
-                          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shrink-0 whitespace-nowrap"
-                        >
-                          {isExtending ? (
-                            <>
-                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              <span>Integrazione...</span>
-                            </>
-                          ) : (
-                            <>
-                              <PlusCircle className="w-3.5 h-3.5" />
-                              <span>Aggiungi</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                {/* Lazy validation repair, auto-correction, undo & AI extension workbench */}
+                {(validationError || autoCorrectionNotice || lastExtensionResult || previousJsonBackup || jsonText.trim()) && (
+                  <Suspense fallback={null}>
+                    <TeacherAiReviewPanel
+                      section="pre_workload"
+                      jsonText={jsonText}
+                      materia={materia}
+                      validationError={validationError}
+                      canAutoRepair={canAutoRepair}
+                      onAutoCorrect={handleAutoCorrect}
+                      autoCorrectionNotice={autoCorrectionNotice}
+                      onDismissAutoCorrectionNotice={() => setAutoCorrectionNotice(null)}
+                      lastExtensionResult={lastExtensionResult}
+                      previousJsonBackup={previousJsonBackup}
+                      onUndoPreviousJson={handleUndoPreviousJson}
+                      librarySaving={librarySaving}
+                      onSaveUpdatedToLibrary={() => handleSaveToLibrary("Editor + IA")}
+                      showExtendCard={showExtendCard}
+                      onToggleExtendCard={() => setShowExtendCard(!showExtendCard)}
+                      isExtending={isExtending}
+                      extendPrompt={extendPrompt}
+                      onExtendPromptChange={setExtendPrompt}
+                      onExtendExam={handleExtendExam}
+                    />
+                  </Suspense>
                 )}
 
                 {validationOk && (
@@ -8086,81 +5574,14 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                 )}
 
                 {aiAnalysis && (
-                  <div className="p-4 bg-slate-100 dark:bg-[#0C0F14] border border-blue-500/25 rounded-xl text-left space-y-4">
-                    <div className="flex items-center justify-between border-b border-slate-200/90 dark:border-white/[0.07] pb-2.5">
-                      <div className="flex items-center gap-2 text-slate-900 dark:text-[#F3F5F8] font-semibold text-xs">
-                        <Wand2 className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
-                        <span>Resoconto docimologico e suggerimenti criteri</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setAiAnalysis(null)}
-                        className="text-[11px] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-white font-medium cursor-pointer"
-                      >
-                        Chiudi
-                      </button>
-                    </div>
-
-                    <div
-                      className="text-xs text-slate-700 dark:text-[#C6D0DF] space-y-2 leading-relaxed"
-                      dangerouslySetInnerHTML={{ __html: sanitizeAiHtml(aiAnalysis.reviewHtml) }}
+                  <Suspense fallback={null}>
+                    <TeacherAiReviewPanel
+                      section="analysis_result"
+                      aiAnalysis={aiAnalysis}
+                      onDismissAiAnalysis={() => setAiAnalysis(null)}
+                      onApplyOptimizedCode={handleApplyOptimizedCode}
                     />
-
-                    {aiAnalysis.suggestions && aiAnalysis.suggestions.length > 0 && (
-                      <div className="space-y-1.5 border-t border-slate-200/80 dark:border-white/[0.06] pt-2.5">
-                        <p className="text-[11px] font-semibold text-slate-600 dark:text-[#A3AFBF]">Consigli rapidi</p>
-                        <ul className="list-disc list-inside text-xs text-[#4338CA] dark:text-[#818CF8] space-y-1">
-                          {aiAnalysis.suggestions.map((s: string, idx: number) => (
-                            <li key={idx}>{s}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    {/* Integrated proposals and additions ready to apply */}
-                    {aiAnalysis.proposedAdditions && aiAnalysis.proposedAdditions.length > 0 && (
-                      <div className="space-y-2 border-t border-slate-200/80 dark:border-white/[0.06] pt-2.5">
-                        <div className="flex items-center gap-1.5 text-blue-700 dark:text-blue-300 font-semibold text-xs">
-                          <CheckCircle className="w-3.5 h-3.5" />
-                          <span>Modifiche e quesiti proposti</span>
-                        </div>
-                        <div className="space-y-1.5">
-                          {aiAnalysis.proposedAdditions.map((item, idx) => (
-                            <div key={idx} className="p-2.5 rounded-lg bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] text-xs">
-                              <span className="font-semibold text-blue-700 dark:text-blue-300 block">{item.title}</span>
-                              {item.description && <p className="text-[11px] text-slate-600 dark:text-[#A3AFBF] mt-0.5">{item.description}</p>}
-                              {item.preview && (
-                                <p className="text-[10px] text-slate-600 dark:text-[#8E9AAE] font-mono mt-1 bg-slate-100 dark:bg-[#0C0F14] p-1.5 rounded">
-                                  &quot;{item.preview}&quot;
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {aiAnalysis.optimizedJson && (
-                      <div className="pt-2.5 border-t border-slate-200/80 dark:border-white/[0.06] flex flex-col gap-2">
-                        <div className="flex items-center justify-between flex-wrap gap-2">
-                          <span className="text-xs text-slate-700 dark:text-[#C6D0DF] font-semibold">
-                            Esame ottimizzato pronto
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleApplyOptimizedCode}
-                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center gap-1"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Applica modifiche</span>
-                          </button>
-                        </div>
-                        <pre className="p-2.5 bg-white dark:bg-[#131820] border border-slate-200/90 dark:border-white/[0.07] rounded-lg text-[10px] font-mono text-blue-700 dark:text-blue-300 max-h-[160px] overflow-y-auto whitespace-pre-wrap">
-                          {aiAnalysis.optimizedJson}
-                        </pre>
-                      </div>
-                    )}
-                  </div>
+                  </Suspense>
                 )}
               </div>
               </div>
@@ -8212,9 +5633,18 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
             
             {/* Architectural Tab Rail: Registro Consegne, Per Prove, Per Classi, Monitoraggio Live */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/90 dark:border-white/[0.07] pb-4">
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl overflow-x-auto scrollbar-none">
+              <div
+                role="tablist"
+                aria-label="Sezioni registro e monitoraggio docente"
+                // WAI-ARIA ArrowLeft / ArrowRight / Home / End keyboard navigation
+                onKeyDown={handleTablistKeyDown}
+                className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl overflow-x-auto scrollbar-none"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={dashboardTab === "submissions"}
+                  tabIndex={dashboardTab === "submissions" ? 0 : -1}
                   onClick={() => {
                     const wasLive = dashboardTab === "live_monitor";
                     setDashboardTab("submissions");
@@ -8236,6 +5666,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={dashboardTab === "grouped_exams"}
+                  tabIndex={dashboardTab === "grouped_exams" ? 0 : -1}
                   onClick={() => {
                     const wasLive = dashboardTab === "live_monitor";
                     setDashboardTab("grouped_exams");
@@ -8255,6 +5688,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={dashboardTab === "grouped_classes"}
+                  tabIndex={dashboardTab === "grouped_classes" ? 0 : -1}
                   onClick={() => {
                     const wasLive = dashboardTab === "live_monitor";
                     setDashboardTab("grouped_classes");
@@ -8274,6 +5710,9 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
 
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={dashboardTab === "live_monitor"}
+                  tabIndex={dashboardTab === "live_monitor" ? 0 : -1}
                   onClick={() => {
                     setDashboardTab("live_monitor");
                     void handleLoadActiveSessions(false);
@@ -8778,641 +6217,87 @@ export default function TeacherDashboard({ user, onBack }: TeacherDashboardProps
                   </Suspense>
                 )}
 
-                {/* VIEW C: BY EXAM (Grouped by test / exam session) */}
+                {/* VIEW C: BY EXAM (Lazy code-split tab) */}
                 {submissionViewMode === "by_exam" && (
-                  <div className="space-y-4 animate-fadeIn">
-                    {/* Summary Statistical Metric Cards for Exams */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="bg-slate-50 dark:bg-[#0C0F14]/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
-                          <Layers className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
-                          <span>Prove Distinte</span>
-                        </div>
-                        <p className="text-xl font-display font-extrabold text-slate-900 dark:text-white mt-1 tabular-nums">
-                          {filteredExamSummaries.length}
-                        </p>
+                  <Suspense
+                    fallback={
+                      <div className="p-10 text-center text-slate-600 dark:text-slate-400 text-xs bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
+                        Caricamento vista per prove...
                       </div>
-
-                      <div className="bg-slate-50 dark:bg-[#0C0F14]/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
-                          <Users className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                          <span>Consegne Totali</span>
-                        </div>
-                        <p className="text-xl font-display font-extrabold text-blue-700 dark:text-blue-300 mt-1 tabular-nums">
-                          {filteredExamSummaries.reduce((acc, e) => acc + e.totalStudents, 0)}
-                        </p>
-                      </div>
-
-                      <div className="bg-slate-50 dark:bg-[#0C0F14]/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
-                          <BarChart2 className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
-                          <span>Media Alunni / Prova</span>
-                        </div>
-                        <p className="text-xl font-display font-extrabold text-[#4338CA] dark:text-[#C7D2FE] mt-1 tabular-nums">
-                          {(
-                            filteredExamSummaries.reduce((acc, e) => acc + e.totalStudents, 0) /
-                            Math.max(1, filteredExamSummaries.length)
-                          ).toFixed(1)}
-                        </p>
-                      </div>
-
-                      <div className="bg-slate-50 dark:bg-[#0C0F14]/60 border border-slate-200/80 dark:border-white/5 p-3 rounded-2xl">
-                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
-                          <Award className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                          <span>Tasso Sufficienze Totale</span>
-                        </div>
-                        <p className="text-xl font-display font-extrabold text-blue-700 dark:text-blue-300 mt-1">
-                          {(() => {
-                            const totalPass = filteredExamSummaries.reduce((acc, e) => acc + e.passedCount, 0);
-                            const totalGraded = filteredExamSummaries.reduce((acc, e) => acc + e.passedCount + e.failedCount, 0);
-                            return totalGraded > 0 ? `${Math.round((totalPass / totalGraded) * 100)}%` : "—";
-                          })()}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Exams List */}
-                    {loadingSubmissions ? (
-                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
-                        <div className="flex items-center justify-center gap-2">
-                          <RefreshCw className="w-4 h-4 animate-spin text-blue-700 dark:text-blue-400" />
-                          <span>Raggruppamento delle verifiche in corso...</span>
-                        </div>
-                      </div>
-                    ) : filteredExamSummaries.length === 0 ? (
-                      <div className="p-12 text-center text-slate-600 dark:text-slate-400 text-xs italic bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 rounded-2xl">
-                        Nessuna prova corrisponde ai filtri di ricerca impostati.
-                      </div>
-                    ) : (
-                      <div className="space-y-3.5">
-                        {filteredExamSummaries.map((exam) => {
-                          const isExpanded = expandedExamKeys.has(exam.key);
-
-                          return (
-                            <div 
-                              key={exam.key}
-                              className="bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/35 rounded-2xl transition-all overflow-hidden"
-                            >
-                              {/* Exam Group Header */}
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                aria-expanded={isExpanded}
-                                onClick={() => toggleExamExpanded(exam.key)}
-                                onKeyDown={(e) => {
-                                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                                    e.preventDefault();
-                                    toggleExamExpanded(exam.key);
-                                  }
-                                }}
-                                className="p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 cursor-pointer hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500"
-                              >
-                                <div className="space-y-1.5 flex-1">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    {exam.pin && exam.pin !== "—" ? (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => handleCopyPin(exam.pin, e)}
-                                        title="Clicca per copiare il PIN negli appunti"
-                                        className="group px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-blue-500/12 hover:bg-blue-500/22 text-blue-700 dark:text-blue-300 border border-blue-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
-                                      >
-                                        <span>PIN: {exam.pin}</span>
-                                        {copiedExamPin === exam.pin ? (
-                                          <span className="flex items-center gap-1 text-[10px] text-blue-700 dark:text-blue-400 font-sans">
-                                            <Check className="w-3 h-3" />
-                                            <span>Copiato!</span>
-                                          </span>
-                                        ) : (
-                                          <Copy className="w-3 h-3 opacity-60 group-hover:opacity-100" />
-                                        )}
-                                      </button>
-                                    ) : (
-                                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-mono text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-[#1B222D] border border-slate-200/80 dark:border-white/5">
-                                        Senza PIN
-                                      </span>
-                                    )}
-
-                                    <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-bold ${
-                                      exam.tipo === "Quiz" 
-                                        ? "bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/20" 
-                                        : exam.tipo === "Workbook"
-                                        ? "bg-[#818CF8]/12 text-[#4338CA] dark:text-[#818CF8] border border-[#818CF8]/25"
-                                        : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
-                                    }`}>
-                                      {exam.tipo}
-                                    </span>
-
-                                    {(() => {
-                                      const deferredCount = exam.submissions.filter((s) => !!s.Soluzioni_Differite).length;
-                                      const pendingNvCount = exam.submissions.filter(
-                                        (s) => submissionMetaMap.get(s.id)?.isPending
-                                      ).length;
-                                      return (
-                                        <>
-                                          {pendingNvCount > 0 && (
-                                            <span
-                                              className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35"
-                                              title={`${pendingNvCount} consegna/e in stato N.V. in questa prova`}
-                                            >
-                                              ⚠️ {pendingNvCount} N.V.
-                                            </span>
-                                          )}
-                                          {deferredCount > 0 && (
-                                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                                              🔒 {deferredCount} differite
-                                            </span>
-                                          )}
-                                        </>
-                                      );
-                                    })()}
-
-                                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
-                                      Ultima consegna: {formatItalianDateTime(exam.latestDate, "date_alle_time", "N/D")}
-                                    </span>
-                                  </div>
-
-                                  <h4 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base tracking-tight">
-                                    {exam.title}
-                                  </h4>
-
-                                  {(() => {
-                                    const firstMs = safeTimeMs(exam.firstDate);
-                                    const latestMs = safeTimeMs(exam.latestDate);
-                                    return firstMs > 0 &&
-                                      latestMs > 0 &&
-                                      new Date(firstMs).toDateString() !== new Date(latestMs).toDateString() ? (
-                                      <span className="text-[10px] text-amber-700/90 dark:text-amber-300/80 font-mono">
-                                        Sessione distribuita su più giorni
-                                      </span>
-                                    ) : null;
-                                  })()}
-                                </div>
-
-                                {/* Key Metrics on the card */}
-                                <div className="flex items-center gap-3 sm:gap-4 w-full lg:w-auto justify-between lg:justify-end border-t lg:border-t-0 border-slate-200/80 dark:border-white/5 pt-2 lg:pt-0">
-                                  <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Studenti</span>
-                                    <span className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm">
-                                      {exam.totalStudents} alunni
-                                    </span>
-                                  </div>
-
-                                  <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Media Prova</span>
-                                    <span className="font-extrabold text-blue-700 dark:text-blue-400 text-xs sm:text-sm font-display">
-                                      {exam.averageGradeFormatted}
-                                    </span>
-                                  </div>
-
-                                  <div className="text-left sm:text-center">
-                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 block">Sufficienze</span>
-                                    <span className={`font-bold text-xs ${exam.passedCount + exam.failedCount === 0 ? "text-slate-600 dark:text-slate-400" : exam.passRate >= 70 ? "text-blue-700 dark:text-blue-400" : "text-amber-700 dark:text-amber-400"}`}>
-                                      {exam.passedCount + exam.failedCount > 0
-                                        ? `${exam.passedCount}/${exam.passedCount + exam.failedCount} (${exam.passRate}%)`
-                                        : "N.V."}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        const extracted = extractReusableExamFromSubmissions(exam.submissions);
-                                        if (!extracted) {
-                                          showNotify(
-                                            "error",
-                                            "Impossibile clonare questa prova: le consegne archiviate hanno ancora le soluzioni differite bloccate o una struttura incompleta."
-                                          );
-                                          return;
-                                        }
-                                        if (jsonText.trim()) {
-                                          setPreviousJsonBackup({
-                                            json: jsonText,
-                                            title: materia,
-                                            reason: `Prima di riusare "${extracted.title}"`,
-                                          });
-                                        }
-                                        setLoadedLibraryItemId(null);
-                                        setJsonText(extracted.formattedJson);
-                                        setMateria(extracted.title);
-                                        setTargetClass("");
-                                        validateExamJSON(extracted.formattedJson);
-                                        window.scrollTo({ top: 0, behavior: "smooth" });
-                                        showNotify(
-                                          "success",
-                                          `Traccia "${extracted.title}" caricata nell'editor! Imposta classe e nuovo PIN per riproporla.`
-                                        );
-                                      }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-[#DCE2EC] dark:border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                                      title="Clona e ricarica questa verifica nell'editor per riproporla a un'altra classe o con un nuovo PIN"
-                                    >
-                                      <Copy className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
-                                      <span className="hidden sm:inline">Riusa Traccia</span>
-                                    </button>
-                                    {(() => {
-                                      const deferredExamSubs = exam.submissions.filter((s) => !!s.Soluzioni_Differite);
-                                      if (deferredExamSubs.length === 0) return null;
-                                      return (
-                                        <button
-                                          type="button"
-                                          disabled={bulkUnlockingDeferred}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleBulkUnlockDeferredSubmissions(deferredExamSubs);
-                                          }}
-                                          className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-500/20 hover:bg-amber-500 text-amber-800 dark:text-amber-200 hover:text-slate-950 border border-amber-500/40 text-xs font-bold rounded-xl transition-all cursor-pointer disabled:opacity-40"
-                                          title={`Sblocca e pubblica subito le soluzioni differite per tutte le ${deferredExamSubs.length} consegne di questa prova`}
-                                        >
-                                          <Unlock className="w-3.5 h-3.5" />
-                                          <span>Sblocca ({deferredExamSubs.length})</span>
-                                        </button>
-                                      );
-                                    })()}
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setRegisterExportScope({
-                                          submissions: exam.submissions,
-                                          scopeLabel: `${exam.title}${exam.pin !== "—" ? ` · PIN ${exam.pin}` : ""}`,
-                                          filenameBase: exam.pin !== "—" ? `registro_pin_${exam.pin}` : `registro_${exam.title}`,
-                                        });
-                                      }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-500/15 hover:bg-blue-500 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-500/35 text-xs font-semibold rounded-xl transition-all cursor-pointer"
-                                      title="Esporta voti formattati per Argo DidUP, ClasseViva o Axios con arrotondamento personalizzato"
-                                    >
-                                      <FileText className="w-3.5 h-3.5" />
-                                      <span className="hidden sm:inline">Argo / CV</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleExportSingleExamCSV(exam);
-                                      }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
-                                      title="Esporta il tabellone completo di questa singola prova in CSV per il registro elettronico"
-                                    >
-                                      <Download className="w-3.5 h-3.5" />
-                                      <span className="hidden sm:inline">CSV Prova</span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setPrintableLedgerScope({
-                                          submissions: exam.submissions,
-                                          examTitle: exam.title,
-                                          pin: exam.pin,
-                                        });
-                                      }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-sky-600/20 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-500/30 text-xs font-semibold rounded-xl transition-all cursor-pointer"
-                                      title="Apri il Tabellone Scrutinio A4 (anteprima, stampa diretta e download PDF con firma docente)"
-                                    >
-                                      <Printer className="w-3.5 h-3.5" />
-                                      <span className="hidden sm:inline">Tabellone PDF</span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      disabled={isExportingZip}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        const zipName = `verifiche_${exam.title}_pin_${exam.pin}`;
-                                        handleExportZip(exam.submissions, zipName);
-                                      }}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] border border-[#DCE2EC] dark:border-white/[0.08] text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-40"
-                                      title={`Scarica tutti i ${exam.submissions.length} PDF individuali di questa prova in un unico archivio compresso ZIP per il registro elettronico`}
-                                    >
-                                      <Archive className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
-                                      <span className="hidden sm:inline">ZIP di Classe ({exam.submissions.length})</span>
-                                      <span className="sm:hidden">ZIP ({exam.submissions.length})</span>
-                                    </button>
-
-                                    {/* Delete Exam Group Button with confirmation */}
-                                    {confirmDeleteExamKey === exam.key ? (
-                                      <div 
-                                        onClick={(e) => e.stopPropagation()} 
-                                        className="flex items-center gap-1.5 bg-red-50 dark:bg-red-950/90 border border-red-500/40 p-1 rounded-xl animate-fadeIn"
-                                      >
-                                        <span className="text-[10px] text-red-800 dark:text-red-200 font-bold px-1.5 whitespace-nowrap">
-                                          Eliminare {exam.totalStudents} {exam.totalStudents === 1 ? "consegna" : "consegne"}?
-                                        </span>
-                                        <button
-                                          type="button"
-                                          disabled={isDeletingExamGroup === exam.key}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleDeleteExamGroup(exam);
-                                          }}
-                                          className="px-2 py-1 bg-red-600 hover:bg-red-500 text-white font-bold text-[10px] rounded-lg transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1 shadow-sm"
-                                        >
-                                          {isDeletingExamGroup === exam.key ? (
-                                            <RefreshCw className="w-3 h-3 animate-spin" />
-                                          ) : (
-                                            <Trash2 className="w-3 h-3" />
-                                          )}
-                                          <span>Sì, elimina</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={isDeletingExamGroup === exam.key}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setConfirmDeleteExamKey(null);
-                                          }}
-                                          className="px-2 py-1 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[10px] rounded-lg transition-colors cursor-pointer"
-                                        >
-                                          Annulla
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setConfirmDeleteExamKey(exam.key);
-                                        }}
-                                        className="flex items-center gap-1 px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 border border-red-500/20 text-xs font-semibold rounded-xl transition-all cursor-pointer"
-                                        title={`Elimina questa prova ("${exam.title}") e tutte le relative ${exam.totalStudents} consegne`}
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                        <span className="hidden sm:inline">Elimina Gruppo</span>
-                                      </button>
-                                    )}
-
-                                    <div className="p-1.5 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0">
-                                      {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Expanded Roster for this Exam */}
-                              {isExpanded && (
-                                <div className="p-4 bg-white dark:bg-[#131820]/70 border-t border-slate-200/80 dark:border-white/5 space-y-3 animate-fadeIn">
-                                  <Suspense fallback={null}>
-                                    <ExamItemAnalysisPanel
-                                      submissions={exam.submissions}
-                                      examTitle={exam.title}
-                                      blindGradingMode={blindGradingMode}
-                                      getAuthHeaders={getAuthHeaders}
-                                      libraryExams={library}
-                                      onGenerateRecoveryExam={(prefill) => {
-                                        setAiModalPrefill(prefill);
-                                        setShowAiModal(true);
-                                      }}
-                                    />
-                                  </Suspense>
-                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/5 pb-2">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Users className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
-                                        <span>Elenco Studenti che hanno svolto questa prova ({exam.submissions.length})</span>
-                                      </p>
-                                      {examRosterSort === "grade_desc" && (
-                                        <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400">
-                                          Ordinati per Voto IA decrescente (10 → 1)
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-3 text-[10px] flex-wrap justify-between sm:justify-end">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="text-slate-600 dark:text-slate-400">Ordina:</span>
-                                        <select
-                                          aria-label="Ordina consegne della prova"
-                                          value={examRosterSort}
-                                          onChange={(e) => setExamRosterSort(e.target.value as any)}
-                                          className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] text-slate-900 dark:text-[#F3F5F8] text-[10px] rounded-lg px-2 py-0.5 outline-none font-medium cursor-pointer"
-                                        >
-                                          <option value="grade_desc">Voto IA decrescente (10 → 1)</option>
-                                          <option value="grade_asc">Voto IA crescente (1 → 10)</option>
-                                          <option value="name_asc">Nome studente (A–Z)</option>
-                                          <option value="recent">Consegna recente</option>
-                                        </select>
-                                      </div>
-                                      <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400 border-l border-[#DCE2EC] dark:border-white/10 pl-3">
-                                        <span>Max: <b className="text-blue-700 dark:text-blue-300">{exam.highestGrade}</b></span>
-                                        <span>•</span>
-                                        <span>Min: <b className="text-amber-700 dark:text-amber-300">{exam.lowestGrade}</b></span>
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="overflow-x-auto border border-slate-200/80 dark:border-white/5 rounded-xl">
-                                    <table className="w-full text-left border-collapse text-xs">
-                                      <thead>
-                                        <tr className="bg-slate-50 dark:bg-[#0C0F14] text-slate-600 dark:text-slate-400 uppercase tracking-wider font-bold text-[9px] border-b border-slate-200/80 dark:border-white/5 select-none">
-                                          <th className="p-2 text-center w-12">#</th>
-                                          <th 
-                                            onClick={() => setExamRosterSort(prev => prev === "name_asc" ? "grade_desc" : "name_asc")}
-                                            className="p-2 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
-                                            title="Clicca per ordinare per nome studente"
-                                          >
-                                            <span className="inline-flex items-center gap-1">
-                                              <span>Studente</span>
-                                              {examRosterSort === "name_asc" && <span className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
-                                            </span>
-                                          </th>
-                                          <th 
-                                            onClick={() => setExamRosterSort(prev => prev === "grade_desc" ? "grade_asc" : "grade_desc")}
-                                            className="p-2 text-center cursor-pointer hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
-                                            title="Clicca per invertire ordinamento Voto IA"
-                                          >
-                                            <span className="inline-flex items-center gap-1 justify-center">
-                                              <span>Voto IA</span>
-                                              {examRosterSort === "grade_desc" && <span className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
-                                              {examRosterSort === "grade_asc" && <span className="text-blue-700 dark:text-blue-400 font-bold">↑</span>}
-                                            </span>
-                                          </th>
-                                          <th className="p-2 text-center">Autoval.</th>
-                                          <th className="p-2 text-center">Integrità</th>
-                                          <th 
-                                            onClick={() => setExamRosterSort("recent")}
-                                            className="p-2 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
-                                            title="Clicca per ordinare per orario di consegna"
-                                          >
-                                            <span className="inline-flex items-center gap-1">
-                                              <span>Orario Consegna</span>
-                                              {examRosterSort === "recent" && <span className="text-blue-700 dark:text-blue-400 font-bold">↓</span>}
-                                            </span>
-                                          </th>
-                                          <th className="p-2 text-right">Azioni</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-slate-200/80 dark:divide-white/5 bg-slate-50/80 dark:bg-[#0C0F14]/40">
-                                        {(() => {
-                                          const visibleExamSubs = filterStatus === "all"
-                                            ? exam.submissions
-                                            : exam.submissions.filter((s) => matchesStatusFilter(s));
-                                          const sortedExamSubs = [...visibleExamSubs].sort((a, b) => {
-                                            if (examRosterSort === "grade_desc") {
-                                              const gradeA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
-                                              const gradeB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
-                                              if (gradeB !== gradeA) return gradeB - gradeA;
-                                              return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
-                                            }
-                                            if (examRosterSort === "grade_asc") {
-                                              const rawA = submissionMetaMap.get(a.id)?.numericGrade ?? -1;
-                                              const rawB = submissionMetaMap.get(b.id)?.numericGrade ?? -1;
-                                              const gradeA = rawA < 0 ? 99 : rawA;
-                                              const gradeB = rawB < 0 ? 99 : rawB;
-                                              if (gradeA !== gradeB) return gradeA - gradeB;
-                                              return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
-                                            }
-                                            if (examRosterSort === "name_asc") {
-                                              if (blindGradingMode) {
-                                                return getSubmissionBlindCode(a).localeCompare(getSubmissionBlindCode(b));
-                                              }
-                                              return (a.Nome || "").localeCompare(b.Nome || "");
-                                            }
-                                            return safeTimeMs(b.Timestamp) - safeTimeMs(a.Timestamp);
-                                          });
-                                          const orderedIds = sortedExamSubs.map((s) => s.id);
-                                          return sortedExamSubs.map((sub, sIdx) => {
-                                            const meta = submissionMetaMap.get(sub.id);
-                                            const violations = meta?.totalViolations ?? ((sub.AntiCopia_TabSwitch || 0) + (sub.AntiCopia_IncollaBloccato || 0) + (sub.AntiCopia_SchermoDiviso || 0));
-                                            const subGradeLabel = meta?.displayGrade ?? displaySubmissionGrade(sub);
-                                            return (
-                                              <tr key={sub.id} className="hover:bg-slate-900/[0.04] dark:hover:bg-white/5 transition-colors">
-                                                <td className="p-2 text-center font-mono font-bold text-xs tabular-nums">
-                                                  {examRosterSort === "grade_desc" ? (
-                                                    sIdx === 0 ? <span className="text-[#4338CA] dark:text-[#818CF8] font-extrabold" title="1° Posto">1°</span> :
-                                                    sIdx === 1 ? <span className="text-slate-700 dark:text-[#C6D0DF] font-extrabold" title="2° Posto">2°</span> :
-                                                    sIdx === 2 ? <span className="text-[#4338CA]/90 dark:text-[#818CF8]/80 font-extrabold" title="3° Posto">3°</span> :
-                                                    <span className="text-slate-500 dark:text-[#6F7B91]">{sIdx + 1}</span>
-                                                  ) : (
-                                                    <span className="text-slate-500 dark:text-[#6F7B91]">{sIdx + 1}</span>
-                                                  )}
-                                                </td>
-                                              <td className="p-2">
-                                                {blindGradingMode ? (
-                                                  <span className="font-mono font-bold text-[#4338CA] dark:text-[#818CF8]">
-                                                    Studente {getSubmissionBlindCode(sub)}
-                                                  </span>
-                                                ) : (
-                                                  <div>
-                                                    <p className="font-semibold text-slate-900 dark:text-[#F3F5F8]">{sub.Nome || "Anonimo"}</p>
-                                                    <p className="text-[10px] text-slate-600 dark:text-[#8E9AAE] font-mono truncate">
-                                                      {formatSubmissionEmailOrCode(sub, { prefix: "Pseudonimizzazione · " })}
-                                                    </p>
-                                                  </div>
-                                                )}
-                                              </td>
-                                              <td className={`p-2 text-center font-extrabold font-mono text-xs sm:text-sm ${subGradeLabel === "N.V." ? "text-rose-700 dark:text-rose-400" : "text-blue-700 dark:text-blue-400"}`}>
-                                                <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                                                  <span>{subGradeLabel}</span>
-                                                  {meta?.objectiveScoreLabel && (
-                                                    <span
-                                                      className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 dark:bg-[#1B222D]/90 text-slate-700 dark:text-slate-300 border border-[#DCE2EC] dark:border-white/10 whitespace-nowrap"
-                                                      title={`Quesiti giusti: ${meta.objectiveScoreLabel}`}
-                                                    >
-                                                      {meta.objectiveScoreLabel}
-                                                    </span>
-                                                  )}
-                                                </div>
-                                              </td>
-                                              <td
-                                                className="p-2 text-center text-[#4338CA] dark:text-[#818CF8] font-mono text-xs"
-                                                title={sub.Autovalutazione || undefined}
-                                              >
-                                                {formatSelfAssessmentDisplay(sub.Autovalutazione, { emptyLabel: "—", compact: true }).text}
-                                              </td>
-                                              <td className="p-2 text-center">
-                                                {violations > 0 ? (
-                                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                                                    {violations} segn.
-                                                  </span>
-                                                ) : (
-                                                  <span className="text-blue-700 dark:text-blue-400 font-bold font-mono">✓</span>
-                                                )}
-                                              </td>
-                                              <td className="p-2 text-slate-600 dark:text-slate-400 text-[10px]">
-                                                {formatItalianDateTime(sub.Timestamp, "short", "N/D")}
-                                              </td>
-                                              <td className="p-2 text-right">
-                                                <div className="flex items-center justify-end gap-1.5">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      setPrintableSub(sub);
-                                                      setShowPrintModal(true);
-                                                    }}
-                                                    className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
-                                                    title="Stampa Scheda Valutazione A4 / PDF"
-                                                    aria-label="Stampa scheda valutazione A4 o PDF"
-                                                  >
-                                                    <Printer className="w-3.5 h-3.5" />
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      setSpeedGraderScopeIds(orderedIds);
-                                                      setSelectedSub(sub);
-                                                    }}
-                                                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white font-bold text-[10px] rounded-lg transition-colors cursor-pointer"
-                                                  >
-                                                    Esamina
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleExportPDF(sub)}
-                                                    className="p-1.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] text-blue-700 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 rounded-lg transition-colors cursor-pointer border border-[#DCE2EC] dark:border-white/[0.08]"
-                                                    title="Scarica PDF Esito"
-                                                    aria-label="Scarica PDF esito"
-                                                  >
-                                                    <Download className="w-3.5 h-3.5" />
-                                                  </button>
-
-                                                  {confirmDeleteId === sub.id ? (
-                                                    <div className="flex items-center gap-1 bg-red-50 dark:bg-red-950/60 border border-red-500/40 p-0.5 rounded-lg animate-fadeIn">
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => handleDeleteSubmissionDirectly(sub.id)}
-                                                        className="px-1.5 py-0.5 bg-red-600 hover:bg-red-500 text-white font-bold text-[9px] rounded transition-colors cursor-pointer select-none"
-                                                        title="Conferma eliminazione"
-                                                      >
-                                                        Sì
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => setConfirmDeleteId(null)}
-                                                        className="px-1.5 py-0.5 bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[9px] rounded transition-colors cursor-pointer select-none"
-                                                        title="Annulla"
-                                                      >
-                                                        No
-                                                      </button>
-                                                    </div>
-                                                  ) : (
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => setConfirmDeleteId(sub.id)}
-                                                      className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/20"
-                                                      title="Elimina questa singola consegna"
-                                                      aria-label="Elimina questa singola consegna"
-                                                    >
-                                                      <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                  )}
-                                                </div>
-                                              </td>
-                                            </tr>
-                                          );
-                                          });
-                                        })()}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
+                    }
+                  >
+                    <TeacherByExamTab
+                      filteredExamSummaries={filteredExamSummaries}
+                      loadingSubmissions={loadingSubmissions}
+                      expandedExamKeys={expandedExamKeys}
+                      toggleExamExpanded={toggleExamExpanded}
+                      copiedExamPin={copiedExamPin}
+                      onCopyPin={handleCopyPin}
+                      submissionMetaMap={submissionMetaMap}
+                      blindGradingMode={blindGradingMode}
+                      displaySubmissionGrade={displaySubmissionGrade}
+                      filterStatus={filterStatus}
+                      matchesStatusFilter={matchesStatusFilter}
+                      examRosterSort={examRosterSort}
+                      setExamRosterSort={setExamRosterSort}
+                      bulkUnlockingDeferred={bulkUnlockingDeferred}
+                      isExportingZip={isExportingZip}
+                      confirmDeleteExamKey={confirmDeleteExamKey}
+                      setConfirmDeleteExamKey={setConfirmDeleteExamKey}
+                      isDeletingExamGroup={isDeletingExamGroup}
+                      confirmDeleteId={confirmDeleteId}
+                      setConfirmDeleteId={setConfirmDeleteId}
+                      getAuthHeaders={getAuthHeaders}
+                      library={library}
+                      onReuseExam={(exam) => {
+                        const extracted = extractReusableExamFromSubmissions(exam.submissions);
+                        if (!extracted) {
+                          showNotify(
+                            "error",
+                            "Impossibile clonare questa prova: le consegne archiviate hanno ancora le soluzioni differite bloccate o una struttura incompleta."
                           );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                          return;
+                        }
+                        if (jsonText.trim()) {
+                          setPreviousJsonBackup({
+                            json: jsonText,
+                            title: materia,
+                            reason: `Prima di riusare "${extracted.title}"`,
+                          });
+                        }
+                        setLoadedLibraryItemId(null);
+                        setJsonText(extracted.formattedJson);
+                        setMateria(extracted.title);
+                        setTargetClass("");
+                        validateExamJSON(extracted.formattedJson);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                        showNotify(
+                          "success",
+                          `Traccia "${extracted.title}" caricata nell'editor! Imposta classe e nuovo PIN per riproporla.`
+                        );
+                      }}
+                      onBulkUnlockDeferred={handleBulkUnlockDeferredSubmissions}
+                      onOpenRegisterExport={setRegisterExportScope}
+                      onExportSingleExamCSV={handleExportSingleExamCSV}
+                      onOpenPrintableLedger={setPrintableLedgerScope}
+                      onExportZip={handleExportZip}
+                      onDeleteExamGroup={handleDeleteExamGroup}
+                      onGenerateRecoveryExam={(prefill) => {
+                        setAiModalPrefill(prefill);
+                        setShowAiModal(true);
+                      }}
+                      onPrintSubmission={(sub) => {
+                        setPrintableSub(sub);
+                        setShowPrintModal(true);
+                      }}
+                      onInspectSubmissionWithScope={(sub, orderedIds) => {
+                        setSpeedGraderScopeIds(orderedIds);
+                        setSelectedSub(sub);
+                      }}
+                      onExportPDF={handleExportPDF}
+                      onDeleteSubmissionDirectly={handleDeleteSubmissionDirectly}
+                    />
+                  </Suspense>
                 )}
 
                 {/* VIEW B: CHRONOLOGICAL (Lazy code-split tab) */}

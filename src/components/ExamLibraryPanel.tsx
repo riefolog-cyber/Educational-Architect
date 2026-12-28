@@ -386,6 +386,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                             setConfirmDeleteLibraryId(null);
                             onStartRename(item);
                           }}
+                          aria-label={`Rinomina "${item.title}"`}
                           title={`Rinomina "${item.title}"`}
                           className="p-1.5 text-slate-600 dark:text-[#8E9AAE] hover:text-blue-700 dark:hover:text-blue-300 hover:bg-slate-900/[0.045] dark:hover:bg-white/[0.05] rounded-lg cursor-pointer transition-colors shrink-0"
                         >
@@ -394,6 +395,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => onExportItem(item)}
+                          aria-label={`Scarica "${item.title}" in formato JSON`}
                           title={`Scarica "${item.title}" (.json)`}
                           className="p-1.5 text-slate-600 dark:text-[#8E9AAE] hover:text-blue-700 dark:hover:text-blue-300 hover:bg-slate-900/[0.045] dark:hover:bg-white/[0.05] rounded-lg cursor-pointer transition-colors shrink-0"
                         >
@@ -423,6 +425,7 @@ const ExamLibraryPanel: React.FC<ExamLibraryPanelProps> = React.memo(({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteLibraryId(item.id)}
+                            aria-label={`Elimina "${item.title}"`}
                             title={`Elimina "${item.title}"`}
                             className="p-1.5 text-slate-600 dark:text-[#8E9AAE] hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors shrink-0"
                           >

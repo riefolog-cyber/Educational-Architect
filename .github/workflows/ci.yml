@@ -29,6 +29,9 @@ jobs:
       - name: Grading & utility unit tests
         run: npm run test:grades
 
+      - name: Client behavioral & accessibility tests
+        run: npm run test:client
+
       - name: Server integration tests
         run: npm run test:server
 

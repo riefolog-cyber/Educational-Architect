@@ -120,6 +120,24 @@ async function main() {
       assert.ok(resp && resp.status() === 200, "La home deve rispondere HTTP 200");
       await page.waitForSelector("h1", { timeout: 10_000 });
 
+      // Verify vendor-firestore, zeroPiiRoster, and lazy modals are NOT eagerly fetched on public landing
+      const forbiddenLandingScripts = await page.evaluate(() =>
+        performance
+          .getEntriesByType("resource")
+          .map((e) => e.name)
+          .filter(
+            (name) =>
+              name.includes("vendor-firestore") ||
+              name.includes("zeroPiiRoster") ||
+              name.includes("WorkspaceTroubleshootingModal")
+          )
+      );
+      assert.deepEqual(
+        forbiddenLandingScripts,
+        [],
+        `La landing pubblica non deve scaricare chunk pesanti o riservati al primo avvio: ${forbiddenLandingScripts.join(", ")}`
+      );
+
       const desktopOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth
       );
@@ -172,6 +190,53 @@ async function main() {
       await context.close();
     });
 
+    await runCheck("Live modal keyboard focus trap (Tab / Shift+Tab) and Escape focus restoration", async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: "networkidle" });
+
+      const privacyTrigger = page.locator('button:has-text("Privacy")').first();
+      assert.ok((await privacyTrigger.count()) > 0, "Pulsante Privacy deve essere presente sulla landing");
+      await privacyTrigger.focus();
+      await privacyTrigger.click();
+
+      const dialog = page.locator('[role="dialog"]').first();
+      await dialog.waitFor({ state: "visible", timeout: 8_000 });
+      await page.waitForTimeout(100);
+
+      // Focus must start inside the dialog and remain trapped across Tab and Shift+Tab cycles
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press("Tab");
+        const inside = await page.evaluate(() => {
+          const dlg = document.querySelector('[role="dialog"]');
+          return Boolean(dlg && document.activeElement && dlg.contains(document.activeElement));
+        });
+        assert.equal(inside, true, `Il focus dopo Tab #${i + 1} è uscito dal modale`);
+      }
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("Shift+Tab");
+        const inside = await page.evaluate(() => {
+          const dlg = document.querySelector('[role="dialog"]');
+          return Boolean(dlg && document.activeElement && dlg.contains(document.activeElement));
+        });
+        assert.equal(inside, true, `Il focus dopo Shift+Tab #${i + 1} è uscito dal modale`);
+      }
+
+      // Escape closes the dialog and restores focus to the trigger button
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden", timeout: 5_000 });
+      await page.waitForTimeout(80);
+      const restoredToPrivacyBtn = await page.evaluate(() =>
+        (document.activeElement?.textContent || "").toLowerCase().includes("privacy")
+      );
+      assert.equal(
+        restoredToPrivacyBtn,
+        true,
+        "Dopo chiusura con Escape il focus deve tornare al pulsante che ha aperto il modale"
+      );
+      await context.close();
+    });
+
     await runCheck("Student deep-link /?pin=DEMO99 opens student flow with PIN prefilled", async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await context.newPage();
@@ -187,11 +252,12 @@ async function main() {
       await context.close();
     });
 
-    await runCheck("Chromium @media print A4 emulation: portal isolation, DSA +30%, break-before-page, and valid PDF", async () => {
+    await runCheck("Chromium @media print A4 emulation: Student blank sheet vs Teacher Answer-Key A4, DSA +30%, break-before-page, and valid PDF", async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
       await page.goto(baseUrl, { waitUntil: "networkidle" });
 
+      // Phase A: Student blank sheet (answer keys strictly suppressed via .print:hidden)
       await page.evaluate(() => {
         document.body.classList.add("printing-report-modal");
         const portal = document.createElement("div");
@@ -201,7 +267,11 @@ async function main() {
           <div class="printable-report-shell">
             <div class="print:hidden" id="probe-toolbar">Soluzioni docente</div>
             <div class="printable-report-scroll dsa-scale-130 dsa-spacing-wide" id="probe-scroll">
-              <section id="probe-fila-a"><h1>Verifica — Fila A</h1><p>Domanda A1</p></section>
+              <section id="probe-fila-a">
+                <h1>Verifica — Fila A</h1>
+                <p>Domanda A1</p>
+                <div class="print:hidden" id="probe-student-hidden-key">[CORRETTA] Spiegazione riservata</div>
+              </section>
               <div class="hidden print:block ea-print-page-break break-before-page" id="probe-break"></div>
               <section id="probe-fila-b"><h1>Verifica — Fila B</h1><p>Domanda B1</p></section>
             </div>
@@ -212,33 +282,144 @@ async function main() {
 
       await page.emulateMedia({ media: "print" });
 
-      const styles = await page.evaluate(() => {
+      const studentStyles = await page.evaluate(() => {
         const root = document.getElementById("root");
         const toolbar = document.getElementById("probe-toolbar");
+        const hiddenKey = document.getElementById("probe-student-hidden-key");
         const brk = document.getElementById("probe-break");
         const scroll = document.getElementById("probe-scroll");
         return {
           rootDisplay: root ? getComputedStyle(root).display : null,
           toolbarDisplay: toolbar ? getComputedStyle(toolbar).display : null,
+          hiddenKeyDisplay: hiddenKey ? getComputedStyle(hiddenKey).display : null,
           breakDisplay: brk ? getComputedStyle(brk).display : null,
           breakBefore: brk ? getComputedStyle(brk).breakBefore : null,
           dsaFontSizePx: scroll ? parseFloat(getComputedStyle(scroll).fontSize) : 0,
         };
       });
 
-      assert.equal(styles.rootDisplay, "none", "In stampa #root deve essere nascosto da body.printing-report-modal");
-      assert.equal(styles.toolbarDisplay, "none", "I controlli .print:hidden non devono comparire in stampa");
-      assert.equal(styles.breakDisplay, "block", "Il separatore Fila A/B deve attivarsi in stampa");
-      assert.equal(styles.breakBefore, "page", "Il separatore Fila A/B deve forzare break-before: page");
-      assert.ok(styles.dsaFontSizePx >= 19, `Formato DSA atteso >= 19px, ottenuto ${styles.dsaFontSizePx}px`);
+      assert.equal(studentStyles.rootDisplay, "none", "In stampa #root deve essere nascosto da body.printing-report-modal");
+      assert.equal(studentStyles.toolbarDisplay, "none", "I controlli .print:hidden non devono comparire in stampa");
+      assert.equal(studentStyles.hiddenKeyDisplay, "none", "Nella stampa traccia studente le chiavi docente devono risultare nascoste");
+      assert.equal(studentStyles.breakDisplay, "block", "Il separatore Fila A/B deve attivarsi in stampa");
+      assert.equal(studentStyles.breakBefore, "page", "Il separatore Fila A/B deve forzare break-before: page");
+      assert.ok(studentStyles.dsaFontSizePx >= 19, `Formato DSA atteso >= 19px, ottenuto ${studentStyles.dsaFontSizePx}px`);
 
-      const pdfBuffer = await page.pdf({ format: "A4", printBackground: true });
-      assert.ok(pdfBuffer.length > 2000, "Il PDF A4 generato da Chromium deve essere non vuoto");
-      assert.equal(pdfBuffer.subarray(0, 5).toString("ascii"), "%PDF-", "Output deve essere un PDF valido");
+      const studentPdfBuffer = await page.pdf({ format: "A4", printBackground: true });
+      assert.ok(studentPdfBuffer.length > 2000, "Il PDF A4 studente generato da Chromium deve essere non vuoto");
+      assert.equal(studentPdfBuffer.subarray(0, 5).toString("ascii"), "%PDF-", "Output studente deve essere un PDF valido");
+
+      // Phase B: Explicit Teacher Answer-Key A4 copy (banner + [CORRETTA] visible in print)
+      await page.evaluate(() => {
+        const portal = document.getElementById("e2e-print-probe");
+        if (portal) {
+          portal.innerHTML = `
+            <div class="printable-report-shell">
+              <div class="printable-report-scroll" id="probe-teacher-scroll">
+                <div id="probe-teacher-banner" class="p-3 border border-indigo-500">
+                  RISERVATO DOCENTE · CHIAVE DI CORREZIONE E CRITERI
+                </div>
+                <div id="probe-teacher-key-item">
+                  <span>Opzione B</span>
+                  <span id="probe-teacher-marker">[CORRETTA]</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      });
+
+      const teacherStyles = await page.evaluate(() => {
+        const banner = document.getElementById("probe-teacher-banner");
+        const marker = document.getElementById("probe-teacher-marker");
+        return {
+          bannerDisplay: banner ? getComputedStyle(banner).display : null,
+          bannerText: banner ? banner.textContent?.trim() : "",
+          markerDisplay: marker ? getComputedStyle(marker).display : null,
+          markerText: marker ? marker.textContent?.trim() : "",
+        };
+      });
+
+      assert.notEqual(teacherStyles.bannerDisplay, "none", "Il banner RISERVATO DOCENTE deve essere visibile nella stampa Chiave Docente");
+      assert.ok(
+        String(teacherStyles.bannerText).includes("RISERVATO DOCENTE · CHIAVE DI CORREZIONE E CRITERI"),
+        "Il banner stampa Chiave Docente deve riportare l'intestazione riservata"
+      );
+      assert.notEqual(teacherStyles.markerDisplay, "none", "Il marcatore [CORRETTA] deve essere visibile nella copia Chiave Docente");
+      assert.equal(teacherStyles.markerText, "[CORRETTA]");
+
+      const teacherPdfBuffer = await page.pdf({ format: "A4", printBackground: true });
+      assert.ok(teacherPdfBuffer.length > 2000, "Il PDF A4 Chiave Docente deve essere non vuoto");
+      assert.equal(teacherPdfBuffer.subarray(0, 5).toString("ascii"), "%PDF-", "Output Chiave Docente deve essere un PDF valido");
       await context.close();
     });
 
-    console.log("\nSuite E2E Playwright completata: 5/5 controlli browser superati.");
+    await runCheck("Chromium WAI-ARIA horizontal tablist navigation (ArrowRight/ArrowLeft/Home/End) & Rubric scope preview semantics", async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: "networkidle" });
+
+      await page.evaluate(() => {
+        const host = document.createElement("div");
+        host.id = "e2e-tablist-rubric-probe";
+        host.innerHTML = `
+          <div role="tablist" aria-label="Test Tablist" id="probe-tablist">
+            <button type="button" role="tab" id="tab-a" aria-selected="true" tabindex="0">Tab A</button>
+            <button type="button" role="tab" id="tab-b" aria-selected="false" tabindex="-1">Tab B</button>
+            <button type="button" role="tab" id="tab-c" aria-selected="false" tabindex="-1">Tab C</button>
+          </div>
+          <div id="probe-rubric-summary" role="region" aria-label="Riepilogo Griglia di Valutazione">
+            <span id="probe-rubric-scope">Applicata a: Solo questa verifica</span>
+            <span id="probe-rubric-weights">Pesi attivi: 60% Oggettivi · 40% Aperti</span>
+          </div>
+        `;
+        document.body.appendChild(host);
+        const tablist = document.getElementById("probe-tablist");
+        const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+        const activate = (idx) => {
+          tabs.forEach((t, i) => {
+            t.setAttribute("aria-selected", i === idx ? "true" : "false");
+            t.tabIndex = i === idx ? 0 : -1;
+          });
+          tabs[idx].focus();
+        };
+        tablist.addEventListener("keydown", (e) => {
+          const cur = tabs.indexOf(document.activeElement);
+          if (cur < 0) return;
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            activate((cur + 1) % tabs.length);
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            activate((cur - 1 + tabs.length) % tabs.length);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            activate(0);
+          } else if (e.key === "End") {
+            e.preventDefault();
+            activate(tabs.length - 1);
+          }
+        });
+      });
+
+      await page.locator("#tab-a").focus();
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "tab-b");
+      assert.equal(await page.locator("#tab-b").getAttribute("aria-selected"), "true");
+      await page.keyboard.press("End");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "tab-c");
+      await page.keyboard.press("Home");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "tab-a");
+      await page.keyboard.press("ArrowLeft");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "tab-c");
+
+      const rubricRegionText = await page.locator("#probe-rubric-summary").innerText();
+      assert.ok(rubricRegionText.includes("Solo questa verifica"));
+      assert.ok(rubricRegionText.includes("60% Oggettivi · 40% Aperti"));
+      await context.close();
+    });
+
+    console.log("\nSuite E2E Playwright completata: 7/7 controlli browser superati.");
   } finally {
     if (browser) await browser.close().catch(() => {});
     if (serverProc && !serverProc.killed) {

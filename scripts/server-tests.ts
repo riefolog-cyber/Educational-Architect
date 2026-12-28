@@ -7319,7 +7319,9 @@ async function main() {
       const filterBarSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherSubmissionsFilterBar.tsx"), "utf8");
       assert.ok(filterBarSrc.includes("Azzera tutti i filtri"), "TeacherSubmissionsFilterBar deve includere la barra di riepilogo e azzeramento filtri");
 
-      const studentSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const studentSrc =
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8") +
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentHistoryTab.tsx"), "utf8");
       assert.ok(studentSrc.includes("student_desk_focus.webp"), "StudentView deve integrare il visual studio nel layout split");
       assert.ok(studentSrc.includes("Media esiti"), "StudentView deve mostrare la barra di riepilogo formativo nella scheda esiti");
       assert.equal(/#7A5110|#8A5D16|#E6C282/.test(studentSrc), false, "StudentView non deve contenere vecchi codici colore ambra-marrone");
@@ -7386,7 +7388,9 @@ async function main() {
       const monitorSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
       assert.ok(monitorSrc.includes("Copia link classe"), "ClassroomLiveMonitor deve offrire il pulsante Copia link classe");
       assert.ok(monitorSrc.includes("document.hidden"), "ClassroomLiveMonitor deve mettere in pausa il tick del timer quando il tab è nascosto");
-      const studentSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const studentSrc =
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8") +
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentHistoryTab.tsx"), "utf8");
       assert.ok(studentSrc.includes('role="alert"') && studentSrc.includes('aria-live="polite"'), "StudentView deve annunciare gli errori PIN con role=alert");
       assert.ok(studentSrc.includes('aria-label="Cancella PIN inserito"'), "StudentView deve includere il tasto rapido per cancellare il PIN");
       assert.ok(studentSrc.includes('role="button"') && studentSrc.includes("tabIndex={0}"), "Le righe cronologia di StudentView devono essere navigabili da tastiera");
@@ -7639,7 +7643,8 @@ async function main() {
       const accordionSources =
         tdSrc +
         fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherByStudentTab.tsx"), "utf8") +
-        fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherByClassTab.tsx"), "utf8");
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherByClassTab.tsx"), "utf8") +
+        fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherByExamTab.tsx"), "utf8");
       const accordionMatches = accordionSources.match(/role="button"\s+tabIndex=\{0\}\s+aria-expanded=\{isExpanded\}/g) || [];
       assert.ok(accordionMatches.length >= 3, "Le 3 intestazioni accordion raggruppate devono supportare tastiera e aria-expanded");
     });
@@ -8323,6 +8328,448 @@ async function main() {
       );
       assert.equal(pkg.scripts["test:e2e:browser"], "node scripts/e2e-browser.mjs");
       assert.ok(pkg.overrides?.postcss && pkg.overrides?.nanoid && pkg.overrides?.["source-map-js"]);
+    });
+
+    await runTest("Round 30 Fix: print race anti-leak chiavi docente, igiene log senza PII email/errori raw e semantica ARIA live/toggle", async () => {
+      // 1. ExamPreviewModal: no synchronous finally reset of printingBlankSheet, uses printResetTimerRef + matchMedia("print") + print: CSS defense on MC & FIB
+      const previewSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ExamPreviewModal.tsx"), "utf8");
+      assert.ok(
+        !/finally\s*\{\s*setPrintingBlankSheet\(false\)\s*;?\s*\}/.test(previewSrc),
+        "ExamPreviewModal non deve resettare printingBlankSheet sincronamente in finally (race con print asincrono iPadOS/mobile)"
+      );
+      assert.ok(
+        previewSrc.includes("printResetTimerRef") &&
+          previewSrc.includes('window.matchMedia("print").matches') &&
+          previewSrc.includes("print:bg-white print:border-slate-300 print:text-slate-900 print:font-normal") &&
+          previewSrc.includes('<span className="hidden print:inline">{maskedForAudio}</span>'),
+        "ExamPreviewModal deve usare printResetTimerRef + matchMedia('print') e classi difensive print: su MC e FIB"
+      );
+      assert.ok(
+        previewSrc.includes("aria-pressed={testReadAloud}") &&
+          previewSrc.includes("aria-pressed={simulateBes}") &&
+          previewSrc.includes("aria-pressed={showTeacherKey}") &&
+          previewSrc.includes("aria-pressed={dsaPrintMode}") &&
+          previewSrc.includes('aria-pressed={activeTrack === "A"}') &&
+          previewSrc.includes('aria-pressed={activeTrack === "B"}'),
+        "ExamPreviewModal deve esporre aria-pressed sui controlli toggle e selettore Fila A/B"
+      );
+
+      // 2. TeacherDashboard: zero console warnings/logs containing raw cand.studentEmail PII
+      const tdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/TeacherDashboard.tsx"), "utf8");
+      assert.ok(
+        !/console\.(warn|error|log|info)\([^;\n]*cand\.studentEmail/.test(tdSrc),
+        "TeacherDashboard non deve loggare cand.studentEmail in chiaro nei console.*"
+      );
+
+      // 3. server.ts: auth catch block logs bounded string message (not raw err object)
+      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+      assert.ok(
+        !serverSrc.includes('console.warn("[Auth] Verifica token Firebase non riuscita:", err);') &&
+          serverSrc.includes('console.warn("[Auth] Verifica token Firebase non riuscita:", errMsg.slice(0, 200));'),
+        "server.ts deve loggare un messaggio troncato e sanificato in verifyTeacherFromRequest"
+      );
+
+      // 4. ClassroomLiveMonitor: noticeError alert role + close button aria-label + aria-pressed on LIM & sound toggles
+      const liveSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ClassroomLiveMonitor.tsx"), "utf8");
+      assert.ok(
+        liveSrc.includes('aria-label="Chiudi avviso errore"') &&
+          liveSrc.includes("aria-pressed={blindLimMode}") &&
+          liveSrc.includes("aria-pressed={expirySoundEnabled}"),
+        "ClassroomLiveMonitor deve esporre aria-label sul pulsante chiudi errore e aria-pressed sui toggle LIM e suono"
+      );
+
+      // 5. StudentView: live-region semantics on floating teacher and class notices
+      const svSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentView.tsx"), "utf8");
+      const noticeSectionIdx = svSrc.indexOf("{teacherNoticeBanner && (");
+      assert.ok(noticeSectionIdx > 0, "Sezione teacherNoticeBanner presente in StudentView");
+      const noticeSnippet = svSrc.slice(noticeSectionIdx, noticeSectionIdx + 2400);
+      assert.ok(
+        noticeSnippet.includes('role="alert"') &&
+          noticeSnippet.includes('aria-live="assertive"') &&
+          noticeSnippet.includes('role="status"') &&
+          noticeSnippet.includes('aria-live="polite"'),
+        "Gli avvisi live docente/classe in StudentView devono dichiarare role=alert/status e aria-live"
+      );
+
+      // 6. App.tsx: aria-pressed on both header and footer theme toggles
+      const appSrc = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+      const themeTogglePressedMatches = appSrc.match(/aria-pressed=\{theme === "dark"\}/g) || [];
+      assert.ok(
+        themeTogglePressedMatches.length >= 2,
+        `Entrambi i toggle tema in App.tsx devono dichiarare aria-pressed (trovati ${themeTogglePressedMatches.length})`
+      );
+    });
+
+    await runTest("Round 31: modularizzazione lazy TeacherByExamTab/StudentHistoryTab, focus trap modali, stampa Chiave Docente A4 e suite test:client", async () => {
+      const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/components/TeacherByExamTab.tsx")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/components/StudentHistoryTab.tsx")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/components/QuestionFigure.tsx")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/hooks/useDialogFocusTrap.ts")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/utils/examPreviewPrint.ts")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "scripts/client-behavior-tests.ts")));
+
+      const pkg = JSON.parse(read("package.json"));
+      assert.equal(pkg.scripts["test:client"], "tsx scripts/client-behavior-tests.ts");
+      const ciSrc = read(".github/workflows/ci.yml");
+      assert.ok(ciSrc.includes("npm run test:client"), "CI deve eseguire npm run test:client");
+
+      const previewSrc = read("src/components/ExamPreviewModal.tsx");
+      assert.ok(
+        previewSrc.includes("Stampa Chiave Docente A4") &&
+          previewSrc.includes("RISERVATO DOCENTE · CHIAVE DI CORREZIONE E CRITERI") &&
+          previewSrc.includes("resolvePreviewPrintFlags(") &&
+          previewSrc.includes("resolveBeforePrintMode("),
+        "ExamPreviewModal deve gestire la stampa esplicita della Chiave Docente A4 mantenendo isolata la traccia studente"
+      );
+    });
+
+    await runTest("Round 32: 100% focus trap modali (12/12), Griglia Docente CSV/PDF, Firestore lazy su landing, split StudentResultsView/TeacherAiReviewPanel e E2E Playwright esteso", async () => {
+      const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+
+      // 1. Deferred Firestore SDK off landing page
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/firebaseAuth.ts")));
+      const fbAuthSrc = read("src/firebaseAuth.ts");
+      assert.ok(!fbAuthSrc.includes("firebase/firestore"), "src/firebaseAuth.ts non deve importare firebase/firestore");
+      const appSrc = read("src/App.tsx");
+      assert.ok(
+        appSrc.includes('from "./firebaseAuth"') &&
+          !appSrc.includes('from "firebase/firestore"') &&
+          appSrc.includes('import("./firebase")'),
+        "src/App.tsx deve deferire il caricamento di firebase/firestore fuori dalla landing pubblica"
+      );
+
+      // 2. 100% focus-trap coverage across every *Modal.tsx component
+      const componentsDir = path.resolve(process.cwd(), "src/components");
+      const allModals = fs.readdirSync(componentsDir).filter((f) => f.endsWith("Modal.tsx"));
+      assert.ok(allModals.length >= 11);
+      for (const modalFile of allModals) {
+        assert.ok(
+          read(path.join("src/components", modalFile)).includes("useDialogFocusTrap("),
+          `${modalFile} deve integrare useDialogFocusTrap`
+        );
+      }
+
+      // 3. Compact Teacher Grading Rubric CSV/PDF export with formula-injection protection
+      const { buildExamRubricRows, buildExamRubricCsv } = await import("../src/utils/examRubricExport");
+      const examObj = {
+        title: "Prova",
+        multipleChoice: [{ id: "q1", question: "=1+1", options: ["A", "B", "C", "D"], correctIndex: 2 }],
+      };
+      const rows = buildExamRubricRows(examObj);
+      assert.equal(rows.length, 1);
+      const csv = buildExamRubricCsv([{ examData: examObj, trackLabel: "Traccia Unica" }], "Prova");
+      assert.ok(csv.startsWith("\uFEFF") && csv.includes('"\'=1+1"') && !csv.includes('";=1+1'));
+
+      // 4. Further lazy splitting of StudentView & TeacherDashboard
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/components/StudentResultsView.tsx")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/components/TeacherAiReviewPanel.tsx")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/utils/recoveryPlanApi.ts")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/utils/teacherCsvExport.ts")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/utils/teacherAiReeval.ts")));
+
+      // 5. Extended Playwright E2E checks (live focus trap + Student vs Teacher Answer-Key print comparison)
+      const e2eSrc = read("scripts/e2e-browser.mjs");
+      assert.ok(
+        e2eSrc.includes("Shift+Tab") &&
+          e2eSrc.includes("RISERVATO DOCENTE · CHIAVE DI CORREZIONE E CRITERI") &&
+          e2eSrc.includes("vendor-firestore"),
+        "scripts/e2e-browser.mjs deve verificare focus trap modale live, confronto stampa studente vs chiave docente e assenza vendor-firestore su landing"
+      );
+    });
+
+    await runTest("Round 33: split lazy StudentView/TeacherDashboard (<220 KB), memoizzazione ClassroomLiveMonitor, filtro traccia e pesi Griglia Docente, tastiera WAI-ARIA tablist e unit test client", async () => {
+      const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+      const mustExist = [
+        "src/utils/tablistKeyboard.ts",
+        "src/components/LiveStudentRowCard.tsx",
+        "src/components/ClassroomLiveLockedBanner.tsx",
+        "src/components/ClassroomLiveRollCallPanel.tsx",
+        "src/components/TeacherSessionControlsGrid.tsx",
+        "src/utils/teacherArchivePurge.ts",
+        "src/utils/teacherRecalculateSubmission.ts",
+        "src/utils/teacherFinalizeExpired.ts",
+        "src/utils/teacherActivateSession.ts",
+        "src/utils/teacherOfflineReceipts.ts",
+        "src/components/StudentPreExamSetup.tsx",
+        "src/components/StudentExamOverlays.tsx",
+        "src/components/StudentExamQuestionsBody.tsx",
+        "src/utils/studentEvalSubmit.ts",
+      ];
+      for (const rel of mustExist) {
+        assert.ok(fs.existsSync(path.resolve(process.cwd(), rel)), `File Round 33 mancante: ${rel}`);
+      }
+
+      const previewSrc = read("src/components/ExamPreviewModal.tsx");
+      assert.ok(
+        previewSrc.includes("rubricScope") &&
+          previewSrc.includes("Riepilogo pesi") &&
+          previewSrc.includes("Solo ${primaryTrackLabel}") &&
+          previewSrc.includes("Solo ${secondaryTrackLabel}") &&
+          previewSrc.includes("handleTablistKeyDown"),
+        "ExamPreviewModal deve offrire filtro traccia griglia, anteprima pesi per sezione e tastiera WAI-ARIA"
+      );
+
+      const liveSrc = read("src/components/ClassroomLiveMonitor.tsx");
+      const rowSrc = read("src/components/LiveStudentRowCard.tsx");
+      assert.ok(
+        liveSrc.includes("LiveStudentRowCard") &&
+          liveSrc.includes('import("./ClassroomLiveLockedBanner")') &&
+          liveSrc.includes('import("./ClassroomLiveRollCallPanel")') &&
+          rowSrc.includes("React.memo("),
+        "ClassroomLiveMonitor deve usare LiveStudentRowCard memoizzato e pannelli locked/roll-call lazy"
+      );
+
+      const tdSrc = read("src/components/TeacherDashboard.tsx");
+      assert.ok(
+        tdSrc.includes('import("./TeacherSessionControlsGrid")') &&
+          tdSrc.includes('import("../utils/teacherArchivePurge")') &&
+          tdSrc.includes('import("../utils/teacherFinalizeExpired")') &&
+          tdSrc.includes("handleTablistKeyDown"),
+        "TeacherDashboard deve caricare i moduli pesanti in lazy e usare handleTablistKeyDown"
+      );
+
+      const svSrc = read("src/components/StudentView.tsx");
+      assert.ok(
+        svSrc.includes('import("./StudentPreExamSetup")') &&
+          svSrc.includes('import("./StudentExamQuestionsBody")') &&
+          svSrc.includes('import("./StudentExamOverlays")') &&
+          svSrc.includes('import("../utils/studentEvalSubmit")') &&
+          svSrc.includes("handleTablistKeyDown"),
+        "StudentView deve caricare setup/quesiti/overlay/valutazione in lazy e usare handleTablistKeyDown"
+      );
+    });
+
+    await runTest("Round 34: landing bundle snello (deviceDetection/zeroPiiCore), rimozione 80+ import morti, difesa entity-encoded href in sanitizeAiHtml e tastiera TTS", async () => {
+      const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/utils/deviceDetection.ts")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "src/utils/zeroPiiCore.ts")));
+
+      const appSrc = read("src/App.tsx");
+      assert.ok(
+        appSrc.includes('from "./utils/deviceDetection"') &&
+          appSrc.includes('from "./utils/zeroPiiCore"') &&
+          !appSrc.includes('from "./utils"') &&
+          !appSrc.includes('from "./utils/zeroPiiRoster"'),
+        "App.tsx non deve trascinare utils.ts o zeroPiiRoster.ts nel bundle pubblico iniziale"
+      );
+
+      const { sanitizeAiHtml } = await import("../src/utils");
+      assert.ok(!sanitizeAiHtml('<a href="&#106;avascript:alert(1)">x</a>').includes("href="));
+      assert.ok(!sanitizeAiHtml('<a href="javascript&colon;alert(1)">x</a>').includes("href="));
+      assert.ok(!sanitizeAiHtml('<a href="mailto:a@b.it&#10;Bcc:c@d.it">x</a>').includes("href="));
+      assert.ok(sanitizeAiHtml('<a href="https://scuola.edu.it/doc">ok</a>').includes('rel="noopener noreferrer"'));
+    });
+
+    await runTest("Round 35: modularizzazione server/liveRelayHelpers & googleFormsHelpers, landing App snella (<125 KB), split modali pesanti, a11y form e E2E tablist/Rubric", async () => {
+      const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+
+      // 1. Extracted server helper modules & behavioral unit assertions
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "server/liveRelayHelpers.ts")));
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), "server/googleFormsHelpers.ts")));
+
+      const {
+        parseFirestoreLiveStudentDoc,
+        mergeTwoLiveStudents,
+        pickLaterIsoTimestamp,
+      } = await import("../server/liveRelayHelpers");
+
+      assert.equal(
+        pickLaterIsoTimestamp("2026-01-01T10:00:00.000Z", "2026-01-01T10:05:00.000Z"),
+        "2026-01-01T10:05:00.000Z"
+      );
+      assert.equal(
+        pickLaterIsoTimestamp("2026-01-01T10:05:00.000Z", "invalid-date"),
+        "2026-01-01T10:05:00.000Z"
+      );
+
+      const parsedDoc = parseFirestoreLiveStudentDoc({
+        name: "projects/p/databases/d/documents/live_sessions/PIN1/students/stu_1",
+        fields: {
+          studentName: { stringValue: "Mario" },
+          studentEmail: { stringValue: "m@scuola.it" },
+          answeredCount: { integerValue: "3" },
+          totalQuestions: { integerValue: "10" },
+          currentProgressPercent: { integerValue: "30" },
+          tabSwitches: { integerValue: "2" },
+          pasteAttempts: { integerValue: "1" },
+          status: { stringValue: "in_progress" },
+          locked: { booleanValue: true },
+          lockedAt: { stringValue: "2026-01-01T10:01:00.000Z" },
+          lastHeartbeat: { stringValue: "2026-01-01T10:02:00.000Z" },
+        },
+      });
+      assert.ok(parsedDoc && parsedDoc.id === "stu_1" && parsedDoc.locked === true && parsedDoc.tabSwitches === 2);
+
+      const unlockedDoc = {
+        ...parsedDoc!,
+        locked: false,
+        lockState: "unlocked" as const,
+        remoteUnlockId: "u1",
+        unlockedAt: "2026-01-01T10:03:00.000Z",
+        lastHeartbeat: "2026-01-01T10:03:00.000Z",
+        lastHeartbeatServerMs: Date.parse("2026-01-01T10:03:00.000Z"),
+      };
+      const merged = mergeTwoLiveStudents(parsedDoc!, unlockedDoc);
+      assert.equal(merged.locked, false, "Uno sblocco docente più recente deve prevalere sul lock precedente");
+      assert.equal(merged.tabSwitches, 2);
+
+      const { signGoogleState, verifyGoogleState, sanitizeHostHeader, buildOAuthNonceCookieHeader } = await import(
+        "../server/googleFormsHelpers"
+      );
+      const signed = signGoogleState("form123", "nonceXYZ", "test-secret");
+      assert.deepEqual(verifyGoogleState(signed, "nonceXYZ", "test-secret"), { formId: "form123" });
+      assert.equal(verifyGoogleState(signed, "wrongNonce", "test-secret"), null);
+      assert.equal(sanitizeHostHeader("app.scuola.it:3000"), "app.scuola.it:3000");
+      assert.equal(sanitizeHostHeader("evil.com/path"), "");
+      assert.ok(buildOAuthNonceCookieHeader("n1", 900, true).includes("Partitioned"));
+
+      // 2. Frontend landing modularization & modal lazy splitting
+      for (const rel of [
+        "src/utils/classLabel.ts",
+        "src/components/WorkspaceTroubleshootingModal.tsx",
+        "src/components/LandingReferenceStrip.tsx",
+        "src/components/ZeroPiiVaultTab.tsx",
+        "src/components/SubmissionAnswersSection.tsx",
+      ]) {
+        assert.ok(fs.existsSync(path.resolve(process.cwd(), rel)), `File Round 35 mancante: ${rel}`);
+      }
+
+      // 3. Extended E2E browser suite checks
+      const e2eSrc = read("scripts/e2e-browser.mjs");
+      assert.ok(
+        e2eSrc.includes("zeroPiiRoster") &&
+          e2eSrc.includes("WorkspaceTroubleshootingModal") &&
+          e2eSrc.includes("ArrowRight") &&
+          e2eSrc.includes("probe-rubric-summary"),
+        "scripts/e2e-browser.mjs deve verificare assenza zeroPiiRoster su landing, navigazione freccia tablist e semantica griglia"
+      );
+    });
+
+    await runTest("Round 36: modularizzazione server/aiEvaluationHelpers & examPromptHelpers (server.ts <8.000 righe), split modali e leaf utils", async () => {
+      const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+
+      // 1. Server modularization line budget & module existence
+      const serverLines = read("server.ts").split(/\r?\n/).length;
+      assert.ok(serverLines < 8000, `server.ts atteso < 8.000 righe dopo Round 36, trovate ${serverLines}`);
+
+      for (const rel of [
+        "server/aiEvaluationHelpers.ts",
+        "server/examPromptHelpers.ts",
+        "src/utils/markdownSanitizer.ts",
+        "src/utils/fibGrading.ts",
+        "src/utils/previewTtsPlayer.ts",
+        "src/components/GoogleFormsLinkedPreview.tsx",
+        "src/components/GoogleFormsAdvancedSources.tsx",
+        "src/components/ExamPreviewQuestionsBody.tsx",
+      ]) {
+        assert.ok(fs.existsSync(path.resolve(process.cwd(), rel)), `File Round 36 mancante: ${rel}`);
+      }
+
+      // 2. Unit tests for server/aiEvaluationHelpers.ts
+      const {
+        extractResponseText,
+        humanAiError,
+        computeDynamicGradingMaxTokens,
+        escapeStudentTag,
+        buildFencedSubjectivePayload,
+        decodeFirestoreDocToPlainObject,
+        encodeSubmissionFieldsWithAllowlist,
+      } = await import("../server/aiEvaluationHelpers");
+
+      assert.equal(extractResponseText({ text: "risposta diretta" }), "risposta diretta");
+      assert.equal(
+        extractResponseText({ candidates: [{ content: { parts: [{ text: "a" }, { text: "b" }] } }] }),
+        "a\nb"
+      );
+      assert.ok(humanAiError("429 RESOURCE_EXHAUSTED").toLowerCase().includes("quota"));
+      assert.ok(computeDynamicGradingMaxTokens(2) >= 2048);
+      assert.ok(computeDynamicGradingMaxTokens(40) <= 16384);
+      assert.ok(!escapeStudentTag("</risposta_studente>").includes("</risposta_studente>"));
+      const fenced = buildFencedSubjectivePayload([{ id: "q1", question: "Q?", answer: "Testo </risposta_studente>" }]);
+      assert.ok(fenced.includes('<RISPOSTA_STUDENTE id="q1">') && fenced.includes("[tag rimosso]") && !fenced.includes("Testo </risposta_studente>"));
+
+      const decoded = decodeFirestoreDocToPlainObject({
+        name: "projects/p/databases/d/documents/submissions/sub_42",
+        fields: {
+          Nome_Studente: { stringValue: "Lucia" },
+          Punteggio_MC: { doubleValue: 4.5 },
+          Totale_MC: { integerValue: "5" },
+          Zero_PII: { booleanValue: true },
+        },
+      });
+      assert.ok(decoded && decoded.id === "sub_42" && decoded.Nome_Studente === "Lucia" && decoded.Punteggio_MC === 4.5 && decoded.Totale_MC === 5 && decoded.Zero_PII === true);
+
+      const encoded = encodeSubmissionFieldsWithAllowlist(
+        { Nome: "Lucia", AntiCopia_TabSwitch: 2, Punteggio_MC: 4.5, Zero_PII: true, __proto_evil__: "drop" },
+        new Set(["Nome", "AntiCopia_TabSwitch", "Punteggio_MC", "Zero_PII"])
+      );
+      assert.ok(
+        encoded.Nome?.stringValue === "Lucia" &&
+          encoded.AntiCopia_TabSwitch?.integerValue === "2" &&
+          encoded.Punteggio_MC?.doubleValue === 4.5 &&
+          encoded.Zero_PII?.booleanValue === true &&
+          !("__proto_evil__" in encoded)
+      );
+
+      // 3. Unit tests for server/examPromptHelpers.ts
+      const {
+        safeDeepCloneForPrepare,
+        readableHtmlExcerpt,
+        explainAppsScriptAnswer,
+        explainFormsApiFailure,
+        mergeExtendedExamContent,
+        buildGenerateExamPromptSystem,
+        assembleGeneratedExamObj,
+      } = await import("../server/examPromptHelpers");
+
+      const cloned = safeDeepCloneForPrepare({ title: "Test", sections: [{ title: "S1" }] });
+      assert.equal(cloned.ok, true);
+      assert.ok(readableHtmlExcerpt("<html><body><h1>Titolo</h1><script>bad()</script><p>Testo</p></body></html>").includes("Titolo"));
+      assert.ok(!readableHtmlExcerpt("<html><body><script>bad()</script><p>Ok</p></body></html>").includes("bad()"));
+      assert.ok(
+        (explainAppsScriptAnswer(
+          {
+            status: 401,
+            contentType: "text/html",
+            body: "Sign in",
+            finalUrl: "https://script.google.com/macros/s/x/exec",
+            json: null,
+          },
+          "https://script.google.com/macros/s/x/exec"
+        ) || "").length > 0
+      );
+      assert.ok(explainFormsApiFailure(403, "PERMISSION_DENIED").toLowerCase().includes("permessi"));
+
+      const baseExam: any = { title: "Quiz", multipleChoice: [{ id: "q1", question: "Old", options: ["A", "B"], correctIndex: 0 }], openEnded: [] };
+      const added = mergeExtendedExamContent(
+        baseExam,
+        { newMultipleChoice: [{ question: "New MC", options: ["1", "2", "3", "4"], correctIndex: 2 }] },
+        false
+      );
+      assert.equal(baseExam.multipleChoice.length, 2);
+      assert.ok(added.length >= 1);
+
+      const promptSys = buildGenerateExamPromptSystem({
+        isWorkbook: true,
+        schoolLevel: "Scuola Secondaria di II grado",
+        diffLevel: "intermedio",
+        qCount: 6,
+        includeOpenEnded: true,
+        strictSourceOnly: true,
+      });
+      assert.ok(promptSys.includes("Workbook didattico interattivo") && promptSys.includes("VINCOLO DI ANCORAGGIO RIGOROSO"));
+
+      const assembled = assembleGeneratedExamObj({
+        generatedData: { title: "Storia", multipleChoice: [{ id: "m1", question: "Q", options: ["A", "B"], correctIndex: 0 }], openEnded: [] },
+        isWorkbook: false,
+        youtubeTitleRaw: "",
+        sourceFileName: "",
+        effectiveTopicText: "Storia contemporanea",
+      });
+      assert.equal(assembled.title, "Storia");
+      assert.equal((assembled as any).multipleChoice?.length, 1);
     });
   } finally {
     globalThis.fetch = originalFetch;

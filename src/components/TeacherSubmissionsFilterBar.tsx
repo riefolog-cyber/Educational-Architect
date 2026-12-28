@@ -11,6 +11,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { handleTablistKeyDown } from "../utils/tablistKeyboard";
 
 export type DashboardTabMode = "submissions" | "grouped_exams" | "grouped_classes" | "live_monitor";
 export type SubmissionViewMode = "chronological" | "by_student" | "by_exam" | "by_class";
@@ -106,9 +107,17 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
     <>
       {/* View Mode Switcher: Cronologico vs Per Studente vs Gruppo per Prove vs Classi */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-1.5 bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] rounded-2xl">
-        <div className="flex items-center gap-1 flex-wrap">
+        <div
+          role="tablist"
+          aria-label="Modalità di raggruppamento consegne"
+          onKeyDown={handleTablistKeyDown}
+          className="flex items-center gap-1 flex-wrap"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={submissionViewMode === "chronological" && dashboardTab === "submissions"}
+            tabIndex={submissionViewMode === "chronological" && dashboardTab === "submissions" ? 0 : -1}
             onClick={() => {
               setDashboardTab("submissions");
               setSubmissionViewMode("chronological");
@@ -127,6 +136,9 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={submissionViewMode === "by_student" && dashboardTab === "submissions"}
+            tabIndex={submissionViewMode === "by_student" && dashboardTab === "submissions" ? 0 : -1}
             onClick={() => {
               setDashboardTab("submissions");
               setSubmissionViewMode("by_student");
@@ -145,6 +157,9 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={submissionViewMode === "by_exam" || dashboardTab === "grouped_exams"}
+            tabIndex={submissionViewMode === "by_exam" || dashboardTab === "grouped_exams" ? 0 : -1}
             onClick={() => {
               setDashboardTab("grouped_exams");
               setSubmissionViewMode("by_exam");
@@ -163,6 +178,9 @@ export const TeacherSubmissionsFilterBar: React.FC<TeacherSubmissionsFilterBarPr
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={submissionViewMode === "by_class" || dashboardTab === "grouped_classes"}
+            tabIndex={submissionViewMode === "by_class" || dashboardTab === "grouped_classes" ? 0 : -1}
             onClick={() => {
               setDashboardTab("grouped_classes");
               setSubmissionViewMode("by_class");

@@ -1041,6 +1041,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                         type="button"
                         onClick={() => setReviewSheet(null)}
                         className="p-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-900/[0.04] dark:hover:bg-white/5 cursor-pointer"
+                        aria-label="Chiudi scheda di ripasso"
                         title="Chiudi scheda"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -1096,6 +1097,7 @@ const ExamItemAnalysisPanel: React.FC<ExamItemAnalysisPanelProps> = React.memo((
                         type="button"
                         onClick={() => setErrorSynthesis(null)}
                         className="p-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-900/[0.04] dark:hover:bg-white/5 cursor-pointer"
+                        aria-label="Chiudi sintesi errori classe"
                         title="Chiudi sintesi"
                       >
                         <X className="w-3.5 h-3.5" />

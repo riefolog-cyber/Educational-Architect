@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   FileUp,
@@ -6,13 +6,10 @@ import {
   AlertTriangle,
   ArrowRight,
   FileText,
-  Trash2,
   Link2,
   Loader2,
-  ClipboardPaste,
-  Image as ImageIcon
 } from "lucide-react";
-import { parseGoogleFormsImport, type GoogleFormsImportResult } from "../utils/googleFormsImport";
+import type { GoogleFormsImportResult } from "../utils/googleFormsImport";
 import {
   buildExamFromLinkedForm,
   extractEditorFormIdFromUrl,
@@ -30,6 +27,17 @@ import {
   getCachedGoogleFormsSession,
   clearCachedGoogleFormsSession,
 } from "../utils/googleFormsAuth";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+
+const GoogleFormsLinkedPreview = lazyWithRetry(
+  () => import("./GoogleFormsLinkedPreview"),
+  "gforms_linked_preview"
+);
+const GoogleFormsAdvancedSources = lazyWithRetry(
+  () => import("./GoogleFormsAdvancedSources"),
+  "gforms_advanced_sources"
+);
 
 interface GoogleFormsImportModalProps {
   isOpen: boolean;
@@ -38,27 +46,11 @@ interface GoogleFormsImportModalProps {
   defaultTitle?: string;
 }
 
-function kindBadgeLabel(q: LinkedFormQuestion): string {
-  if (q.kind === "grid") return "Griglia";
-  if (q.kind === "scale") return "Scala";
-  if (q.kind === "checkbox" || q.choiceType === "CHECKBOX") return "Caselle";
-  if (q.choiceType === "DROP_DOWN") return "Menu a tendina";
-  if (q.kind === "mc") return "Scelta multipla";
-  if (q.inputType === "date" || q.inputType === "datetime") return "Data";
-  if (q.inputType === "time") return "Ora";
-  if (q.shortAnswer) return "Testo breve";
-  return "Paragrafo";
-}
-
 /** The Web App /exec URL survives page reloads inside this browser only. */
 const SCRIPT_URL_STORAGE_KEY = "educational-architect.forms-webapp-url";
 
 /** Max CSV/TXT upload size (5 MB) to keep FileReader responsive in the browser. */
 const MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024;
-
-function letter(index: number) {
-  return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
-}
 
 export default function GoogleFormsImportModal({
   isOpen,
@@ -90,6 +82,8 @@ export default function GoogleFormsImportModal({
     }
   });
   const [loadingScript, setLoadingScript] = useState(false);
+  const [scriptSectionOpened, setScriptSectionOpened] = useState(false);
+  const [csvSectionOpened, setCsvSectionOpened] = useState(false);
 
   // Figura della domanda: il file scelto viene compresso e appeso alla domanda
   // indicata (serve per le immagini messe DENTRO la domanda su Google Moduli,
@@ -113,8 +107,11 @@ export default function GoogleFormsImportModal({
     }
   };
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useDialogFocusTrap(isOpen, dialogRef, { onEscape: () => onCloseRef.current() });
 
   useEffect(() => {
     isOpenRef.current = isOpen;
@@ -132,16 +129,6 @@ export default function GoogleFormsImportModal({
       return;
     }
     setGoogleSession(getCachedGoogleFormsSession());
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onCloseRef.current();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -574,15 +561,18 @@ export default function GoogleFormsImportModal({
     }
   };
 
-  const handleAnalyze = () => {
+  const handleAnalyze = async () => {
     setError(null);
     try {
       if (linked) {
         setResult(buildExamFromLinkedForm(linked, answers, { fallbackTitle: defaultTitle }));
         return;
       }
+      const { parseGoogleFormsImport } = await import("../utils/googleFormsImport");
+      if (!isOpenRef.current) return;
       setResult(parseGoogleFormsImport(rawText, { fallbackTitle: defaultTitle }));
     } catch (e: any) {
+      if (!isOpenRef.current) return;
       setResult(null);
       setError(e?.message || "Importazione non riuscita.");
     }
@@ -657,8 +647,10 @@ export default function GoogleFormsImportModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm animate-fadeIn"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
+        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] outline-none"
       >
         {/* Header */}
         <div className="p-5 bg-slate-100 dark:bg-[#0C0F14] border-b border-[#DCE2EC] dark:border-white/[0.08] flex items-start justify-between gap-3">
@@ -750,6 +742,8 @@ export default function GoogleFormsImportModal({
               <input
                 type="url"
                 aria-label="Link del modulo Google Forms da importare"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "gforms-import-error" : "gforms-link-help"}
                 value={link}
                 onChange={(e) => {
                   setLink(e.target.value);
@@ -791,7 +785,7 @@ export default function GoogleFormsImportModal({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed">
+              <p id="gforms-link-help" className="text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed">
                 Apri il modulo su Google Moduli, copia il link <code className="text-slate-700 dark:text-slate-300">/forms/d/…/edit</code> dalla barra degli indirizzi e premi <b className="text-slate-800 dark:text-slate-200">{googleSession ? "Importa con soluzioni" : "Connetti e importa"}</b>: legge domande, risposte corrette, punteggi e immagini (anche di moduli privati).
               </p>
               <button
@@ -821,7 +815,12 @@ export default function GoogleFormsImportModal({
 
           {error && (
             <div className="space-y-2">
-              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
+              <div
+                id="gforms-import-error"
+                role="alert"
+                aria-live="assertive"
+                className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-xs flex items-start gap-2"
+              >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{error}</span>
               </div>
@@ -845,475 +844,121 @@ export default function GoogleFormsImportModal({
 
           {/* Read form: review and mark correct answers */}
           {linked && (
-            <div className="rounded-2xl bg-blue-500/5 border border-blue-500/25 p-3 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-blue-800 dark:text-blue-200 truncate">{linked.title}</p>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                    {linked.questions.length} domande lette
-                    {linked.questions.some((q) => q.image) ? (
-                      <span className="ml-1 text-sky-700 dark:text-sky-300">
-                        · 🖼 {linked.questions.filter((q) => q.image).length} immagini
-                      </span>
-                    ) : null}
-                    {linked.keySource && linked.keyedCount ? (
-                      <span className="ml-1 font-semibold text-blue-700 dark:text-blue-400">
-                        · ✅ {linked.keyedCount} corrette lette da {linked.keySource === "api" ? "API Google" : "Apps Script"}
-                      </span>
-                    ) : null}
-                    {choiceQuestions.length > 0 && (
-                      keyedChoiceCount > 0 ? (
-                        <span
-                          className={`ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-mono font-bold ${
-                            unkeyedChoiceCount === 0
-                              ? "bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30"
-                              : "bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/30"
-                          }`}
-                        >
-                          Chiavi quiz: {keyedChoiceCount}/{choiceQuestions.length}
-                        </span>
-                      ) : (
-                        <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded font-semibold bg-blue-500/15 text-blue-800 dark:text-blue-200 border border-blue-500/30">
-                          Questionario fedele (opzioni interattive)
-                        </span>
-                      )
-                    )}
-                    {linked.description ? " · descrizione disponibile" : ""}
-                  </p>
+            <Suspense
+              fallback={
+                <div className="rounded-2xl bg-blue-500/5 border border-blue-500/25 p-4 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+                  <span>Caricamento anteprima domande…</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={resetAll}
-                  disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
-                  className="text-[10px] text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-40"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  Svuota
-                </button>
-              </div>
-
-              {choiceQuestions.length > 0 && keyedChoiceCount > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-white/5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {unkeyedChoiceCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setOnlyUnkeyedFilter((prev) => !prev)}
-                        className={`text-[10px] px-2 py-1 rounded-lg border transition-colors cursor-pointer font-semibold ${
-                          activeOnlyUnkeyed
-                            ? "bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-400/50"
-                            : "bg-white dark:bg-[#131820]/70 text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10 hover:border-amber-400/40 hover:text-amber-800 dark:hover:text-amber-200"
-                        }`}
-                      >
-                        {activeOnlyUnkeyed
-                          ? `Mostra tutte (${linked.questions.length})`
-                          : `Solo senza chiave (${unkeyedChoiceCount})`}
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={clearAllAnswers}
-                    title="Rimuove tutte le chiavi quiz per importare il modulo come questionario interattivo"
-                    className="text-[10px] px-2 py-1 rounded-lg border border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-blue-800 dark:hover:text-blue-200 hover:border-blue-400/40 bg-white dark:bg-[#131820]/70 transition-colors cursor-pointer"
-                  >
-                    Rimuovi tutte le chiavi (Questionario)
-                  </button>
-                </div>
-              )}
-
-              {linked.importedVia === "script" && !linked.scriptVersion && (
-                <p className="text-[10px] text-amber-800 dark:text-amber-200/90 bg-amber-500/5 border border-amber-500/20 rounded-xl p-2 leading-relaxed">
-                  Lo script non dichiara la sua versione: il deployment sta eseguendo una copia vecchia del codice.
-                  In Apps Script fai <b className="text-amber-900 dark:text-amber-100">Distribuisci → Gestisci distribuzioni → ✏️ →
-                  “Nuova versione” → Distribuisci</b>.
-                </p>
-              )}
-
-              {linked.importedVia === "script" && !linked.questions.some((q) => q.image) && (
-                <p className="text-[10px] text-amber-800 dark:text-amber-200/90 bg-amber-500/10 border border-amber-500/25 rounded-xl p-2 leading-relaxed">
-                  Nessuna immagine letta dal modulo. Se le figure sono messe <i>dentro</i> una domanda,
-                  Apps Script non le vede: premi <b className="text-amber-900 dark:text-amber-100">Immagine</b> sulla domanda e allega il
-                  file (vale anche per i moduli privati).
-                </p>
-              )}
-
-              {linked.skipped.length > 0 && (
-                <ul className="text-[10px] text-amber-800/90 dark:text-amber-200/80 bg-amber-500/5 border border-amber-500/20 rounded-xl p-2 pl-6 list-disc space-y-0.5">
-                  {linked.skipped.slice(0, 6).map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              )}
-
-              {linked.description && (
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                  {linked.description}
-                </div>
-              )}
-
-              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
-                {linked.questions.map((q, i) => {
-                  const isChoice = (q.kind === "mc" || q.kind === "checkbox") && q.options.length >= 2;
-                  const hasChoiceKey =
-                    isChoice &&
-                    typeof answers[q.id] === "number" &&
-                    (answers[q.id] as number) >= 0 &&
-                    (answers[q.id] as number) < q.options.length;
-                  if (activeOnlyUnkeyed && (!isChoice || hasChoiceKey)) return null;
-                  const prevSection = i > 0 ? linked.questions[i - 1].section : undefined;
-                  const showSectionHeader = Boolean(q.section && (activeOnlyUnkeyed || q.section !== prevSection));
-                  return (
-                    <React.Fragment key={q.id}>
-                      {showSectionHeader && (
-                        <div className="px-2.5 py-2 rounded-xl bg-blue-500/10 border border-blue-500/25 space-y-0.5">
-                          <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300">{q.section}</p>
-                          {q.sectionDescription && (
-                            <p className="text-[10px] text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                              {q.sectionDescription}
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      {q.introBlocks && q.introBlocks.length > 0 && (
-                        <div className="space-y-1.5">
-                          {q.introBlocks.map((blk, bIdx) => (
-                            <div
-                              key={bIdx}
-                              className="px-2.5 py-2 rounded-xl bg-sky-500/8 border border-sky-500/20 space-y-0.5"
-                            >
-                              {blk.title && (
-                                <p className="text-[11px] font-semibold text-sky-800 dark:text-sky-200 whitespace-pre-line">
-                                  {blk.title}
-                                </p>
-                              )}
-                              {blk.body && (
-                                <p className="text-[10px] text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                                  {blk.body}
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      <div
-                        className={`p-2 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/60 border space-y-1.5 ${
-                          isChoice && !hasChoiceKey && keyedChoiceCount > 0 ? "border-amber-500/35" : "border-[#DCE2EC] dark:border-white/10"
-                        }`}
-                      >
-                        <div className="flex items-start gap-1.5">
-                          <span className="text-[10px] font-mono text-slate-500 pt-0.5">{i + 1}.</span>
-                          <div className="flex-1 min-w-0 space-y-1">
-                            <p className="text-[11px] text-slate-800 dark:text-slate-200 leading-snug whitespace-pre-line">
-                              {q.question}
-                              {q.required && <span className="text-rose-700 dark:text-rose-400 font-bold ml-1">*</span>}
-                            </p>
-                            {q.description && (
-                              <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
-                                {q.description}
-                              </p>
-                            )}
-                            {q.kind === "grid" && q.grid && q.grid.rows.length > 0 && q.grid.columns.length > 0 && (
-                              <div className="overflow-x-auto rounded-lg border border-[#DCE2EC] dark:border-white/10 bg-white dark:bg-[#131820]/70 mt-1">
-                                <table className="w-full border-collapse text-left text-[10px]">
-                                  <thead>
-                                    <tr className="border-b border-[#DCE2EC] dark:border-white/10 bg-slate-50 dark:bg-[#0C0F14]/60">
-                                      <th className="py-1.5 px-2 text-slate-600 dark:text-slate-400 font-semibold">
-                                        Griglia ({q.grid.rows.length} righe)
-                                      </th>
-                                      {q.grid.columns.map((col, ci) => (
-                                        <th key={ci} className="py-1.5 px-1.5 text-center text-slate-700 dark:text-slate-300 font-semibold whitespace-nowrap">
-                                          {col}
-                                        </th>
-                                      ))}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {q.grid.rows.slice(0, 5).map((r, ri) => (
-                                      <tr key={ri} className="border-b border-slate-200/80 dark:border-white/5 last:border-b-0">
-                                        <td className="py-1 px-2 text-slate-700 dark:text-slate-300">{r}</td>
-                                        {q.grid!.columns.map((_, ci) => (
-                                          <td key={ci} className="py-1 px-1.5 text-center">
-                                            <span
-                                              className={`inline-block w-3 h-3 ${
-                                                q.grid?.type === "CHECKBOX" ? "rounded-sm" : "rounded-full"
-                                              } border border-slate-500`}
-                                            />
-                                          </td>
-                                        ))}
-                                      </tr>
-                                    ))}
-                                    {q.grid.rows.length > 5 && (
-                                      <tr>
-                                        <td colSpan={q.grid.columns.length + 1} className="py-1 px-2 text-slate-500 italic">
-                                          … e altre {q.grid.rows.length - 5} righe (tutte interattive in anteprima e prova)
-                                        </td>
-                                      </tr>
-                                    )}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
-                            {q.kind === "scale" && q.scale && q.scale.high >= q.scale.low && (
-                              <div className="mt-1 px-2 py-1.5 rounded-lg border border-[#DCE2EC] dark:border-white/10 bg-white dark:bg-[#131820]/70 flex flex-wrap items-center gap-2 text-[10px] text-slate-700 dark:text-slate-300">
-                                {q.scale.lowLabel && (
-                                  <span className="text-slate-600 dark:text-slate-400">{q.scale.lowLabel}</span>
-                                )}
-                                <div className="flex items-center gap-1">
-                                  {Array.from(
-                                    { length: Math.min(12, q.scale.high - q.scale.low + 1) },
-                                    (_, idx) => q.scale!.low + idx
-                                  ).map((val) => (
-                                    <span
-                                      key={val}
-                                      className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#0C0F14]/70 font-mono text-[10px] text-slate-800 dark:text-slate-200"
-                                    >
-                                      {val}
-                                    </span>
-                                  ))}
-                                </div>
-                                {q.scale.highLabel && (
-                                  <span className="text-slate-600 dark:text-slate-400">{q.scale.highLabel}</span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                          <span className="shrink-0 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400">
-                            {kindBadgeLabel(q)}
-                          </span>
-                        </div>
-
-                      {(() => {
-                        const safeImage = normalizeQuestionImage(q.image);
-                        return safeImage ? (
-                        <div className="flex items-start gap-2 pl-4">
-                          <img
-                            src={safeImage}
-                            alt="Figura della domanda"
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            className="max-h-24 w-auto max-w-full rounded-lg border border-[#DCE2EC] dark:border-white/10 bg-white p-1 object-contain"
-                          />
-                          <div className="flex flex-col gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => pickImageFor(q.id)}
-                              disabled={imageBusy}
-                              className="text-[10px] px-1.5 py-1 rounded-lg border border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-300 hover:border-blue-500/40 cursor-pointer disabled:opacity-40"
-                            >
-                              Sostituisci
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeImage(q.id)}
-                              className="text-[10px] px-1.5 py-1 rounded-lg border border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 hover:border-red-500/40 cursor-pointer"
-                            >
-                              Rimuovi
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => pickImageFor(q.id)}
-                          disabled={imageBusy}
-                          title="Allega la figura di questa domanda (pittogramma, schema, immagine)"
-                          className="ml-4 inline-flex items-center gap-1 text-[10px] px-1.5 py-1 rounded-lg border border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-300 hover:border-blue-500/40 cursor-pointer disabled:opacity-40"
-                        >
-                          {uploadingImageId === q.id ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <ImageIcon className="w-3 h-3" />
-                          )}
-                          Immagine
-                        </button>
-                      );
-                      })()}
-
-                      {isChoice && (
-                        <div className="flex flex-wrap gap-1 pl-4">
-                          {q.options.map((opt, oi) => {
-                            const active = answers[q.id] === oi;
-                            return (
-                              <button
-                                key={oi}
-                                type="button"
-                                onClick={() => toggleAnswer(q.id, oi)}
-                                title={active ? "Rimuovi la risposta corretta" : "Segna come risposta corretta"}
-                                className={`text-[10px] px-1.5 py-1 rounded-lg border transition-colors cursor-pointer max-w-full truncate ${
-                                  active
-                                    ? "bg-blue-500 text-blue-950 border-blue-400 font-bold"
-                                    : "bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/40"
-                                }`}
-                              >
-                                <span className="font-mono mr-1">{letter(oi)}</span>
-                                {opt}
-                              </button>
-                            );
-                          })}
-                          {q.hasOther && (
-                            <span className="text-[10px] px-1.5 py-1 rounded-lg border border-dashed border-slate-300 dark:border-white/15 text-slate-600 dark:text-slate-400 italic">
-                              + Altro…
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => clearAnswer(q.id)}
-                            title="Nessuna chiave quiz: resta una scelta interattiva fedele a Google Moduli"
-                            className={`text-[10px] px-1.5 py-1 rounded-lg border transition-colors cursor-pointer ${
-                              typeof answers[q.id] !== "number" || (answers[q.id] as number) < 0
-                                ? "bg-blue-500/15 text-blue-800 dark:text-blue-200 border-blue-400/45 font-semibold"
-                                : "border-[#DCE2EC] dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-blue-800 dark:hover:text-blue-200 hover:border-blue-500/40"
-                            }`}
-                          >
-                            Senza chiave
-                          </button>
-                        </div>
-                      )}
-
-                      {q.note && <p className="text-[10px] text-amber-800/90 dark:text-amber-200/80 italic pl-4 whitespace-pre-line">{q.note}</p>}
-                      </div>
-                    </React.Fragment>
-                  );
-                })}
-              </div>
-            </div>
+              }
+            >
+              <GoogleFormsLinkedPreview
+                linked={linked}
+                answers={answers}
+                choiceQuestions={choiceQuestions}
+                keyedChoiceCount={keyedChoiceCount}
+                unkeyedChoiceCount={unkeyedChoiceCount}
+                activeOnlyUnkeyed={activeOnlyUnkeyed}
+                onToggleOnlyUnkeyed={() => setOnlyUnkeyedFilter((prev) => !prev)}
+                onClearAllAnswers={clearAllAnswers}
+                onResetAll={resetAll}
+                onPickImageFor={pickImageFor}
+                onRemoveImage={removeImage}
+                onToggleAnswer={toggleAnswer}
+                onClearAnswer={clearAnswer}
+                uploadingImageId={uploadingImageId}
+                busy={loadingLink || loadingScript || loadingGoogle || connectingGoogle}
+                imageBusy={imageBusy}
+              />
+            </Suspense>
           )}
 
           {/* Script Web App: automatic answer key, works for private forms */}
-          <details className="rounded-2xl bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-[#DCE2EC] dark:border-white/10 p-3">
+          <details
+            onToggle={(e) => {
+              if ((e.currentTarget as HTMLDetailsElement).open) setScriptSectionOpened(true);
+            }}
+            className="rounded-2xl bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-[#DCE2EC] dark:border-white/10 p-3"
+          >
             <summary className="cursor-pointer text-[10px] uppercase font-bold tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
               <Link2 className="w-3.5 h-3.5" />
               Script privato (Web App): corrette automatiche
             </summary>
 
-            <div className="mt-2 space-y-2.5">
-              <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                Con lo script <code className="mx-0.5">google-forms-export.gs</code> di questo progetto distribuito come App Web,
-                l'app legge domande <b className="text-slate-700 dark:text-slate-300">e risposte corrette</b> in una volta sola: anche di moduli privati
-                (nessuna condivisione a “Chiunque abbia il link”) e con i punteggi del Quiz Google.
-              </p>
-              <ol className="list-decimal pl-5 space-y-0.5 text-[10px] text-slate-600 dark:text-slate-400">
-                <li>In Google Moduli: ⋮ → <b className="text-slate-700 dark:text-slate-300">Editor di script</b> → incolla <code>google-forms-export.gs</code>.</li>
-                <li><b className="text-slate-700 dark:text-slate-300">Distribuisci → Nuova distribuzione → Applicazione Web</b>: “Esegui come me”, “Chiunque”, Distribuisci.</li>
-                <li>Copia qui l'<b className="text-slate-700 dark:text-slate-300">URL /exec</b> che ti fornisce e premi <b className="text-slate-700 dark:text-slate-300">Leggi dallo script</b>.</li>
-              </ol>
-              <p className="text-[10px] text-amber-800/90 dark:text-amber-200/80 leading-relaxed">
-                Se hai già distribuito lo script in passato, dopo aver incollato il codice serve
-                <b className="text-amber-900 dark:text-amber-100"> Distribuisci → Gestisci distribuzioni → ✏️ → “Nuova versione”</b>:
-                salvare il codice non aggiorna l'URL /exec, che continua a eseguire la versione vecchia (senza doGet).
-              </p>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="url"
-                  aria-label="URL web app Google Apps Script per esportazione modulo"
-                  value={scriptUrl}
-                  onChange={(e) => {
-                    setScriptUrl(e.target.value);
+            {scriptSectionOpened && (
+              <Suspense
+                fallback={
+                  <div className="mt-2 py-3 flex items-center gap-2 text-[11px] text-slate-500">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Caricamento opzioni Apps Script…</span>
+                  </div>
+                }
+              >
+                <GoogleFormsAdvancedSources
+                  mode="script"
+                  error={error}
+                  scriptUrl={scriptUrl}
+                  onChangeScriptUrl={(val) => {
+                    setScriptUrl(val);
                     setError(null);
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void handleScriptRead();
-                    }
-                  }}
-                  placeholder="https://script.google.com/macros/s/…/exec"
-                  className="flex-1 px-3 py-2 bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-blue-500"
+                  onScriptRead={() => void handleScriptRead()}
+                  loadingScript={loadingScript}
+                  busy={loadingScript || loadingLink || loadingGoogle || connectingGoogle}
+                  imageBusy={imageBusy}
+                  rawText={rawText}
+                  fileName={fileName}
+                  onChangeRawText={() => {}}
+                  onFileChange={handleFile}
+                  onResetAll={resetAll}
                 />
-                <button
-                  type="button"
-                  onClick={() => void handleScriptRead()}
-                  disabled={loadingScript || loadingLink || loadingGoogle || connectingGoogle || !scriptUrl.trim()}
-                  className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
-                >
-                  {loadingScript ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Link2 className="w-3.5 h-3.5" />
-                  )}
-                  {loadingScript ? "Leggo…" : "Leggi dallo script"}
-                </button>
-              </div>
-              <p className="text-[10px] text-slate-500">
-                L'URL si riusa per tutti i tuoi moduli: è l'app a passare l'ID del modulo allo script. L'URL deve terminare con <code>/exec</code> o <code>/dev</code>.
-                Una volta riusata una lettura, l'URL viene <b>memorizzato nel browser</b> e ti si ripropone già compilato.
-              </p>
-              <p className="text-[10px] text-slate-500 leading-relaxed">
-                <b className="text-slate-700 dark:text-slate-300">Immagini:</b> le figure aggiunte come elemento a sé (icona immagine
-                della barra laterale) arrivano da sole, agganciate alla domanda che le segue. Le immagini messe
-                <i>dentro</i> una domanda non sono leggibili da Apps Script: dopo la lettura, allega il file con il
-                pulsante <b className="text-slate-700 dark:text-slate-300">Immagine</b> accanto alla domanda nel riepilogo.
-              </p>
-            </div>
+              </Suspense>
+            )}
           </details>
 
           {/* Secondary path: CSV produced by the Apps Script */}
-          <details className="rounded-2xl bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-[#DCE2EC] dark:border-white/10 p-3">
+          <details
+            onToggle={(e) => {
+              if ((e.currentTarget as HTMLDetailsElement).open) setCsvSectionOpened(true);
+            }}
+            className="rounded-2xl bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-[#DCE2EC] dark:border-white/10 p-3"
+          >
             <summary className="cursor-pointer text-[10px] uppercase font-bold tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
               <FileText className="w-3.5 h-3.5" />
               In alternativa: CSV dello script
             </summary>
 
-            <div className="mt-2 space-y-3">
-              <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                Usa il CSV solo se il modulo non è pubblico o se lo script ti serve comunque: colonne
-                <code className="mx-1">Tipo</code>, <code className="mx-1">Sezione</code>,
-                <code className="mx-1">Domanda</code>, <code className="mx-1">Opzione A</code>…<code className="mx-1">H</code>,
-                <code className="mx-1">Corretta</code>, <code className="mx-1">Punti</code>, <code className="mx-1">Criteri</code>.
-              </p>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="uppercase font-bold text-slate-500 text-[10px]">Contenuto del file</label>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <label className="cursor-pointer text-[11px] text-blue-700 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-semibold flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5" />
-                    Carica CSV / TXT
-                    <input
-                      type="file"
-                      accept=".csv,.tsv,.txt,text/plain,text/csv"
-                      onChange={handleFile}
-                      className="hidden"
-                    />
-                  </label>
-                  {(rawText.trim() || fileName) && (
-                    <button
-                      type="button"
-                      onClick={resetAll}
-                      disabled={loadingLink || loadingScript || loadingGoogle || connectingGoogle || imageBusy}
-                      className="text-[11px] text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Svuota
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {fileName && <p className="text-[10px] font-mono text-slate-600 dark:text-slate-400">File caricato: {fileName}</p>}
-
-              <textarea
-                aria-label="Contenuto CSV o JSON da importare da Google Moduli"
-                value={rawText}
-                onChange={(e) => {
-                  setRawText(e.target.value);
-                  setLinked(null);
-                  setResult(null);
-                  setError(null);
-                }}
-                placeholder={"Il contenuto del CSV comparirà qui dopo il caricamento."}
-                className="w-full min-h-[110px] p-3 bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-800 dark:text-slate-200 text-[11px] font-mono outline-none focus:border-blue-500"
-              />
-
-              <p className="text-[10px] text-slate-500 flex items-start gap-1.5 leading-relaxed">
-                <ClipboardPaste className="w-3 h-3 shrink-0 mt-0.5" />
-                Lo script è in sola lettura sul modulo e non richiede permessi all'istituto.
-              </p>
-            </div>
+            {csvSectionOpened && (
+              <Suspense
+                fallback={
+                  <div className="mt-2 py-3 flex items-center gap-2 text-[11px] text-slate-500">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Caricamento importazione CSV/TXT…</span>
+                  </div>
+                }
+              >
+                <GoogleFormsAdvancedSources
+                  mode="csv"
+                  error={error}
+                  scriptUrl={scriptUrl}
+                  onChangeScriptUrl={() => {}}
+                  onScriptRead={() => {}}
+                  loadingScript={loadingScript}
+                  busy={loadingScript || loadingLink || loadingGoogle || connectingGoogle}
+                  imageBusy={imageBusy}
+                  rawText={rawText}
+                  fileName={fileName}
+                  onChangeRawText={(val) => {
+                    setRawText(val);
+                    setLinked(null);
+                    setResult(null);
+                    setError(null);
+                  }}
+                  onFileChange={handleFile}
+                  onResetAll={resetAll}
+                />
+              </Suspense>
+            )}
           </details>
 
           {result && (

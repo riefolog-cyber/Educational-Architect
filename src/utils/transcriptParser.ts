@@ -1,4 +1,4 @@
-import { safeCodePoint } from "../utils";
+import { safeCodePoint } from "./markdownSanitizer";
 
 export type TranscriptFormat = "srt" | "vtt" | "txt";
 

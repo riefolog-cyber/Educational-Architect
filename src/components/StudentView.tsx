@@ -15,7 +15,6 @@ import {
 } from "firebase/firestore";
 import { 
   Play, 
-  FileText, 
   Timer, 
   AlertTriangle, 
   CheckCircle, 
@@ -24,18 +23,11 @@ import {
   RefreshCw,
   ArrowLeft,
   Lock,
-  ChevronRight,
   Info,
-  BookOpen,
-  CheckSquare,
   History,
-  Award,
-  Maximize2,
-  Printer,
   Eye,
   GraduationCap,
   Wifi,
-  AlertCircle,
   ArrowRight,
   Volume2,
   Square,
@@ -43,16 +35,16 @@ import {
   Megaphone,
   Bell,
   X,
-  Search,
-  Download,
   Bookmark
 } from "lucide-react";
 
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 import StudentReadingRuler from "./StudentReadingRuler";
 import { useStudentHistory } from "../hooks/useStudentHistory";
+import { handleTablistKeyDown } from "../utils/tablistKeyboard";
 import STUDENT_DESK_IMG from "../assets/images/student_desk_focus.webp";
 const PrintableReportModal = lazyWithRetry(() => import("./PrintableReportModal"), "student_printable_report");
+const StudentHistoryTab = lazyWithRetry(() => import("./StudentHistoryTab"), "student_history_tab");
 const StudentProgressInsightsCard = lazyWithRetry(
   () => import("./StudentProgressInsightsCard"),
   "student_progress_insights"
@@ -60,6 +52,22 @@ const StudentProgressInsightsCard = lazyWithRetry(
 const GradeCalculationReport = lazyWithRetry(
   () => import("./GradeCalculationReport"),
   "student_grade_calculation_report"
+);
+const StudentResultsView = lazyWithRetry(
+  () => import("./StudentResultsView"),
+  "student_results_view"
+);
+const StudentPreExamSetup = lazyWithRetry(
+  () => import("./StudentPreExamSetup"),
+  "student_pre_exam_setup"
+);
+const StudentExamQuestionsBody = lazyWithRetry(
+  () => import("./StudentExamQuestionsBody"),
+  "student_exam_questions_body"
+);
+const StudentExamOverlays = lazyWithRetry(
+  () => import("./StudentExamOverlays"),
+  "student_exam_overlays"
 );
 
 const hasMcAnswer = (val: unknown): boolean => val !== undefined && val !== null && val !== "";
@@ -70,15 +78,12 @@ import {
   isClientFirestoreQuotaCoolingDown,
   isFirestoreQuotaExceededError,
   noteClientFirestoreQuotaExceeded,
-  reportFirestoreError,
-  OperationType,
 } from "../firebase";
 import { Answers, Behavior, Evaluation, Infraction, BesOptions } from "../types";
 import {
-  doesSubmissionBelongToZeroPiiCode,
   isZeroPiiSyntheticEmail,
   normalizeZeroPiiCode,
-} from "../utils/zeroPiiRoster";
+} from "../utils/zeroPiiCore";
 import {
   prepareTextForSpeech,
   pickBestItalianSpeechVoice,
@@ -95,19 +100,14 @@ import {
   EarlySubmitGateStatus,
 } from "../utils/examTimeGate";
 import { buildDeterministicSubmissionDocId } from "../utils/examExpiryGrading";
-import { downloadOfflineSubmissionReceipt } from "../utils/offlineReceipt";
 import {
   formatItalianDateTime,
-  formatSelfAssessmentDisplay,
-  formatMarkdown,
   detectGibberish,
   detectSplitScreenStatus,
   isKeyboardViewportShiftActive,
   requestAppFullScreen,
   isAppFullScreen,
   isFibAnswerCorrect,
-  extractFibExpected,
-  getFibSentenceParts,
   mcWeightedScore,
   fibWeightedScore,
   SEVERITY_PRESETS,
@@ -116,30 +116,16 @@ import {
   isMobileTouchDevice,
   type SeverityPreset,
   SplitScreenDetection,
-  computeGradeBreakdown,
-  buildSubjectiveReviewEntries,
   collectExamMultipleChoice,
   collectQuizOpenEnded,
   collectWorkbookFillInTheBlank,
   collectWorkbookReflections,
   evaluateMcSelection,
   isWorkbookExamData,
-  auditSubjectiveEvaluation,
-  isEvaluationPending,
-  isSubmissionPendingGrade,
-  isValidNumericScore,
-  parseFlexibleTimestampMs,
-  parseItalianGrade,
-  formatItalianScholasticGrade,
   safeParseJson
 } from "../utils";
 import { normalizeExamStructure } from "../utils/examStructureRepair";
-import {
-  recoveryProgressLabel,
-  recoveryProgressHint,
-  recoveryProgressPercent,
-  type RecoveryProgress
-} from "../utils/recoveryProgress";
+import type { RecoveryProgress } from "../utils/recoveryProgress";
 import { deriveStudentPseudonym, scrubAnswersForAi } from "../utils/privacyPseudonym";
 import {
   assignDeterministicFila,
@@ -152,14 +138,8 @@ import {
   fetchWithTimeout,
   isRequestTimeoutError,
   isTransientProxyStatus,
-  parseRetryAfterMs,
   withPromiseTimeout,
-  sleepAbortable,
 } from "../utils/networkResilience";
-import {
-  serializeExamForSubmission,
-  serializeBoundedJson,
-} from "../utils/submissionSerialization";
 import {
   saveScopedExamLock,
   loadScopedExamLock,
@@ -182,14 +162,10 @@ import {
   parseAllowedClassList,
   resolveMatchingAllowedClass,
   resolveSubmissionClass,
-  compareClassLabels,
   UNSPECIFIED_CLASS_LABEL,
 } from "../utils/classGrouping";
-import { isDeferredUnlockedForStudent, getEffectiveAutoReleaseDeadlineMs } from "../utils/deferredSolutions";
+import { isDeferredUnlockedForStudent } from "../utils/deferredSolutions";
 import {
-  formatChoiceAnswerText,
-  formatGridAnswerText,
-  normalizeQuestionImage,
   parseChoiceAnswerText,
   parseGridAnswerText,
   type ExamChoiceType,
@@ -225,209 +201,10 @@ interface StudentViewProps {
   isSharedPc?: boolean;
 }
 
-// Didactic meta under a question: key-question weight badge + grading criteria.
-// Shown only when the exam defines them; silent otherwise (legacy exams).
-function QuestionMeta({ q, tone }: { q: any; tone?: "amber" | "teal" }) {
-  if (!q) return null;
-  const weight = Number(q?.weight);
-  const criteria = typeof q?.criteria === "string" ? q.criteria.trim() : "";
-  if (!(weight > 1) && !criteria) return null;
-  const color = tone === "teal" ? "text-blue-700 dark:text-blue-400" : "text-amber-700 dark:text-amber-400";
-  return (
-    <span className="block mt-1 text-xs text-slate-600 dark:text-slate-400">
-      {weight > 1 && (
-        <span className={`font-semibold ${color} inline-flex items-center gap-1.5`}>
-          <span>★ Domanda fondamentale</span>
-          <span aria-hidden="true" className="text-slate-600">·</span>
-          <span>peso {weight}</span>
-        </span>
-      )}
-      {weight > 1 && criteria && (
-        <span aria-hidden="true" className="text-slate-600 mx-1.5">·</span>
-      )}
-      {criteria && (
-        <span className="italic text-slate-600 dark:text-slate-400">Criteri: {criteria}</span>
-      )}
-    </span>
-  );
-}
+// QuestionMeta moved into lazy StudentExamQuestionsBody.tsx
 
-/** Figura della domanda (importata da Google Moduli o allegata dal docente). */
-function QuestionFigure({ src }: { src?: string }) {
-  const safeSrc = normalizeQuestionImage(src);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-  }, [safeSrc]);
-  if (!safeSrc) return null;
-  if (failed) {
-    return (
-      <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[#DCE2EC] dark:border-white/15 bg-slate-50 dark:bg-[#0C0F14]/60 text-[11px] text-slate-600 dark:text-slate-400">
-        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-        <span>Immagine non disponibile offline o bloccata dalla rete scolastica.</span>
-      </div>
-    );
-  }
-  return (
-    <img
-      src={safeSrc}
-      alt="Figura della domanda"
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      draggable={false}
-      onError={() => setFailed(true)}
-      onContextMenu={(e) => e.preventDefault()}
-      className="block max-h-64 w-auto max-w-full rounded-xl border border-[#DCE2EC] dark:border-white/10 bg-white p-2 object-contain print:max-h-none print:max-w-full print:border-slate-300 select-none pointer-events-auto"
-    />
-  );
-}
 
-/**
- * Chiede il piano di recupero e aspetta che la coda del server lo produca.
- * La richiesta accoda soltanto (jobId immediato): qui si interroga lo stato con
- * attese crescenti, così tutta la classe può chiederlo insieme senza saturare
- * l'IA e senza rubare posti alle correzioni degli elaborati. `onProgress`
- * aggiorna il pulsante con la posizione in coda.
- */
-async function requestRecoveryPlan(
-  payload: Record<string, unknown>,
-  onProgress?: (progress: RecoveryProgress) => void,
-  signal?: AbortSignal
-): Promise<string> {
-  const deadline = Date.now() + 8 * 60 * 1000;
-  let attempt = 0;
-  let reenqueues = 0;
-  let consecutiveNetErrors = 0;
-  const MAX_CONSECUTIVE_NET_ERRORS = 6;
-  let jobId = "";
-  let jobToken = "";
-
-  while (Date.now() < deadline) {
-    if (signal?.aborted) {
-      throw new DOMException("Richiesta annullata", "AbortError");
-    }
-    if (!jobId) {
-      let response: Response;
-      try {
-        response = await fetchWithTimeout(
-          "/api/generate-recovery-plan",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          },
-          25_000,
-          signal
-        );
-      } catch (netErr: any) {
-        if (netErr?.name === "AbortError" || signal?.aborted) throw netErr;
-        if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-          throw netErr || new Error("Connessione interrotta durante l'invio della richiesta del piano. Riprova.");
-        }
-        await sleepAbortable(Math.min(1500 * consecutiveNetErrors, 4500), signal);
-        continue;
-      }
-      if (isTransientProxyStatus(response.status)) {
-        if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-          throw new Error(`Servizio momentaneamente occupato (HTTP ${response.status}). Riprova tra qualche istante.`);
-        }
-        await sleepAbortable(Math.min(1500 * consecutiveNetErrors, 4500), signal);
-        continue;
-      }
-      consecutiveNetErrors = 0;
-      const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(data?.error || `Errore di rete (${response.status}).`);
-      }
-      // Compatibilità con una risposta già pronta (server di una versione precedente).
-      if (typeof data?.planHtml === "string" && data.planHtml.trim()) return data.planHtml;
-      if (!data?.jobId) throw new Error("Il server non ha accodato la richiesta del piano.");
-      // Se lo stesso piano era già in lavorazione il server risponde
-      // "processing": in quel caso non c'è nessun posto in coda da mostrare.
-      onProgress?.(
-        data.status === "processing"
-          ? { status: "processing", position: 0 }
-          : { status: "queued", position: Math.max(1, Number(data.position) || 1) }
-      );
-      jobId = String(data.jobId);
-      jobToken = String(data.jobToken || "");
-      continue;
-    }
-
-    const baseDelay =
-      consecutiveNetErrors > 0
-        ? Math.min(1500 * consecutiveNetErrors, 4500)
-        : Math.min(900 + attempt * 150, 2500);
-    await sleepAbortable(baseDelay, signal);
-    attempt++;
-
-    const statusUrl = `/api/evaluate/status/${encodeURIComponent(jobId)}`;
-    let statusResponse: Response;
-    try {
-      statusResponse = await fetchWithTimeout(
-        statusUrl,
-        { headers: jobToken ? { "x-job-token": jobToken } : undefined },
-        15_000,
-        signal
-      );
-    } catch (netErr: any) {
-      if (netErr?.name === "AbortError" || signal?.aborted) throw netErr;
-      if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-        throw netErr || new Error("Connessione interrotta durante l'attesa del piano. Riprova.");
-      }
-      continue;
-    }
-
-    if (isTransientProxyStatus(statusResponse.status)) {
-      if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-        throw new Error(`Servizio momentaneamente non raggiungibile (HTTP ${statusResponse.status}). Riprova.`);
-      }
-      const retryAfter = statusResponse.status === 429 ? parseRetryAfterMs(statusResponse) : null;
-      if (retryAfter) {
-        await sleepAbortable(retryAfter, signal);
-      }
-      continue;
-    }
-    consecutiveNetErrors = 0;
-
-    if (statusResponse.status === 404) {
-      // Server riavviato: il job non esiste più, si riaccoda (max 3 volte).
-      if (++reenqueues > 3) {
-        throw new Error("Il server si è riavviato più volte: riprova tra qualche minuto.");
-      }
-      jobId = "";
-      jobToken = "";
-      continue;
-    }
-    if (!statusResponse.ok) {
-      throw new Error(`Errore di rete durante l'attesa del piano (HTTP ${statusResponse.status}).`);
-    }
-
-    const statusData = await statusResponse.json().catch(() => null);
-    if (!statusData) {
-      if (++consecutiveNetErrors > MAX_CONSECUTIVE_NET_ERRORS) {
-        throw new Error("Risposta non valida dal server durante l'attesa del piano.");
-      }
-      continue;
-    }
-    if (statusData.status === "pending") {
-      onProgress?.({ status: "queued", position: Math.max(1, Number(statusData.position) || 1) });
-    } else if (statusData.status === "processing") {
-      onProgress?.({ status: "processing", position: 0 });
-    }
-    if (statusData.status === "failed") {
-      throw new Error(statusData.error || "La generazione del piano è fallita.");
-    }
-    if (statusData.status === "completed") {
-      const plan = statusData.result?.planHtml;
-      if (typeof plan === "string" && plan.trim()) return plan;
-      throw new Error("Il piano generato è vuoto: riprova.");
-    }
-  }
-
-  throw new Error("L'attesa del piano è troppo lunga: riprova tra un minuto.");
-}
+// requestRecoveryPlan è caricato dinamicamente da ../utils/recoveryPlanApi solo quando richiesto dallo studente.
 
 interface ExamTimerUiSnapshot {
   remainingTimeText: string;
@@ -1381,7 +1158,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     );
   };
 
-  const renderFlagButton = (anchorId: string, questionLabel: string) => {
+  function renderFlagButton(anchorId: string, questionLabel: string) {
     const isFlagged = Boolean(flaggedQuestions[anchorId]);
     return (
       <button
@@ -3253,6 +3030,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       });
 
       const pastSubCls = resolveSubmissionClass(submission);
+      const { requestRecoveryPlan } = await import("../utils/recoveryPlanApi");
       const planHtml = await requestRecoveryPlan(
         {
           tipo: submission.Tipo,
@@ -5394,292 +5172,36 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
   // timeout protection. Local draft & rescue data are ONLY cleared after Cloud
   // confirms persistence so a transient Wi-Fi drop never loses a graded exam.
   const persistEvaluatedSubmissionToCloud = async (rescue: any, finalEval: Evaluation): Promise<boolean> => {
-    // Keep rescue payload upgraded with the completed evaluation until Cloud confirms save
-    const upgradedRescue = {
-      ...rescue,
-      completedEval: finalEval,
-      savedAt: Date.now(),
-    };
-    if (!upgradedRescue.fallbackDocId) {
-      upgradedRescue.fallbackDocId = `sub_local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    }
-    try {
-      saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(upgradedRescue), sharedPcActive);
-    } catch {}
-
-    const cleanupLocalAfterCloudSave = () => {
-      clearDraft(upgradedRescue.sessionPin);
-      removeStudentScopedStorageItem("active_eval_rescue", sharedPcActive);
-      try {
-        removeStudentScopedStorageItem("active_student_session", sharedPcActive);
-        if (upgradedRescue.sessionPin) {
-          removeStudentScopedStorageItem(
-            getMcOrderStorageKey(upgradedRescue.sessionPin, upgradedRescue.sessionRunId || ""),
-            sharedPcActive
-          );
-        }
-      } catch {}
-    };
-
-    setRetryingCloudSave(true);
-    setSavingStatus("Registrazione dei risultati nel registro elettronico...");
-    let builtDocId = "";
-    let builtSubmissionData: Record<string, any> | undefined;
-    try {
-      const timestamp = new Date().toISOString();
-      const cleanStr = (val: any, maxLen: number) => {
-        const s = val === undefined || val === null ? "" : String(val);
-        return s.length > maxLen ? s.slice(0, maxLen) : s;
-      };
-      const cleanInt = (val: any, maxVal: number) =>
-        Math.min(maxVal, Math.max(0, Math.round(Number(val) || 0)));
-      const cleanNum = (val: any) => {
-        const n = Number(val);
-        return Number.isFinite(n) ? Math.min(1000, Math.max(0, n)) : 0;
-      };
-
-      const resolvedPseudoId = cleanStr(
-        (isZeroPiiUser && zeroPiiCode)
-          ? zeroPiiCode
-          : upgradedRescue.studentPseudoId ||
-            upgradedRescue.payload?.studentPseudoId ||
-            deriveStudentPseudonym(
-              user?.email || user?.displayName || "anonimo",
-              upgradedRescue.sessionRunId || upgradedRescue.sessionPin || ""
-            ),
-        64
-      );
-
-      const resolvedFila =
-        upgradedRescue.assignedFila === "A" || upgradedRescue.assignedFila === "B"
-          ? upgradedRescue.assignedFila
-          : assignedFilaRef.current === "A" || assignedFilaRef.current === "B"
-          ? assignedFilaRef.current
-          : undefined;
-      const rawEffectiveClass =
-        normalizeClassLabel(upgradedRescue.studentClass) ||
-        resolvedStudentClass ||
-        normalizeClassLabel(loadScopedStudentClass(user?.email, undefined, undefined, sharedPcActive)) ||
-        "NON SPEC.";
-      const effectiveClass = cleanStr(
-        rawEffectiveClass.length >= 2 ? rawEffectiveClass : "NON SPEC.",
-        40
-      );
-      const mcOrderObj =
-        upgradedRescue.mcOptionOrder && Object.keys(upgradedRescue.mcOptionOrder).length > 0
-          ? upgradedRescue.mcOptionOrder
-          : (mcOptionOrderRef.current || {});
-      const effectiveDeferredLock =
-        Boolean(finalEval.deferredSolutionsLocked) ||
-        ((Boolean(upgradedRescue.deferSolutions) || deferSolutionsSessionRef.current) && !solutionsReleasedRef.current);
-      if (finalEval.deferredSolutionsLocked && !deferSolutionsSessionRef.current) {
-        setDeferSolutionsSession(true);
-        setSolutionsReleased(false);
-      }
-
-      const fullEvalJson = (() => {
-        const s = serializeBoundedJson(finalEval, 290_000, {});
-        if (s !== "{}") return s;
-        const { gradeBreakdown: _gb, ...slimmer } = (finalEval || {}) as any;
-        return serializeBoundedJson(slimmer, 290_000, {
-          suggestedGrade: cleanStr(finalEval?.suggestedGrade, 40),
-          evaluationMode: (finalEval as any)?.evaluationMode || "ai",
-        });
-      })();
-
-      const submissionData: any = {
-        Timestamp: cleanStr(timestamp, 64),
-        Docente_Email: cleanStr(upgradedRescue.teacherEmail, 200),
-        Tipo: upgradedRescue.examType === "quiz" ? "Quiz" : "Workbook",
-        Pin: cleanStr(upgradedRescue.sessionPin, 40),
-        Classe: effectiveClass,
-        Session_Id: cleanStr(upgradedRescue.sessionRunId, 128),
-        Session_Titolo: cleanStr(upgradedRescue.examTitle, 300),
-        Nome: cleanStr(user?.displayName || "Studente", 200),
-        Email: cleanStr(user?.email || "scuola.utente@scuola.it", 200),
-        Pseudo_Id: resolvedPseudoId,
-        PII_Oscurate_Count: cleanInt(upgradedRescue.piiRedactionsCount ?? 0, 10000),
-        Voto_Suggerito: cleanStr(finalEval.suggestedGrade || "N.V.", 40),
-        Autovalutazione: cleanStr(upgradedRescue.studentSelfGrade, 2000),
-        AntiCopia_TabSwitch: cleanInt(upgradedRescue.behavior?.tabSwitches || 0, 10000),
-        AntiCopia_IncollaBloccato: cleanInt(upgradedRescue.behavior?.pasteAttempts || 0, 10000),
-        AntiCopia_SchermoDiviso: cleanInt(upgradedRescue.behavior?.splitScreenAttempts || 0, 10000),
-        AntiCopia_InfractionsLog: serializeBoundedJson(
-          upgradedRescue.behavior?.infractionsLog || [],
-          95_000,
-          []
-        ),
-        Full_Evaluation: fullEvalJson,
-        Risposte_Studente: serializeBoundedJson(upgradedRescue.answers || {}, 240_000, {}),
-        Domande_Esame: serializeExamForSubmission(upgradedRescue.examData),
-        Soluzioni_Differite: effectiveDeferredLock,
-        Piano_Recupero_Abilitato: Boolean(upgradedRescue.allowRecoveryPlan ?? allowRecoveryPlanSessionRef.current),
-        ...(isZeroPiiUser || zeroPiiSessionRef.current ? { Zero_PII: true } : {}),
-        ...(resolvedFila ? { Assigned_Fila: resolvedFila } : {}),
-        ...(Object.keys(mcOrderObj).length > 0
-          ? { MC_Order: serializeBoundedJson(mcOrderObj, 39_000, {}) }
-          : {}),
-      };
-
-      if (upgradedRescue.examType === "quiz") {
-        submissionData.Punteggio_MC = cleanNum(upgradedRescue.calculatedMCScore);
-        submissionData.Errori_Principali = cleanStr(finalEval.mainErrors, 95_000);
-        submissionData.Feedback_Generale = cleanStr(finalEval.openEndedEvaluation, 95_000);
-      } else {
-        submissionData.Punteggio_FIB = cleanNum(upgradedRescue.calculatedFIBScore);
-        if (
-          upgradedRescue.calculatedMCScore !== undefined &&
-          collectExamMultipleChoice(upgradedRescue.examData).length > 0
-        ) {
-          submissionData.Punteggio_MC = cleanNum(upgradedRescue.calculatedMCScore);
-        }
-        submissionData.Feedback_Generale = cleanStr(finalEval.overallFeedback, 95_000);
-      }
-
-      const targetDocId = buildDeterministicSubmissionDocId(
-        upgradedRescue.sessionRunId,
-        resolvedPseudoId,
-        upgradedRescue.fallbackDocId
-      );
-      builtDocId = targetDocId;
-      builtSubmissionData = submissionData;
-
-      let savedDocId = "";
-      let lastSaveErr: any = null;
-
-      if (dbFirestore) {
-        const targetRef = doc(dbFirestore, "valutazioni", targetDocId);
-        const MAX_SAVE_ATTEMPTS = 2;
-        const SAVE_TIMEOUT_MS = 10_000;
-
-        for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
-          if (attempt > 1) {
-            setSavingStatus(`Connessione lenta: nuovo tentativo di salvataggio nel registro (${attempt}/${MAX_SAVE_ATTEMPTS})...`);
-            await new Promise((r) => setTimeout(r, 1000 * attempt));
-          }
-          try {
-            await withPromiseTimeout(
-              setDoc(targetRef, submissionData),
-              SAVE_TIMEOUT_MS,
-              "Timeout salvataggio nel registro docente."
-            );
-            savedDocId = targetDocId;
-            break;
-          } catch (detErr: any) {
-            lastSaveErr = detErr;
-            const errCode = String(detErr?.code || "");
-            // If Firestore rules block overwrite of an already-saved deterministic doc,
-            // verify whether the submission is already present before treating it as an error.
-            if (errCode === "permission-denied") {
-              const existingSnap = await withPromiseTimeout(
-                getDoc(targetRef),
-                6_000,
-                "Timeout verifica consegna esistente."
-              ).catch(() => null);
-              if (existingSnap?.exists()) {
-                savedDocId = targetDocId;
-                break;
-              }
-              break;
-            }
-            // If WebChannel timed out, quota is exhausted, or network is unavailable, fail over immediately
-            if (
-              isFirestoreQuotaExceededError(detErr) ||
-              isRequestTimeoutError(detErr) ||
-              errCode === "unavailable" ||
-              errCode === "invalid-argument"
-            ) {
-              break;
-            }
-          }
-        }
-      }
-
-      // Same-origin HTTPS fallback via /api/submissions/save when school Wi-Fi / mobile proxies
-      // block Firestore WebChannel (skip if Firestore already reported daily quota exhaustion).
-      if (!savedDocId && !isFirestoreQuotaExceededError(lastSaveErr)) {
-        try {
-          setSavingStatus("Salvataggio alternativo nel registro tramite canale sicuro HTTPS...");
-          const savePin = sessionPin || String(submissionData.Pin || "");
-          const restResp = await sendStudentRelayRequest(
-            "/api/submissions/save",
-            {
-              method: "POST",
-              body: JSON.stringify({ docId: targetDocId, submissionData }),
-            },
-            15_000,
-            savePin
-          );
-          if (restResp.ok) {
-            const restData = await restResp.json().catch(() => ({}));
-            savedDocId = String(restData?.savedDocId || targetDocId);
-          } else {
-            const restErrData = await restResp.json().catch(() => ({}));
-            const restErrMsg = typeof restErrData?.error === "string" ? restErrData.error.trim() : "";
-            if (restResp.status === 429 && /quota/i.test(restErrMsg)) {
-              markFirestoreLiveQuotaExceeded();
-              lastSaveErr = new Error(restErrMsg);
-            } else if (!lastSaveErr) {
-              lastSaveErr = new Error(restErrMsg || `Errore salvataggio HTTP ${restResp.status}`);
-            }
-          }
-        } catch (restErr: any) {
-          if (!lastSaveErr) lastSaveErr = restErr;
-        }
-      }
-
-      if (!savedDocId) {
-        throw lastSaveErr || new Error("Salvataggio nel registro non riuscito.");
-      }
-
-      cleanupLocalAfterCloudSave();
-      setPendingCloudSave(null);
-      try {
-        const emailKey = String(user?.email || "").trim().toLowerCase();
-        if (emailKey) localStorage.removeItem(`ea_pending_cloud_save_${emailKey}`);
-      } catch {
-        // ignore storage errors
-      }
-      setActiveSubmissionId(savedDocId);
-      setSavingStatus("✓ Tutti i voti e le note di integrità sono salvati nel database del docente!");
-      void syncLiveProgress("submitted", {
-        pin: upgradedRescue.sessionPin,
-        runId: upgradedRescue.sessionRunId,
-        examType: upgradedRescue.examType,
-        examData: upgradedRescue.examData,
-        answers: upgradedRescue.answers,
-      });
-      return true;
-    } catch (dbErr: any) {
-      console.error("Errore salvataggio firestore:", dbErr);
-      const dbInfo = reportFirestoreError(dbErr, OperationType.CREATE, "valutazioni");
-      const nextPending = {
-        rescue: upgradedRescue,
-        finalEval,
-        docId: builtDocId || undefined,
-        submissionData: builtSubmissionData,
-      };
-      setPendingCloudSave(nextPending);
-      if (!sharedPcActive) {
-        try {
-          const emailKey = String(user?.email || "").trim().toLowerCase();
-          if (emailKey) {
-            localStorage.setItem(
-              `ea_pending_cloud_save_${emailKey}`,
-              JSON.stringify({ ...nextPending, savedAt: Date.now() })
-            );
-          }
-        } catch {
-          // ignore quota/private-mode storage errors
-        }
-      }
-      setSavingStatus(
-        `⚠️ Registrazione su Cloud non riuscita (${dbInfo.error}). Il voto e le risposte sono al sicuro su questo dispositivo: verrà ritentato l'invio automatico al ripristino della rete oppure puoi scaricare la ricevuta offline.`
-      );
-      return false;
-    } finally {
-      setRetryingCloudSave(false);
-    }
+    const { persistEvaluatedSubmissionToCloudOnDemand } = await import("../utils/studentEvalSubmit");
+    return persistEvaluatedSubmissionToCloudOnDemand({
+      rescue,
+      finalEval,
+      user,
+      sharedPcActive,
+      isZeroPiiUser,
+      zeroPiiCode,
+      zeroPiiSessionActive: zeroPiiSessionRef.current,
+      assignedFila: assignedFilaRef.current,
+      resolvedStudentClass,
+      mcOptionOrder: mcOptionOrderRef.current || {},
+      deferSolutionsSession: deferSolutionsSessionRef.current,
+      solutionsReleased: solutionsReleasedRef.current,
+      allowRecoveryPlanSession: allowRecoveryPlanSessionRef.current,
+      sessionPin,
+      clearDraft,
+      getMcOrderStorageKey,
+      sendStudentRelayRequest,
+      markFirestoreLiveQuotaExceeded,
+      onSyncSubmitted: (override) => {
+        void syncLiveProgress("submitted", override);
+      },
+      setDeferSolutionsSession,
+      setSolutionsReleased,
+      setRetryingCloudSave,
+      setSavingStatus,
+      setPendingCloudSave,
+      setActiveSubmissionId,
+    });
   };
 
   // Restore any un-synced offline submission saved before an accidental tab reload
@@ -5754,338 +5276,22 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
     evalPollAbortRef.current?.abort();
     const pollController = new AbortController();
     evalPollAbortRef.current = pollController;
-    const pollSignal = pollController.signal;
-    const sleepAbortable = (ms: number) =>
-      new Promise<void>((resolve) => {
-        if (pollSignal.aborted) {
-          resolve();
-          return;
-        }
-        const onAbort = () => {
-          clearTimeout(t);
-          resolve();
-        };
-        const t = setTimeout(() => {
-          pollSignal.removeEventListener("abort", onAbort);
-          resolve();
-        }, ms);
-        pollSignal.addEventListener("abort", onAbort, { once: true });
-      });
-
-    const unwrapServerEvaluation = (rawEvalInput: any): Evaluation => {
-      const rawEval: any = rawEvalInput || {};
-      const resolvedDomande = rawEval.resolvedDomande || rescue.examData;
-      if (resolvedDomande) {
-        rescue.examData = resolvedDomande;
-        setExamData(resolvedDomande);
-      }
-      if (typeof rawEval.calculatedMCScore === "number") {
-        rescue.calculatedMCScore = rawEval.calculatedMCScore;
-      }
-      if (typeof rawEval.calculatedFIBScore === "number") {
-        rescue.calculatedFIBScore = rawEval.calculatedFIBScore;
-      }
-      if (typeof rawEval.totalFIB === "number") {
-        rescue.totalFIB = rawEval.totalFIB;
-      }
-      const {
-        resolvedDomande: _omitDomande,
-        calculatedMCScore: _omitMc,
-        calculatedFIBScore: _omitFib,
-        totalFIB: _omitTotalFib,
-        ...cleanEval
-      } = rawEval;
-      return cleanEval as Evaluation;
-    };
-
-    try {
-      setActiveScreen("evaluating");
-      setSavingStatus("Connessione e verifica dello stato della correzione...");
-
-      let finalEval: Evaluation | null = precomputedRawEval ? unwrapServerEvaluation(precomputedRawEval) : null;
-      let isFirstPoll = true;
-      let pollAttempts = 0;
-      let consecutiveNetErrors = 0;
-      // Con due classi che consegnano insieme (40 elaborati) l'ultimo della coda
-      // aspetta minuti, non secondi: il budget è in tempo, non in numero di tentativi.
-      const MAX_WAIT_MS = 15 * 60 * 1000;
-      const POLL_FETCH_TIMEOUT_MS = 15_000;
-      const REENQUEUE_TIMEOUT_MS = 40_000;
-      let pollingStartedAt = Date.now();
-      let currentJobId = jobId;
-      let currentJobToken = String(rescue?.jobToken || "");
-      let reenqueues = 0;
-      const MAX_REENQUEUES = 6; // Survive Cloud Run multi-instance hops or restarts transparently
-      let nvRetries = 0;
-      const MAX_NV_RETRIES = rescue?.autoExpired ? 3 : 2; // Automatic fresh AI pass if a transient burst returned N.V.
-
-      const runAuditAndNormalize = (candidateEval: Evaluation): Evaluation => {
-        if (rescue.examType === "quiz") {
-          candidateEval.fibScore = undefined;
-        } else {
-          candidateEval.fibScore = rescue.calculatedFIBScore;
-          candidateEval.fibTotal = rescue.totalFIB;
-        }
-
-        const openQuestions = rescue.examType === "quiz"
-          ? collectQuizOpenEnded(rescue.examData)
-          : collectWorkbookReflections(rescue.examData);
-        if (openQuestions.length > 0) {
-          const audit = auditSubjectiveEvaluation({
-            questions: openQuestions,
-            details: rescue.examType === "quiz"
-              ? (candidateEval.openEndedDetails || [])
-              : (candidateEval.reflectionDetails || []),
-            getAnswer: (id) => String(
-              rescue.examType === "quiz"
-                ? (rescue.answers?.oe?.[id] ?? rescue.answers?.openEnded?.[id] ?? rescue.answers?.wbRq?.[id] ?? "")
-                : (rescue.answers?.wbRq?.[id] ?? rescue.answers?.oe?.[id] ?? "")
-            ),
-            getDetailId: (d) =>
-              rescue.examType === "quiz" ? (d?.questionId ?? d?.id) : (d?.id ?? d?.questionId),
-          });
-          if (!audit.complete) {
-            candidateEval.evaluationMode = "pending";
-            candidateEval.requiresManualReview = true;
-            candidateEval.suggestedGrade = "N.V.";
-            candidateEval.manualReviewReason =
-              `Valutazione sospesa: ${audit.missing.length} domanda/e aperta/e con una risposta scritta ` +
-              `non ha/hanno ricevuto una valutazione. Per non assegnarti un voto errato, la prova resta "N.V." ` +
-              `e verrà corretta dal docente.`;
-          } else if (rescue.examType === "quiz") {
-            candidateEval.openEndedDetails = audit.details;
-          } else {
-            candidateEval.reflectionDetails = audit.details;
-          }
-        }
-        return candidateEval;
-      };
-
-      while (true) {
-        while (!finalEval) {
-          if (pollSignal.aborted || !mountedRef.current) return;
-          pollAttempts++;
-          if (Date.now() - pollingStartedAt > MAX_WAIT_MS) {
-            throw new Error("Il tempo di attesa per la correzione è scaduto (15 minuti). Le tue risposte sono salvate nella bozza locale: premi di nuovo Consegna per riprovare.");
-          }
-
-          if (!isFirstPoll) {
-            // Attesa crescente con jitter (e backoff leggermente più largo se la rete sta singhiozzando)
-            const baseDelay =
-              consecutiveNetErrors > 0
-                ? Math.min(2000 * consecutiveNetErrors, 5000)
-                : Math.min(700 + pollAttempts * 120, 2600);
-            const delay = baseDelay + Math.random() * 350;
-            await sleepAbortable(delay);
-            if (pollSignal.aborted || !mountedRef.current) return;
-          }
-          isFirstPoll = false;
-
-          const statusUrl = `/api/evaluate/status/${encodeURIComponent(currentJobId)}`;
-
-          let statusResp: Response | null = null;
-          try {
-            statusResp = await fetchWithTimeout(
-              statusUrl,
-              currentJobToken ? { headers: { "x-job-token": currentJobToken } } : {},
-              POLL_FETCH_TIMEOUT_MS,
-              pollSignal
-            );
-          } catch (netErr: any) {
-            if (pollSignal.aborted || !mountedRef.current) return;
-            consecutiveNetErrors++;
-            setSavingStatus(
-              `Connessione momentaneamente instabile: riconnessione automatica in corso (tentativo ${consecutiveNetErrors})... Non chiudere la pagina.`
-            );
-            continue;
-          }
-          if (pollSignal.aborted || !mountedRef.current) return;
-
-          // Transient proxy/gateway/rate-limit blips: keep waiting within MAX_WAIT_MS instead of kicking the student out
-          if (isTransientProxyStatus(statusResp.status)) {
-            consecutiveNetErrors++;
-            setSavingStatus(
-              `Server momentaneamente occupato (HTTP ${statusResp.status}): riconnessione automatica in corso... Non chiudere la pagina.`
-            );
-            const retryAfter = statusResp.status === 429 ? parseRetryAfterMs(statusResp) : null;
-            if (retryAfter) {
-              await sleepAbortable(retryAfter);
-              if (pollSignal.aborted || !mountedRef.current) return;
-            }
-            continue;
-          }
-
-          consecutiveNetErrors = 0;
-
-          if (!statusResp.ok) {
-            if (statusResp.status === 404 && rescue.payload && reenqueues < MAX_REENQUEUES) {
-              // Job lost (server restarted or Cloud Run routed to another instance): re-enqueue with inline fast-path
-              reenqueues++;
-              setSavingStatus(`Riconnessione alla coda di correzione in corso (tentativo ${reenqueues} di ${MAX_REENQUEUES})...`);
-              try {
-                const reEnqueueResp = await fetchWithTimeout(
-                  "/api/evaluate/enqueue",
-                  {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ ...rescue.payload, preferInline: true }),
-                  },
-                  REENQUEUE_TIMEOUT_MS,
-                  pollSignal
-                );
-                if (pollSignal.aborted || !mountedRef.current) return;
-                if (reEnqueueResp.ok) {
-                  const reEnqueueData = await reEnqueueResp.json();
-                  if (reEnqueueData.status === "completed" && reEnqueueData.evaluation) {
-                    finalEval = unwrapServerEvaluation(reEnqueueData.evaluation);
-                    break;
-                  }
-                  if (reEnqueueData.status === "failed") {
-                    throw new Error(reEnqueueData.error || "La valutazione ha riportato un fallimento interno al server.");
-                  }
-                  if (reEnqueueData.jobId) {
-                    currentJobId = reEnqueueData.jobId;
-                    currentJobToken = String(reEnqueueData.jobToken || "");
-                    rescue.jobId = currentJobId;
-                    rescue.jobToken = currentJobToken;
-                    saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(rescue), sharedPcActive);
-                    pollAttempts = 0;
-                    pollingStartedAt = Date.now();
-                    isFirstPoll = true;
-                    continue;
-                  }
-                } else if (isTransientProxyStatus(reEnqueueResp.status)) {
-                  await sleepAbortable(2500);
-                  continue;
-                }
-              } catch (reErr: any) {
-                if (pollSignal.aborted || !mountedRef.current) return;
-                console.warn("Riaccodamento automatico fallito:", reErr);
-                if (reenqueues < MAX_REENQUEUES) {
-                  await sleepAbortable(2500);
-                  continue;
-                }
-              }
-            }
-            if (statusResp.status === 404) {
-              if (!rescue.payload && rescue.jobId === currentJobId) {
-                removeStudentScopedStorageItem("active_eval_rescue", sharedPcActive);
-              }
-              throw new Error("La sessione di correzione sul server è scaduta o il server è stato riavviato. Riprova a consegnare.");
-            }
-            throw new Error(`Errore di rete durante la verifica dello stato (HTTP ${statusResp.status}).`);
-          }
-
-          const statusRaw = await statusResp.text();
-          let statusData;
-          try {
-            statusData = JSON.parse(statusRaw);
-          } catch {
-            // A captive portal or proxy HTML page during a Wi-Fi blip should retry rather than abort
-            consecutiveNetErrors++;
-            setSavingStatus("Risposta di rete non completa: nuovo controllo automatico in corso...");
-            continue;
-          }
-
-          if (statusData.status === "pending") {
-            const posLabel = typeof statusData.position === "number" && statusData.position > 0
-              ? ` (posizione ${statusData.position})`
-              : "";
-            setSavingStatus(
-              `Correzione in coda${posLabel}: attesa di qualche istante, non chiudere la pagina.`
-            );
-          } else if (statusData.status === "processing") {
-            setSavingStatus("L'Intelligenza Artificiale sta completando la correzione della tua prova ora...");
-          } else if (statusData.status === "completed") {
-            finalEval = unwrapServerEvaluation(statusData.evaluation);
-            break;
-          } else if (statusData.status === "failed") {
-            throw new Error(statusData.error || "La valutazione ha riportato un fallimento interno al server.");
-          }
-        }
-
-        finalEval = runAuditAndNormalize(finalEval);
-
-        // If a transient class-expiry burst returned N.V. (and AI grading is enabled), automatically re-enqueue
-        // so the student receives a real numeric grade without staying N.V.
-        if (
-          isEvaluationPending(finalEval) &&
-          !(finalEval as any)?.aiOpenGradingDisabled &&
-          !(finalEval as any)?.objectiveKeysMissing &&
-          rescue.payload &&
-          nvRetries < MAX_NV_RETRIES
-        ) {
-          nvRetries++;
-          const waitMs = (rescue?.autoExpired ? 4200 : 3500) * nvRetries + Math.floor(Math.random() * 1800);
-          setSavingStatus(
-            `Completamento automatico del voto in corso (passaggio IA ${nvRetries}/${MAX_NV_RETRIES})... Non chiudere la pagina.`
-          );
-          await sleepAbortable(waitMs);
-          if (pollSignal.aborted || !mountedRef.current) return;
-          try {
-            const retryResp = await fetchWithTimeout(
-              "/api/evaluate/enqueue",
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...rescue.payload, preferInline: true }),
-              },
-              REENQUEUE_TIMEOUT_MS,
-              pollSignal
-            );
-            if (pollSignal.aborted || !mountedRef.current) return;
-            if (retryResp.ok) {
-              const retryData = await retryResp.json().catch(() => null);
-              if (retryData?.status === "completed" && retryData.evaluation) {
-                finalEval = unwrapServerEvaluation(retryData.evaluation);
-                continue;
-              }
-              if (retryData?.jobId) {
-                currentJobId = retryData.jobId;
-                currentJobToken = String(retryData.jobToken || "");
-                rescue.jobId = currentJobId;
-                rescue.jobToken = currentJobToken;
-                saveStudentScopedStorageItem("active_eval_rescue", JSON.stringify(rescue), sharedPcActive);
-                finalEval = null;
-                pollAttempts = 0;
-                pollingStartedAt = Date.now();
-                isFirstPoll = true;
-                continue;
-              }
-            }
-          } catch (nvRetryErr) {
-            console.warn("[EvalRetry] Tentativo automatico anti-N.V. fallito:", nvRetryErr);
-          }
-        }
-        break;
-      }
-
-      setEvaluation(finalEval);
-      setActiveScreen("results");
-
-      if (isEvaluationPending(finalEval)) {
-        setAppAlert({
-          msg: `⚠️ ${finalEval.manualReviewReason || "Valutazione sospesa: la correzione automatica non è riuscita."}\n\n` +
-            `Le tue risposte sono state consegnate e salvate: non devi rifare la prova. Riceverai il voto dopo la correzione del docente.`
-        });
-      }
-
-      // Persist to Cloud Firestore BEFORE deleting local draft/rescue data!
-      await persistEvaluatedSubmissionToCloud(rescue, finalEval);
-
-    } catch (err: any) {
-      console.error("Polling evaluation failed:", err);
-      if (isBackgroundResume) {
-        // Background resume of a dead session on page load: don't scare the
-        // user with an alert — just go home. Drafts are intact for resubmit.
-        setActiveScreen("enter-pin");
-        return;
-      }
-      setAppAlert({ msg: `Correzione interrotta: ${err.message}.\n\nLe tue risposte sono rimaste salvate: puoi premere subito di nuovo "Consegna Definitivamente".` });
-      // Don't strand the student on the spinner: back to self-assessment
-      // with all answers intact so they can submit again immediately.
-      setActiveScreen("self-assessment");
-    }
+    const { pollJobStatusAndSaveOnDemand } = await import("../utils/studentEvalSubmit");
+    await pollJobStatusAndSaveOnDemand({
+      jobId,
+      rescue,
+      isBackgroundResume,
+      precomputedRawEval,
+      pollSignal: pollController.signal,
+      isMounted: () => mountedRef.current,
+      sharedPcActive,
+      setExamData,
+      setActiveScreen,
+      setSavingStatus,
+      setEvaluation,
+      setAppAlert,
+      persistEvaluatedSubmissionToCloud,
+    });
   };
 
   // Auto recovery for interrupted/crashed evaluations (or unsaved completed grades) on mount
@@ -6285,45 +5491,10 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       });
     }
 
-    // Setup Prompt Guidelines in Italian
-    let evaluationPrompt = "";
-    let examPayload = examData;
-
-    if (examType === "quiz") {
-      evaluationPrompt = `Sei un docente di scuola secondaria di secondo grado: incoraggiante e attento ai contenuti, senza rigidità burocratica. Devi correggere le domande aperte di un quiz (valutazione rigorosamente anonima).
-
-      Valuta SOLO le risposte alle DOMANDE APERTE dello studente. La sufficienza consiste in 6/10.
-      Atteggiamento pedagogico: Dai priorità a ciò che lo studente SA, non a ciò che manca. Ricerca sempre il nucleo valido della risposta anche quando è formulato in modo impreciso, e valorizzalo esplicitamente nel feedback. Sottolinea i punti da migliorare come occasioni di crescita, non come errori da penalizzare. Tono costruttivo, chiaro e motivante, mai derisorio né punitivo.
-
-      Regole per i punteggi:
-      - 0: risposta in bianco, "[VUOTO]", "non lo so" o ammissione di non aver studiato l'argomento.
-      - 3-4: risposta parzialmente pertinente ma molto superficiale, con qualche spunto recuperabile. Se ci sono elementi corretti, non scendere sotto il 3.
-      - 5: la risposta sfiora il concetto richiesto ma presenta imprecisioni o lacune importanti (quasi sufficiente).
-      - 6: la risposta contiene gli elementi essenziali corretti, anche se esposti in modo molto basico (sufficiente).
-      - 7-8: comprensione chiara, buona terminologia e dettaglio adeguato.
-      - 9-10: esposizione ricca, approfondimenti originali e piena padronanza.
-
-      Criteri di equità da applicare sempre:
-      - Non penalizzare la forma, l'ortografia o la lunghezza: valuta il merito del contenuto. Una risposta breve ma corretta vale più di una lunga ma generica.
-      - Non richiedere informazioni non presenti nel testo della domanda o che lo studente non poteva conoscere.
-      - Se la risposta è parzialmente corretta, assegna il punteggio corrispondente a ciò che ha dimostrato di sapere, non un massimo teorico.
-      - In caso di dubbio sul livello raggiunto, scegli il punteggio più favorevole che resta comunque coerente con quanto scritto.
-      - Valuta il contenuto reale della risposta: una risposta scritta ma superficiale o lacunosa deve ricevere il voto che merita, senza voti minimi garantiti.
-
-      IMPORTANTE: Fornisci per ogni domanda un feedback estremamente SINTETICO E CONCISO (massimo 2-3 frasi) in italiano impeccabile. Inizia sempre riconoscendo un punto di forza della risposta, poi suggerisci un miglioramento concreto. Rivolgiti direttamente allo studente (ad es. "Hai colto bene il punto...", "Per approfondire potresti...").`;
-    } else {
-      evaluationPrompt = `Sei un docente di scuola secondaria di secondo grado: empatico, incoraggiante, ma rigoroso sulla qualità dell'impegno. Devi correggere un quaderno/workbook di riflessione critica (valutazione rigorosamente anonima).
-      
-      Valuta le riflessioni assegnando punteggi da 0 a 10 per ciascuna. L'obiettivo è stimolare lo spirito critico.
-      Atteggiamento pedagogico: Fai da guida incoraggiante. Valorizza sempre chi si mette in gioco e segnala le riflessioni sbrigative come occasione di crescita, non come colpa. Non penalizzare mai la forma o la lunghezza: una risposta breve ma ragionata vale più di una lunga ma generica.
-      
-      Regole di valutazione:
-      - Se la risposta è breve, verifica se sia un concentrato di verità o se manchi profondità, e assegnale il voto reale che merita.
-      - Assegna 0 per "[VUOTO]", "non lo so" o chi non ha affrontato l'argomento.
-      - Dai valutazioni elevate (8-10) a chi elabora vere argomentazioni personali collegandole con la propria esperienza e la realtà, mostrando aver elaborato interiormente l'oggetto di studio.
-      
-      IMPORTANTE: Fornisci per ogni risposta un feedback SINTETICO E CONCISO (massimo 2-3 frasi) in un italiano colloquiale ma corretto, parlando direttamente al discente ("Hai riflettuto bene su questo..."). Questo è essenziale per ragioni tecniche del sistema.`;
-    }
+    // Setup Prompt Guidelines in Italian (loaded on-demand from studentEvalSubmit)
+    const { buildStudentEvaluationPrompt } = await import("../utils/studentEvalSubmit");
+    const evaluationPrompt = buildStudentEvaluationPrompt(examType);
+    const examPayload = examData;
 
     const studentPseudoId =
       isZeroPiiUser && zeroPiiCode
@@ -6805,10 +5976,18 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               </div>
             </div>
 
-            {/* Navigation sub-tabs inside the student terminal page */}
-            <div className="flex gap-1 p-1 bg-slate-100 dark:bg-[#0C0F14] rounded-xl mb-6 border border-[#DCE2EC] dark:border-white/[0.08]">
+            {/* Navigation sub-tabs inside the student terminal page (WAI-ARIA ArrowLeft / ArrowRight / Home / End) */}
+            <div
+              role="tablist"
+              aria-label="Modalità area studente"
+              onKeyDown={handleTablistKeyDown}
+              className="flex gap-1 p-1 bg-slate-100 dark:bg-[#0C0F14] rounded-xl mb-6 border border-[#DCE2EC] dark:border-white/[0.08]"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeSubTab === "enter-pin"}
+                tabIndex={activeSubTab === "enter-pin" ? 0 : -1}
                 onClick={() => { setActiveSubTab("enter-pin"); setSelectedPastSub(null); }}
                 className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   activeSubTab === "enter-pin"
@@ -6821,6 +6000,9 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeSubTab === "view-history"}
+                tabIndex={activeSubTab === "view-history" ? 0 : -1}
                 onClick={() => { setActiveSubTab("view-history"); setSelectedPastSub(null); }}
                 className={`flex-1 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                   activeSubTab === "view-history"
@@ -6964,801 +6146,46 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
 
             {activeSubTab === "view-history" && (
               <div className="text-left space-y-4">
-                {selectedPastSub ? (
-                  (() => {
-                    const parsedEval = safeParseJson(selectedPastSub.Full_Evaluation) || {};
-                    const parsedAnswers = safeParseJson(selectedPastSub.Risposte_Studente) || {};
-                    const unlockedPast = unlockedPastSubmissions[selectedPastSub.id];
-                    const parsedExamData = unlockedPast?.examData || safeParseJson(selectedPastSub.Domande_Esame) || {};
-
-                    const pastIsPending = isSubmissionPendingGrade(selectedPastSub, parsedEval);
-                    const pastGrade = pastIsPending
-                      ? "N.V."
-                      : selectedPastSub.Voto_Suggerito || "N/A";
-                    const pastSolutionsMasked =
-                      Boolean(selectedPastSub.Soluzioni_Differite) &&
-                      !pastSessionSolutionsReleased[selectedPastSub.id];
-                    const effectiveMainErrors = pastSolutionsMasked
-                      ? null
-                      : unlockedPast?.mainErrors || selectedPastSub.Errori_Principali || parsedEval?.mainErrors;
-
-                    return (
-                      <div className="space-y-6 animate-fadeIn text-left text-slate-900 dark:text-slate-100">
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedPastSub(null)}
-                            className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-                          >
-                            <ArrowLeft className="w-4 h-4" />
-                            Torna all'elenco esiti
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPrintPastSub(selectedPastSub)}
-                            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            <span>Stampa o Salva Scheda PDF</span>
-                          </button>
-                        </div>
-
-                        <div className="p-4 bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className={`text-[10px] font-mono uppercase font-bold px-2 py-0.5 rounded-md border ${
-                                selectedPastSub.Tipo === "Quiz"
-                                  ? "bg-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/25"
-                                  : "bg-[#818CF8]/12 text-[#4338CA] dark:text-[#818CF8] border-[#818CF8]/30"
-                              }`}>
-                                {selectedPastSub.Tipo || "Verifica"}
-                              </span>
-                              <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold font-mono">PIN: {selectedPastSub.Pin}</span>
-                              {selectedPastSub.Assigned_Fila && (
-                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-md bg-[#818CF8]/15 text-[#4338CA] dark:text-[#C7D2FE] border border-[#818CF8]/30">
-                                  Fila {selectedPastSub.Assigned_Fila}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5">Svolto il: {formatItalianDateTime(selectedPastSub.Timestamp, "full", "N/D")}</p>
-                          </div>
-                          <div className="text-left sm:text-right">
-                            <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">
-                              {pastIsPending ? "Voto della Prova" : "Voto Consigliato IA"}
-                            </p>
-                            <p className={`text-2xl font-display font-bold mt-0.5 ${pastIsPending ? "text-rose-700 dark:text-rose-400" : "text-blue-700 dark:text-blue-400"}`}>{pastGrade}</p>
-                            {parsedEval?.evaluationMode === "deterministic" && (
-                              <span className="mt-1 inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30">
-                                Valutazione di riserva (senza IA) – da revisionare
-                              </span>
-                            )}
-                            {pastIsPending && (
-                              <span className="mt-1 inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30">
-                                Valutazione sospesa – in attesa del docente
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {pastUnlockingId === selectedPastSub.id && (
-                          <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-800 dark:text-blue-200 text-xs flex items-center gap-2">
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                            <span>Sblocco soluzioni differite in corso dal registro sicuro...</span>
-                          </div>
-                        )}
-
-                        {pastSolutionsMasked && pastUnlockingId !== selectedPastSub.id && (
-                          <div className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                            <div className="space-y-1 text-xs text-amber-900 dark:text-amber-100/90">
-                              <p className="font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-                                <Lock className="w-3.5 h-3.5 shrink-0" />
-                                <span>Soluzioni e spiegazioni attualmente differite dal docente</span>
-                              </p>
-                              {pastUnlockStatusMsg && (
-                                <p className="text-[11px] text-amber-800/90 dark:text-amber-200/80">{pastUnlockStatusMsg}</p>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setPastUnlockRetryNonce((n) => n + 1)}
-                              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-800 dark:text-amber-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                              <span>Verifica Sblocco Ora</span>
-                            </button>
-                          </div>
-                        )}
-
-                        {/* AI Personalized Study & Recovery Plan Section */}
-                        {(Boolean(selectedPastSub.Piano_Recupero) || selectedPastSub.Piano_Recupero_Abilitato === true) && (
-                        <div className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] p-5 rounded-2xl space-y-4">
-                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-200/90 dark:border-white/[0.07] pb-3">
-                            <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300">
-                              <GraduationCap className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
-                              <h4 className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8]">Docenza Tutor: Piano di recupero IA</h4>
-                            </div>
-                            {!selectedPastSub.Piano_Recupero && !isEvaluationPending(parsedEval) && !pastSolutionsMasked && (
-                              <button
-                                type="button"
-                                onClick={() => handleGenerateRecoveryPlan(selectedPastSub.id, selectedPastSub)}
-                                disabled={generatingPlan}
-                                className="text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white disabled:bg-slate-200 dark:disabled:bg-[#242D3B] disabled:text-slate-400 dark:disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
-                              >
-                                {generatingPlan ? (
-                                  <>
-                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                    <span>{recoveryProgressLabel(recoveryProgress)}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <BookOpen className="w-3.5 h-3.5" />
-                                    <span>Genera ora</span>
-                                  </>
-                                )}
-                              </button>
-                            )}
-                          </div>
-
-                          {selectedPastSub.Piano_Recupero ? (
-                            <div className="space-y-3">
-                              <div 
-                                className="text-xs text-slate-800 dark:text-[#D7E0EE] leading-relaxed space-y-2.5 bg-white dark:bg-[#131820] p-4 border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl"
-                                dangerouslySetInnerHTML={{ __html: formatMarkdown(selectedPastSub.Piano_Recupero) }}
-                              />
-                            </div>
-                          ) : (
-                            <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed py-1.5">
-                              {generatingPlan ? (
-                                <div className="space-y-1.5">
-                                  <p className="text-blue-700 dark:text-blue-400 font-mono flex items-center gap-2">
-                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                    {recoveryProgressLabel(recoveryProgress)}
-                                  </p>
-                                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                                    {recoveryProgressHint(recoveryProgress)}
-                                  </p>
-                                  {recoveryProgress && recoveryProgress.position > 0 && (
-                                    <div className="h-1 w-full max-w-xs bg-slate-100 dark:bg-[#1B222D] rounded-full overflow-hidden">
-                                      <div
-                                        className="h-full bg-blue-500 transition-all duration-700 ease-out"
-                                        style={{ width: `${recoveryProgressPercent(recoveryProgress)}%` }}
-                                      />
-                                    </div>
-                                  )}
-                                </div>
-                              ) : pastSolutionsMasked ? (
-                                <div className="space-y-1 text-amber-800/90 dark:text-amber-200/80">
-                                  <p>🔒 Il Piano di Recupero personalizzato sarà generabile dopo la pubblicazione delle soluzioni da parte del docente.</p>
-                                </div>
-                              ) : (
-                                <div className="space-y-2">
-                                  <p>Nessun piano di ripasso personalizzato attivo per questo compito.</p>
-                                  <p className="text-[11px] text-slate-500">Clicca sul pulsante "Genera Ora" per formulare all'istante schemi, chiarimenti teorici sul lessico e quesiti di ripasso personalizzati dal tutor IA.</p>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        )}
-
-                        {/* Feedback report card judgment */}
-                        {selectedPastSub.Feedback_Generale && (
-                          <div className="bg-white dark:bg-[#131820] p-4.5 border border-[#DCE2EC] dark:border-white/[0.08] rounded-2xl space-y-2">
-                            <p className="text-xs font-bold text-[#4338CA] dark:text-[#818CF8] font-mono uppercase tracking-wider flex items-center gap-1">
-                              <Award className="w-3.5 h-3.5" />
-                              Giudizio Didattico Complessivo
-                            </p>
-                            <div 
-                              className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-2"
-                              dangerouslySetInnerHTML={{ __html: formatMarkdown(selectedPastSub.Feedback_Generale) }}
-                            />
-                          </div>
-                        )}
-
-                        {/* Critical Errors recap (masked while deferred solutions locked) */}
-                        {!pastSolutionsMasked && effectiveMainErrors && (
-                          <div className="bg-rose-50/80 dark:bg-rose-950/30 border border-rose-500/20 p-4.5 rounded-2xl space-y-2">
-                            <h4 className="text-xs font-semibold tracking-wider text-rose-700 dark:text-rose-300 uppercase flex items-center gap-1.5">
-                              <AlertTriangle className="w-4 h-4 text-rose-700 dark:text-rose-400" />
-                              Errori Principali Rilevati
-                            </h4>
-                            <div 
-                              className="text-xs text-rose-900 dark:text-rose-100/90 leading-relaxed"
-                              dangerouslySetInnerHTML={{ __html: formatMarkdown(effectiveMainErrors) }}
-                            />
-                          </div>
-                        )}
-
-                        {/* Correctness Recap */}
-                        <div className="bg-slate-50/80 dark:bg-[#0C0F14]/40 p-4.5 border border-slate-200/80 dark:border-white/5 rounded-2xl text-[11px] space-y-2">
-                          <p className="font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest font-mono text-[9px]">Dati di Rendimento</p>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                            <div>
-                              <p className="text-slate-500">Autovalutazione</p>
-                              <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                                {formatSelfAssessmentDisplay(selectedPastSub.Autovalutazione, { emptyLabel: "N.D." }).text}
-                              </p>
-                            </div>
-                            {selectedPastSub.Tipo === "Quiz" ? (
-                              <div>
-                                <p className="text-slate-500">Crocette Esatte</p>
-                                <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                                  {pastSolutionsMasked ? "🔒 Differito" : `${selectedPastSub.Punteggio_MC || 0} risposta/e`}
-                                </p>
-                              </div>
-                            ) : (
-                              <div>
-                                <p className="text-slate-500">Punti Oggettivi</p>
-                                <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                                  {pastSolutionsMasked
-                                    ? "🔒 Differito"
-                                    : selectedPastSub.Punteggio_MC !== undefined &&
-                                      (collectExamMultipleChoice(parsedExamData).length > 0 || Number(selectedPastSub.Punteggio_MC) > 0)
-                                    ? `${selectedPastSub.Punteggio_FIB || 0} FIB · ${selectedPastSub.Punteggio_MC} MC`
-                                    : `${selectedPastSub.Punteggio_FIB || 0} esatti`}
-                                </p>
-                              </div>
-                            )}
-                            <div>
-                              <p className="text-slate-500">Violazioni Rilevate</p>
-                              <p className="text-xs font-bold text-yellow-500 mt-0.5">{selectedPastSub.AntiCopia_TabSwitch || 0} uscite</p>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Detailed Quiz/Workbook MCQ Correctness Recap */}
-                        {((parsedExamData?.multipleChoice && parsedExamData.multipleChoice.length > 0) || (parsedExamData?.sections && parsedExamData.sections.some((s: any) => s.multipleChoice && s.multipleChoice.length > 0))) && (
-                          <div className="space-y-4 pt-2">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                                Dettaglio Risposte Sezione Multipla:
-                              </h4>
-                              {pastSolutionsMasked && (
-                                <span className="text-[10px] px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-200 font-semibold">
-                                  🔒 Soluzioni differite dal docente
-                                </span>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-1 gap-2.5">
-                              {collectExamMultipleChoice(parsedExamData).map((q: any, iIdx: number) => {
-                                const sel = evaluateMcSelection(q, parsedAnswers?.mc?.[q.id]);
-                                const isCorrect = sel.isCorrect;
-                                const hideDetail = pastSolutionsMasked || !sel.hasCorrectKey;
-                                const uAns = sel.hasSelection ? sel.selectedText : "Scelta mancante";
-                                return (
-                                  <div
-                                    key={q.id || iIdx}
-                                    className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
-                                      hideDetail
-                                        ? "bg-slate-50/90 dark:bg-[#131820]/50 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300"
-                                        : isCorrect
-                                        ? "bg-blue-50/80 dark:bg-blue-950/20 border-blue-500/25 text-blue-800 dark:text-blue-300"
-                                        : "bg-red-50/80 dark:bg-red-950/20 border-red-500/25 text-red-800 dark:text-red-300"
-                                    }`}
-                                  >
-                                    <span className="font-bold text-sm">
-                                      {pastSolutionsMasked ? "📝" : !sel.hasCorrectKey ? "🔒" : isCorrect ? "✅" : "❌"}
-                                    </span>
-                                    <div>
-                                      <p className="font-semibold text-slate-800 dark:text-slate-200">{iIdx + 1}. {q.question}</p>
-                                      <QuestionFigure src={parsedExamData?.images?.[q.id]} />
-                                      <p className="mt-1">
-                                        La tua risposta: <span className="font-mono font-bold bg-white/90 dark:bg-[#131820]/60 px-1.5 py-0.5 rounded">{uAns}</span>
-                                      </p>
-                                      {!pastSolutionsMasked && !sel.hasCorrectKey && (
-                                        <p className="mt-1 text-amber-700 dark:text-amber-300/90 text-[11px]">
-                                          Soluzione non inclusa in questa copia archiviata.
-                                        </p>
-                                      )}
-                                      {!hideDetail && !isCorrect && sel.correctText && (
-                                        <p className="mt-1 text-blue-700 dark:text-blue-400">
-                                          Risposta corretta: <span className="font-semibold">{sel.correctText}</span>
-                                        </p>
-                                      )}
-                                      {!hideDetail && q.explanation && (
-                                        <div className="mt-2 text-[11px] text-slate-700 dark:text-slate-300 bg-slate-100/80 dark:bg-black/30 p-2 rounded-lg border border-slate-200/80 dark:border-white/5 flex items-start gap-1.5">
-                                          <span className="shrink-0">💡</span>
-                                          <span><strong className="text-slate-800 dark:text-slate-200">Spiegazione:</strong> {q.explanation}</span>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Detailed Workbook Fill-in-the-Blank (FIB) / Completamento Review */}
-                        {collectWorkbookFillInTheBlank(parsedExamData).length > 0 && (() => {
-                          const rootFib = Array.isArray(parsedExamData?.fillInTheBlank) ? parsedExamData.fillInTheBlank : [];
-                          const secGroups = (parsedExamData?.sections || []).filter(
-                            (s: any) => Array.isArray(s?.fillInTheBlank) && s.fillInTheBlank.length > 0
-                          );
-                          const renderPastFibList = (fibList: any[]) =>
-                            fibList.map((fib: any, fIdx: number) => {
-                              const rawVal = parsedAnswers?.wbFib?.[fib.id] ?? parsedAnswers?.fib?.[fib.id] ?? "";
-                              const val = typeof rawVal === "string" ? rawVal.trim() : (rawVal?.[0] || "").trim();
-                              const expected = extractFibExpected(fib);
-                              const hasExpected = String(expected).trim().length > 0;
-                              const hideFibDetail = pastSolutionsMasked || !hasExpected;
-                              const isCorrect = hasExpected && isFibAnswerCorrect(val, expected, fib.sentence);
-                              const { before, after } = getFibSentenceParts(fib.sentence, expected);
-                              const isSynonymAcceptance = isCorrect && val.toLowerCase() !== expected.toLowerCase();
-
-                              return (
-                                <div
-                                  key={fib.id || fIdx}
-                                  className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
-                                    hideFibDetail
-                                      ? "bg-slate-50/90 dark:bg-[#131820]/50 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300"
-                                      : isCorrect
-                                      ? "bg-blue-50/80 dark:bg-blue-950/20 border-blue-500/25 text-blue-800 dark:text-blue-300"
-                                      : "bg-red-50/80 dark:bg-red-950/20 border-red-500/25 text-red-800 dark:text-red-300"
-                                  }`}
-                                >
-                                  <span className="font-bold text-sm shrink-0">
-                                    {pastSolutionsMasked ? "📝" : !hasExpected ? "🔒" : isCorrect ? "✅" : "❌"}
-                                  </span>
-                                  <div className="space-y-1.5 flex-1">
-                                    <p className="font-semibold text-slate-800 dark:text-slate-200">
-                                      {before}
-                                      <span
-                                        className={`inline-block font-mono font-bold px-2 py-0.5 rounded mx-1 text-xs border ${
-                                          hideFibDetail
-                                            ? "bg-slate-100 dark:bg-[#1B222D] text-slate-800 dark:text-slate-200 border-slate-300 dark:border-white/15"
-                                            : isCorrect
-                                            ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/30"
-                                            : "bg-red-500/20 text-red-800 dark:text-red-200 border-red-500/30"
-                                        }`}
-                                      >
-                                        {val || "[Nessuna risposta]"}
-                                      </span>
-                                      {after}
-                                    </p>
-                                    <QuestionFigure src={parsedExamData?.images?.[fib.id]} />
-                                    <div className="text-[11px] space-y-0.5">
-                                      <p className="text-slate-600 dark:text-slate-400">
-                                        La tua risposta: <span className="font-mono font-bold text-slate-800 dark:text-slate-200 bg-white/90 dark:bg-[#131820]/60 px-1.5 py-0.5 rounded">{val || "Nessuna data"}</span>
-                                      </p>
-                                      {!hideFibDetail && !isCorrect && expected && (
-                                        <p className="text-blue-700 dark:text-blue-400">
-                                          Risposta attesa / accettata: <span className="font-semibold">{expected}</span>
-                                        </p>
-                                      )}
-                                      {!hideFibDetail && isSynonymAcceptance && (
-                                        <p className="text-blue-700 dark:text-blue-300 text-[10.5px] italic">
-                                          💡 Risposta accettata con flessibilità didattica come sinonimo o variante valida del termine atteso ({expected}).
-                                        </p>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            });
-
-                          return (
-                            <div className="space-y-4 pt-2">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                                Dettaglio Risposte & Correzioni Singole: Completamento
-                              </h4>
-                              <div className="space-y-4">
-                                {rootFib.length > 0 && (
-                                  <div className="grid grid-cols-1 gap-2.5">
-                                    {renderPastFibList(rootFib)}
-                                  </div>
-                                )}
-                                {secGroups.map((sec: any, sIdx: number) => (
-                                  <div key={`past-fib-sec-${sIdx}`} className="space-y-3">
-                                    {secGroups.length > 1 && (
-                                      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-white/5 pb-1">
-                                        {sec.title || `Sezione ${sIdx + 1}`}
-                                      </p>
-                                    )}
-                                    <div className="grid grid-cols-1 gap-2.5">
-                                      {renderPastFibList(sec.fillInTheBlank || [])}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        {/* Detailed Open Ended Review Mapping (all questions, also pending) */}
-                        {selectedPastSub.Tipo === "Quiz" && (() => {
-                          const entries = buildSubjectiveReviewEntries(
-                            collectQuizOpenEnded(parsedExamData),
-                            parsedEval?.openEndedDetails || [],
-                            (id) => String(parsedAnswers?.oe?.[id] ?? ""),
-                            (d) => d.questionId
-                          );
-                          const mcOffset = collectExamMultipleChoice(parsedExamData).length;
-                          if (entries.length === 0) return null;
-                          return (
-                            <div className="space-y-4 pt-2">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                                Dettaglio Punteggi Domande Aperte:
-                              </h4>
-                              <div className="space-y-4">
-                                {entries.map((entry: any, iIdx: number) => {
-                                  const ansValue = entry.answer || "";
-                                  const itemEval = entry.detail;
-                                  const hasEvaluation = Boolean(itemEval && isValidNumericScore(itemEval.score));
-                                  const score = hasEvaluation ? Number(String(itemEval.score).trim().replace(",", ".")) : null;
-                                  const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
-
-                                  return (
-                                    <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
-                                      <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
-                                        DOMANDA APERTA {mcOffset + iIdx + 1}
-                                      </p>
-                                      {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
-                                      <QuestionFigure src={parsedExamData?.images?.[entry.id]} />
-                                      <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5">
-                                        &ldquo;{displayAnswer}&rdquo;
-                                      </div>
-                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#131820] p-4 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
-                                        <div className="flex-1 space-y-1 leading-relaxed text-left">
-                                          <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 dark:text-blue-400 block mb-0.5">Analisi Didattica IA</span>
-                                          <p
-                                            dangerouslySetInnerHTML={{
-                                              __html: !hasEvaluation
-                                                ? "Valutazione in attesa di correzione: la risposta è stata consegnata regolarmente e verrà valutata dal docente."
-                                                : pastSolutionsMasked
-                                                ? "Commento analitico riservato fino allo sblocco delle soluzioni differite."
-                                                : formatMarkdown(itemEval.feedback),
-                                            }}
-                                          />
-                                        </div>
-                                        <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
-                                          !hasEvaluation
-                                            ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
-                                            : (score ?? 0) >= 6
-                                            ? "bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20"
-                                            : "bg-red-500/10 text-red-900 dark:text-red-100 border-red-500/20"
-                                        }`}>
-                                          Voto: {hasEvaluation ? `${score}/10` : "N.V."}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        {/* Workbook Detailed Reflections Reviews Mapping (all questions, also pending) */}
-                        {selectedPastSub.Tipo !== "Quiz" && (() => {
-                          const rqList = collectWorkbookReflections(parsedExamData);
-                          const entries = buildSubjectiveReviewEntries(
-                            rqList,
-                            parsedEval?.reflectionDetails || [],
-                            (id) => String(parsedAnswers?.wbRq?.[id] ?? parsedAnswers?.oe?.[id] ?? ""),
-                            (d) => d.id
-                          );
-                          if (entries.length === 0) return null;
-                          return (
-                            <div className="space-y-4 pt-2">
-                              <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                                Dettaglio Punteggi Riflessioni Workbook:
-                              </h4>
-                              <div className="space-y-4">
-                                {entries.map((entry: any, iIdx: number) => {
-                                  const ansValue = entry.answer || "";
-                                  const itemEval = entry.detail;
-                                  const hasEvaluation = Boolean(itemEval && isValidNumericScore(itemEval.score));
-                                  const score = hasEvaluation ? Number(String(itemEval.score).trim().replace(",", ".")) : null;
-                                  const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
-
-                                  return (
-                                    <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
-                                      <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
-                                        RIFLESSIONE CRITICA {iIdx + 1}
-                                      </p>
-                                      {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
-                                      <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5">
-                                        &ldquo;{displayAnswer}&rdquo;
-                                      </div>
-                                      <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#131820] p-4 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
-                                        <div className="flex-1 space-y-1 leading-relaxed text-left">
-                                          <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 dark:text-blue-400 block mb-0.5">Analisi Didattica IA</span>
-                                          <p
-                                            dangerouslySetInnerHTML={{
-                                              __html: !hasEvaluation
-                                                ? "Valutazione in attesa di correzione: la riflessione è stata consegnata regolarmente e verrà valutata dal docente."
-                                                : pastSolutionsMasked
-                                                ? "Commento analitico riservato fino allo sblocco delle soluzioni differite."
-                                                : formatMarkdown(itemEval.feedback),
-                                            }}
-                                          />
-                                        </div>
-                                        <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
-                                          !hasEvaluation
-                                            ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
-                                            : (score ?? 0) >= 6
-                                            ? "bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20"
-                                            : "bg-red-500/10 text-red-900 dark:text-red-100 border-red-500/20"
-                                        }`}>
-                                          Voto: {hasEvaluation ? `${score}/10` : "N.V."}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    );
-                  })()
-                ) : (
-                  // List past exams history entries
-                  (() => {
-                    const historyClasses = Array.from(
-                      new Set(
-                        historyList
-                          .map((s) => resolveSubmissionClass(s))
-                          .filter((c) => c && c !== UNSPECIFIED_CLASS_LABEL)
-                      )
-                    ).sort(compareClassLabels);
-                    const qNorm = historySearchQuery.trim().toLowerCase();
-                    const deferredCount = historyList.filter(
-                      (s) => Boolean(s.Soluzioni_Differite) && !pastSessionSolutionsReleased[s.id]
-                    ).length;
-                    const visibleHistory = historyList.filter((s) => {
-                      if (historyClassFilter !== "ALL" && resolveSubmissionClass(s) !== historyClassFilter) {
-                        return false;
-                      }
-                      const isLockedDeferred = Boolean(s.Soluzioni_Differite) && !pastSessionSolutionsReleased[s.id];
-                      if (historyTypeFilter === "Quiz" && s.Tipo !== "Quiz") return false;
-                      if (historyTypeFilter === "Workbook" && s.Tipo !== "Workbook") return false;
-                      if (historyTypeFilter === "DEFERRED" && !isLockedDeferred) return false;
-                      if (qNorm) {
-                        const haystack = [
-                          s.Pin,
-                          s.Session_Titolo,
-                          s.Tipo,
-                          s.Voto_Suggerito,
-                          resolveSubmissionClass(s),
-                        ]
-                          .filter(Boolean)
-                          .join(" ")
-                          .toLowerCase();
-                        if (!haystack.includes(qNorm)) return false;
-                      }
-                      return true;
-                    });
-
-                    return (
-                      <div className="space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/5 pb-2">
-                          <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                            Storico Personale Valutazioni
-                          </h3>
-                          {historyClasses.length > 1 && (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() => setHistoryClassFilter("ALL")}
-                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
-                                  historyClassFilter === "ALL"
-                                    ? "bg-blue-500/20 text-blue-800 dark:text-blue-200 border-blue-500/40"
-                                    : "bg-white dark:bg-[#131820]/70 text-slate-600 dark:text-slate-400 border-[#DCE2EC] dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
-                                }`}
-                              >
-                                Tutte ({historyList.length})
-                              </button>
-                              {historyClasses.map((cls) => (
-                                <button
-                                  key={cls}
-                                  type="button"
-                                  onClick={() => setHistoryClassFilter(cls)}
-                                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase border transition-all cursor-pointer ${
-                                    historyClassFilter === cls
-                                      ? "bg-blue-500/20 text-blue-800 dark:text-blue-200 border-blue-500/40"
-                                      : "bg-white dark:bg-[#131820]/70 text-slate-600 dark:text-slate-400 border-[#DCE2EC] dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
-                                  }`}
-                                >
-                                  {cls}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {historyList.length > 0 && (
-                          <div className="grid grid-cols-3 divide-x divide-[#DCE2EC] dark:divide-white/[0.08] py-3 px-2 rounded-xl bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/[0.08] text-left">
-                            <div className="px-2.5">
-                              <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Prove svolte</p>
-                              <p className="font-display text-lg font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                                {historyList.length}
-                              </p>
-                            </div>
-                            <div className="px-2.5">
-                              <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Convalidate</p>
-                              <p className="font-display text-lg font-bold text-blue-700 dark:text-blue-400 tabular-nums mt-0.5">
-                                {historyInsights.validatedCount}
-                                <span className="text-xs font-normal text-slate-500 dark:text-[#8E9AAE]">/{historyList.length}</span>
-                              </p>
-                            </div>
-                            <div className="px-2.5">
-                              <p className="text-[10px] font-medium text-slate-500 dark:text-[#8E9AAE]">Media esiti</p>
-                              <p className="font-display text-lg font-bold text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">
-                                {historyInsights.avgNum !== null ? formatItalianScholasticGrade(historyInsights.avgNum) : "—"}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-                        {historyList.length >= 2 && (
-                          <Suspense fallback={null}>
-                            <StudentProgressInsightsCard
-                              gradeSamples={historyInsights.gradeSamples}
-                              calibrationSamples={historyInsights.calibrationSamples}
-                            />
-                          </Suspense>
-                        )}
-
-                        {historyList.length > 0 && (
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="relative flex-1">
-                              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                              <input
-                                type="text"
-                                aria-label="Cerca nello storico esiti per PIN, materia o voto"
-                                value={historySearchQuery}
-                                onChange={(e) => setHistorySearchQuery(e.target.value)}
-                                placeholder="Cerca per PIN, materia o voto..."
-                                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-500 outline-none focus:border-blue-500/60"
-                              />
-                            </div>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {(["ALL", "Quiz", "Workbook"] as const).map((tKey) => (
-                                <button
-                                  key={tKey}
-                                  type="button"
-                                  onClick={() => setHistoryTypeFilter(tKey)}
-                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
-                                    historyTypeFilter === tKey
-                                      ? "bg-blue-500/18 text-blue-800 dark:text-blue-200 border-blue-500/40"
-                                      : "bg-white dark:bg-[#131820]/70 text-slate-600 dark:text-slate-400 border-[#DCE2EC] dark:border-white/10 hover:text-slate-900 dark:hover:text-white"
-                                  }`}
-                                >
-                                  {tKey === "ALL" ? "Tutti" : tKey}
-                                </button>
-                              ))}
-                              {deferredCount > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setHistoryTypeFilter((prev) => (prev === "DEFERRED" ? "ALL" : "DEFERRED"))
-                                  }
-                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${
-                                    historyTypeFilter === "DEFERRED"
-                                      ? "bg-amber-500/25 text-amber-800 dark:text-amber-200 border-amber-500/50"
-                                      : "bg-white dark:bg-[#131820]/70 text-amber-700/90 dark:text-amber-300/80 border-amber-500/20 hover:border-amber-500/40"
-                                  }`}
-                                >
-                                  <Lock className="w-2.5 h-2.5" />
-                                  <span>Differite ({deferredCount})</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {historyLoading ? (
-                          <div className="py-10 text-center text-slate-500 text-xs flex flex-col items-center justify-center gap-3">
-                            <RefreshCw className="w-5 h-5 animate-spin text-blue-700 dark:text-blue-400" />
-                            <span>Recupero dei compiti d'istituto in corso...</span>
-                          </div>
-                        ) : historyError ? (
-                          <p className="text-xs text-red-700 dark:text-red-400 bg-red-500/5 p-3 rounded-xl border border-red-500/10">
-                            {historyError}
-                          </p>
-                        ) : historyList.length === 0 ? (
-                          <div className="py-10 text-center text-slate-500 text-xs space-y-3">
-                            <p>Non risultano ancora compiti registrati nel database con la tua email.</p>
-                            <p className="text-slate-600 text-[11px]">Usa la scheda "Svolgi Esame" per avviare il tuo primo test d'esame.</p>
-                          </div>
-                        ) : visibleHistory.length === 0 ? (
-                          <div className="py-8 text-center text-slate-600 dark:text-slate-400 text-xs space-y-2 bg-[#F7F8FA] dark:bg-[#0C0F14]/60 rounded-2xl border border-[#DCE2EC] dark:border-white/[0.06]">
-                            <p>Nessun compito corrisponde ai filtri selezionati.</p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setHistoryClassFilter("ALL");
-                                setHistoryTypeFilter("ALL");
-                                setHistorySearchQuery("");
-                              }}
-                              className="px-3 py-1 rounded-lg bg-slate-900/[0.03] dark:bg-white/5 hover:bg-slate-900/[0.07] dark:hover:bg-white/10 text-blue-700 dark:text-blue-300 text-[11px] font-semibold cursor-pointer"
-                            >
-                              Azzera filtri
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="space-y-2 max-h-[350px] overflow-y-auto pr-1">
-                            {visibleHistory.map((sub) => {
-                              const dateStr = formatItalianDateTime(sub.Timestamp, "date_month_short", "N/D");
-                              const listIsPending = isSubmissionPendingGrade(sub);
-                              const subClass = resolveSubmissionClass(sub);
-                              const listDeferredLocked =
-                                Boolean(sub.Soluzioni_Differite) && !pastSessionSolutionsReleased[sub.id];
-                              return (
-                                <div
-                                  key={sub.id}
-                                  role="button"
-                                  tabIndex={0}
-                                  onClick={() => setSelectedPastSub(sub)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault();
-                                      setSelectedPastSub(sub);
-                                    }
-                                  }}
-                                  className="p-3.5 bg-[#F7F8FA]/85 dark:bg-[#0C0F14]/55 hover:bg-white dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/15 rounded-2xl flex items-center justify-between gap-4 cursor-pointer transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 group"
-                                >
-                                  <div className="space-y-1">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <span className={`text-[9px] uppercase font-semibold px-2 py-0.5 rounded-md border ${
-                                        sub.Tipo === "Quiz"
-                                          ? "bg-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/25"
-                                          : "bg-[#818CF8]/12 text-[#4338CA] dark:text-[#818CF8] border-[#818CF8]/30"
-                                      }`}>
-                                        {sub.Tipo}
-                                      </span>
-                                      <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold font-mono">PIN: {sub.Pin}</span>
-                                      {subClass !== UNSPECIFIED_CLASS_LABEL && (
-                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
-                                          Classe {subClass}
-                                        </span>
-                                      )}
-                                      {sub.Assigned_Fila && (
-                                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-[#818CF8]/15 text-[#4338CA] dark:text-[#C7D2FE] border border-[#818CF8]/30">
-                                          Fila {sub.Assigned_Fila}
-                                        </span>
-                                      )}
-                                      {listDeferredLocked && (
-                                        <span className="inline-flex items-center gap-1 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                                          <Lock className="w-2.5 h-2.5" />
-                                          Soluzioni differite
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="text-[10px] text-slate-500">
-                                      {sub.Session_Titolo ? `${sub.Session_Titolo} · ` : ""}Svolto il: {dateStr}
-                                    </p>
-                                    {sub.Piano_Recupero && (
-                                      <span className="inline-flex items-center gap-1 text-[10px] text-blue-700 dark:text-blue-400 font-medium">
-                                        <BookOpen className="w-3 h-3" />
-                                        Piano di recupero attivo
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <div className="flex items-center gap-2 text-right shrink-0">
-                                    <div>
-                                      <p className="text-[9px] text-slate-500 uppercase font-mono">
-                                        {listIsPending ? "In attesa" : "Voto IA"}
-                                      </p>
-                                      <p className={`text-sm font-display font-semibold leading-tight ${listIsPending ? "text-rose-700 dark:text-rose-400" : "text-blue-700 dark:text-blue-400"}`}>
-                                        {listIsPending ? "N.V." : sub.Voto_Suggerito || "N/A"}
-                                      </p>
-                                    </div>
-                                    <ChevronRight className="w-4 h-4 text-slate-600 group-hover:text-slate-400 transition-colors" />
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()
-                )}
+                <Suspense
+                  fallback={
+                    <div className="py-10 text-center text-slate-500 text-xs flex flex-col items-center justify-center gap-2">
+                      <RefreshCw className="w-5 h-5 animate-spin text-blue-700 dark:text-blue-400" />
+                      <span>Caricamento storico valutazioni...</span>
+                    </div>
+                  }
+                >
+                  <StudentHistoryTab
+                    progressInsightsNode={
+                      <Suspense fallback={null}>
+                        <StudentProgressInsightsCard
+                          gradeSamples={historyInsights.gradeSamples}
+                          calibrationSamples={historyInsights.calibrationSamples}
+                        />
+                      </Suspense>
+                    }
+                    historyList={historyList}
+                    historyLoading={historyLoading}
+                    historyError={historyError}
+                    historyInsights={historyInsights}
+                    selectedPastSub={selectedPastSub}
+                    setSelectedPastSub={setSelectedPastSub}
+                    setPrintPastSub={setPrintPastSub}
+                    unlockedPastSubmissions={unlockedPastSubmissions}
+                    pastSessionSolutionsReleased={pastSessionSolutionsReleased}
+                    pastUnlockingId={pastUnlockingId}
+                    pastUnlockStatusMsg={pastUnlockStatusMsg}
+                    onRetryPastUnlock={() => setPastUnlockRetryNonce((n) => n + 1)}
+                    generatingPlan={generatingPlan}
+                    recoveryProgress={recoveryProgress}
+                    onGenerateRecoveryPlan={handleGenerateRecoveryPlan}
+                    historyClassFilter={historyClassFilter}
+                    setHistoryClassFilter={setHistoryClassFilter}
+                    historyTypeFilter={historyTypeFilter}
+                    setHistoryTypeFilter={setHistoryTypeFilter}
+                    historySearchQuery={historySearchQuery}
+                    setHistorySearchQuery={setHistorySearchQuery}
+                  />
+                </Suspense>
               </div>
             )}
             </div>
@@ -7766,222 +6193,30 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         </div>
       )}
 
-      {/* Screen 2: Pre-exam Monitoring setup warning */}
+      {/* Screen 2: Pre-exam Monitoring setup warning (Lazy code-split) */}
       {activeScreen === "warning" && (
-        <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] p-6 sm:p-10 rounded-2xl">
-          <div className="flex justify-between items-center mb-6 pb-4 border-b border-[#DCE2EC] dark:border-white/[0.08]">
-            <button
-              type="button"
-              onClick={() => setActiveScreen("enter-pin")}
-              className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Indietro
-            </button>
-            <span className="text-xs bg-slate-100 dark:bg-[#0C0F14] text-[#4338CA] dark:text-[#818CF8] font-mono font-bold px-3 py-1 rounded-lg border border-[#DCE2EC] dark:border-white/[0.08] tabular-nums">
-              PIN: {sessionPin}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3.5 mb-6">
-            <div className="p-2.5 bg-amber-500/12 border border-amber-500/25 rounded-xl text-amber-700 dark:text-amber-400">
-              <AlertTriangle className="w-5 h-5" />
+        <Suspense
+          fallback={
+            <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] p-8 rounded-2xl text-center text-sm text-slate-600 dark:text-slate-400">
+              Preparazione schermata di verifica integrità...
             </div>
-            <div>
-              <h3 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] tracking-tight">Modalità Integrità Esame Attiva</h3>
-              <p className="text-sm text-slate-600 dark:text-[#8E9AAE]">Educational Architect rileva violazioni di condotta in tempo reale.</p>
-            </div>
-          </div>
-
-          <div className="space-y-4 bg-slate-100 dark:bg-[#0C0F14] p-6 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08] text-sm leading-relaxed mb-6">
-            <p className="font-semibold text-yellow-500 flex items-center gap-2">
-              <Info className="w-4 h-4 shrink-0" />
-              Comportamenti monitorati e registrati nel log d'esame del docente:
-            </p>
-            <ul className="space-y-2.5 text-slate-700 dark:text-slate-300 pl-2">
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 bg-red-400 rounded-full shrink-0" />
-                <span><b>Schermo Diviso / Multi-Finestra vietato</b>: È rigorosamente proibito affiancare altre applicazioni (es. WhatsApp, chat, browser). Il test richiede schermo intero a 100%.</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 bg-red-400 rounded-full shrink-0" />
-                <span><b>Uscita da schermo intero / Cambio Tab / Perdita Focus</b>: Solo un allontanamento di oltre 3 secondi archivia una violazione con durata. Brevi interruzioni di sistema (notifiche, scuotimento accidentale, rotazione schermo) vengono ignorate.</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 bg-red-400 rounded-full shrink-0" />
-                <span><b>Copia & Incolla disabilitato</b>: I contenuti scritti devono scaturire dall'elaborazione autonoma dello studente.</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 bg-red-400 rounded-full shrink-0" />
-                <span><b>Tasto Destro ed Ispezione bloccati</b>: Funzioni di copia e ispezione codice sorgente disabilitate.</span>
-              </li>
-            </ul>
-          </div>
-
-          {/* Real-time Display Integrity / Split-Screen Diagnosis Box */}
-          <div className="mb-8">
-            {splitScreenInfo.isSplit ? (
-              <div className="p-4 bg-rose-50 dark:bg-rose-950/60 border border-rose-500/50 rounded-2xl text-left space-y-3 shadow-md">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 bg-red-500/20 rounded-xl text-red-700 dark:text-red-400 shrink-0 mt-0.5">
-                    <AlertTriangle className="w-5 h-5" />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-bold text-red-700 dark:text-red-300">
-                        ⚠️ Violazione Rilevata: Schermo Diviso / Multi-Finestra Attivo
-                      </h4>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-red-500/20 text-red-800 dark:text-red-200 border border-red-500/35 font-bold">
-                        Spazio occupato: {Math.round(splitScreenInfo.ratio * 100)}%
-                      </span>
-                    </div>
-                    <p className="text-xs text-red-800 dark:text-red-200/90 leading-relaxed">
-                      {splitScreenInfo.reason || "L'applicazione è attualmente aperta in modalità ridotta o condivisa con un'altra app (es. WhatsApp, app di messaggistica o browser)."}
-                    </p>
-                    <p className="text-[11px] text-red-700 dark:text-red-300 font-semibold pt-1">
-                      ⛔ L'avvio della prova è <b>bloccato</b>. Chiudi l'altra applicazione ed espandi il test a schermo intero per sbloccare l'esame.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-red-500/20 flex flex-col sm:flex-row items-center justify-between gap-2">
-                  <span className="text-[10px] text-red-700 dark:text-red-400/80 font-mono">
-                    Stato dispositivo: Multi-Window attivo ({splitScreenInfo.mode || "verticale"})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      // iPhone Safari has no Fullscreen API: just re-check after
-                      // the student closes the other app via the iOS app switcher
-                      if (!isAppleMobile()) await requestAppFullScreen();
-                      const next = detectSplitScreenStatus();
-                      setSplitScreenInfo(next);
-                    }}
-                    className="w-full sm:w-auto px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-md cursor-pointer active:scale-95"
-                  >
-                    <Maximize2 className="w-3.5 h-3.5" />
-                    <span>{isAppleMobile() ? "Ho chiuso l'altra app: ricontrolla" : "Espandi a Schermo Intero"}</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="p-3.5 bg-blue-50/90 dark:bg-blue-950/40 border border-blue-500/30 rounded-2xl flex items-center justify-between gap-3 text-blue-700 dark:text-blue-300 text-xs">
-                <div className="flex items-center gap-2">
-                  <CheckCircle className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
-                  <span className="font-semibold">Schermo intero verificato (nessuna applicazione affiancata rilevata)</span>
-                </div>
-                <span className="text-[10px] bg-blue-500/10 text-blue-700 dark:text-blue-400 px-2 py-0.5 rounded-md font-mono font-bold border border-blue-500/20">
-                  100% OK ✓
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Class / Section mandatory confirmation input before starting */}
-          <div className="mb-6 p-4 bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 rounded-2xl space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5 text-left">
-                <label htmlFor="student-class-confirm" className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 flex-wrap">
-                  <GraduationCap className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
-                  <span>Classe / Sezione * (Obbligatoria)</span>
-                  {(sessionTargetClass || sessionAllowedClasses.length > 0) && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
-                      {sessionRestrictClasses ? "Vincolata: " : "Sessione: "}
-                      {sessionAllowedClasses.length > 0 ? sessionAllowedClasses.join(", ") : sessionTargetClass}
-                    </span>
-                  )}
-                </label>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  Dichiarazione obbligatoria: usata dal docente per raggruppare tutte le consegne per classe.
-                </p>
-                {sessionRestrictClasses &&
-                  sessionAllowedClasses.length > 0 &&
-                  normalizeClassLabel(studentClassInput) &&
-                  !sessionAllowedClasses.includes(normalizeClassLabel(studentClassInput)) && (
-                    <p className="text-[11px] text-red-700 dark:text-red-300 font-semibold pt-0.5">
-                      ⛔ Accesso bloccato: il docente ha riservato la prova a {sessionAllowedClasses.join(", ")}.
-                    </p>
-                  )}
-                {!sessionRestrictClasses &&
-                  sessionTargetClass &&
-                  normalizeClassLabel(studentClassInput) &&
-                  normalizeClassLabel(studentClassInput) !== sessionTargetClass && (
-                    <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium pt-0.5">
-                      ⚠️ Nota: hai dichiarato {normalizeClassLabel(studentClassInput)}, mentre il PIN indica {sessionTargetClass}. Verifica che sia corretto.
-                    </p>
-                  )}
-              </div>
-              <input
-                id="student-class-confirm"
-                type="text"
-                required
-                maxLength={40}
-                value={studentClassInput}
-                onChange={(e) => {
-                  const raw = e.target.value.slice(0, 40);
-                  setStudentClassInput(raw);
-                  const norm = normalizeClassLabel(raw);
-                  saveScopedStudentClass(user?.email, norm, undefined, undefined, sharedPcActive);
-                }}
-                onBlur={() => {
-                  const norm = normalizeClassLabel(studentClassInput);
-                  if (norm) setStudentClassInput(norm);
-                }}
-                placeholder={sessionAllowedClasses[0] || sessionTargetClass ? `es. ${sessionAllowedClasses[0] || sessionTargetClass}` : "es. 3A, 4B INF"}
-                className="sm:w-44 p-2.5 bg-white dark:bg-[#131820] border border-slate-300 dark:border-white/15 focus:border-blue-400 rounded-xl text-slate-900 dark:text-white text-xs font-bold uppercase tracking-wider outline-none text-center"
-              />
-            </div>
-            {sessionAllowedClasses.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-200/80 dark:border-white/5 text-left">
-                <span className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold tracking-wider mr-1">
-                  Selezione rapida:
-                </span>
-                {sessionAllowedClasses.map((cls) => {
-                  const isSelected = normalizeClassLabel(studentClassInput) === cls;
-                  return (
-                    <button
-                      key={cls}
-                      type="button"
-                      onClick={() => {
-                        setStudentClassInput(cls);
-                        saveScopedStudentClass(user?.email, cls, undefined, undefined, sharedPcActive);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase border transition-all cursor-pointer ${
-                        isSelected
-                          ? "bg-blue-500/25 text-blue-800 dark:text-blue-200 border-blue-400 shadow-sm"
-                          : "bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-300 border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/40"
-                      }`}
-                    >
-                      {cls}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={handleStartExam}
-            className={`w-full py-4 font-bold rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98] ${
-              splitScreenInfo.isSplit
-                ? "bg-red-600 text-white hover:bg-red-500 border border-red-400/30 shadow-red-500/20"
-                : "bg-blue-600 text-white hover:bg-blue-500 shadow-blue-500/15"
-            }`}
-          >
-            {splitScreenInfo.isSplit ? (
-              <>
-                <AlertTriangle className="w-5 h-5 text-amber-200" />
-                <span>⚠️ Schermo Diviso Rilevato — Chiudi l'altra app per Iniziare</span>
-              </>
-            ) : (
-              <>
-                <span>Inizia la Prova</span>
-                <ChevronRight className="w-5 h-5" />
-              </>
-            )}
-          </button>
-        </div>
+          }
+        >
+          <StudentPreExamSetup
+            sessionPin={sessionPin}
+            splitScreenInfo={splitScreenInfo}
+            onSplitScreenInfoChange={setSplitScreenInfo}
+            sessionTargetClass={sessionTargetClass}
+            sessionAllowedClasses={sessionAllowedClasses}
+            sessionRestrictClasses={sessionRestrictClasses}
+            studentClassInput={studentClassInput}
+            onStudentClassInputChange={setStudentClassInput}
+            userEmail={user?.email}
+            sharedPcActive={sharedPcActive}
+            onBack={() => setActiveScreen("enter-pin")}
+            onStartExam={handleStartExam}
+          />
+        </Suspense>
       )}
 
       {/* Screen 3: Exam workspace space (Quiz OR Workbook) */}
@@ -8524,1040 +6759,30 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
               );
             })()}
 
-            {examType === "quiz" ? (
-              // QUIZ Workspace layout (supports classic Quiz, ordered Google Forms Quiz, and sectioned Quiz)
-              (() => {
-                const quizMcList = collectExamMultipleChoice(examData);
-                const quizOeList = collectQuizOpenEnded(examData);
-                const quizRqList = Array.isArray(examData?.reflectionQuestions) ? examData.reflectionQuestions : [];
-                const quizSections = Array.isArray(examData?.sections) ? examData.sections : [];
-                const useStructuredQuiz = quizSections.length > 0 || examData?.preserveOrder === true;
-
-                const renderQuizIntroBlocks = (q: any, keyPrefix: string) => {
-                  const blocks = Array.isArray(q?.introBlocks) ? q.introBlocks : [];
-                  if (blocks.length === 0) return null;
-                  return (
-                    <div className="space-y-2.5 mb-3">
-                      {blocks.map((blk: any, bIdx: number) => (
-                        <div
-                          key={`${keyPrefix}_blk_${bIdx}`}
-                          className="p-4 rounded-2xl bg-sky-500/8 border border-sky-500/20 space-y-1.5 text-left"
-                        >
-                          {typeof blk?.title === "string" && blk.title.trim() && (
-                            <p className="text-sm font-bold text-sky-800 dark:text-sky-200 whitespace-pre-line">
-                              {blk.title}
-                            </p>
-                          )}
-                          {typeof blk?.body === "string" && blk.body.trim() && (
-                            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                              {blk.body}
-                              {renderSpeakButton(
-                                `${blk?.title ? `${blk.title}. ` : ""}${blk.body}`,
-                                `${keyPrefix}_blk_${bIdx}`
-                              )}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  );
-                };
-
-                const renderQuizMcItem = (q: any, qIdx: number, displayNum: number) => {
-                  const userSel = answers.mc[q.id];
-                  const itemKey = q.id || qIdx;
-                  const isDropdownMc = String(q?.choiceType || "").toUpperCase() === "DROP_DOWN";
-                  return (
-                    <div key={`mc_${itemKey}`}>
-                      {renderQuizIntroBlocks(q, `mc_${itemKey}`)}
-                      <div id={`q_mc_${itemKey}`} className="p-5 bg-slate-50/70 dark:bg-[#0C0F14]/30 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4 transition-all">
-                        <div className="space-y-2">
-                          <p className="font-medium text-slate-800 dark:text-slate-200 whitespace-pre-line">
-                            <span className="text-blue-700 dark:text-blue-400 font-bold mr-2">{displayNum}.</span>
-                            {q.question}
-                            {q.required === true && (
-                              <span className="text-rose-700 dark:text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
-                            )}
-                            {renderSpeakButton(
-                              `${q.question}. ${q.description ? `${q.description}. ` : ""}${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
-                              `quiz_mc_${itemKey}`
-                            )}
-                            {renderFlagButton(`q_mc_${itemKey}`, `quesito ${displayNum}`)}
-                            <QuestionMeta q={q} />
-                          </p>
-                          {typeof q.description === "string" && q.description.trim() && (
-                            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
-                              {q.description}
-                            </p>
-                          )}
-                        </div>
-                        <QuestionFigure src={examData?.images?.[q.id]} />
-                        {isDropdownMc ? (
-                          <div className="pl-2 max-w-md">
-                            <select
-                              aria-label={`Seleziona risposta per la domanda ${qIdx + 1}`}
-                              value={typeof userSel === "number" && userSel >= 0 ? String(userSel) : ""}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                if (raw !== "") handleSelectMC(q.id, Number(raw));
-                              }}
-                              className="w-full px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-[#131820]/80 border border-slate-300 dark:border-white/15 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-400 transition-colors cursor-pointer"
-                            >
-                              <option value="">Seleziona un&apos;opzione…</option>
-                              {(q.options || []).map((opt: string, optIdx: number) => (
-                                <option key={optIdx} value={String(optIdx)}>
-                                  {opt}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-1 gap-2.5 pl-2">
-                            {(q.options || []).map((opt: string, optIdx: number) => (
-                              <button
-                                key={optIdx}
-                                type="button"
-                                onClick={() => handleSelectMC(q.id, optIdx)}
-                                className={`p-3.5 rounded-xl border text-left text-sm transition-all flex items-center justify-between gap-3 group cursor-pointer ${
-                                  userSel === optIdx
-                                    ? "bg-blue-500/10 border-blue-500 text-slate-900 dark:text-white font-medium"
-                                    : "bg-white/90 dark:bg-[#131820]/60 border-slate-200/80 dark:border-white/5 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-white/20 hover:text-slate-800 dark:hover:text-slate-300"
-                                }`}
-                              >
-                                <span className="whitespace-pre-line">{opt}</span>
-                                <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                                  userSel === optIdx
-                                    ? "border-blue-400 bg-blue-400/20 text-blue-700 dark:text-blue-400"
-                                    : "border-slate-300 dark:border-slate-700 group-hover:border-slate-500"
-                                }`}>
-                                  {userSel === optIdx && <div className="w-1.5 h-1.5 bg-blue-400 rounded-full" />}
-                                </div>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                };
-
-                const renderQuizOeItem = (q: any, qIdx: number, displayNum: number) => {
-                  const savedValue = answers.oe[q.id] || "";
-                  const wordCount = savedValue.trim() ? savedValue.trim().split(/\s+/).length : 0;
-                  const itemKey = q.id || qIdx;
-                  const isShort = q?.shortAnswer === true;
-                  const choiceOptions: string[] = Array.isArray(q?.choice?.options) ? q.choice.options : [];
-                  const hasChoice = choiceOptions.length > 0;
-                  const choiceType: ExamChoiceType =
-                    String(q?.choice?.type || "").toUpperCase() === "CHECKBOX"
-                      ? "CHECKBOX"
-                      : String(q?.choice?.type || "").toUpperCase() === "DROP_DOWN"
-                      ? "DROP_DOWN"
-                      : "RADIO";
-                  const choiceHasOther = q?.choice?.hasOther === true && choiceType !== "DROP_DOWN";
-                  const choiceState = hasChoice
-                    ? parseChoiceAnswerText(savedValue, choiceOptions, choiceType, choiceHasOther)
-                    : { selected: [], otherSelected: false, otherText: "" };
-
-                  const gridRows: string[] = Array.isArray(q?.grid?.rows) ? q.grid.rows : [];
-                  const gridCols: string[] = Array.isArray(q?.grid?.columns) ? q.grid.columns : [];
-                  const hasGrid = !hasChoice && gridRows.length > 0 && gridCols.length > 0;
-                  const isGridCheckbox = String(q?.grid?.type || "").toUpperCase() === "CHECKBOX";
-                  const scaleLow = Number(q?.scale?.low);
-                  const scaleHigh = Number(q?.scale?.high);
-                  const hasScale =
-                    !hasChoice &&
-                    !hasGrid &&
-                    Boolean(q?.scale) &&
-                    Number.isInteger(scaleLow) &&
-                    Number.isInteger(scaleHigh) &&
-                    scaleHigh >= scaleLow &&
-                    scaleHigh - scaleLow <= 12;
-                  const nativeInputType =
-                    !hasChoice && !hasGrid && !hasScale && (q?.inputType === "date" || q?.inputType === "time" || q?.inputType === "datetime")
-                      ? (q.inputType as "date" | "time" | "datetime")
-                      : null;
-
-                  const gridSelections = hasGrid ? parseGridAnswerText(savedValue, gridRows, gridCols) : {};
-                  const answeredGridRows = hasGrid ? Object.keys(gridSelections).length : 0;
-
-                  const handleGridToggle = (rIdx: number, cIdx: number) => {
-                    const next: Record<number, number[]> = { ...gridSelections };
-                    const prevCols = Array.isArray(next[rIdx]) ? next[rIdx] : [];
-                    if (isGridCheckbox) {
-                      if (prevCols.includes(cIdx)) {
-                        const filtered = prevCols.filter((c) => c !== cIdx);
-                        if (filtered.length > 0) next[rIdx] = filtered;
-                        else delete next[rIdx];
-                      } else {
-                        next[rIdx] = [...prevCols, cIdx].sort((a, b) => a - b);
-                      }
-                    } else {
-                      next[rIdx] = [cIdx];
-                    }
-                    handleInputOE(q.id, formatGridAnswerText(next, gridRows, gridCols));
-                  };
-
-                  const handleChoiceOptionClick = (optLabel: string) => {
-                    if (choiceType === "CHECKBOX") {
-                      const already = choiceState.selected.includes(optLabel);
-                      const nextSelected = already
-                        ? choiceState.selected.filter((item) => item !== optLabel)
-                        : [...choiceState.selected, optLabel];
-                      handleInputOE(
-                        q.id,
-                        formatChoiceAnswerText(
-                          { ...choiceState, selected: nextSelected },
-                          "CHECKBOX"
-                        )
-                      );
-                    } else {
-                      handleInputOE(
-                        q.id,
-                        formatChoiceAnswerText(
-                          { selected: [optLabel], otherSelected: false, otherText: "" },
-                          choiceType
-                        )
-                      );
-                    }
-                  };
-
-                  const handleChoiceOtherToggle = () => {
-                    if (choiceType === "CHECKBOX") {
-                      const nextOther = !choiceState.otherSelected;
-                      handleInputOE(
-                        q.id,
-                        formatChoiceAnswerText(
-                          {
-                            ...choiceState,
-                            otherSelected: nextOther,
-                            otherText: nextOther ? choiceState.otherText : "",
-                          },
-                          "CHECKBOX"
-                        )
-                      );
-                    } else {
-                      handleInputOE(
-                        q.id,
-                        formatChoiceAnswerText(
-                          { selected: [], otherSelected: true, otherText: choiceState.otherText },
-                          "RADIO"
-                        )
-                      );
-                    }
-                  };
-
-                  const handleChoiceOtherTextChange = (textVal: string) => {
-                    handleInputOE(
-                      q.id,
-                      formatChoiceAnswerText(
-                        choiceType === "CHECKBOX"
-                          ? { ...choiceState, otherSelected: true, otherText: textVal }
-                          : { selected: [], otherSelected: true, otherText: textVal },
-                        choiceType
-                      )
-                    );
-                  };
-
-                  const oeSpeechText = hasChoice
-                    ? `${String(q.question || "")}. ${q.description ? `${q.description}. ` : ""}${choiceOptions.map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`
-                    : `${String(q.question || "")}${q.description ? `. ${q.description}` : ""}`;
-
-                  return (
-                    <div key={`oe_${itemKey}`}>
-                      {renderQuizIntroBlocks(q, `oe_${itemKey}`)}
-                      <div id={`q_oe_${itemKey}`} className="p-5 bg-slate-50/70 dark:bg-[#0C0F14]/30 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4 transition-all">
-                        <div className="space-y-2">
-                          <p className="font-medium text-slate-800 dark:text-slate-200 whitespace-pre-line">
-                            <span className="text-blue-700 dark:text-blue-400 font-bold mr-2">{displayNum}.</span>
-                            {q.question}
-                            {q.required === true && (
-                              <span className="text-rose-700 dark:text-rose-400 font-bold ml-1" title="Domanda obbligatoria" aria-label="Obbligatoria">*</span>
-                            )}
-                            {renderSpeakButton(oeSpeechText, `quiz_oe_${itemKey}`)}
-                            {renderFlagButton(`q_oe_${itemKey}`, `quesito ${displayNum}`)}
-                            <QuestionMeta q={q} />
-                          </p>
-                          {typeof q.description === "string" && q.description.trim() && (
-                            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
-                              {q.description}
-                            </p>
-                          )}
-                        </div>
-                        <QuestionFigure src={examData?.images?.[q.id]} />
-
-                        {hasChoice ? (
-                          choiceType === "DROP_DOWN" ? (
-                            <div className="pl-2 max-w-md">
-                              <select
-                                aria-label={`Seleziona opzione per il quesito ${qIdx + 1}`}
-                                value={choiceState.selected[0] || ""}
-                                onChange={(e) => handleInputOE(q.id, e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-[#131820]/80 border border-slate-300 dark:border-white/15 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-400 transition-colors cursor-pointer"
-                              >
-                                <option value="">Seleziona un&apos;opzione…</option>
-                                {choiceOptions.map((opt, optIdx) => (
-                                  <option key={optIdx} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          ) : (
-                            <div className="space-y-2.5 pl-1">
-                              {choiceOptions.map((opt, optIdx) => {
-                                const isSelected = choiceState.selected.includes(opt);
-                                const isCheckbox = choiceType === "CHECKBOX";
-                                return (
-                                  <button
-                                    key={optIdx}
-                                    type="button"
-                                    role={isCheckbox ? "checkbox" : "radio"}
-                                    aria-checked={isSelected}
-                                    onClick={() => handleChoiceOptionClick(opt)}
-                                    className={`w-full p-3.5 rounded-xl border text-left text-sm transition-all flex items-center gap-3 group cursor-pointer ${
-                                      isSelected
-                                        ? "bg-blue-500/12 border-blue-400/70 text-slate-900 dark:text-white font-medium"
-                                        : "bg-white/90 dark:bg-[#131820]/60 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-white/25 hover:text-slate-900 dark:hover:text-white"
-                                    }`}
-                                  >
-                                    <span
-                                      className={`w-5 h-5 ${
-                                        isCheckbox ? "rounded-md" : "rounded-full"
-                                      } border-2 flex items-center justify-center shrink-0 transition-all ${
-                                        isSelected
-                                          ? "border-blue-400 bg-blue-500/20"
-                                          : "border-slate-300 dark:border-slate-600 group-hover:border-slate-400"
-                                      }`}
-                                    >
-                                      {isSelected &&
-                                        (isCheckbox ? (
-                                          <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 leading-none">✓</span>
-                                        ) : (
-                                          <span className="w-2.5 h-2.5 rounded-full bg-blue-400" />
-                                        ))}
-                                    </span>
-                                    <span className="whitespace-pre-line flex-1">{opt}</span>
-                                  </button>
-                                );
-                              })}
-
-                              {choiceHasOther && (
-                                <div
-                                  className={`p-3 rounded-xl border transition-all flex flex-wrap items-center gap-3 ${
-                                    choiceState.otherSelected
-                                      ? "bg-blue-500/12 border-blue-400/70"
-                                      : "bg-white/90 dark:bg-[#131820]/60 border-[#DCE2EC] dark:border-white/10"
-                                  }`}
-                                >
-                                  <button
-                                    type="button"
-                                    role={choiceType === "CHECKBOX" ? "checkbox" : "radio"}
-                                    aria-checked={choiceState.otherSelected}
-                                    onClick={handleChoiceOtherToggle}
-                                    className="inline-flex items-center gap-3 text-sm text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                                  >
-                                    <span
-                                      className={`w-5 h-5 ${
-                                        choiceType === "CHECKBOX" ? "rounded-md" : "rounded-full"
-                                      } border-2 flex items-center justify-center shrink-0 ${
-                                        choiceState.otherSelected
-                                          ? "border-blue-400 bg-blue-500/20"
-                                          : "border-slate-300 dark:border-slate-600"
-                                      }`}
-                                    >
-                                      {choiceState.otherSelected &&
-                                        (choiceType === "CHECKBOX" ? (
-                                          <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 leading-none">✓</span>
-                                        ) : (
-                                          <span className="w-2.5 h-2.5 rounded-full bg-blue-400" />
-                                        ))}
-                                    </span>
-                                    <span>Altro:</span>
-                                  </button>
-                                  <input
-                                    type="text"
-                                    aria-label={`Specifica risposta Altro per il quesito ${displayNum}`}
-                                    value={choiceState.otherText}
-                                    onFocus={() => {
-                                      if (!choiceState.otherSelected) handleChoiceOtherToggle();
-                                    }}
-                                    onChange={(e) => handleChoiceOtherTextChange(e.target.value)}
-                                    placeholder="Specifica la tua risposta..."
-                                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-500 focus:outline-none focus:border-blue-400"
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          )
-                        ) : hasGrid ? (
-                          <div className="space-y-2.5">
-                            <div className="overflow-x-auto rounded-2xl border border-[#DCE2EC] dark:border-white/10 bg-[#F7F8FA]/70 dark:bg-[#0C0F14]/60">
-                              <table className="w-full border-collapse text-left">
-                                <thead>
-                                  <tr className="border-b border-[#DCE2EC] dark:border-white/10 bg-white dark:bg-[#131820]/70">
-                                    <th
-                                      scope="col"
-                                      className="py-3 px-3.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 min-w-[200px] sm:min-w-[260px]"
-                                    >
-                                      Voce
-                                    </th>
-                                    {gridCols.map((col, cIdx) => (
-                                      <th
-                                        key={cIdx}
-                                        scope="col"
-                                        className="py-3 px-2.5 text-center text-xs font-semibold text-slate-800 dark:text-slate-200 min-w-[92px] align-bottom"
-                                      >
-                                        {col}
-                                      </th>
-                                    ))}
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {gridRows.map((rowLabel, rIdx) => {
-                                    const rowSelected = gridSelections[rIdx] || [];
-                                    return (
-                                      <tr
-                                        key={rIdx}
-                                        className={`border-b border-slate-200/80 dark:border-white/5 last:border-b-0 transition-colors ${
-                                          rIdx % 2 === 0 ? "bg-white/[0.015]" : "bg-transparent"
-                                        } hover:bg-blue-500/[0.04]`}
-                                      >
-                                        <th
-                                          scope="row"
-                                          className="py-3 px-3.5 text-xs sm:text-sm font-normal text-slate-800 dark:text-slate-200 leading-snug"
-                                        >
-                                          {rowLabel}
-                                        </th>
-                                        {gridCols.map((colLabel, cIdx) => {
-                                          const checked = rowSelected.includes(cIdx);
-                                          return (
-                                            <td key={cIdx} className="py-2.5 px-2 text-center align-middle">
-                                              <button
-                                                type="button"
-                                                role={isGridCheckbox ? "checkbox" : "radio"}
-                                                aria-checked={checked}
-                                                aria-label={`${rowLabel} — ${colLabel}`}
-                                                onClick={() => handleGridToggle(rIdx, cIdx)}
-                                                className="inline-flex items-center justify-center w-9 h-9 rounded-xl hover:bg-slate-900/[0.04] dark:hover:bg-white/5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-                                              >
-                                                <span
-                                                  className={`w-5 h-5 ${
-                                                    isGridCheckbox ? "rounded-md" : "rounded-full"
-                                                  } border-2 flex items-center justify-center transition-all ${
-                                                    checked
-                                                      ? "border-blue-400 bg-blue-500/20 shadow-[0_0_10px_rgba(45,212,191,0.28)]"
-                                                      : "border-slate-300 dark:border-slate-600 bg-white dark:bg-[#131820]/70 hover:border-slate-400"
-                                                  }`}
-                                                >
-                                                  {checked &&
-                                                    (isGridCheckbox ? (
-                                                      <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 leading-none">✓</span>
-                                                    ) : (
-                                                      <span className="w-2.5 h-2.5 rounded-full bg-blue-400" />
-                                                    ))}
-                                                </span>
-                                              </button>
-                                            </td>
-                                          );
-                                        })}
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
-                              <span
-                                className={
-                                  answeredGridRows >= gridRows.length
-                                    ? "text-blue-700 dark:text-blue-400 font-semibold"
-                                    : "text-amber-700 dark:text-amber-300/90 font-medium"
-                                }
-                              >
-                                {answeredGridRows} / {gridRows.length} righe compilate
-                                {answeredGridRows >= gridRows.length ? " ✓" : ""}
-                              </span>
-                              {answeredGridRows > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleInputOE(q.id, "")}
-                                  className="text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-300 underline cursor-pointer"
-                                >
-                                  Azzera griglia
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ) : hasScale ? (
-                          <div className="p-4 rounded-2xl bg-[#F7F8FA]/70 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 space-y-3">
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              {q.scale?.lowLabel && (
-                                <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">{q.scale.lowLabel}</span>
-                              )}
-                              <div className="flex items-center justify-center gap-2 sm:gap-3 flex-wrap mx-auto">
-                                {Array.from({ length: scaleHigh - scaleLow + 1 }, (_, i) => scaleLow + i).map((val) => {
-                                  const selected = savedValue.trim() === String(val);
-                                  return (
-                                    <button
-                                      key={val}
-                                      type="button"
-                                      role="radio"
-                                      aria-checked={selected}
-                                      onClick={() => handleInputOE(q.id, String(val))}
-                                      className={`w-10 h-10 rounded-full border-2 font-mono font-bold text-sm transition-all cursor-pointer flex items-center justify-center ${
-                                        selected
-                                          ? "border-blue-400 bg-blue-500/20 text-slate-900 dark:text-white shadow-[0_0_12px_rgba(45,212,191,0.3)]"
-                                          : "border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131820]/70 text-slate-700 dark:text-slate-300 hover:border-slate-500 hover:text-slate-900 dark:hover:text-white"
-                                      }`}
-                                    >
-                                      {val}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              {q.scale?.highLabel && (
-                                <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">{q.scale.highLabel}</span>
-                              )}
-                            </div>
-                          </div>
-                        ) : nativeInputType ? (
-                          <div className="pl-1 max-w-xs">
-                            <input
-                              type={nativeInputType === "datetime" ? "datetime-local" : nativeInputType}
-                              aria-label={`Risposta al quesito ${displayNum}`}
-                              value={savedValue}
-                              onChange={(e) => handleInputOE(q.id, e.target.value)}
-                              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-[#0C0F14]/60 border border-slate-300 dark:border-white/15 rounded-xl text-slate-900 dark:text-white text-sm focus:outline-none focus:border-blue-500 transition-colors"
-                            />
-                          </div>
-                        ) : isShort ? (
-                          <div className="pl-1 max-w-xl">
-                            <input
-                              type="text"
-                              aria-label={`Risposta breve al quesito ${displayNum}`}
-                              value={savedValue}
-                              onChange={(e) => handleInputOE(q.id, e.target.value)}
-                              placeholder="La tua risposta"
-                              className="w-full px-4 py-3 bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-900 dark:text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors text-sm select-text"
-                            />
-                          </div>
-                        ) : (
-                          <div className="space-y-1.5">
-                            <textarea
-                              aria-label={`Risposta aperta alla domanda ${qIdx + 1}`}
-                              value={savedValue}
-                              onChange={(e) => handleInputOE(q.id, e.target.value)}
-                              placeholder="Scrivi qui i dettagli..."
-                              className="w-full min-h-[140px] p-4 bg-slate-50 dark:bg-[#0C0F14]/60 border border-[#DCE2EC] dark:border-white/10 rounded-2xl text-slate-900 dark:text-white placeholder-slate-600 focus:outline-none focus:border-blue-500 transition-colors text-sm leading-relaxed select-text"
-                            />
-                            <div className="flex justify-between items-center text-xs text-slate-500 px-1">
-                              <span>Severità brevità attiva</span>
-                              <span className={wordCount >= 15 ? "text-blue-700 dark:text-blue-400 font-medium" : "text-slate-500"}>
-                                {wordCount} parole {wordCount < 15 && "(minimo consigliato: 15-20 per la sufficienza)"}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                };
-
-                const sortBucketEntries = (mcList: any[], oeList: any[]) =>
-                  [
-                    ...mcList.map((q: any, idx: number) => ({
-                      type: "mc" as const,
-                      q,
-                      idx,
-                      order: Number.isFinite(Number(q?.order)) ? Number(q.order) : idx,
-                      tie: idx,
-                    })),
-                    ...oeList.map((q: any, idx: number) => ({
-                      type: "oe" as const,
-                      q,
-                      idx,
-                      order: Number.isFinite(Number(q?.order)) ? Number(q.order) : mcList.length + idx,
-                      tie: mcList.length + idx,
-                    })),
-                  ].sort((a, b) => a.order - b.order || a.tie - b.tie);
-
-                let runningNum = 0;
-
-                return (
-              <div className="space-y-8">
-                {useStructuredQuiz ? (
-                  quizSections.length > 0 ? (
-                    <div className="space-y-8 text-left">
-                      {(() => {
-                        const rootMc = Array.isArray(examData?.multipleChoice) ? examData.multipleChoice : [];
-                        const rootOe = Array.isArray(examData?.openEnded) ? examData.openEnded : [];
-                        if (rootMc.length === 0 && rootOe.length === 0) return null;
-                        const entries = sortBucketEntries(rootMc, rootOe);
-                        return (
-                          <div className="space-y-6">
-                            {entries.map((entry) => {
-                              runningNum += 1;
-                              return entry.type === "mc"
-                                ? renderQuizMcItem(entry.q, entry.idx, runningNum)
-                                : renderQuizOeItem(entry.q, entry.idx, runningNum);
-                            })}
-                          </div>
-                        );
-                      })()}
-
-                      {quizSections.map((sec: any, sIdx: number) => {
-                        const secMc = Array.isArray(sec?.multipleChoice) ? sec.multipleChoice : [];
-                        const secOe = Array.isArray(sec?.openEnded) ? sec.openEnded : [];
-                        const entries = sortBucketEntries(secMc, secOe);
-                        if (entries.length === 0 && !sec?.title && !sec?.description) return null;
-                        return (
-                          <div key={`quiz_sec_${sIdx}`} className="p-5 bg-[#F7F8FA]/65 dark:bg-[#0C0F14]/45 border border-[#DCE2EC] dark:border-white/10 rounded-2xl space-y-5">
-                            <div className="border-b border-[#DCE2EC] dark:border-white/10 pb-3 space-y-1.5">
-                              <span className="text-[10px] font-mono uppercase tracking-wider text-blue-700 dark:text-blue-400">
-                                Sezione {sIdx + 1} di {quizSections.length}
-                              </span>
-                              {sec?.title && (
-                                <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white whitespace-pre-line">
-                                  {sec.title}
-                                </h3>
-                              )}
-                              {typeof sec?.description === "string" && sec.description.trim() && (
-                                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                                  {sec.description}
-                                  {renderSpeakButton(
-                                    `${sec?.title ? `${sec.title}. ` : ""}${sec.description}`,
-                                    `quiz_sec_desc_${sIdx}`
-                                  )}
-                                </p>
-                              )}
-                            </div>
-                            <div className="space-y-5">
-                              {entries.map((entry) => {
-                                runningNum += 1;
-                                return entry.type === "mc"
-                                  ? renderQuizMcItem(entry.q, entry.idx, runningNum)
-                                  : renderQuizOeItem(entry.q, entry.idx, runningNum);
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="space-y-6 text-left">
-                      {sortBucketEntries(
-                        Array.isArray(examData?.multipleChoice) ? examData.multipleChoice : [],
-                        Array.isArray(examData?.openEnded) ? examData.openEnded : []
-                      ).map((entry) => {
-                        runningNum += 1;
-                        return entry.type === "mc"
-                          ? renderQuizMcItem(entry.q, entry.idx, runningNum)
-                          : renderQuizOeItem(entry.q, entry.idx, runningNum);
-                      })}
-                    </div>
-                  )
-                ) : (
-                  <>
-                    {/* MCQ Question List */}
-                    {quizMcList.length > 0 && (
-                      <div className="space-y-6">
-                        <h3 className="text-xs font-bold tracking-widest text-slate-600 dark:text-slate-400 uppercase bg-slate-900/[0.03] dark:bg-white/5 px-4 py-2 rounded-xl inline-block border border-slate-200/80 dark:border-white/5">
-                          SEZIONE A: Scelta Multipla
-                        </h3>
-
-                        <div className="space-y-6 text-left">
-                          {quizMcList.map((q: any, qIdx: number) => renderQuizMcItem(q, qIdx, qIdx + 1))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Open Ended Question List */}
-                    {quizOeList.length > 0 && (
-                      <div className="space-y-6 pt-4 border-t border-slate-200/80 dark:border-white/5">
-                        <h3 className="text-xs font-bold tracking-widest text-slate-600 dark:text-slate-400 uppercase bg-slate-900/[0.03] dark:bg-white/5 px-4 py-2 rounded-xl inline-block border border-slate-200/80 dark:border-white/5">
-                          SEZIONE B: Domande Aperte
-                        </h3>
-
-                        <div className="space-y-6 text-left">
-                          {quizOeList.map((q: any, qIdx: number) =>
-                            renderQuizOeItem(q, qIdx, quizMcList.length + qIdx + 1)
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {/* Fallback Reflection Questions if present at root in Quiz */}
-                {quizRqList.length > 0 && (
-                  <div className="space-y-6 pt-4 border-t border-slate-200/80 dark:border-white/5">
-                    <h3 className="text-xs font-bold tracking-widest text-blue-700 dark:text-blue-400 uppercase bg-blue-500/10 px-4 py-2 rounded-xl inline-block border border-blue-500/20">
-                      SEZIONE C: Domande di Riflessione Critica
-                    </h3>
-
-                    <div className="space-y-6 text-left">
-                      {quizRqList.map((q: any, qIdx: number) => {
-                        const savedValue = answers.oe[q.id] || answers.wbRq[q.id] || "";
-                        const wordCount = savedValue.trim() ? savedValue.trim().split(/\s+/).length : 0;
-                        return (
-                          <div key={q.id || qIdx} id={`q_rq_${q.id || qIdx}`} className="space-y-3 transition-all rounded-2xl p-2 -m-2">
-                            <p className="font-medium text-slate-800 dark:text-slate-200 whitespace-pre-line">
-                              <span className="text-blue-700 dark:text-blue-400 font-bold mr-2">
-                                {quizMcList.length + quizOeList.length + qIdx + 1}.
-                              </span>
-                              {q.question}
-                              {renderSpeakButton(String(q.question || ""), `quiz_rq_${q.id || qIdx}`)}
-                              {renderFlagButton(`q_rq_${q.id || qIdx}`, `domanda di riflessione ${qIdx + 1}`)}
-                              <QuestionMeta q={q} tone="teal" />
-                            </p>
-                            <div className="space-y-1.5">
-                              <textarea
-                                aria-label={`Risposta alla domanda di riflessione ${qIdx + 1}`}
-                                value={savedValue}
-                                onChange={(e) => {
-                                  handleInputOE(q.id, e.target.value);
-                                  handleInputRq(q.id, e.target.value);
-                                }}
-                                placeholder="Scrivi qui la tua riflessione personale..."
-                                className="w-full min-h-[140px] p-4 bg-slate-50 dark:bg-[#0C0F14]/60 border border-blue-500/20 rounded-2xl text-slate-900 dark:text-white placeholder-slate-600 focus:outline-none focus:border-blue-500 transition-colors text-sm leading-relaxed select-text"
-                              />
-                              <div className="flex justify-between items-center text-xs text-slate-500 px-1">
-                                <span>Riflessione critica personale</span>
-                                <span className={wordCount >= 15 ? "text-blue-700 dark:text-blue-400 font-medium" : "text-slate-500"}>
-                                  {wordCount} parole
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-                );
-              })()
-            ) : (
-              // WORKBOOK Workspace layout
-              <div className="space-y-8 text-left">
-                {/* Root level multiple choice questions if present in Workbook */}
-                {examData?.multipleChoice && examData.multipleChoice.length > 0 && (
-                  <div className="p-5 bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4">
-                    <h3 className="text-sm font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4" />
-                      <span>Quesiti a scelta multipla generali</span>
-                    </h3>
-                    <div className="space-y-4">
-                      {examData.multipleChoice.map((q: any, qIdx: number) => {
-                        const userSel = answers.mc[q.id];
-                        return (
-                          <div key={q.id} id={`wb_root_mc_${q.id || qIdx}`} className="p-4 bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-3 transition-all">
-                            <p className="font-medium text-slate-800 dark:text-slate-200 text-sm">
-                              <span className="text-blue-700 dark:text-blue-400 font-bold mr-2">{qIdx + 1}.</span>
-                              {q.question}
-                              {renderSpeakButton(
-                                `${q.question}. ${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
-                                `wb_root_mc_${q.id || qIdx}`
-                              )}
-                              {renderFlagButton(`wb_root_mc_${q.id || qIdx}`, `quesito ${qIdx + 1}`)}
-                              <QuestionMeta q={q} tone="teal" />
-                            </p>
-                            <QuestionFigure src={examData?.images?.[q.id]} />
-                            <div className="grid grid-cols-1 gap-2 pl-2">
-                              {q.options.map((opt: string, optIdx: number) => (
-                                <button
-                                  key={optIdx}
-                                  type="button"
-                                  onClick={() => handleSelectMC(q.id, optIdx)}
-                                  className={`p-3 rounded-xl border text-left text-xs transition-all flex items-center justify-between group ${
-                                    userSel === optIdx
-                                      ? "bg-blue-500/15 border-blue-500 text-slate-900 dark:text-white font-medium shadow-sm"
-                                      : "bg-white/90 dark:bg-[#131820]/60 border-slate-200/80 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20 hover:text-slate-900 dark:hover:text-white"
-                                  }`}
-                                >
-                                  <span>{opt}</span>
-                                  <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                                    userSel === optIdx
-                                      ? "border-blue-400 bg-blue-400/20 text-blue-700 dark:text-blue-400"
-                                      : "border-slate-300 dark:border-slate-700 group-hover:border-slate-500"
-                                  }`}>
-                                    {userSel === optIdx && <div className="w-1.5 h-1.5 bg-blue-400 rounded-full" />}
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Root level fill-in-the-blank questions if present in Workbook */}
-                {examData?.fillInTheBlank && examData.fillInTheBlank.length > 0 && (
-                  <div className="p-5 bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4">
-                    <h3 className="text-sm font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
-                      <FileText className="w-4 h-4" />
-                      <span>Completamento testo</span>
-                    </h3>
-                    <div className="space-y-3.5">
-                      {examData.fillInTheBlank.map((fib: any, fIdx: number) => {
-                        const userText = answers.wbFib[fib.id] || "";
-                        const { before, after } = getFibSentenceParts(fib.sentence, extractFibExpected(fib));
-                        return (
-                          <div key={fib.id || fIdx} id={`wb_root_fib_${fib.id || fIdx}`} className="p-3 bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-slate-200/80 dark:border-white/5 rounded-xl leading-relaxed text-sm text-slate-700 dark:text-slate-300 transition-all">
-                            <span>{before}</span>
-                            <input
-                              type="text"
-                              aria-label={`Completamento frase ${fIdx + 1}`}
-                              value={userText}
-                              onChange={(e) => handleInputFib(fib.id, e.target.value)}
-                              placeholder="..."
-                              className="mx-1.5 px-2.5 py-0.5 text-center bg-white dark:bg-[#131820] border-b-2 border-blue-500 text-blue-700 dark:text-blue-300 font-bold focus:outline-none focus:border-blue-300 w-36 text-sm select-text"
-                            />
-                            <span>{after}</span>
-                            {renderSpeakButton(
-                              `${before} spazio da completare ${after}`,
-                              `wb_root_fib_${fib.id || fIdx}`
-                            )}
-                            {renderFlagButton(`wb_root_fib_${fib.id || fIdx}`, `completamento ${fIdx + 1}`)}
-                            <QuestionMeta q={fib} tone="teal" />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {examData?.sections && examData.sections.map((sec: any, sIdx: number) => (
-                  <div key={sIdx} className="p-5 bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-6">
-                    <h3 className="text-sm font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
-                      <FileText className="w-4 h-4" />
-                      <span>{sIdx + 1}. {sec.title}</span>
-                    </h3>
-
-                    {sec.sintesi && (
-                      <p className="text-xs text-slate-600 dark:text-slate-400 border-l border-blue-500/30 pl-3 leading-relaxed italic">
-                        {sec.sintesi}
-                        {renderSpeakButton(String(sec.sintesi || ""), `wb_sec_${sIdx}_sintesi`)}
-                      </p>
-                    )}
-
-                    {sec.glossary && sec.glossary.length > 0 && (
-                      <div className="p-3.5 bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-2">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400 flex items-center gap-1.5 flex-wrap">
-                          <BookOpen className="w-3.5 h-3.5" />
-                          <span>Glossario: Concetti Chiave</span>
-                          {renderSpeakButton(
-                            sec.glossary
-                              .map((g: any) => `${g.term || ""}: ${g.definition || ""}`)
-                              .join(". "),
-                            `wb_sec_${sIdx}_glossary`
-                          )}
-                        </p>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
-                          {sec.glossary.map((g: any, gIdx: number) => (
-                            <div key={gIdx} className="bg-slate-50/60 dark:bg-[#0C0F14]/20 p-2 rounded border border-slate-200/80 dark:border-white/5 space-y-0.5">
-                              <span className="font-bold text-slate-800 dark:text-slate-200">{g.term}:</span>{" "}
-                              <span className="text-slate-600 dark:text-slate-400">{g.definition}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* FIB Completing Blank cells */}
-                    {sec.fillInTheBlank && sec.fillInTheBlank.length > 0 && (
-                      <div className="space-y-4">
-                        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                          Riempi gli spazi vuoti:
-                        </p>
-                        <div className="space-y-3.5">
-                          {sec.fillInTheBlank.map((fib: any, fIdx: number) => {
-                            const userText = answers.wbFib[fib.id] || "";
-                            const { before, after } = getFibSentenceParts(fib.sentence, extractFibExpected(fib));
-                            
-                            return (
-                              <div key={fib.id} id={`wb_sec_${sIdx}_fib_${fib.id || fIdx}`} className="p-3 bg-slate-50/90 dark:bg-[#0C0F14]/50 border border-slate-200/80 dark:border-white/5 rounded-xl leading-relaxed text-sm text-slate-700 dark:text-slate-300 transition-all">
-                                <span>{before}</span>
-                                <input
-                                  type="text"
-                                  aria-label={`Completamento sezione ${sIdx + 1}, frase ${fIdx + 1}`}
-                                  value={userText}
-                                  onChange={(e) => handleInputFib(fib.id, e.target.value)}
-                                  placeholder="..."
-                                  className="mx-1.5 px-2.5 py-0.5 text-center bg-white dark:bg-[#131820] border-b-2 border-blue-500 text-blue-700 dark:text-blue-300 font-bold focus:outline-none focus:border-blue-300 w-36 text-sm select-text"
-                                />
-                                <span>{after}</span>
-                                {renderSpeakButton(
-                                  `${before} spazio da completare ${after}`,
-                                  `wb_sec_${sIdx}_fib_${fib.id || fIdx}`
-                                )}
-                                {renderFlagButton(`wb_sec_${sIdx}_fib_${fib.id || fIdx}`, `completamento ${fIdx + 1}`)}
-                                <QuestionMeta q={fib} tone="teal" />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Section Multiple Choice Questions (Crocette) */}
-                    {sec.multipleChoice && sec.multipleChoice.length > 0 && (
-                      <div className="space-y-4 pt-2">
-                        <p className="text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400 flex items-center gap-1.5">
-                          <CheckCircle className="w-3.5 h-3.5" />
-                          <span>Quesiti a scelta multipla:</span>
-                        </p>
-                        <div className="space-y-4">
-                          {sec.multipleChoice.map((q: any, qIdx: number) => {
-                            const userSel = answers.mc[q.id];
-                            return (
-                              <div key={q.id} id={`wb_sec_${sIdx}_mc_${q.id || qIdx}`} className="p-4 bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-slate-200/80 dark:border-white/5 rounded-xl space-y-3 transition-all">
-                                <p className="font-medium text-slate-800 dark:text-slate-200 text-sm">
-                                  <span className="text-blue-700 dark:text-blue-400 font-bold mr-2">{qIdx + 1}.</span>
-                                  {q.question}
-                                  {renderSpeakButton(
-                                    `${q.question}. ${(q.options || []).map((o: string, i: number) => `Opzione ${i + 1}: ${o}`).join(". ")}`,
-                                    `wb_sec_${sIdx}_mc_${q.id || qIdx}`
-                                  )}
-                                  {renderFlagButton(`wb_sec_${sIdx}_mc_${q.id || qIdx}`, `quesito ${qIdx + 1}`)}
-                                  <QuestionMeta q={q} tone="teal" />
-                                </p>
-                                <QuestionFigure src={examData?.images?.[q.id]} />
-                                <div className="grid grid-cols-1 gap-2 pl-2">
-                                  {q.options.map((opt: string, optIdx: number) => (
-                                    <button
-                                      key={optIdx}
-                                      type="button"
-                                      onClick={() => handleSelectMC(q.id, optIdx)}
-                                      className={`p-3 rounded-xl border text-left text-xs transition-all flex items-center justify-between group ${
-                                        userSel === optIdx
-                                          ? "bg-blue-500/15 border-blue-500 text-slate-900 dark:text-white font-medium shadow-sm"
-                                          : "bg-white/90 dark:bg-[#131820]/60 border-slate-200/80 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20 hover:text-slate-900 dark:hover:text-white"
-                                      }`}
-                                    >
-                                      <span>{opt}</span>
-                                      <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                                        userSel === optIdx
-                                          ? "border-blue-400 bg-blue-400/20 text-blue-700 dark:text-blue-400"
-                                          : "border-slate-300 dark:border-slate-700 group-hover:border-slate-500"
-                                      }`}>
-                                        {userSel === optIdx && <div className="w-1.5 h-1.5 bg-blue-400 rounded-full" />}
-                                      </div>
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Reflection questions layout */}
-                    {sec.reflectionQuestions && sec.reflectionQuestions.length > 0 && (
-                      <div className="space-y-4 pt-2">
-                        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                          Domande di riflessione:
-                        </p>
-                        <div className="space-y-4">
-                          {sec.reflectionQuestions.map((rq: any, rIdx: number) => {
-                            const rqValue = answers.wbRq[rq.id] || "";
-                            const wordCount = rqValue.trim() ? rqValue.trim().split(/\s+/).length : 0;
-                            return (
-                              <div key={rq.id} id={`wb_sec_${sIdx}_rq_${rq.id || rIdx}`} className="space-y-2 transition-all rounded-xl p-2 -m-2">
-                                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                                  {rIdx + 1}. {rq.question}
-                                  {renderSpeakButton(String(rq.question || ""), `wb_sec_${sIdx}_rq_${rq.id || rIdx}`)}
-                                  {renderFlagButton(`wb_sec_${sIdx}_rq_${rq.id || rIdx}`, `domanda di riflessione ${rIdx + 1}`)}
-                                  <QuestionMeta q={rq} tone="teal" />
-                                </p>
-                                <textarea
-                                  aria-label={`Risposta alla domanda di riflessione ${rIdx + 1}`}
-                                  value={rqValue}
-                                  onChange={(e) => handleInputRq(rq.id, e.target.value)}
-                                  placeholder="Inserisci la tua argomentazione ed i nessi logici..."
-                                  className="w-full min-h-[90px] p-3 bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-900 dark:text-white placeholder-slate-700 focus:outline-none focus:border-blue-500 transition-colors text-sm leading-relaxed select-text"
-                                />
-                                <div className="text-[11px] text-right text-slate-500">
-                                  {wordCount} parole {wordCount < 15 && "(severità minima adatta: 15-20 parole)"}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {sec.checklist && sec.checklist.length > 0 && (
-                      <div className="space-y-3 pt-4 border-t border-slate-200/80 dark:border-white/5">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                          <CheckSquare className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                          <span>Checklist di Autoverifica:</span>
-                        </p>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                          {sec.checklist.map((item: string, itemIdx: number) => {
-                            const itemKey = `${sIdx}_${itemIdx}`;
-                            const isChecked = !!checkedChecklist[itemKey];
-                            return (
-                              <label key={itemIdx} className="flex items-start gap-2.5 p-2 bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 hover:bg-slate-100 dark:hover:bg-[#0C0F14]/50 rounded-lg cursor-pointer select-none transition-colors">
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() => setCheckedChecklist(prev => ({ ...prev, [itemKey]: !isChecked }))}
-                                  className="mt-0.5 rounded border-[#DCE2EC] dark:border-white/10 accent-blue-500 focus:ring-0 focus:ring-offset-0 placeholder-transparent bg-white dark:bg-[#131820] w-3.5 h-3.5"
-                                />
-                                <span className={`${isChecked ? "line-through text-slate-500" : "text-slate-700 dark:text-slate-300"}`}>
-                                  {item}
-                                </span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-
-                {/* Root level reflection questions if present in Workbook */}
-                {examData?.reflectionQuestions && examData.reflectionQuestions.length > 0 && (
-                  <div className="p-5 bg-slate-50/60 dark:bg-[#0C0F14]/20 border border-slate-200/80 dark:border-white/5 rounded-2xl space-y-4">
-                    <h3 className="text-sm font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
-                      <BookOpen className="w-4 h-4" />
-                      <span>Domande di riflessione critiche</span>
-                    </h3>
-                    <div className="space-y-4">
-                      {examData.reflectionQuestions.map((rq: any, rIdx: number) => {
-                        const rqValue = answers.wbRq[rq.id] || "";
-                        const wordCount = rqValue.trim() ? rqValue.trim().split(/\s+/).length : 0;
-                        return (
-                          <div key={rq.id || rIdx} id={`wb_root_rq_${rq.id || rIdx}`} className="space-y-2 transition-all rounded-xl p-2 -m-2">
-                            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                              {rIdx + 1}. {rq.question}
-                              {renderSpeakButton(String(rq.question || ""), `wb_root_rq_${rq.id || rIdx}`)}
-                              {renderFlagButton(`wb_root_rq_${rq.id || rIdx}`, `domanda di riflessione ${rIdx + 1}`)}
-                              <QuestionMeta q={rq} tone="teal" />
-                            </p>
-                            <textarea
-                              aria-label={`Risposta alla domanda di riflessione ${rIdx + 1}`}
-                              value={rqValue}
-                              onChange={(e) => handleInputRq(rq.id, e.target.value)}
-                              placeholder="Inserisci la tua argomentazione ed i nessi logici..."
-                              className="w-full min-h-[90px] p-3 bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-[#DCE2EC] dark:border-white/10 rounded-xl text-slate-900 dark:text-white placeholder-slate-700 focus:outline-none focus:border-blue-500 transition-colors text-sm leading-relaxed select-text"
-                            />
-                            <div className="text-[11px] text-right text-slate-500">
-                              {wordCount} parole {wordCount < 15 && "(severità minima adatta: 15-20 parole)"}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+            <Suspense
+              fallback={
+                <div className="py-10 text-center text-slate-500 text-xs flex flex-col items-center justify-center gap-2">
+                  <RefreshCw className="w-5 h-5 animate-spin text-blue-700 dark:text-blue-400" />
+                  <span>Caricamento quesiti della prova...</span>
+                </div>
+              }
+            >
+              <StudentExamQuestionsBody
+                examType={examType}
+                examData={examData}
+                answers={answers}
+                checkedChecklist={checkedChecklist}
+                onToggleChecklistItem={(itemKey, nextChecked) =>
+                  setCheckedChecklist((prev) => ({ ...prev, [itemKey]: nextChecked }))
+                }
+                onSelectMC={handleSelectMC}
+                onInputOE={handleInputOE}
+                onInputFib={handleInputFib}
+                onInputRq={handleInputRq}
+                renderSpeakButton={renderSpeakButton}
+                renderFlagButton={renderFlagButton}
+              />
+            </Suspense>
 
             {(() => {
               const flaggedKeys = Object.keys(flaggedQuestions).filter((k) => flaggedQuestions[k]);
@@ -9667,842 +6892,98 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         </div>
       )}
 
-      {/* Screen 6: Final Results with detailed layout */}
+      {/* Screen 6: Final Results with detailed layout (Lazy code-split) */}
       {activeScreen === "results" && (
-        <div className="space-y-6 text-left animate-fadeIn">
-          <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] p-6 sm:p-8 rounded-2xl space-y-6">
-            <div className="text-center pb-6 border-b border-slate-200/90 dark:border-white/[0.07]">
-              <div className="w-14 h-14 bg-blue-500/10 border border-blue-500/25 rounded-xl flex items-center justify-center text-blue-700 dark:text-blue-400 mx-auto mb-4">
-                <CheckCircle className="w-7 h-7" />
-              </div>
-              <p className="text-xs font-mono text-[#4338CA] dark:text-[#818CF8]">
-                Consegna registrata
-              </p>
-              <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mt-1 flex items-center justify-center gap-2.5 flex-wrap">
-                <span>Risultati della valutazione</span>
-                {assignedFila && (
-                  <span className="font-mono text-xs text-blue-700 dark:text-blue-300 font-semibold">
-                    · Fila {assignedFila}
-                  </span>
-                )}
-              </h2>
+        <Suspense
+          fallback={
+            <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] p-8 rounded-2xl text-center text-sm text-slate-600 dark:text-slate-400">
+              Caricamento scheda risultati...
             </div>
-
-            {/* Action Bar: Print / Export Official Report */}
-            <div className="flex items-center justify-between flex-wrap gap-3 bg-slate-100 dark:bg-[#0C0F14] p-4 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08]">
-              <div className="flex items-center gap-2.5">
-                <GraduationCap className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0" />
-                <span className="text-xs text-slate-700 dark:text-[#C6D0DF] font-medium">
-                  Scheda di valutazione didattica pronta per la consultazione o la stampa.
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPrintModal(true)}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Stampa o salva PDF</span>
-              </button>
-            </div>
-
-            {/* Evaluation pending: distinguish intentional No-AI manual teacher mode (D.M. 215/2026)
-                from a transient automatic evaluation suspension. */}
-            {isEvaluationPending(evaluation) && (
-              evaluation?.aiOpenGradingDisabled ? (
-                <div className="bg-white dark:bg-[#131820] border border-[#818CF8]/35 rounded-2xl p-5 space-y-2">
-                  <div className="flex items-center gap-2 text-[#4338CA] dark:text-[#C7D2FE]">
-                    <GraduationCap className="w-5 h-5 shrink-0 text-[#4338CA] dark:text-[#818CF8]" />
-                    <h4 className="text-sm font-bold uppercase tracking-wider">
-                      Consegna completata — Correzione manuale del docente (Senza IA · D.M. 215/2026)
-                    </h4>
-                  </div>
-                  <p className="text-sm text-slate-800 dark:text-[#D7E0EE] leading-relaxed">
-                    {evaluation?.manualReviewReason ||
-                      "Le risposte oggettive sono state calcolate automaticamente e le risposte aperte sono state consegnate direttamente al docente per la valutazione manuale, senza alcun invio all'IA."}
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-[#8E9AAE]">
-                    La prova è stata salvata regolarmente nel registro: non è necessario ripetere l&apos;invio.
-                  </p>
-                </div>
-              ) : (
-                <div className="bg-amber-50/90 dark:bg-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-5 space-y-2">
-                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
-                    <AlertTriangle className="w-5 h-5 shrink-0" />
-                    <h4 className="text-sm font-bold uppercase tracking-wider">Valutazione sospesa — prova non ancora valutata</h4>
-                  </div>
-                  <p className="text-sm text-amber-900 dark:text-amber-100/90 leading-relaxed">
-                    {evaluation?.manualReviewReason ||
-                      "La correzione automatica non è riuscita a valutare tutte le domande aperte. Per non assegnarti un voto errato, la prova resta N.V. e verrà corretta dal docente."}
-                  </p>
-                  <p className="text-xs text-amber-800/90 dark:text-amber-200/80">
-                    Le risposte sono state consegnate e salvate correttamente. Non è necessario rifare la prova.
-                  </p>
-                </div>
-              )
-            )}
-
-            {/* Score box and self-assessment matching */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-slate-50 dark:bg-[#0C0F14]/60 p-5 rounded-2xl border border-slate-200/80 dark:border-white/5 text-center flex flex-col justify-center">
-                <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
-                  {isEvaluationPending(evaluation)
-                    ? evaluation?.aiOpenGradingDisabled
-                      ? "Valutazione Solo Docente"
-                      : "Voto della Prova"
-                    : evaluation?.aiOpenGradingDisabled
-                    ? "Voto Oggettivo (Senza IA)"
-                    : "Proposta IA (da convalidare)"}
-                </p>
-                <p className={`text-4xl font-display font-bold mt-2 tabular-nums ${isEvaluationPending(evaluation) ? (evaluation?.aiOpenGradingDisabled ? "text-[#4338CA] dark:text-[#818CF8]" : "text-amber-700 dark:text-amber-300") : "text-blue-700 dark:text-blue-400"}`}>
-                  {evaluation?.suggestedGrade || "—"}
-                </p>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-[#0C0F14]/60 p-5 rounded-2xl border border-slate-200/80 dark:border-white/5 text-center flex flex-col justify-center">
-                <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
-                  Tua Autovalutazione
-                </p>
-                <p className="text-3xl font-display font-bold text-[#4338CA] dark:text-[#818CF8] mt-2 tabular-nums">
-                  {studentSelfGrade}/10
-                </p>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-[#0C0F14]/60 p-5 rounded-2xl border border-slate-200/80 dark:border-white/5 text-center flex flex-col justify-center">
-                <p className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">
-                  {examType === "quiz" ? "Punteggio Crocette" : "Fill-in-blank"}
-                </p>
-                <p className="text-2xl font-display font-bold text-slate-900 dark:text-white mt-2">
-                  {deferSolutionsSession && !solutionsReleased ? (
-                    <span className="text-base text-amber-700 dark:text-amber-300 font-bold">🔒 Differito</span>
-                  ) : examType === "quiz" ? (() => {
-                    const allMcQs = collectExamMultipleChoice(examData);
-                    const keyedCount = allMcQs.filter((q: any) => evaluateMcSelection(q, 0).hasCorrectKey).length;
-                    if (allMcQs.length > 0 && keyedCount === 0) {
-                      return <span className="text-base text-amber-700 dark:text-amber-300 font-bold">🔒 Protetto</span>;
-                    }
-                    const mcHits = allMcQs.reduce((acc, q: any) => (evaluateMcSelection(q, answers.mc?.[q.id]).isCorrect ? acc + 1 : acc), 0);
-                    return (
-                      <>
-                        {mcHits}
-                        <span className="text-xs text-slate-500 font-mono ml-1">
-                          / {allMcQs.length}
-                        </span>
-                      </>
-                    );
-                  })() : (
-                    <>
-                      {evaluation?.fibScore || 0}
-                      <span className="text-xs text-slate-500 font-mono ml-1">
-                        / {evaluation?.fibTotal || 0}
-                      </span>
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-
-            {/* Detailed Grade Calculation & Average breakdown (hidden until deferred solutions are unlocked) */}
-            {evaluation && (!deferSolutionsSession || solutionsReleased) && (
-              <Suspense fallback={null}>
-                <GradeCalculationReport
-                  breakdown={computeGradeBreakdown({
-                    tipo: examType === "quiz" ? "Quiz" : "Workbook",
-                    examData,
-                    answers,
-                    evaluation,
-                    votoSuggerito: evaluation.suggestedGrade,
-                    // A suspended evaluation must show "N.V." (hold): never a
-                    // reserve grade and never zeros on ungraded open answers.
-                    // A deterministic reserve grade was computed on the objective
-                    // part only: the ungraded open questions must not look like
-                    // zeros and drag the displayed grade below the stored one.
-                    pendingSubjective: isEvaluationPending(evaluation)
-                      ? "hold"
-                      : evaluation.evaluationMode === "deterministic"
-                      ? "exclude"
-                      : "zero"
-                  })}
-                />
-              </Suspense>
-            )}
-
-            {/* General Overall feedback */}
-            {evaluation?.overallFeedback && (
-              <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-[#4338CA] dark:text-[#818CF8] uppercase">
-                  Giudizio Generale
-                </h4>
-                <div 
-                  className="text-sm text-slate-800 dark:text-[#D7E0EE] leading-relaxed"
-                  dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.overallFeedback) }}
-                />
-              </div>
-            )}
-
-            {evaluation?.openEndedEvaluation && (
-              <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-blue-700 dark:text-blue-400 uppercase">
-                  Giudizio Aperte complessivo
-                </h4>
-                <div 
-                  className="text-sm text-slate-800 dark:text-[#D7E0EE] leading-relaxed"
-                  dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.openEndedEvaluation) }}
-                />
-              </div>
-            )}
-
-            {/* Critical Errors recap (hidden until deferred solutions are unlocked) */}
-            {(!deferSolutionsSession || solutionsReleased) && evaluation?.mainErrors && (
-              <div className="bg-rose-50/80 dark:bg-rose-950/30 border border-rose-500/20 p-5 rounded-2xl space-y-2">
-                <h4 className="text-xs font-semibold tracking-wider text-rose-700 dark:text-rose-300 uppercase">
-                  Errori Principali Rilevati
-                </h4>
-                <div 
-                  className="text-sm text-rose-900 dark:text-rose-100/90 leading-relaxed"
-                  dangerouslySetInnerHTML={{ __html: formatMarkdown(evaluation.mainErrors) }}
-                />
-              </div>
-            )}
-
-            {/* Deferred Solutions Live Lock Notice */}
-            {deferSolutionsSession && !solutionsReleased && (
-              <div className="bg-amber-50/90 dark:bg-amber-950/40 border border-amber-500/35 rounded-2xl p-4 sm:p-5 space-y-2.5">
-                <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
-                  <Lock className="w-4 h-4 shrink-0" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider">
-                    Soluzioni Differite dal Docente (Sessione in Corso)
-                  </h4>
-                </div>
-                <p className="text-xs text-amber-900 dark:text-amber-100/90 leading-relaxed">
-                  Per tutelare chi sta ancora svolgendo la verifica in classe, le risposte corrette e le spiegazioni restano nascoste fino allo sblocco da parte del docente{sessionAutoRelease ? " o alla scadenza automatica della prova" : ""}. Questa pagina si aggiornerà automaticamente appena verranno pubblicate.
-                  {sessionAutoRelease && (() => {
-                    const baseExpiryIso =
-                      lastBaseSessionExpiryMsRef.current > 0
-                        ? new Date(lastBaseSessionExpiryMsRef.current).toISOString()
-                        : expiryTime;
-                    const autoMs = getEffectiveAutoReleaseDeadlineMs({
-                      expiry: baseExpiryIso,
-                      createdAt: sessionCreatedAt,
-                      maxExtendedExpiry: sessionMaxExtendedExpiry,
-                      besExtraTimePercent,
-                    });
-                    if (!autoMs) return null;
-                    const clockStr = new Date(autoMs).toLocaleTimeString("it-IT", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    });
-                    return (
-                      <span className="block mt-1.5 text-amber-800 dark:text-amber-200 font-semibold">
-                        ⏰ Pubblicazione automatica prevista alle {clockStr} (al termine del tempo della classe).
-                      </span>
-                    );
-                  })()}
-                </p>
-                {unlockSolutionsError && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-amber-500/20">
-                    <span className="text-xs text-rose-700 dark:text-rose-300">{unlockSolutionsError}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUnlockSolutionsError("");
-                        setRemoteSolutionsReady(true);
-                        setUnlockRetryNonce((n) => n + 1);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-800 dark:text-amber-200 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
-                    >
-                      Riprova sblocco soluzioni
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Real-time AI Personalized Study & Recovery Plan Section directly on the report card */}
-            {(allowRecoveryPlanSession || Boolean(activePlanHtml)) && (
-            <div className="bg-slate-100 dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] p-5 rounded-2xl space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-200/90 dark:border-white/[0.07] pb-3">
-                <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300">
-                  <GraduationCap className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
-                  <h4 className="text-xs font-semibold text-slate-900 dark:text-[#F3F5F8]">Docenza Tutor: Piano di recupero personalizzato</h4>
-                </div>
-                {!activePlanHtml && !isEvaluationPending(evaluation) && (!deferSolutionsSession || solutionsReleased) && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (generatingPlan) return;
-                      recoveryAbortRef.current?.abort();
-                      const controller = new AbortController();
-                      recoveryAbortRef.current = controller;
-                      setGeneratingPlan(true);
-                      setRecoveryProgress(null);
-                      try {
-                        const studentPseudoId = deriveStudentPseudonym(
-                          user?.email || user?.displayName || "anonimo",
-                          sessionRunId || sessionPin || ""
-                        );
-                        const { scrubbedAnswers: safeRecoveryAnswers } = scrubAnswersForAi(answers, {
-                          fullName: user?.displayName,
-                          email: user?.email,
-                        });
-
-                        const planHtml = await requestRecoveryPlan(
-                          {
-                            tipo: examType === "quiz" ? "Quiz" : "Workbook",
-                            sessionPin,
-                            sessionId: sessionRunId,
-                            studentClass: resolvedStudentClass === UNSPECIFIED_CLASS_LABEL ? "" : resolvedStudentClass,
-                            studentPseudoId,
-                            studentName: user?.displayName || "",
-                            studentEmail: user?.email || "",
-                            suggestedGrade: evaluation?.suggestedGrade,
-                            studentSelfGrade: studentSelfGrade,
-                            evaluation: evaluation,
-                            answers: safeRecoveryAnswers,
-                            examData: examData
-                          },
-                          setRecoveryProgress,
-                          controller.signal
-                        );
-
-                        if (controller.signal.aborted) return;
-
-                        const clampedPlan = String(planHtml || "").slice(0, 39_500);
-                        setActivePlanHtml(clampedPlan);
-
-                        // Write back to Cloud document permanently (with server REST fallback)
-                        if (activeSubmissionId) {
-                          const persistRes = await persistRecoveryPlanToCloud(activeSubmissionId, clampedPlan, {
-                            pin: sessionPin,
-                            studentEmail: user?.email || "",
-                          });
-                          if (!persistRes.saved && !controller.signal.aborted) {
-                            setInfractionToastMsg("⚠️ Piano generato e visibile qui, ma il salvataggio sul cloud non è riuscito per rete instabile.");
-                          }
-                        }
-
-                        // Reload student history cache
-                        loadHistory();
-                      } catch (err: any) {
-                        if (err?.name === "AbortError" || controller.signal.aborted) return;
-                        console.error("Generazione piano immediato fallita:", err);
-                        setAppAlert({ msg: `⚠️ Errore di generazione: ${err.message}` });
-                      } finally {
-                        if (recoveryAbortRef.current === controller) {
-                          recoveryAbortRef.current = null;
-                          setGeneratingPlan(false);
-                          setRecoveryProgress(null);
-                        }
-                      }
-                    }}
-                    disabled={generatingPlan}
-                    className="text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white disabled:bg-slate-200 dark:disabled:bg-[#242D3B] disabled:text-slate-400 dark:disabled:text-[#6F7B91] px-4 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {generatingPlan ? (
-                      <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        <span>{recoveryProgressLabel(recoveryProgress)}</span>
-                      </>
-                    ) : (
-                      <>
-                        <BookOpen className="w-3.5 h-3.5" />
-                        <span>Genera piano di recupero</span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-
-              {activePlanHtml ? (
-                <div className="space-y-3">
-                  <p className="text-xs text-slate-600 dark:text-[#8E9AAE] leading-relaxed">
-                    Analisi e piano di consolidamento generati all'istante dall'IA per aiutarti a ripassare gli argomenti più fragili di questa prova:
-                  </p>
-                  <div 
-                    className="text-xs text-slate-800 dark:text-[#D7E0EE] space-y-2 leading-relaxed bg-white dark:bg-[#131820] p-4 border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl"
-                    dangerouslySetInnerHTML={{ __html: formatMarkdown(activePlanHtml) }}
-                  />
-                </div>
-              ) : (
-                <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed py-1">
-                  {generatingPlan ? (
-                    <div className="space-y-1.5">
-                      <p className="text-blue-700 dark:text-blue-400 font-mono flex items-center gap-2">
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-700 dark:text-blue-400" />
-                        {recoveryProgressLabel(recoveryProgress)}
-                      </p>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400">{recoveryProgressHint(recoveryProgress)}</p>
-                      {recoveryProgress && recoveryProgress.position > 0 && (
-                        <div className="h-1 w-full max-w-xs bg-slate-100 dark:bg-[#1B222D] rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-blue-500 transition-all duration-700 ease-out"
-                            style={{ width: `${recoveryProgressPercent(recoveryProgress)}%` }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5 border-l border-slate-200/80 dark:border-white/5 pl-3">
-                      <p>Vuoi migliorare la tua preparazione o ripassare i punti in cui hai faticato?</p>
-                      <p className="text-[11px] text-slate-500">Clicca sul pulsante sopra per generare una diagnosi dettagliata con argomenti mirati di ripasso e compiti di recupero consigliati dal docente tutor virtuale.</p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            )}
-
-            {/* MCQ Quiz/Workbook detailed correctness recap */}
-            {((examData?.multipleChoice && examData.multipleChoice.length > 0) || (examData?.sections && examData.sections.some((s: any) => s.multipleChoice && s.multipleChoice.length > 0))) && (
-              <div className="space-y-3.5 pt-2">
-                <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                  Dettaglio Risposte Sezione Multipla:
-                </h4>
-                <div className="grid grid-cols-1 gap-2.5">
-                  {collectExamMultipleChoice(examData).map((q: any, iIdx: number) => {
-                    const hideSol = deferSolutionsSession && !solutionsReleased;
-                    const sel = evaluateMcSelection(q, answers.mc?.[q.id]);
-                    const hideDetail = hideSol || !sel.hasCorrectKey;
-                    const isCorrect = sel.isCorrect;
-                    const uAns = sel.hasSelection ? sel.selectedText : "Scelta mancante";
-                    return (
-                      <div
-                        key={q.id || iIdx}
-                        className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
-                          hideDetail
-                            ? "bg-slate-50/90 dark:bg-[#131820]/50 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300"
-                            : isCorrect
-                            ? "bg-blue-50/80 dark:bg-blue-950/20 border-blue-500/25 text-blue-800 dark:text-blue-300"
-                            : "bg-red-50/80 dark:bg-red-950/20 border-red-500/25 text-red-800 dark:text-red-300"
-                        }`}
-                      >
-                        <span className="font-bold text-sm">
-                          {hideSol ? "📝" : !sel.hasCorrectKey ? "🔒" : isCorrect ? "✅" : "❌"}
-                        </span>
-                        <div>
-                          <p className="font-semibold text-slate-800 dark:text-slate-200">{iIdx + 1}. {q.question}</p>
-                          <QuestionFigure src={examData?.images?.[q.id]} />
-                          <p className="mt-1">
-                            La tua risposta: <span className="font-mono font-bold bg-white/90 dark:bg-[#131820]/60 px-1.5 py-0.5 rounded">{uAns}</span>
-                          </p>
-                          {!hideSol && !sel.hasCorrectKey && (
-                            <p className="mt-1 text-amber-700 dark:text-amber-300/90 text-[11px]">
-                              Chiave di correzione protetta.
-                            </p>
-                          )}
-                          {!hideDetail && !isCorrect && sel.correctText && (
-                            <p className="mt-1 text-blue-700 dark:text-blue-400">
-                              Risposta corretta: <span className="font-semibold">{sel.correctText}</span>
-                            </p>
-                          )}
-                          {!hideDetail && q.explanation && (
-                            <div className="mt-2 text-[11px] text-slate-700 dark:text-slate-300 bg-slate-100/80 dark:bg-black/30 p-2 rounded-lg border border-slate-200/80 dark:border-white/5 flex items-start gap-1.5">
-                              <span className="shrink-0">💡</span>
-                              <span><strong className="text-slate-800 dark:text-slate-200">Spiegazione:</strong> {q.explanation}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Detailed open-ended reviews mapping (always show every question,
-                even when the AI did not return a score for it) */}
-            {examType === "quiz" && (() => {
-              const entries = buildSubjectiveReviewEntries(
-                collectQuizOpenEnded(examData),
-                evaluation?.openEndedDetails || [],
-                (id) => String(answers.oe?.[id] ?? ""),
-                (d) => d.questionId
-              );
-              const mcOffset = collectExamMultipleChoice(examData).length;
-              if (entries.length === 0) return null;
-              return (
-                <div className="space-y-4 pt-2">
-                  <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                    Dettaglio Punteggi Domande Aperte:
-                  </h4>
-                  <div className="space-y-4">
-                    {entries.map((entry: any, iIdx: number) => {
-                      const ansValue = entry.answer || "";
-                      const itemEval = entry.detail;
-                      const hasEvaluation = Boolean(itemEval && isValidNumericScore(itemEval.score));
-                      const score = hasEvaluation ? Number(String(itemEval.score).trim().replace(",", ".")) : null;
-                      const hideActiveSubjectiveFeedback = deferSolutionsSession && !solutionsReleased;
-
-                      const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
-
-                      return (
-                        <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
-                          <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
-                            DOMANDA APERTA {mcOffset + iIdx + 1}
-                          </p>
-                          {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
-                          <QuestionFigure src={examData?.images?.[entry.id]} />
-                          <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5 line-clamp-3">
-                            &ldquo;{displayAnswer}&rdquo;
-                          </div>
-                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#131820] p-4 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
-                            <div className="flex-1 space-y-1 leading-relaxed">
-                              <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 dark:text-blue-400 block mb-0.5">Analisi Didattica IA</span>
-                              <p
-                                dangerouslySetInnerHTML={{
-                                  __html: !hasEvaluation
-                                    ? "Valutazione in attesa di correzione: la risposta è stata consegnata regolarmente e verrà valutata dal docente."
-                                    : hideActiveSubjectiveFeedback
-                                    ? "Commento analitico riservato fino allo sblocco delle soluzioni differite."
-                                    : formatMarkdown(itemEval.feedback),
-                                }}
-                              />
-                            </div>
-                            <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
-                              !hasEvaluation
-                                ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
-                                : (score ?? 0) >= 6
-                                ? "bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20"
-                                : "bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/20"
-                            }`}>
-                              Voto: {hasEvaluation ? `${score}/10` : "N.V."}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Workbook Detailed Fill-in-the-Blank (FIB) / Completamento Review */}
-            {examType === "workbook" && collectWorkbookFillInTheBlank(examData).length > 0 && (() => {
-              const rootFib = Array.isArray(examData?.fillInTheBlank) ? examData.fillInTheBlank : [];
-              const secGroups = (examData?.sections || []).filter(
-                (s: any) => Array.isArray(s?.fillInTheBlank) && s.fillInTheBlank.length > 0
-              );
-              const renderActiveFibList = (fibList: any[]) =>
-                fibList.map((fib: any, fIdx: number) => {
-                  const hideSol = deferSolutionsSession && !solutionsReleased;
-                  const rawVal = answers.wbFib?.[fib.id] ?? "";
-                  const val = typeof rawVal === "string" ? rawVal.trim() : (rawVal?.[0] || "").trim();
-                  const expected = extractFibExpected(fib);
-                  const hasExpected = String(expected).trim().length > 0;
-                  const hideFibDetail = hideSol || !hasExpected;
-                  const isCorrect = hasExpected && isFibAnswerCorrect(val, expected, fib.sentence);
-                  const { before, after } = getFibSentenceParts(fib.sentence, expected);
-                  const isSynonymAcceptance = isCorrect && val.toLowerCase() !== expected.toLowerCase();
-
-                  return (
-                    <div
-                      key={fib.id || fIdx}
-                      className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
-                        hideFibDetail
-                          ? "bg-slate-50/90 dark:bg-[#131820]/50 border-[#DCE2EC] dark:border-white/10 text-slate-700 dark:text-slate-300"
-                          : isCorrect
-                          ? "bg-blue-50/80 dark:bg-blue-950/20 border-blue-500/25 text-blue-800 dark:text-blue-300"
-                          : "bg-red-50/80 dark:bg-red-950/20 border-red-500/25 text-red-800 dark:text-red-300"
-                      }`}
-                    >
-                      <span className="font-bold text-sm shrink-0">
-                        {hideSol ? "📝" : !hasExpected ? "🔒" : isCorrect ? "✅" : "❌"}
-                      </span>
-                      <div className="space-y-1.5 flex-1">
-                        <p className="font-semibold text-slate-800 dark:text-slate-200">
-                          {before}
-                          <span
-                            className={`inline-block font-mono font-bold px-2 py-0.5 rounded mx-1 text-xs border ${
-                              hideFibDetail
-                                ? "bg-slate-100 dark:bg-[#1B222D] text-slate-800 dark:text-slate-200 border-slate-300 dark:border-white/15"
-                                : isCorrect
-                                ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/30"
-                                : "bg-red-500/20 text-red-800 dark:text-red-200 border-red-500/30"
-                            }`}
-                          >
-                            {val || "[Nessuna risposta]"}
-                          </span>
-                          {after}
-                        </p>
-                        <QuestionFigure src={examData?.images?.[fib.id]} />
-                        <div className="text-[11px] space-y-0.5">
-                          <p className="text-slate-600 dark:text-slate-400">
-                            La tua risposta: <span className="font-mono font-bold text-slate-800 dark:text-slate-200 bg-white/90 dark:bg-[#131820]/60 px-1.5 py-0.5 rounded">{val || "Nessuna data"}</span>
-                          </p>
-                          {!hideFibDetail && !isCorrect && expected && (
-                            <p className="text-blue-700 dark:text-blue-400">
-                              Risposta attesa / accettata: <span className="font-semibold">{expected}</span>
-                            </p>
-                          )}
-                          {!hideFibDetail && isSynonymAcceptance && (
-                            <p className="text-blue-700 dark:text-blue-300 text-[10.5px] italic">
-                              💡 Risposta accettata con flessibilità didattica come sinonimo o variante valida del termine atteso ({expected}).
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                });
-
-              return (
-                <div className="space-y-4 pt-2">
-                  <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                    Dettaglio Risposte & Correzioni Singole: Completamento
-                  </h4>
-                  <div className="space-y-4">
-                    {rootFib.length > 0 && (
-                      <div className="grid grid-cols-1 gap-2.5">
-                        {renderActiveFibList(rootFib)}
-                      </div>
-                    )}
-                    {secGroups.map((sec: any, sIdx: number) => (
-                      <div key={`active-fib-sec-${sIdx}`} className="space-y-3">
-                        {secGroups.length > 1 && (
-                          <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-white/5 pb-1">
-                            {sec.title || `Sezione ${sIdx + 1}`}
-                          </p>
-                        )}
-                        <div className="grid grid-cols-1 gap-2.5">
-                          {renderActiveFibList(sec.fillInTheBlank || [])}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Workbook detailed reflections reviews mapping (always show every
-                reflection, even when the AI did not return a score for it) */}
-            {examType === "workbook" && (() => {
-              const rqList = collectWorkbookReflections(examData);
-              const entries = buildSubjectiveReviewEntries(
-                rqList,
-                evaluation?.reflectionDetails || [],
-                (id) => String(answers.wbRq?.[id] ?? answers.oe?.[id] ?? ""),
-                (d) => d.id
-              );
-              if (entries.length === 0) return null;
-              return (
-                <div className="space-y-4 pt-2">
-                  <h4 className="text-xs font-bold tracking-wider text-slate-600 dark:text-slate-400 uppercase">
-                    Dettaglio Punteggi Riflessioni Workbook:
-                  </h4>
-                  <div className="space-y-4">
-                    {entries.map((entry: any, iIdx: number) => {
-                      const ansValue = entry.answer || "";
-                      const itemEval = entry.detail;
-                      const hasEvaluation = Boolean(itemEval && isValidNumericScore(itemEval.score));
-                      const score = hasEvaluation ? Number(String(itemEval.score).trim().replace(",", ".")) : null;
-                      const hideActiveSubjectiveFeedback = deferSolutionsSession && !solutionsReleased;
-
-                      const displayAnswer = ansValue === "[VUOTO]" ? "Scena Muta (Risposta non compilata o evasiva)" : ansValue;
-
-                      return (
-                        <div key={entry.id || iIdx} className="bg-slate-50/80 dark:bg-[#0C0F14]/40 border border-slate-200/80 dark:border-white/5 rounded-2xl p-4.5 space-y-3">
-                          <p className="text-xs font-bold font-mono text-slate-700 dark:text-slate-300">
-                            RIFLESSIONE CRITICA {iIdx + 1}
-                          </p>
-                          {entry.question?.question && <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm leading-relaxed">{entry.question.question}</p>}
-                          <div className="p-3 bg-slate-100/80 dark:bg-black/30 text-slate-600 dark:text-slate-400 text-xs italic rounded-xl border border-slate-200/80 dark:border-white/5">
-                            &ldquo;{displayAnswer}&rdquo;
-                          </div>
-                          <div className="flex flex-col sm:flex-row gap-4 items-start bg-white dark:bg-[#131820] p-4 rounded-xl border border-[#DCE2EC] dark:border-white/[0.08] text-xs text-slate-800 dark:text-[#D7E0EE]">
-                            <div className="flex-1 space-y-1 leading-relaxed">
-                              <span className="font-bold text-[10px] uppercase tracking-wider text-blue-700 dark:text-blue-400 block mb-0.5">Analisi Didattica IA</span>
-                              <p
-                                dangerouslySetInnerHTML={{
-                                  __html: !hasEvaluation
-                                    ? "Valutazione in attesa di correzione: la riflessione è stata consegnata regolarmente e verrà valutata dal docente."
-                                    : hideActiveSubjectiveFeedback
-                                    ? "Commento analitico riservato fino allo sblocco delle soluzioni differite."
-                                    : formatMarkdown(itemEval.feedback),
-                                }}
-                              />
-                            </div>
-                            <div className={`px-3.5 py-2 rounded-xl text-center shrink-0 border font-bold text-sm ${
-                              !hasEvaluation
-                                ? "bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/30"
-                                : (score ?? 0) >= 6
-                                ? "bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20"
-                                : "bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/20"
-                            }`}>
-                              Voto: {hasEvaluation ? `${score}/10` : "N.V."}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Anti copy violation overview on final report card */}
-            <div className="bg-yellow-500/5 border border-yellow-500/25 p-5 rounded-2xl space-y-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-              <h4 className="font-display font-medium text-amber-700 dark:text-yellow-400 flex items-center gap-1.5 text-sm">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                Dati Monitoraggio Integrità Svolgimento
-              </h4>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 font-semibold text-left">
-                <p>Uscite dalla pagina: <span className="text-amber-700 dark:text-yellow-400 font-mono font-bold">{behavior.tabSwitches}</span></p>
-                <p>Incolla intercettati: <span className="text-amber-700 dark:text-yellow-400 font-mono font-bold">{behavior.pasteAttempts}</span></p>
-                <p>Tasti destri disabilitati: <span className="text-amber-700 dark:text-yellow-400 font-mono font-bold">{behavior.rightClicks}</span></p>
-              </div>
-              
-              {behavior.infractionsLog.length > 0 && (
-                <div className="mt-3 pt-3 border-t border-yellow-500/20 space-y-1">
-                  <p className="text-[10px] font-bold uppercase text-yellow-500">Cronologia Completa Infrazioni:</p>
-                  <div className="max-h-24 overflow-y-auto space-y-1 pr-1 font-mono text-[10px] text-slate-600 dark:text-slate-400">
-                    {behavior.infractionsLog.map((inf, i) => (
-                      <div key={i} className="flex justify-between border-b border-slate-200/80 dark:border-white/5 py-0.5">
-                        <span>• Violazione: {inf.type.replace("_", " ")}{inf.durationSeconds ? ` (${inf.durationSeconds}s fuori app)` : ""}</span>
-                        <span>Time: {inf.time}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Database storage confirmation bar & retry action if Cloud save failed */}
-            {savingStatus && (
-              <div
-                className={`p-3 px-4 rounded-xl text-center text-xs font-mono font-semibold select-none tracking-wide ${
-                  pendingCloudSave
-                    ? "bg-amber-50 dark:bg-amber-950/50 border border-amber-500/40 text-amber-800 dark:text-amber-200"
-                    : "bg-slate-50 dark:bg-[#0C0F14]/60 text-slate-600 dark:text-slate-400"
-                }`}
-              >
-                {savingStatus}
-              </div>
-            )}
-
-            {pendingCloudSave && (
-              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/40 space-y-3">
-                <div className="flex items-start gap-2.5 text-left">
-                  <AlertTriangle className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-                  <div className="text-xs text-amber-900 dark:text-amber-100 leading-relaxed">
-                    <p className="font-bold text-amber-700 dark:text-amber-300">Consegna non ancora sincronizzata nel registro docente</p>
-                    <p className="mt-1">
-                      Il tuo voto e tutte le risposte sono già salvati in locale su questo dispositivo. Premi &ldquo;Riprova salvataggio&rdquo; appena torna disponibile il registro, oppure scarica la ricevuta JSON da inviare al docente (non rifarai la prova).
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <button
-                    type="button"
-                    disabled={retryingCloudSave}
-                    onClick={() => void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval)}
-                    className="flex-1 py-3 px-4 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${retryingCloudSave ? "animate-spin" : ""}`} />
-                    <span>{retryingCloudSave ? "Salvataggio nel registro in corso..." : "Riprova salvataggio"}</span>
-                  </button>
-                  {pendingCloudSave.submissionData && pendingCloudSave.docId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const ok = downloadOfflineSubmissionReceipt(
-                          pendingCloudSave.docId!,
-                          pendingCloudSave.submissionData!
-                        );
-                        if (ok) {
-                          setInfractionToastMsg("📥 Ricevuta consegna scaricata: consegnala al docente per l'importazione nel registro.");
-                        }
-                      }}
-                      className="flex-1 py-3 px-4 bg-white dark:bg-[#131820] hover:bg-slate-200/80 dark:hover:bg-[#1B222D] border border-amber-400/50 text-amber-800 dark:text-amber-200 font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Scarica ricevuta (.json)</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleRestart}
-              className="w-full py-4 bg-slate-100 dark:bg-[#1B222D] text-slate-900 dark:text-white font-bold hover:bg-slate-200 dark:hover:bg-slate-700 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.98]"
-            >
-              <span>
-                {pendingCloudSave ? "Torna alla Home (salvataggio registro ancora in sospeso)" : "Concludi e Torna alla Home"}
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Dedicated Desktop Fullscreen Enforcement Modal */}
-      {isFullscreenBlocked && isExamActive && !isAppleMobile() && (
-        <div className="fixed inset-0 bg-slate-900/75 dark:bg-[#080A0E]/95 z-[99998] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm animate-fadeIn">
-          <div className="p-4 bg-amber-500/12 border border-amber-500/35 text-amber-700 dark:text-amber-400 rounded-2xl mb-5">
-            <Maximize2 className="w-10 h-10" />
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2 uppercase tracking-wide">
-            Schermo Intero Obbligatorio
-          </h2>
-          <p className="text-sm text-amber-800 dark:text-amber-200/90 max-w-lg mb-4 leading-relaxed">
-            Sui computer fissi e postazioni PC scolastiche la prova deve svolgersi esclusivamente a <b>Schermo Intero</b> per garantire la regolarità del test ed impedire l'accesso ad altre finestre o applicazioni.
-            <br />
-            <span className="text-rose-700 dark:text-rose-300 font-semibold mt-1.5 inline-block">
-              Attenzione: hai {sev.avvisoMaxSec} secondi per rientrare a schermo intero. Oltre i {sev.avvisoMaxSec} secondi la prova si bloccherà e richiederà lo sblocco del docente.
-            </span>
-          </p>
-          <div className="p-3 bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl text-xs text-slate-700 dark:text-[#C6D0DF] font-mono mb-6 max-w-md">
-            Clicca sul pulsante qui sotto per riattivare immediatamente la modalità a Schermo Intero e continuare il test.
-          </div>
-          <button
-            type="button"
-            onClick={async () => {
-              await requestAppFullScreen();
-              if (isAppFullScreen()) {
-                setIsFullscreenBlocked(false);
-                closeFullscreenExit();
+          }
+        >
+          <StudentResultsView
+            user={user}
+            assignedFila={assignedFila}
+            examType={examType}
+            examData={examData}
+            answers={answers}
+            evaluation={evaluation}
+            studentSelfGrade={studentSelfGrade}
+            behavior={behavior}
+            deferSolutionsSession={deferSolutionsSession}
+            solutionsReleased={solutionsReleased}
+            sessionAutoRelease={sessionAutoRelease}
+            lastBaseSessionExpiryMs={lastBaseSessionExpiryMsRef.current}
+            expiryTime={expiryTime}
+            sessionCreatedAt={sessionCreatedAt}
+            sessionMaxExtendedExpiry={sessionMaxExtendedExpiry}
+            besExtraTimePercent={besExtraTimePercent}
+            unlockSolutionsError={unlockSolutionsError}
+            onRetryUnlockSolutions={() => {
+              setUnlockSolutionsError("");
+              setRemoteSolutionsReady(true);
+              setUnlockRetryNonce((n) => n + 1);
+            }}
+            allowRecoveryPlanSession={allowRecoveryPlanSession}
+            activePlanHtml={activePlanHtml}
+            setActivePlanHtml={setActivePlanHtml}
+            generatingPlan={generatingPlan}
+            setGeneratingPlan={setGeneratingPlan}
+            recoveryProgress={recoveryProgress}
+            setRecoveryProgress={setRecoveryProgress}
+            recoveryAbortRef={recoveryAbortRef}
+            sessionRunId={sessionRunId}
+            sessionPin={sessionPin}
+            resolvedStudentClass={resolvedStudentClass}
+            activeSubmissionId={activeSubmissionId}
+            persistRecoveryPlanToCloud={persistRecoveryPlanToCloud}
+            onInfractionToast={setInfractionToastMsg}
+            onReloadHistory={loadHistory}
+            onAppAlert={(msg) => setAppAlert({ msg })}
+            savingStatus={savingStatus}
+            pendingCloudSave={pendingCloudSave}
+            retryingCloudSave={retryingCloudSave}
+            onRetryCloudSave={() => {
+              if (pendingCloudSave) {
+                void persistEvaluatedSubmissionToCloud(pendingCloudSave.rescue, pendingCloudSave.finalEval);
               }
             }}
-            className="px-6 py-3.5 bg-amber-500 hover:bg-amber-400 text-[#0C0F14] font-bold rounded-xl transition-colors flex items-center gap-2 cursor-pointer text-sm"
-          >
-            <Maximize2 className="w-4 h-4" />
-            <span>Ripristina Schermo Intero e Continua</span>
-          </button>
-        </div>
+            onOpenPrintModal={() => setShowPrintModal(true)}
+            onRestart={handleRestart}
+            GradeCalculationReportComponent={GradeCalculationReport}
+          />
+        </Suspense>
       )}
 
-      {/* Active Exam Split-Screen Blocking Overlay */}
-      {isSplitScreenBlocked && isExamActive && (
-        <div className="fixed inset-0 bg-slate-900/75 dark:bg-[#080A0E]/95 z-[99999] flex flex-col justify-center items-center p-6 text-center leading-relaxed backdrop-blur-sm">
-          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-700 dark:text-rose-400 rounded-2xl mb-6">
-            <AlertTriangle className="w-10 h-10" />
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2 uppercase tracking-wide">
-            SCHERMO CONDIVISO RILEVATO
-          </h2>
-          <p className="text-sm text-rose-800 dark:text-rose-200 max-w-lg mb-4 leading-relaxed">
-            È stata rilevata la modalità split-screen o un'altra applicazione (es. WhatsApp, chat, browser) affiancata al test d'esame.
-            La prova è stata <b>temporaneamente sospesa</b> e la violazione è stata annotata nel registro ufficiale del docente.
-          </p>
-          <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-500/30 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-mono mb-6 max-w-md">
-            Chiudi l'altra applicazione oppure trascina il separatore per espandere il test a tutto schermo.
-          </div>
-          <button
-            type="button"
-            onClick={async () => {
-              if (!isAppleMobile()) await requestAppFullScreen();
-              const next = detectSplitScreenStatus();
+      {/* On-demand overlays (Fullscreen, Split-Screen, Infraction, Missing Questions, Notice History) */}
+      {(isFullscreenBlocked || isSplitScreenBlocked || Boolean(infractionModalMsg) || showMissingQuestionsModal || showNoticeHistory) && (
+        <Suspense fallback={null}>
+          <StudentExamOverlays
+            isFullscreenBlocked={isFullscreenBlocked}
+            isExamActive={isExamActive}
+            avvisoMaxSec={sev.avvisoMaxSec}
+            onRestoreFullscreen={() => {
+              setIsFullscreenBlocked(false);
+              closeFullscreenExit();
+            }}
+            isSplitScreenBlocked={isSplitScreenBlocked}
+            onSplitScreenRecheck={(next) => {
               setSplitScreenInfo(next);
               if (!next.isSplit) {
                 setIsSplitScreenBlocked(false);
               }
             }}
-            className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-          >
-            <Maximize2 className="w-4 h-4" />
-            <span>{isAppleMobile() ? "Ho sistemato: ricontrolla" : "Espandi a Tutto Schermo"}</span>
-          </button>
-        </div>
+            infractionModalMsg={infractionModalMsg}
+            onDismissInfractionModal={() => setInfractionModalMsg(null)}
+            showMissingQuestionsModal={showMissingQuestionsModal}
+            missingQuestionsList={missingQuestionsList}
+            onCloseMissingModal={handleCloseMissingModal}
+            onJumpToMissingQuestion={handleJumpToMissingQuestion}
+            showNoticeHistory={showNoticeHistory}
+            noticeHistory={noticeHistory}
+            onCloseNoticeHistory={() => setShowNoticeHistory(false)}
+          />
+        </Suspense>
       )}
 
       {/* Hard exam lock: leaving the page freezes the exam until the teacher unlocks it directly from the live monitor */}
@@ -10557,122 +7038,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         </div>
       )}
 
-      {/* Screen infraction alerts overlay */}
-      {infractionModalMsg && (
-        <div className="fixed inset-0 bg-rose-50 dark:bg-[#1A080C]/95 z-[9999] flex flex-col justify-center items-center p-6 text-center leading-relaxed">
-          <div className="p-4 bg-rose-500/12 border border-rose-500/35 text-rose-700 dark:text-rose-400 rounded-2xl mb-6">
-            <AlertTriangle className="w-10 h-10" />
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-[#F3F5F8] mb-2 uppercase tracking-wide">
-            NOTIFICA DI VIOLAZIONE
-          </h2>
-          <p className="text-base text-rose-800 dark:text-rose-200 max-w-md mb-8">
-            {infractionModalMsg}
-          </p>
-          <button
-            type="button"
-            onClick={() => { setInfractionModalMsg(null); }}
-            className="px-8 py-3 bg-[#F3F5F8] text-[#0C0F14] font-bold hover:bg-white rounded-xl max-w-xs transition-colors cursor-pointer"
-          >
-            Ho Capito, riprendo il test
-          </button>
-        </div>
-      )}
-
-      {/* Didactic guidance for incomplete questions - in-app, completely isolated from anti-cheat flags */}
-      {showMissingQuestionsModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Quesiti ancora senza risposta"
-          onClick={handleCloseMissingModal}
-          className="fixed inset-0 bg-slate-900/50 dark:bg-[#080A0E]/85 z-[9999] flex flex-col justify-center items-center p-4 sm:p-6 backdrop-blur-sm animate-fadeIn text-left"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-[#131820] border border-amber-500/35 rounded-2xl p-6 sm:p-8 max-w-xl w-full shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col max-h-[90vh]"
-          >
-            {/* Modal Header */}
-            <div className="flex items-start gap-4 mb-4 pb-4 border-b border-[#DCE2EC] dark:border-white/10">
-              <div className="p-3 bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-400 rounded-2xl shrink-0">
-                <AlertCircle className="w-7 h-7" />
-              </div>
-              <div className="flex-1">
-                <h3 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-white">
-                  Completa tutti i quesiti prima di consegnare
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 mt-1 leading-relaxed">
-                  Per procedere con la consegna ufficiale e ricevere la correzione, devi fornire una risposta a ogni domanda della prova.
-                </p>
-              </div>
-            </div>
-
-            {/* Missing Questions Badge Count */}
-            <div className="flex items-center justify-between mb-3 text-xs">
-              <span className="font-semibold text-amber-700 dark:text-amber-300">
-                Quesiti ancora senza risposta ({missingQuestionsList.length}):
-              </span>
-              <span className="text-[11px] text-slate-600 dark:text-slate-400 hidden sm:inline">
-                Clicca su &quot;Vai al quesito&quot; per rispondere subito
-              </span>
-            </div>
-
-            {/* Scrollable Missing Questions List */}
-            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1.5 mb-6 max-h-[380px] scrollbar-thin">
-              {missingQuestionsList.map((item, idx) => (
-                <div
-                  key={item.id || idx}
-                  className="p-3.5 bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 hover:border-amber-500/40 rounded-2xl flex items-center justify-between gap-3 transition-colors group"
-                >
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white font-mono">
-                        {item.label}
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-medium">
-                        {item.domandaTipoLabel}
-                      </span>
-                      {item.sectionTitle && (
-                        <span className="text-[10px] text-slate-600 dark:text-slate-400">
-                          ({item.sectionTitle})
-                        </span>
-                      )}
-                    </div>
-                    {item.domandaText && (
-                      <p className="text-xs text-slate-700 dark:text-slate-300 truncate">
-                        {item.domandaText}
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleJumpToMissingQuestion(item.anchorId)}
-                    className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500 text-amber-700 dark:text-amber-300 hover:text-slate-950 text-xs font-bold transition-all border border-amber-500/30 hover:border-amber-500 shrink-0 flex items-center gap-1 cursor-pointer active:scale-95"
-                  >
-                    <span>Vai al quesito</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {/* Modal Actions */}
-            <div className="pt-4 border-t border-[#DCE2EC] dark:border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <span className="text-[11px] text-slate-600 dark:text-slate-400 text-center sm:text-left">
-                💡 Tutte le tue risposte digitate finora sono già salvate automaticamente.
-              </span>
-              <button
-                type="button"
-                onClick={handleCloseMissingModal}
-                className="w-full sm:w-auto px-6 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm rounded-xl transition-all shadow-lg cursor-pointer active:scale-95 text-center shrink-0"
-              >
-                Torna alla prova e completa i quesiti
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Infraction & Missing Questions overlays moved to lazy StudentExamOverlays */}
       {appAlert && (
         <div
           role="alertdialog"
@@ -10698,7 +7064,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
       {(teacherNoticeBanner || classNoticeBanner) && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100010] w-[calc(100%-2rem)] max-w-xl space-y-2 pointer-events-none">
           {teacherNoticeBanner && (
-            <div className="pointer-events-auto p-3.5 rounded-xl bg-white dark:bg-[#131820] border border-[#818CF8]/50 text-slate-900 dark:text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="pointer-events-auto p-3.5 rounded-xl bg-white dark:bg-[#131820] border border-[#818CF8]/50 text-slate-900 dark:text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn"
+            >
               <div className="flex items-start gap-2.5 text-left">
                 <Info className="w-5 h-5 text-[#4338CA] dark:text-[#818CF8] shrink-0 mt-0.5" />
                 <div>
@@ -10734,7 +7104,11 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
           )}
 
           {classNoticeBanner && (
-            <div className="pointer-events-auto p-3.5 rounded-xl bg-white dark:bg-[#131820] border border-blue-500/45 text-slate-900 dark:text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto p-3.5 rounded-xl bg-white dark:bg-[#131820] border border-blue-500/45 text-slate-900 dark:text-[#F3F5F8] flex items-start justify-between gap-3 shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn"
+            >
               <div className="flex items-start gap-2.5 text-left">
                 <Megaphone className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
                 <div>
@@ -10773,73 +7147,7 @@ export default function StudentView({ user, onLogout, onBack, initialStudentClas
         </div>
       )}
 
-      {/* Persistent Notice History Modal / Drawer during Exam */}
-      {showNoticeHistory && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Centro avvisi del docente"
-          onClick={() => setShowNoticeHistory(false)}
-          className="fixed inset-0 z-[100012] bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.65)] text-left"
-          >
-            <div className="flex items-center justify-between border-b border-[#DCE2EC] dark:border-white/[0.08] pb-3">
-              <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-[#4338CA] dark:text-[#818CF8]" />
-                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F3F5F8] uppercase tracking-wider">
-                  Centro Avvisi del Docente ({noticeHistory.length})
-                </h3>
-              </div>
-              <button
-                type="button"
-                aria-label="Chiudi centro avvisi"
-                onClick={() => setShowNoticeHistory(false)}
-                className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] text-slate-600 dark:text-[#8E9AAE] hover:text-slate-900 dark:hover:text-[#F3F5F8] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-              {noticeHistory.map((item) => (
-                <div
-                  key={item.id}
-                  className={`p-3 rounded-2xl border text-xs space-y-1 ${
-                    item.kind === "teacher"
-                      ? "bg-white dark:bg-[#131820] border-[#818CF8]/35 text-[#4338CA] dark:text-[#C7D2FE]"
-                      : "bg-blue-50/90 dark:bg-blue-950/35 border-blue-500/30 text-blue-900 dark:text-blue-100"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
-                    <span className={item.kind === "teacher" ? "text-[#4338CA] dark:text-[#818CF8]" : "text-blue-700 dark:text-blue-300"}>
-                      {item.kind === "teacher"
-                        ? "📩 Avviso Personale"
-                        : item.targetClass
-                        ? `📢 Classe ${item.targetClass}`
-                        : "📢 Avviso alla Classe"}
-                    </span>
-                    <span className="font-mono text-slate-600 dark:text-slate-400">
-                      {formatItalianDateTime(item.at, "time", "")}
-                    </span>
-                  </div>
-                  <p className="text-sm text-slate-900 dark:text-white leading-relaxed">{item.text}</p>
-                </div>
-              ))}
-            </div>
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={() => setShowNoticeHistory(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-bold cursor-pointer"
-              >
-                Torna alla Prova
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Persistent Notice History Modal moved to lazy StudentExamOverlays */}
 
       {infractionToastMsg && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100015] max-w-md w-[calc(100%-2rem)] px-4 py-2.5 bg-white dark:bg-[#131820] border border-amber-500/45 rounded-xl text-amber-900 dark:text-amber-100 text-xs text-center shadow-[0_16px_48px_rgba(0,0,0,0.6)] animate-fadeIn">

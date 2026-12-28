@@ -21,6 +21,7 @@ import {
   ZeroPiiStudentEntry,
 } from "../utils/zeroPiiRoster";
 import { copyTextToClipboard, downloadBlobFile, isSubmissionPendingGrade } from "../utils";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 
 const REGISTER_PREFS_STORAGE_KEY = "ea_register_export_prefs_v1";
 const VALID_PRESETS = new Set<GradebookExportPreset>(["argo_didup", "classeviva", "axios", "standard"]);
@@ -185,6 +186,11 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
   const [excludePending, setExcludePending] = useState<boolean>(initialPrefs.excludePending);
   const [copiedTsv, setCopiedTsv] = useState<boolean>(false);
   const copyTimerRef = useRef<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useDialogFocusTrap(isOpen, dialogRef, { onEscape: () => onCloseRef.current() });
 
   useEffect(() => {
     saveRegisterPrefs(preset, roundingMode, excludePending);
@@ -195,18 +201,6 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
 
   const validatedCount = useMemo(
     () => submissions.filter((s) => Boolean(s.Convalida_Docente_At)).length,
@@ -295,8 +289,10 @@ export const ElectronicRegisterExportModal: React.FC<ElectronicRegisterExportMod
       className="fixed inset-0 z-[9995] bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-slate-100 dark:bg-[#0D1119] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.7)] overflow-hidden"
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-slate-100 dark:bg-[#0D1119] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.7)] overflow-hidden outline-none"
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#DCE2EC] dark:border-white/[0.08] bg-white dark:bg-[#131820] flex items-center justify-between gap-3">

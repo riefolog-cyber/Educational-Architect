@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { 
   Users, 
   Activity, 
@@ -27,8 +27,6 @@ import {
   BellOff,
   Copy,
   Link2,
-  ChevronDown,
-  ChevronUp,
 } from "lucide-react";
 import { collection, onSnapshot, deleteDoc, doc, updateDoc, getDocs, writeBatch, query, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
@@ -61,6 +59,17 @@ import { parseExamExpiryMs } from "../utils/examTimeGate";
 import { collectExtendedSessionDeadlines } from "../utils/examExpiryGrading";
 import ClassroomPacingStrip from "./ClassroomPacingStrip";
 import type { LivePacingSessionWindow, LivePacingStudentInput } from "../utils/liveClassroomPacing";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import LiveStudentRowCard from "./LiveStudentRowCard";
+
+const ClassroomLiveLockedBanner = lazyWithRetry(
+  () => import("./ClassroomLiveLockedBanner"),
+  "ClassroomLiveLockedBanner"
+);
+const ClassroomLiveRollCallPanel = lazyWithRetry(
+  () => import("./ClassroomLiveRollCallPanel"),
+  "ClassroomLiveRollCallPanel"
+);
 
 interface LiveStudentData {
   id: string;
@@ -1837,6 +1846,81 @@ export default function ClassroomLiveMonitor({
 
   const liveSessions = sessions.filter((s) => (isSessionLive ? isSessionLive(s) : s.active));
 
+  // Stable ref-backed handlers so React.memo(LiveStudentRowCard) skips re-renders for unchanged rows during heartbeats.
+  const rowHandlersRef = useRef({
+    handleRemoteUnlock,
+    handleUnlockAll,
+    handleExtendStudentTime,
+    handleSendNotice,
+    handleClearNotice,
+    handleRemoveStudent,
+    noticeTargetId,
+  });
+  rowHandlersRef.current = {
+    handleRemoteUnlock,
+    handleUnlockAll,
+    handleExtendStudentTime,
+    handleSendNotice,
+    handleClearNotice,
+    handleRemoveStudent,
+    noticeTargetId,
+  };
+
+  const stableRemoteUnlock = useCallback((studentId: string) => {
+    void rowHandlersRef.current.handleRemoteUnlock(studentId);
+  }, []);
+  const stableUnlockAll = useCallback(() => {
+    void rowHandlersRef.current.handleUnlockAll();
+  }, []);
+  const stableExtendStudentTime = useCallback((student: LiveStudentData, minutes: number) => {
+    void rowHandlersRef.current.handleExtendStudentTime(student, minutes);
+  }, []);
+  const stableToggleNotice = useCallback((student: LiveStudentData) => {
+    if (rowHandlersRef.current.noticeTargetId === student.id) {
+      setNoticeTargetId(null);
+      setNoticeText("");
+    } else {
+      setNoticeTargetId(student.id);
+      setNoticeText(student.teacherNotice || "");
+    }
+  }, []);
+  const stableCloseNotice = useCallback(() => {
+    setNoticeTargetId(null);
+    setNoticeText("");
+  }, []);
+  const stableSendNotice = useCallback((studentId: string) => {
+    void rowHandlersRef.current.handleSendNotice(studentId);
+  }, []);
+  const stableClearNotice = useCallback((studentId: string) => {
+    void rowHandlersRef.current.handleClearNotice(studentId);
+  }, []);
+  const stableRemoveStudent = useCallback((studentId: string) => {
+    void rowHandlersRef.current.handleRemoveStudent(studentId);
+  }, []);
+  const stableShowAllClassesLocked = useCallback(() => {
+    setClassFilter("ALL");
+    setFilter("locked");
+  }, []);
+  const stableFilterLocked = useCallback(() => {
+    setFilter("locked");
+  }, []);
+  const stableToggleMissingRollCall = useCallback(() => {
+    setShowMissingRollCall((prev) => !prev);
+  }, []);
+  const stableCopiedMissingList = useCallback(() => {
+    setCopiedMissingList(true);
+    scheduleTimer(() => setCopiedMissingList(false), 1800);
+  }, []);
+  const stableCopiedRollCallCode = useCallback((code: string) => {
+    setCopiedRollCallCode(code);
+    scheduleTimer(() => setCopiedRollCallCode((prev) => (prev === code ? null : prev)), 1600);
+  }, []);
+
+  const allLockedStudents = useMemo(
+    () => resolvedStudents.filter((s) => s.locked),
+    [resolvedStudents]
+  );
+
   // Defense in depth: if monitor opens with no PIN selected while live sessions exist, select the latest one.
   useEffect(() => {
     if (!cleanPin && liveSessions.length > 0 && onSelectPin) {
@@ -2172,7 +2256,11 @@ export default function ClassroomLiveMonitor({
       )}
 
       {noticeError && (
-        <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-800 dark:text-red-200 text-xs flex items-center justify-between gap-2 animate-fadeIn">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="p-3 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-800 dark:text-red-200 text-xs flex items-center justify-between gap-2 animate-fadeIn"
+        >
           <div className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 text-red-700 dark:text-red-400 mt-0.5" />
             <span>{noticeError}</span>
@@ -2180,6 +2268,8 @@ export default function ClassroomLiveMonitor({
           <button
             type="button"
             onClick={() => setNoticeError(null)}
+            aria-label="Chiudi avviso errore"
+            title="Chiudi"
             className="p-1 text-red-700 dark:text-red-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -2596,6 +2686,7 @@ export default function ClassroomLiveMonitor({
           )}
           <button
             type="button"
+            aria-pressed={blindLimMode}
             onClick={() => setBlindLimMode((prev) => !prev)}
             className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
               blindLimMode
@@ -2609,6 +2700,7 @@ export default function ClassroomLiveMonitor({
           </button>
           <button
             type="button"
+            aria-pressed={expirySoundEnabled}
             onClick={() => {
               primeExamAlertAudio();
               const next = !expirySoundEnabled;
@@ -2755,6 +2847,7 @@ export default function ClassroomLiveMonitor({
                 onClick={() => setConfirmClear(false)}
                 disabled={clearing}
                 className="p-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.07] dark:hover:bg-white/10 rounded-lg cursor-pointer transition-colors"
+                aria-label="Annulla svuotamento aula"
                 title="Annulla"
               >
                 <X className="w-3.5 h-3.5" />
@@ -2899,180 +2992,25 @@ export default function ClassroomLiveMonitor({
         </div>
       )}
 
-      {/* Banner if any student is currently locked */}
-      {resolvedStudents.some((s) => s.locked) && (() => {
-        const allLockedList = resolvedStudents.filter((s) => s.locked);
-        const lockedList =
-          classFilter === "ALL"
-            ? allLockedList
-            : allLockedList.filter((s) => normalizeClassLabel(s.studentClass) === classFilter);
-        const otherClassesLockedCount = allLockedList.length - lockedList.length;
-        if (lockedList.length === 0) {
-          return (
-            <div className="p-3 bg-amber-50 dark:bg-amber-950/50 border border-amber-500/40 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-amber-900 dark:text-amber-100 text-xs">
-              <span className="flex items-center gap-2 font-medium">
-                <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                <span>
-                  {otherClassesLockedCount === 1
-                    ? "1 studente è bloccato in un'altra classe di questa sessione."
-                    : `${otherClassesLockedCount} studenti sono bloccati in altre classi di questa sessione.`}
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setClassFilter("ALL");
-                  setFilter("locked");
-                }}
-                className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-900 dark:text-amber-100 font-bold text-[11px] cursor-pointer transition-colors"
-              >
-                Mostra tutte le classi ({allLockedList.length})
-              </button>
-            </div>
-          );
-        }
-        return (
-          <div className="p-4 bg-red-50 dark:bg-red-950/60 border-2 border-red-500/60 rounded-2xl flex flex-col gap-3 text-red-900 dark:text-red-100 animate-fadeIn shadow-xl shadow-red-950/40">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-red-500/20 border border-red-500/40 text-red-700 dark:text-red-400">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
-                    <span>
-                      {lockedList.length === 1
-                        ? `1 studente bloccato: ${getMonitorName(lockedList[0])}`
-                        : classFilter !== "ALL"
-                        ? `${lockedList.length} studenti bloccati nella classe ${classFilter}`
-                        : `${lockedList.length} studenti hanno la prova attualmente bloccata`}
-                    </span>
-                    <span className="text-[11px] uppercase font-mono font-bold text-red-700 dark:text-red-300 tracking-wider">
-                      [Intervento Richiesto]
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-red-800 dark:text-red-200/90 mt-0.5">
-                    {lockedList.length === 1
-                      ? `La prova di ${getMonitorName(lockedList[0])} è in attesa del tuo sblocco. Clicca su "Sblocca" per farlo ripartire istantaneamente.`
-                      : "Gli studenti bloccati visualizzano la schermata di attesa e possono riprendere solo con il tuo sblocco."}
-                    {otherClassesLockedCount > 0 && (
-                      <span className="ml-1.5 text-amber-800 dark:text-amber-200 font-semibold">
-                        (+{otherClassesLockedCount} in altre classi)
-                      </span>
-                    )}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                {lockedList.length === 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => handleRemoteUnlock(lockedList[0].id)}
-                    disabled={Boolean(unlockingId) || unlockingAll}
-                    className="flex-1 sm:flex-initial px-4 py-2 bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-blue-500/20 cursor-pointer disabled:opacity-50"
-                    title={`Sblocca immediatamente la prova di ${getMonitorName(lockedList[0])}`}
-                  >
-                    {unlockSuccessId === lockedList[0].id ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        <span>{getMonitorName(lockedList[0])} Sbloccato ✓</span>
-                      </>
-                    ) : unlockingId === lockedList[0].id ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Sblocco in corso...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock className="w-4 h-4" />
-                        <span>Sblocca {getMonitorName(lockedList[0])}</span>
-                      </>
-                    )}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleUnlockAll}
-                    disabled={unlockingAll || Boolean(unlockingId)}
-                    className="flex-1 sm:flex-initial px-4 py-2 bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-blue-500/20 cursor-pointer disabled:opacity-50"
-                    title={
-                      classFilter !== "ALL"
-                        ? `Sblocca simultaneamente gli studenti bloccati della classe ${classFilter}`
-                        : "Sblocca simultaneamente tutti gli studenti bloccati di questa sessione"
-                    }
-                  >
-                    {unlockAllSuccess ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        <span>{classFilter !== "ALL" ? `Classe ${classFilter} Sbloccata ✓` : "Tutta l'Aula Sbloccata ✓"}</span>
-                      </>
-                    ) : unlockingAll ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Sblocco in corso...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock className="w-4 h-4" />
-                        <span>
-                          {classFilter !== "ALL"
-                            ? `Sblocca Classe ${classFilter} (${lockedList.length})`
-                            : `Sblocca Tutta l'Aula (${lockedList.length})`}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setFilter("locked")}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer border ${
-                    filter === "locked"
-                      ? "bg-white text-slate-950 border-white"
-                      : "bg-red-500/20 hover:bg-red-500/30 border-red-500/40 text-red-900 dark:text-red-100"
-                  }`}
-                >
-                  Filtra Bloccati ({lockedList.length})
-                </button>
-              </div>
-            </div>
-
-            {/* Quick individual unlock buttons if multiple students are locked */}
-            {lockedList.length > 1 && (
-              <div className="pt-2 border-t border-red-500/30 flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] text-red-800 dark:text-red-200/90 font-medium">Sblocca singolo:</span>
-                {lockedList.map((ls) => (
-                  <button
-                    key={ls.id}
-                    type="button"
-                    onClick={() => handleRemoteUnlock(ls.id)}
-                    disabled={Boolean(unlockingId) || unlockingAll}
-                    className="px-2.5 py-1 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/50 text-blue-800 dark:text-blue-200 hover:text-slate-900 dark:hover:text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
-                    title={`Sblocca solo ${getMonitorName(ls)}`}
-                  >
-                    {unlockSuccessId === ls.id ? (
-                      <>
-                        <Check className="w-3 h-3 text-blue-700 dark:text-blue-400" />
-                        <span>{getMonitorName(ls)} ✓</span>
-                      </>
-                    ) : unlockingId === ls.id ? (
-                      <>
-                        <RefreshCw className="w-3 h-3 animate-spin" />
-                        <span>{getMonitorName(ls)}...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock className="w-3 h-3 text-blue-700 dark:text-blue-400" />
-                        <span>Sblocca {getMonitorName(ls)}</span>
-                      </>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      {/* Banner if any student is currently locked (lazy-loaded on demand) */}
+      {allLockedStudents.length > 0 && (
+        <Suspense fallback={null}>
+          <ClassroomLiveLockedBanner
+            allLockedList={allLockedStudents}
+            classFilter={classFilter}
+            filter={filter}
+            unlockingId={unlockingId}
+            unlockSuccessId={unlockSuccessId}
+            unlockingAll={unlockingAll}
+            unlockAllSuccess={unlockAllSuccess}
+            getMonitorName={getMonitorName}
+            onShowAllClassesLocked={stableShowAllClassesLocked}
+            onFilterLocked={stableFilterLocked}
+            onRemoteUnlock={stableRemoteUnlock}
+            onUnlockAll={stableUnlockAll}
+          />
+        </Suspense>
+      )}
 
       {/* Metric Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -3167,99 +3105,21 @@ export default function ClassroomLiveMonitor({
         </button>
       </div>
 
-      {/* Zero-PII Client-Side Live Roll Call (Domain 1 only — respects LIM Blind Mode) */}
-      {activeRollCall && (() => {
-        const rollCall = activeRollCall;
-        const missingCount = rollCall.missingEntries.length;
-        return (
-          <div className="p-3.5 rounded-2xl bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.08] space-y-2.5 animate-fadeIn">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs flex-wrap">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] px-2 py-0.5 rounded-md bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25">
-                  Appello Pseudonimizzazione · {rollCall.targetClasses.join(", ")}
-                </span>
-                <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-[#F3F5F8]">
-                  {rollCall.presentCount}/{rollCall.expectedTotal} presenti
-                </span>
-                {missingCount === 0 ? (
-                  <span className="text-blue-700 dark:text-blue-300 font-medium">Tutti gli alunni della classe risultano connessi.</span>
-                ) : (
-                  <span className="text-amber-700 dark:text-amber-300 font-medium">
-                    · {missingCount} {missingCount === 1 ? "non ancora connesso" : "non ancora connessi"}
-                  </span>
-                )}
-              </div>
-              {missingCount > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const items = rollCall.missingEntries.map((e) =>
-                        blindLimMode ? e.code : `${e.fullName} (${e.code})`
-                      );
-                      const summaryText = `Assenti verifica ${rollCall.targetClasses.join(", ")} (${missingCount}/${rollCall.expectedTotal}): ${items.join(", ")}`;
-                      const ok = await copyTextToClipboard(summaryText);
-                      if (ok) {
-                        setCopiedMissingList(true);
-                        scheduleTimer(() => setCopiedMissingList(false), 1800);
-                      }
-                    }}
-                    title="Copia l'elenco degli assenti pronto da incollare sul registro di classe"
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-200/80 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    {copiedMissingList ? (
-                      <Check className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#4338CA] dark:text-[#818CF8]" />
-                    )}
-                    <span>{copiedMissingList ? "Elenco copiato!" : `Copia assenti (${missingCount})`}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowMissingRollCall((prev) => !prev)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#1B222D] hover:bg-slate-200/80 dark:hover:bg-[#242D3B] border border-[#DCE2EC] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <span>{showMissingRollCall ? "Nascondi mancanti" : "Mostra mancanti"}</span>
-                    {showMissingRollCall ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              )}
-            </div>
-            {showMissingRollCall && missingCount > 0 && (
-              <div className="pt-2 border-t border-slate-200/90 dark:border-white/[0.07] flex flex-wrap gap-1.5">
-                {rollCall.missingEntries.map((entry) => {
-                  const isCopied = copiedRollCallCode === entry.code;
-                  return (
-                    <button
-                      key={entry.code}
-                      type="button"
-                      onClick={async () => {
-                        const ok = await copyTextToClipboard(entry.code);
-                        if (ok) {
-                          setCopiedRollCallCode(entry.code);
-                          scheduleTimer(() => setCopiedRollCallCode((prev) => (prev === entry.code ? null : prev)), 1600);
-                        }
-                      }}
-                      title="Clicca per copiare il codice anonimo dell'alunno (utile se ha smarrito il talloncino)"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-200/80 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] hover:border-blue-500/35 text-xs transition-colors cursor-pointer"
-                    >
-                      <span className="font-mono font-bold text-blue-700 dark:text-blue-300 tabular-nums">{entry.code}</span>
-                      {!blindLimMode && (
-                        <span className="text-slate-700 dark:text-[#C6D0DF] font-medium max-w-[160px] truncate">{entry.fullName}</span>
-                      )}
-                      {isCopied ? (
-                        <Check className="w-3 h-3 text-blue-700 dark:text-blue-400 shrink-0" />
-                      ) : (
-                        <Copy className="w-2.5 h-2.5 text-slate-500 dark:text-[#6F7B91] shrink-0" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      {/* Zero-PII Client-Side Live Roll Call (lazy-loaded when active) */}
+      {activeRollCall && (
+        <Suspense fallback={null}>
+          <ClassroomLiveRollCallPanel
+            rollCall={activeRollCall}
+            blindLimMode={blindLimMode}
+            showMissingRollCall={showMissingRollCall}
+            copiedMissingList={copiedMissingList}
+            copiedRollCallCode={copiedRollCallCode}
+            onToggleMissingRollCall={stableToggleMissingRollCall}
+            onCopiedMissingList={stableCopiedMissingList}
+            onCopiedRollCallCode={stableCopiedRollCallCode}
+          />
+        </Suspense>
+      )}
 
       {/* Proactive Live Classroom Pacing & Silent-Stall Strip */}
       <ClassroomPacingStrip
@@ -3465,9 +3325,6 @@ export default function ClassroomLiveMonitor({
           <div className="divide-y divide-slate-200/80 dark:divide-white/5">
             {filteredStudents.map((student) => {
               const isOffline = student.status === "offline";
-              const splitAttempts = student.splitScreenAttempts || 0;
-              const hasAlerts = !isOffline && (student.tabSwitches > 0 || student.pasteAttempts > 0 || splitAttempts > 0);
-              const percent = Math.min(100, Math.max(0, student.currentProgressPercent || 0));
               const track = progressChangedAtRef.current[student.id];
               const stagnantMs = track ? currentTime - track.changedAt : 0;
               const isStuck =
@@ -3476,432 +3333,69 @@ export default function ClassroomLiveMonitor({
                 student.status !== "submitted" &&
                 student.answeredCount < student.totalQuestions &&
                 stagnantMs >= 3 * 60 * 1000;
-              const hasBreakdown =
-                typeof student.mcDoneCount === "number" || typeof student.openDoneCount === "number";
+
+              let extraTimeBadge: { label: string; title: string } | null = null;
+              if (student.extendedExpiryIso) {
+                const extMs = parseExamExpiryMs(student.extendedExpiryIso, currentTime);
+                if (extMs !== null) {
+                  const baseRef = student.besExpiryIso || activeMonitoredSession?.expiry || "";
+                  const baseMs = baseRef ? parseExamExpiryMs(baseRef, currentTime) : null;
+                  const extraMins =
+                    baseMs !== null && extMs > baseMs
+                      ? Math.max(1, Math.round((extMs - baseMs) / 60000))
+                      : null;
+                  extraTimeBadge = {
+                    label: extraMins ? `+${extraMins}m extra` : "Tempo extra",
+                    title: `Scadenza individuale estesa alle ${new Date(extMs).toLocaleTimeString("it-IT", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}`,
+                  };
+                }
+              }
+
+              const teacherNoticeAcked = isIsoAtOrAfter(student.teacherNoticeAckAt, student.teacherNoticeAt);
+              const classNoticeAcked = Boolean(
+                activeClassNotice &&
+                  isIsoAtOrAfter(student.classNoticeAckAt, activeClassNotice.at) &&
+                  (!activeClassNotice.targetClass ||
+                    normalizeClassLabel(student.studentClass) === activeClassNotice.targetClass)
+              );
 
               return (
-                <div
+                <LiveStudentRowCard
                   key={student.id}
-                  className={`p-4 transition-all flex flex-col gap-3 rounded-2xl mx-2 my-2 border ${
-                    student.locked
-                      ? "bg-red-50 dark:bg-red-950/50 border-red-500/70 ring-2 ring-red-500/40 shadow-lg shadow-red-950/50 hover:bg-red-100/80 dark:hover:bg-red-950/60"
-                      : student.status === "submitted"
-                      ? "bg-blue-50/80 dark:bg-blue-950/25 border-blue-500/40 shadow-sm shadow-blue-950/30 hover:bg-blue-100/80 dark:hover:bg-blue-950/35 hover:border-blue-500/60"
-                      : hasAlerts
-                      ? "bg-red-500/5 border-red-500/20 hover:bg-red-500/10"
-                      : isStuck
-                      ? "bg-amber-50/80 dark:bg-amber-950/25 border-amber-500/35 hover:bg-amber-100/80 dark:hover:bg-amber-950/35"
-                      : "bg-white/80 dark:bg-[#131820]/40 border-slate-200/80 dark:border-white/5 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.04] hover:border-slate-300 dark:hover:border-white/15"
-                  } ${isOffline && !student.locked ? "opacity-55" : ""}`}
-                >
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 w-full">
-                    {/* Student identity */}
-                    <div className="min-w-[220px] max-w-md">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                            student.status === "submitted"
-                              ? "bg-blue-400"
-                              : student.locked
-                              ? "bg-rose-500"
-                              : isOffline
-                              ? "bg-slate-600"
-                              : isStuck
-                              ? "bg-amber-400"
-                              : "bg-blue-400/80"
-                          }`}
-                          title={student.locked ? "Prova bloccata" : student.status === "submitted" ? "Prova consegnata con successo" : isOffline ? "Segnale perso: alunno non connesso" : isStuck ? "Nessun avanzamento negli ultimi 3 minuti" : "Connesso e attivo"}
-                        />
-                        <div>
-                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
-                            <span className={blindLimMode ? "font-mono text-amber-700 dark:text-amber-300" : ""}>
-                              {getMonitorName(student)}
-                            </span>
-                            {student.studentClass && (
-                              <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-800 dark:text-blue-200 border border-blue-500/30">
-                                {student.studentClass}
-                              </span>
-                            )}
-                            {student.assignedFila && (
-                              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                                student.assignedFila === "B"
-                                  ? "bg-[#818CF8]/15 text-[#4338CA] dark:text-[#A5B4FC] border-[#818CF8]/35"
-                                  : "bg-sky-500/20 text-sky-800 dark:text-sky-200 border-sky-500/35"
-                              }`}>
-                                Fila {student.assignedFila}
-                              </span>
-                            )}
-                            {student.extendedExpiryIso && (() => {
-                              const extMs = parseExamExpiryMs(student.extendedExpiryIso, currentTime);
-                              if (extMs === null) return null;
-                              const baseRef = student.besExpiryIso || activeMonitoredSession?.expiry || "";
-                              const baseMs = baseRef ? parseExamExpiryMs(baseRef, currentTime) : null;
-                              const extraMins = baseMs !== null && extMs > baseMs
-                                ? Math.max(1, Math.round((extMs - baseMs) / 60000))
-                                : null;
-                              return (
-                                <span
-                                  className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-800 dark:text-sky-200 border border-sky-400/35"
-                                  title={`Scadenza individuale estesa alle ${new Date(extMs).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}`}
-                                >
-                                  {extraMins ? `+${extraMins}m extra` : "Tempo extra"}
-                                </span>
-                              );
-                            })()}
-                            {student.status === "submitted" && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-blue-500/25 text-blue-800 dark:text-blue-200 border border-blue-500/40 flex items-center gap-1 shadow-xs">
-                                <CheckCircle2 className="w-3 h-3 text-blue-700 dark:text-blue-400" />
-                                Consegnato ✓
-                              </span>
-                            )}
-                            {student.status === "self_evaluating" && (
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                                Autovalutazione
-                              </span>
-                            )}
-                            {student.status === "waiting" && (
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30">
-                                In attesa di inizio
-                              </span>
-                            )}
-                            {isStuck && (
-                              <span
-                                className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40"
-                                title="Lo studente è fermo sullo stesso numero di risposte da oltre 3 minuti"
-                              >
-                                Fermo &gt;3m
-                              </span>
-                            )}
-                            {student.locked && (
-                              <span
-                                className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-red-500/20 text-red-800 dark:text-red-100 border border-red-500/50 flex items-center gap-1"
-                                title={blindLimMode ? "Prova bloccata" : (student.lockReason || "Prova bloccata: lo studente ha lasciato la pagina")}
-                              >
-                                <Lock className="w-3 h-3 text-red-700 dark:text-red-300" />
-                                PROVA BLOCCATA
-                              </span>
-                            )}
-                            {isOffline && (
-                              <span className="text-[10px] font-normal px-2 py-0.5 rounded-lg bg-slate-500/20 text-slate-700 dark:text-slate-300 border border-slate-500/30">
-                                {student.locked ? "Riconnessione..." : "Non connesso"}
-                              </span>
-                            )}
-                          </h4>
-                          <p className="text-[10px] text-slate-600 dark:text-[#8E9AAE] font-mono mt-0.5">
-                            {blindLimMode
-                              ? "Identità nascosta (Modalità LIM)"
-                              : formatSubmissionEmailOrCode(student, { prefix: "Pseudonimizzazione · " })}
-                          </p>
-                          {student.teacherNotice && (
-                            <p
-                              className="text-[10px] text-[#4338CA] dark:text-[#A5B4FC] mt-1 flex items-center gap-1.5 truncate max-w-xs"
-                              title={blindLimMode ? "Avviso personale inviato" : student.teacherNotice}
-                            >
-                              <MessageSquare className="w-3 h-3 shrink-0" />
-                              <span className="truncate">
-                                {blindLimMode
-                                  ? "Avviso docente attivo (LIM Cieca)"
-                                  : `Avviso inviato: “${student.teacherNotice}”`}
-                              </span>
-                              {isIsoAtOrAfter(student.teacherNoticeAckAt, student.teacherNoticeAt) && (
-                                  <span className="px-1.5 py-0.5 rounded bg-blue-500/20 border border-blue-500/35 text-blue-700 dark:text-blue-300 font-mono text-[9px] font-bold shrink-0">
-                                    ✓ Letto
-                                  </span>
-                                )}
-                            </p>
-                          )}
-                          {activeClassNotice &&
-                            isIsoAtOrAfter(student.classNoticeAckAt, activeClassNotice.at) &&
-                            (!activeClassNotice.targetClass ||
-                              normalizeClassLabel(student.studentClass) === activeClassNotice.targetClass) && (
-                              <p className="text-[10px] text-blue-700 dark:text-blue-300 mt-0.5 flex items-center gap-1">
-                                <span className="px-1.5 py-0.5 rounded bg-blue-500/20 border border-blue-500/35 text-blue-800 dark:text-blue-200 font-mono text-[9px] font-bold">
-                                  ✓ Letto avviso classe
-                                </span>
-                              </p>
-                            )}
-                        </div>
-                      </div>
-
-                      {/* Prominent lock details banner if student is locked */}
-                      {student.locked && (
-                        <div className="mt-2.5 p-2 rounded-xl bg-red-50 dark:bg-red-950/80 border border-red-500/40 text-[11px] text-red-900 dark:text-red-100 flex items-start gap-2">
-                          <AlertCircle className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="font-bold text-red-700 dark:text-red-300">Motivo del blocco: </span>
-                            <span className="text-red-900 dark:text-red-100">
-                              {blindLimMode
-                                ? "Dettaglio nascosto (Modalità LIM Cieca attiva)"
-                                : (student.lockReason || "Perdita di focus dalla finestra o uscita schermo intero")}
-                            </span>
-                            {student.lockedAt && (
-                              <span className="text-[10px] text-red-700/90 dark:text-red-300/80 font-mono ml-2">
-                                (bloccato da {getRelativeTime(student.lockedAt)})
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Progress bar */}
-                    <div className="w-full sm:w-56 space-y-1">
-                      <div className="flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400">
-                        <span className="font-medium">Avanzamento:</span>
-                        <span className="font-mono text-slate-900 dark:text-white font-bold">
-                          {Math.min(student.answeredCount, student.totalQuestions)}/{student.totalQuestions} ({percent}%)
-                        </span>
-                      </div>
-                      <div className="h-2 w-full bg-slate-100 dark:bg-[#0C0F14] rounded-full overflow-hidden border border-[#DCE2EC] dark:border-white/[0.08]">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${
-                            student.status === "submitted"
-                              ? "bg-blue-400"
-                              : percent > 75
-                              ? "bg-blue-400/90"
-                              : percent > 40
-                              ? "bg-blue-500/80"
-                              : "bg-[#818CF8]"
-                          }`}
-                          style={{ width: `${percent}%` }}
-                        />
-                      </div>
-                      {hasBreakdown && (
-                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-600 dark:text-slate-400">
-                          <span>Chiuse: <b className="text-slate-800 dark:text-slate-200">{student.mcDoneCount ?? 0}</b></span>
-                          <span>Aperte: <b className="text-slate-800 dark:text-slate-200">{student.openDoneCount ?? 0}</b></span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Anti-cheat report & Actions */}
-                    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-between sm:justify-end w-full sm:w-auto">
-                      {student.locked && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoteUnlock(student.id)}
-                          disabled={Boolean(unlockingId) || unlockingAll}
-                          className="px-3.5 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md shadow-blue-500/25 transition-all hover:scale-105 active:scale-95 disabled:opacity-50 shrink-0"
-                          title={`Sblocca la prova di ${getMonitorName(student)} con 1 click`}
-                        >
-                          {unlockSuccessId === student.id ? (
-                            <>
-                              <Check className="w-4 h-4 text-blue-950" />
-                              <span>Sbloccato ✓</span>
-                            </>
-                          ) : unlockingId === student.id ? (
-                            <>
-                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              <span>Sblocco...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Unlock className="w-3.5 h-3.5" />
-                              <span>Sblocca Alunno</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-                      {student.status === "submitted" ? (
-                        <div className="px-2.5 py-1 rounded-xl bg-blue-500/20 border border-blue-500/40 text-blue-700 dark:text-blue-300 text-[11px] font-semibold flex items-center gap-1.5 shadow-xs">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
-                          <span>Consegna Registrata</span>
-                        </div>
-                      ) : hasAlerts ? (
-                        blindLimMode ? (
-                          <div className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px] font-semibold flex items-center gap-1.5">
-                            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" />
-                            <span>Nota monitor (LIM Cieca)</span>
-                          </div>
-                        ) : (
-                          <div className="px-2.5 py-1 rounded-xl bg-red-500/15 border border-red-500/30 text-red-700 dark:text-red-300 text-[11px] font-semibold flex items-center gap-1.5">
-                            <AlertTriangle className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />
-                            <span>
-                              {[
-                                student.tabSwitches > 0 ? `${student.tabSwitches} uscite` : "",
-                                student.pasteAttempts > 0 ? `${student.pasteAttempts} incolla bloccati` : "",
-                                splitAttempts > 0 ? `${splitAttempts} split/schermo intero` : "",
-                              ]
-                                .filter(Boolean)
-                                .join(", ")}
-                            </span>
-                          </div>
-                        )
-                      ) : isOffline ? (
-                        <div className="px-2.5 py-1 rounded-xl bg-slate-500/10 border border-slate-500/20 text-slate-600 dark:text-slate-400 text-[10px] font-medium flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          <span>Segnale perso</span>
-                        </div>
-                      ) : (
-                        <div className="px-2.5 py-1 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-700 dark:text-blue-300 text-[10px] font-medium flex items-center gap-1.5">
-                          <Activity className="w-3 h-3 text-blue-700 dark:text-blue-400" />
-                          <span>In prova regolare</span>
-                        </div>
-                      )}
-
-                      {student.status !== "submitted" && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleExtendStudentTime(student, 5)}
-                            disabled={Boolean(extendingId)}
-                            title={`Concedi +5 minuti extra individuali a ${getMonitorName(student)}`}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer transition-colors border disabled:opacity-50 ${
-                              extendedOk?.id === student.id && extendedOk.minutes === 5
-                                ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/30"
-                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-blue-500/20 text-slate-700 dark:text-slate-300 hover:text-blue-800 dark:hover:text-blue-200 border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/40"
-                            }`}
-                          >
-                            {extendedOk?.id === student.id && extendedOk.minutes === 5 ? "+5m ✓" : "+5m"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleExtendStudentTime(student, 10)}
-                            disabled={Boolean(extendingId)}
-                            title={`Concedi +10 minuti extra individuali a ${getMonitorName(student)}`}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer transition-colors border disabled:opacity-50 ${
-                              extendedOk?.id === student.id && extendedOk.minutes === 10
-                                ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/30"
-                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-blue-500/20 text-slate-700 dark:text-slate-300 hover:text-blue-800 dark:hover:text-blue-200 border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/40"
-                            }`}
-                          >
-                            {extendedOk?.id === student.id && extendedOk.minutes === 10 ? "+10m ✓" : "+10m"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (noticeTargetId === student.id) {
-                                setNoticeTargetId(null);
-                                setNoticeText("");
-                              } else {
-                                setNoticeTargetId(student.id);
-                                setNoticeText(student.teacherNotice || "");
-                              }
-                            }}
-                            title={`Invia un messaggio mirato a ${getMonitorName(student)}`}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                              noticeSentId === student.id
-                                ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30"
-                                : noticeTargetId === student.id
-                                ? "bg-[#818CF8]/20 text-[#4338CA] dark:text-[#A5B4FC] border border-[#818CF8]/45"
-                                : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-[#818CF8]/15 text-slate-700 dark:text-slate-300 hover:text-[#4338CA] dark:hover:text-[#A5B4FC] border border-[#DCE2EC] dark:border-white/10"
-                            }`}
-                          >
-                            {noticeSentId === student.id ? <Check className="w-3 h-3" /> : <MessageSquare className="w-3 h-3" />}
-                            <span>{noticeSentId === student.id ? "Inviato" : "Avviso"}</span>
-                          </button>
-                          {!student.locked && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoteUnlock(student.id)}
-                              disabled={Boolean(unlockingId) || unlockingAll}
-                              title={`Re-invia segnale di sblocco a ${getMonitorName(student)} se il dispositivo risulta ancora bloccato`}
-                              className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors shrink-0 disabled:opacity-50 ${
-                                unlockSuccessId === student.id
-                                  ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/35"
-                                  : "bg-slate-900/[0.03] dark:bg-white/5 hover:bg-blue-500/15 text-slate-600 dark:text-slate-300 hover:text-blue-800 dark:hover:text-blue-200 border border-[#DCE2EC] dark:border-white/10 hover:border-blue-500/35"
-                              }`}
-                            >
-                              {unlockSuccessId === student.id ? (
-                                <Check className="w-3 h-3" />
-                              ) : unlockingId === student.id ? (
-                                <RefreshCw className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Unlock className="w-3 h-3" />
-                              )}
-                              <span>{unlockSuccessId === student.id ? "Re-inviato" : "Forza sblocco"}</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Relative heartbeat */}
-                      <span className="text-[10px] text-slate-500 font-mono w-16 text-right shrink-0">
-                        {getStudentRelativeTime(student)}
-                      </span>
-
-                      {/* Remove single student button (for offline, finished or ghost entries) */}
-                      {(isOffline || student.status === "submitted") && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveStudent(student.id)}
-                          disabled={removingId === student.id}
-                          title={`Rimuovi ${getMonitorName(student)} da questo monitor d'aula`}
-                          className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-40"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {noticeTargetId === student.id && (
-                    <div className="space-y-2 pt-2 border-t border-[#DCE2EC] dark:border-white/10">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[9px] font-mono uppercase font-bold text-slate-600 dark:text-[#8E9AAE]">Rapidi:</span>
-                        {INDIVIDUAL_NOTICE_PRESETS.map((p) => (
-                          <button
-                            key={p}
-                            type="button"
-                            onClick={() => setNoticeText(p)}
-                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#0C0F14] hover:bg-slate-100 dark:hover:bg-[#1B222D] border border-[#DCE2EC] dark:border-white/[0.08] text-[10px] text-slate-700 dark:text-[#C6D0DF] hover:text-slate-900 dark:hover:text-[#F3F5F8] cursor-pointer"
-                          >
-                            {p}
-                          </button>
-                        ))}
-                      </div>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          handleSendNotice(student.id);
-                        }}
-                        className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-                      >
-                        <input
-                          type="text"
-                          aria-label="Messaggio di avviso rapido per lo studente"
-                          value={noticeText}
-                          onChange={(e) => setNoticeText(e.target.value)}
-                          placeholder={`Scrivi un avviso rapido a ${getMonitorName(student)} (es. 'Mancano 5 minuti, procedi alla consegna')...`}
-                          maxLength={280}
-                          autoFocus
-                          className="flex-1 px-3 py-1.5 text-xs bg-slate-100 dark:bg-[#0C0F14] border border-[#818CF8]/40 focus:border-[#818CF8] rounded-lg text-slate-900 dark:text-white outline-none"
-                        />
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="submit"
-                            disabled={sendingNotice || !noticeText.trim()}
-                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          >
-                            <Send className="w-3 h-3" />
-                            <span>{sendingNotice ? "Invio..." : "Invia"}</span>
-                          </button>
-                          {student.teacherNotice && (
-                            <button
-                              type="button"
-                              onClick={() => handleClearNotice(student.id)}
-                              disabled={clearingNoticeId === student.id || sendingNotice}
-                              title="Rimuovi l'avviso dallo schermo dello studente"
-                              className="px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-700 dark:text-red-300 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                            >
-                              {clearingNoticeId === student.id ? "..." : "Rimuovi"}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNoticeTargetId(null);
-                              setNoticeText("");
-                            }}
-                            className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/5 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </form>
-                    </div>
-                  )}
-                </div>
+                  student={student}
+                  displayName={getMonitorName(student)}
+                  blindLimMode={blindLimMode}
+                  isStuck={isStuck}
+                  relativeHeartbeat={getStudentRelativeTime(student)}
+                  lockedDurationText={student.locked && student.lockedAt ? getRelativeTime(student.lockedAt) : null}
+                  extraTimeBadge={extraTimeBadge}
+                  teacherNoticeAcked={teacherNoticeAcked}
+                  classNoticeAcked={classNoticeAcked}
+                  anyUnlocking={Boolean(unlockingId) || unlockingAll}
+                  isUnlocking={unlockingId === student.id}
+                  isUnlockSuccess={unlockSuccessId === student.id}
+                  anyExtending={Boolean(extendingId)}
+                  extendedOkMinutes={extendedOk?.id === student.id ? extendedOk.minutes : null}
+                  isNoticeOpen={noticeTargetId === student.id}
+                  isNoticeSent={noticeSentId === student.id}
+                  isClearingNotice={clearingNoticeId === student.id}
+                  isRemoving={removingId === student.id}
+                  noticeText={noticeTargetId === student.id ? noticeText : ""}
+                  sendingNotice={noticeTargetId === student.id ? sendingNotice : false}
+                  individualNoticePresets={INDIVIDUAL_NOTICE_PRESETS}
+                  forceUnlockLabel="Forza sblocco"
+                  onNoticeTextChange={setNoticeText}
+                  onRemoteUnlock={stableRemoteUnlock}
+                  onExtendStudentTime={stableExtendStudentTime}
+                  onToggleNotice={stableToggleNotice}
+                  onCloseNotice={stableCloseNotice}
+                  onSendNotice={stableSendNotice}
+                  onClearNotice={stableClearNotice}
+                  onRemoveStudent={stableRemoveStudent}
+                />
               );
             })}
           </div>

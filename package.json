@@ -15,6 +15,7 @@
     "lint:rules": "eslint firestore.rules",
     "check:secrets": "tsx scripts/check-secrets.ts",
     "test:grades": "tsx scripts/grade-tests.ts",
+    "test:client": "tsx scripts/client-behavior-tests.ts",
     "test:server": "tsx scripts/server-tests.ts",
     "test:smoke": "tsx scripts/smoke-e2e.ts",
     "test:e2e:browser": "node scripts/e2e-browser.mjs",

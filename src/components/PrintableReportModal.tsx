@@ -22,6 +22,7 @@ import { getSubmissionBlindCode } from "../utils/privacyPseudonym";
 import { resolveSubmissionClass, UNSPECIFIED_CLASS_LABEL } from "../utils/classGrouping";
 import { normalizeQuestionImage } from "../utils/googleFormsLink";
 import { extractZeroPiiCodeFromEntity, isZeroPiiSubmission } from "../utils/zeroPiiRoster";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 
 interface PrintableReportModalProps {
   isOpen: boolean;
@@ -69,19 +70,17 @@ export default function PrintableReportModal({
   const [includeRecoveryPlan, setIncludeRecoveryPlan] = useState(true);
   const [includeSignatures, setIncludeSignatures] = useState(true);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useDialogFocusTrap(isOpen, dialogRef, { onEscape: () => onCloseRef.current() });
 
   useEffect(() => {
     if (!isOpen) return;
     document.body.classList.add("printing-report-modal");
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.classList.remove("printing-report-modal");
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [isOpen]);
 
@@ -200,7 +199,11 @@ export default function PrintableReportModal({
       className="printable-report-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm overflow-y-auto animate-fadeIn"
     >
       {/* Container */}
-      <div className="printable-report-shell bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="printable-report-shell bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto outline-none"
+      >
         {/* Modal Top Bar (Hidden during actual print) */}
         <div className="print:hidden p-4 bg-slate-100 dark:bg-[#0C0F14] border-b border-[#DCE2EC] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">

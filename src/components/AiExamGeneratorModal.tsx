@@ -7,6 +7,8 @@ import { validateExamKeysForLaunch } from "../utils/examSecurity";
 import { collectExamMultipleChoice, collectQuizOpenEnded, evaluateMcSelection, isWorkbookExamData, safeParseJson } from "../utils";
 import { getAuthHeaders } from "../firebase";
 import { AiModalPrefill } from "../types";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
+import { handleTablistKeyDown } from "../utils/tablistKeyboard";
 
 const MAX_TEXT_UPLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -63,6 +65,7 @@ export default function AiExamGeneratorModal({
   const [generateParallelVariant, setGenerateParallelVariant] = useState<boolean>(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeFileReaderRef = useRef<FileReader | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const isOpenRef = useRef<boolean>(isOpen);
   isOpenRef.current = isOpen;
   const parsedYoutube = parseYoutubeUrl(youtubeUrlInput);
@@ -101,6 +104,12 @@ export default function AiExamGeneratorModal({
     setGeneratedResult(null);
     onClose();
   };
+
+  useDialogFocusTrap(isOpen, dialogRef, {
+    onEscape: () => {
+      if (!isLoading) handleCloseModal();
+    },
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -573,7 +582,11 @@ export default function AiExamGeneratorModal({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm animate-fadeIn"
     >
-      <div className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-left">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-left outline-none"
+      >
         {/* Header */}
         <div className="p-5 border-b border-[#DCE2EC] dark:border-white/[0.08] flex items-center justify-between bg-slate-100 dark:bg-[#0C0F14]">
           <div className="flex items-center gap-3">
@@ -606,7 +619,12 @@ export default function AiExamGeneratorModal({
         {/* Content */}
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
           {error && (
-            <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-2xl flex items-start gap-2 text-red-700 dark:text-red-300">
+            <div
+              id="ai-exam-gen-error"
+              role="alert"
+              aria-live="assertive"
+              className="p-3 bg-red-500/10 border border-red-500/30 rounded-2xl flex items-start gap-2 text-red-700 dark:text-red-300"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -615,9 +633,17 @@ export default function AiExamGeneratorModal({
           {!generatedResult ? (
             <>
               {/* Source selection: topic/text vs PDF/notes vs video transcript */}
-              <div className="grid grid-cols-3 p-1 bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 rounded-2xl text-xs font-semibold gap-1">
+              <div
+                role="tablist"
+                aria-label="Sorgente contenuti verifica IA"
+                onKeyDown={handleTablistKeyDown}
+                className="grid grid-cols-3 p-1 bg-slate-50 dark:bg-[#0C0F14]/70 border border-[#DCE2EC] dark:border-white/10 rounded-2xl text-xs font-semibold gap-1"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={sourceTab === "topic"}
+                  tabIndex={sourceTab === "topic" ? 0 : -1}
                   onClick={() => {
                     abortActiveFileReader();
                     setSourceTab("topic");
@@ -633,6 +659,9 @@ export default function AiExamGeneratorModal({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={sourceTab === "pdf"}
+                  tabIndex={sourceTab === "pdf" ? 0 : -1}
                   onClick={() => {
                     abortActiveFileReader();
                     setSourceTab("pdf");
@@ -648,6 +677,9 @@ export default function AiExamGeneratorModal({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={sourceTab === "transcript"}
+                  tabIndex={sourceTab === "transcript" ? 0 : -1}
                   onClick={() => {
                     abortActiveFileReader();
                     setSourceTab("transcript");
@@ -737,6 +769,14 @@ export default function AiExamGeneratorModal({
                       <input
                         type="url"
                         aria-label="Link video YouTube per analisi IA"
+                        aria-invalid={Boolean(youtubeUrlInput.trim() && !parsedYoutube) || Boolean(error && sourceTab === "transcript")}
+                        aria-describedby={
+                          youtubeUrlInput.trim() && !parsedYoutube
+                            ? "ai-exam-youtube-error"
+                            : error
+                            ? "ai-exam-gen-error"
+                            : undefined
+                        }
                         value={youtubeUrlInput}
                         onChange={(e) => {
                           setYoutubeUrlInput(e.target.value);
@@ -764,7 +804,11 @@ export default function AiExamGeneratorModal({
                     </div>
 
                     {youtubeUrlInput.trim() && !parsedYoutube && (
-                      <p className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                      <p
+                        id="ai-exam-youtube-error"
+                        role="alert"
+                        className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5"
+                      >
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>Link non riconosciuto: incolla l'URL completo di un singolo video YouTube.</span>
                       </p>
@@ -923,9 +967,23 @@ export default function AiExamGeneratorModal({
                 </label>
                 <textarea
                   aria-label="Argomento della verifica o testo didattico"
+                  aria-invalid={Boolean(error && !topic.trim() && !pdfBase64 && !parsedYoutube)}
+                  aria-describedby={
+                    error
+                      ? "ai-exam-gen-error"
+                      : topic.length > MAX_TRANSCRIPT_CHARS
+                      ? "ai-exam-topic-limit-warn"
+                      : undefined
+                  }
                   rows={sourceTab === "transcript" ? (parsedYoutube && !transcriptFileName ? 3 : 5) : 4}
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !isLoading) {
+                      e.preventDefault();
+                      void handleGenerate();
+                    }
+                  }}
                   placeholder={
                     sourceTab === "transcript" && parsedYoutube && !transcriptFileName
                       ? "Facoltativo: specifica se concentrare i quesiti su un segmento del video (es. dal minuto 5 al 15), su definizioni chiave o su un taglio disciplinare specifico..."
@@ -934,7 +992,7 @@ export default function AiExamGeneratorModal({
                   className="w-full p-3 bg-slate-50/95 dark:bg-[#0C0F14]/80 border border-[#DCE2EC] dark:border-white/10 focus:border-blue-400 rounded-2xl text-slate-900 dark:text-white outline-none resize-y leading-relaxed placeholder:text-slate-400 dark:placeholder:text-slate-600 font-sans"
                 />
                 {topic.length > MAX_TRANSCRIPT_CHARS && (
-                  <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                  <p id="ai-exam-topic-limit-warn" className="text-[10px] text-amber-700 dark:text-amber-300">
                     ⚠️ Il testo supera il limite massimo ({MAX_TRANSCRIPT_CHARS.toLocaleString("it-IT")} caratteri): durante la generazione verranno considerati i primi {MAX_TRANSCRIPT_CHARS.toLocaleString("it-IT")} caratteri.
                   </p>
                 )}

@@ -1,4 +1,4 @@
-import { safeCodePoint } from "../utils";
+import { safeCodePoint } from "./markdownSanitizer";
 
 /**
  * Import of questions from the public link of a Google Form.

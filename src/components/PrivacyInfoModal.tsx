@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import {
   ShieldCheck,
   Lock,
@@ -10,6 +10,7 @@ import {
   Scale,
   Volume2
 } from "lucide-react";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 export { PrivacyBannerBox } from "./PrivacyBannerBox";
 
 interface PrivacyInfoModalProps {
@@ -18,17 +19,11 @@ interface PrivacyInfoModalProps {
 }
 
 export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen]);
+  useDialogFocusTrap(isOpen, dialogRef, { onEscape: () => onCloseRef.current() });
 
   if (!isOpen) return null;
 
@@ -42,9 +37,11 @@ export function PrivacyInfoModal({ isOpen, onClose }: PrivacyInfoModalProps) {
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/50 dark:bg-[#080A0E]/85 backdrop-blur-sm overflow-y-auto"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         id="privacy-modal-card"
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto max-h-[90vh] flex flex-col text-left animate-fadeIn"
+        className="bg-white dark:bg-[#131820] border border-[#DCE2EC] dark:border-white/[0.1] w-full max-w-2xl rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden my-auto max-h-[90vh] flex flex-col text-left animate-fadeIn outline-none"
       >
           {/* Header */}
           <div className="bg-slate-100 dark:bg-[#0C0F14] p-5 sm:p-6 border-b border-[#DCE2EC] dark:border-white/[0.08] flex items-start justify-between gap-4 shrink-0">

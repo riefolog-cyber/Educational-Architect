@@ -7,10 +7,6 @@ import {
   signOut
 } from "firebase/auth";
 import { 
-  doc,
-  getDoc
-} from "firebase/firestore";
-import { 
   GraduationCap, 
   BookOpen, 
   UserCheck, 
@@ -33,17 +29,15 @@ import { applyAppTheme, readStoredTheme, THEME_STORAGE_KEY, type AppTheme } from
 
 import HERO_STUDIO_IMG from "./assets/images/hero_swiss_academy.webp";
 import EMBLEM_CREST_IMG from "./assets/images/emblem_cobalt_arch.webp";
-import EDITORIAL_PRIVACY_IMG from "./assets/images/student_desk_focus.webp";
 
 import {
   auth,
   googleProvider,
-  dbFirestore,
   isClientFirestoreQuotaCoolingDown,
   isFirestoreQuotaExceededError,
   noteClientFirestoreQuotaExceeded,
-} from "./firebase";
-import { normalizeClassLabel } from "./utils/classGrouping";
+} from "./firebaseAuth";
+import { normalizeClassLabel } from "./utils/classLabel";
 import {
   saveScopedStudentClass,
   loadScopedStudentClass,
@@ -53,18 +47,16 @@ import {
   wipeSharedPcStudentStorage,
   validateDirectStudentEmail,
 } from "./utils/clientStorage";
-import { PrivacyBannerBox } from "./components/PrivacyBannerBox";
-import { ZeroPiiGuideCard } from "./components/ZeroPiiGuideCard";
 import {
   buildZeroPiiSyntheticEmail,
   clearZeroPiiSessionCache,
   inferClassFromZeroPiiCode,
   isValidZeroPiiCode,
   normalizeZeroPiiCode,
-} from "./utils/zeroPiiRoster";
+} from "./utils/zeroPiiCore";
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import { OfflineBanner } from "./components/OfflineBanner";
-import { isAppleMobile } from "./utils";
+import { isAppleMobile } from "./utils/deviceDetection";
 import { withPromiseTimeout } from "./utils/networkResilience";
 import {
   lazyWithRetry,
@@ -75,8 +67,31 @@ import {
 
 // Code splitting: students load only the student bundle, teachers only the (much larger) dashboard bundle.
 const StudentView = lazyWithRetry(() => import("./components/StudentView"), "student");
-const TeacherDashboard = lazyWithRetry(() => import("./components/TeacherDashboard"), "teacher");
+const loadTeacherDashboard = () => import("./components/TeacherDashboard");
+const TeacherDashboard = lazyWithRetry(loadTeacherDashboard, "teacher");
+let teacherDashboardPrefetched = false;
+function prefetchTeacherDashboard(): void {
+  if (teacherDashboardPrefetched) return;
+  if (typeof navigator !== "undefined") {
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (conn?.saveData || conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g") {
+      return;
+    }
+  }
+  teacherDashboardPrefetched = true;
+  void loadTeacherDashboard().catch(() => {
+    teacherDashboardPrefetched = false;
+  });
+}
 const PrivacyInfoModal = lazyWithRetry(() => import("./components/PrivacyInfoModal"), "privacy-modal");
+const WorkspaceTroubleshootingModal = lazyWithRetry(
+  () => import("./components/WorkspaceTroubleshootingModal"),
+  "workspace-modal"
+);
+const LandingReferenceStrip = lazyWithRetry(
+  () => import("./components/LandingReferenceStrip"),
+  "landing-reference-strip"
+);
 
 // Helper to detect if user opened the link inside an in-app browser (WebView like WhatsApp, Classroom, etc.)
 function checkIsInAppBrowser(): boolean {
@@ -211,7 +226,6 @@ export default function App() {
   const [appleMobileDetected, setAppleMobileDetected] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [emblemImgFailed, setEmblemImgFailed] = useState(false);
-  const [privacyImgFailed, setPrivacyImgFailed] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [urlInitialPin, setUrlInitialPin] = useState<string>("");
 
@@ -333,7 +347,6 @@ export default function App() {
 
     // 2. Background check if teacher is listed in Firestore "docenti" (only for real authenticated Google accounts)
     if (
-      dbFirestore &&
       currentUser?.email &&
       !currentUser?.isDirectAccess &&
       !currentUser?.isAnonymous &&
@@ -374,6 +387,12 @@ export default function App() {
 
       setRoleChecking(true);
       try {
+        const [{ dbFirestore }, { doc, getDoc }] = await Promise.all([
+          import("./firebase"),
+          import("firebase/firestore"),
+        ]);
+        if (!dbFirestore || !isStillCurrent()) return;
+
         let isAuthorizedTeacher = false;
         let hitQuotaLimit = false;
 
@@ -452,16 +471,6 @@ export default function App() {
       }
     }
   }, [user, role, activePane]);
-
-  // Close Google Workspace troubleshooting modal with Escape key
-  useEffect(() => {
-    if (!showWorkspaceModal) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowWorkspaceModal(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showWorkspaceModal]);
 
   // Auth changed listener with redirect support & direct session recovery
   useEffect(() => {
@@ -919,6 +928,7 @@ export default function App() {
             <button
               type="button"
               onClick={toggleTheme}
+              aria-pressed={theme === "dark"}
               aria-label={theme === "dark" ? "Passa al tema chiaro (Alt+T)" : "Passa al tema scuro (Alt+T)"}
               title={theme === "dark" ? "Passa al tema chiaro (Alt+T)" : "Passa al tema scuro (Alt+T)"}
               className="w-9 h-9 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] transition-colors inline-flex items-center justify-center shrink-0 cursor-pointer"
@@ -1123,12 +1133,30 @@ export default function App() {
                           <div
                             role="tablist"
                             aria-label="Modalità di accesso"
+                            onKeyDown={(e) => {
+                              const order: Array<"direct" | "zeropii" | "google"> = ["direct", "zeropii", "google"];
+                              const idx = order.indexOf(loginTab);
+                              if (e.key === "ArrowRight") {
+                                e.preventDefault();
+                                setLoginTab(order[(idx + 1) % order.length]);
+                              } else if (e.key === "ArrowLeft") {
+                                e.preventDefault();
+                                setLoginTab(order[(idx - 1 + order.length) % order.length]);
+                              } else if (e.key === "Home") {
+                                e.preventDefault();
+                                setLoginTab(order[0]);
+                              } else if (e.key === "End") {
+                                e.preventDefault();
+                                setLoginTab(order[order.length - 1]);
+                              }
+                            }}
                             className="flex items-center p-1 bg-[#EEF1F6] dark:bg-[#0C0F14] border border-[#DCE2EC] dark:border-white/[0.08] rounded-xl gap-1"
                           >
                             <button
                               type="button"
                               role="tab"
                               aria-selected={loginTab === "direct"}
+                              tabIndex={loginTab === "direct" ? 0 : -1}
                               onClick={() => setLoginTab("direct")}
                               className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "direct"
@@ -1143,6 +1171,7 @@ export default function App() {
                               type="button"
                               role="tab"
                               aria-selected={loginTab === "zeropii"}
+                              tabIndex={loginTab === "zeropii" ? 0 : -1}
                               onClick={() => setLoginTab("zeropii")}
                               className={`shrink-0 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "zeropii"
@@ -1158,7 +1187,10 @@ export default function App() {
                               type="button"
                               role="tab"
                               aria-selected={loginTab === "google"}
+                              tabIndex={loginTab === "google" ? 0 : -1}
                               onClick={() => setLoginTab("google")}
+                              onPointerEnter={prefetchTeacherDashboard}
+                              onFocus={prefetchTeacherDashboard}
                               className={`flex-1 py-2 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                                 loginTab === "google"
                                   ? "bg-white dark:bg-[#242D3B] text-slate-900 dark:text-white border border-[#DCE2EC] dark:border-white/[0.1] shadow-xs"
@@ -1452,6 +1484,8 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => handleSignInGoogle(false)}
+                                  onPointerEnter={prefetchTeacherDashboard}
+                                  onFocus={prefetchTeacherDashboard}
                                   disabled={isPopupSigningIn || isRedirectSigningIn}
                                   className="w-full py-3 px-4 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 disabled:opacity-60 active:scale-[0.99] text-white dark:text-[#0C0F14] font-semibold text-sm rounded-xl flex items-center justify-center gap-2.5 cursor-pointer transition-all"
                                 >
@@ -1587,6 +1621,8 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => setActivePane("teacher")}
+                                  onPointerEnter={prefetchTeacherDashboard}
+                                  onFocus={prefetchTeacherDashboard}
                                   className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
                                 >
                                   <span>Apri Dashboard Docente</span>
@@ -1660,59 +1696,19 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* Full-Width Secondary Reference Strip: Compliance & Zero-PII Classroom Guide + Editorial Privacy Visual */}
-                  <section
-                    aria-label="Conformità normativa e guida Pseudonimizzazione"
-                    className="pt-8 border-t border-[#DCE2EC] dark:border-slate-400/[0.14] grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
-                  >
-                    <div className="lg:col-span-8 grid grid-cols-1 gap-5">
-                      <div id="privacy-overview">
-                        <PrivacyBannerBox onOpenModal={() => setShowPrivacyModal(true)} />
-                      </div>
-                      <div id="guida-zeropii">
-                        <ZeroPiiGuideCard
-                          showQuickTryButton={!user}
-                          onSelectZeroPiiTab={() => {
-                            setLoginTab("zeropii");
-                            setTimeout(() => {
-                              loginBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-                            }, 60);
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="lg:col-span-4 relative rounded-2xl overflow-hidden border border-[#DCE2EC] dark:border-slate-400/[0.14] bg-[#131820] aspect-[4/3] lg:aspect-auto lg:h-full min-h-[220px] shadow-[0_14px_34px_-22px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_44px_-24px_rgba(0,0,0,0.7)]">
-                      {!privacyImgFailed ? (
-                        <img
-                          src={EDITORIAL_PRIVACY_IMG}
-                          alt="Postazione di studio in grafite con blocco in vetro satinato, quaderno a punti e penna blu cobalto"
-                          width={960}
-                          height={720}
-                          decoding="async"
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onError={() => setPrivacyImgFailed(true)}
-                          className="w-full h-full object-cover object-center lg:absolute lg:inset-0"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-6 text-center bg-[#131820]">
-                          <KeyRound className="w-8 h-8 text-blue-400/80" />
-                          <p className="font-display text-sm font-semibold text-white">Tutela dei dati a due domini</p>
-                        </div>
-                      )}
-                      <div
-                        aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-t from-[#0C0F14]/88 via-[#0C0F14]/25 to-transparent"
-                      />
-                      <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 space-y-1 text-left">
-                        <p className="font-mono text-[11px] text-blue-300">Principio di minimizzazione</p>
-                        <p className="font-display text-sm font-semibold text-white leading-snug">
-                          Chiavi di decodifica esclusivamente sul dispositivo del docente.
-                        </p>
-                      </div>
-                    </div>
-                  </section>
+                  {/* Full-Width Secondary Reference Strip: Compliance & Zero-PII Classroom Guide + Editorial Privacy Visual (lazy) */}
+                  <Suspense fallback={null}>
+                    <LandingReferenceStrip
+                      showQuickTryButton={!user}
+                      onOpenPrivacyModal={() => setShowPrivacyModal(true)}
+                      onSelectZeroPiiTab={() => {
+                        setLoginTab("zeropii");
+                        setTimeout(() => {
+                          loginBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                        }, 60);
+                      }}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -1765,6 +1761,7 @@ export default function App() {
             <button
               type="button"
               onClick={toggleTheme}
+              aria-pressed={theme === "dark"}
               title="Cambia tema (Alt+T)"
               className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -1798,90 +1795,14 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* Google Workspace & Domain Troubleshooting Modal */}
+      {/* Google Workspace & Domain Troubleshooting Modal (lazy) */}
       {showWorkspaceModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Diagnostica accesso dominio scolastico"
-          onClick={() => setShowWorkspaceModal(false)}
-          className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-[#0C0F14]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="ea-surface rounded-2xl max-w-xl w-full p-6 sm:p-7 space-y-5 text-left text-slate-800 dark:text-slate-200 text-xs relative my-8"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-[#DCE2EC] dark:border-white/[0.08] pb-4">
-              <div className="space-y-1">
-                <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
-                  Diagnostica accesso dominio scolastico
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Le tre cause più frequenti con gli account <span className="font-mono text-blue-700 dark:text-blue-400">@ferrarisfermiclass.it</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowWorkspaceModal(false)}
-                aria-label="Chiudi"
-                className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-5 max-h-[60vh] overflow-y-auto pr-1 leading-relaxed divide-y divide-[#DCE2EC] dark:divide-white/[0.06]">
-              {/* Cause 1 */}
-              <div className="space-y-1.5">
-                <p className="text-sm font-display font-semibold text-slate-900 dark:text-white">
-                  01. Politiche Google Workspace per minori di 18 anni
-                </p>
-                <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Negli istituti scolastici, Google blocca per impostazione predefinita l&apos;accesso OAuth esterno agli studenti minorenni (<i>admin_policy_enforced</i>).
-                </p>
-                <p className="text-xs text-blue-700 dark:text-blue-300/90">
-                  <strong>Soluzione immediata:</strong> utilizza la scheda <b>Studente</b> oppure <b>Pseudonimizzazione</b>. Per sbloccare OAuth, l&apos;amministratore Google può autorizzare l&apos;app in <i>admin.google.com &rarr; Sicurezza &rarr; Controlli API</i>.
-                </p>
-              </div>
-
-              {/* Cause 2 */}
-              <div className="pt-4 space-y-1.5">
-                <p className="text-sm font-display font-semibold text-slate-900 dark:text-white">
-                  02. Link aperto nel browser interno di WhatsApp o Classroom
-                </p>
-                <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Se il link viene aperto dentro WhatsApp o Classroom (WebView), Google rifiuta l&apos;accesso con errore <code className="font-mono text-amber-700 dark:text-amber-300">403: disallowed_useragent</code>.
-                </p>
-                <p className="text-xs text-blue-700 dark:text-blue-300/90">
-                  <strong>Soluzione:</strong> tocca i tre puntini <b>⋮</b> in alto a destra e seleziona <b>Apri in Chrome</b> o <b>Apri in Safari</b>, oppure usa la scheda <b>Studente</b>.
-                </p>
-              </div>
-
-              {/* Cause 3 */}
-              <div className="pt-4 space-y-1.5">
-                <p className="text-sm font-display font-semibold text-slate-900 dark:text-white">
-                  03. Blocco dei pop-up su smartphone
-                </p>
-                <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Safari su iPhone e alcuni browser Android sopprimono le finestre pop-up di autenticazione.
-                </p>
-                <p className="text-xs text-blue-700 dark:text-blue-300/90">
-                  <strong>Soluzione:</strong> usa il pulsante <b>Accedi con reindirizzamento (mobile)</b> nella scheda Docente oppure la scheda <b>Studente</b>.
-                </p>
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-[#DCE2EC] dark:border-white/[0.08] flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowWorkspaceModal(false)}
-                className="px-4 py-2 bg-[#EEF1F6] dark:bg-[#1B222D] hover:bg-[#E2E8F0] dark:hover:bg-[#1E293B] text-slate-900 dark:text-white border border-[#DCE2EC] dark:border-white/[0.1] font-medium text-xs rounded-lg transition-colors cursor-pointer"
-              >
-                Chiudi
-              </button>
-            </div>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <WorkspaceTroubleshootingModal
+            isOpen={showWorkspaceModal}
+            onClose={() => setShowWorkspaceModal(false)}
+          />
+        </Suspense>
       )}
 
       {/* Subtle Scroll-to-Top Control for Long Dashboards & Exams */}
